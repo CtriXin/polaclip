@@ -1,0 +1,31 @@
+# Canonical cross-platform pairing vectors: name<TAB>input<TAB>expected hub (NULL = rejected, E2EE = relay invite)<TAB>expected token
+# \n inside an input means a real newline. Consumed by android/tests/PairingVectorsTest.java and ios/tests (swift).
+macos-qr polaclip://pair?hub&token (unencoded)	polaclip://pair?hub=http://192.168.1.20:8765&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+macos-qr URLComponents-encoded	polaclip://pair?hub=http://192.168.1.20:8765&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+pair?hub percent-encoded	polaclip://pair?hub=http%3A%2F%2F192.168.1.20%3A8765&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+pair?hub https trailing slash	polaclip://pair?hub=https://hub.example.com/&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0	https://hub.example.com	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+pair?hub multi comma	polaclip://pair?hub=http://100.64.1.2:8765,http://192.168.1.20:8765&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0	http://100.64.1.2:8765,http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+token with literal plus	polaclip://pair?hub=http://10.0.0.2:8765&token=ab+cd	http://10.0.0.2:8765	ab+cd
+POLACLIP upper-case scheme	POLACLIP://pair?hub=http://192.168.1.20:8765&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+pair?data=base64 json	polaclip://pair?data=eyJodWIiOiJodHRwOi8vMTkyLjE2OC4xLjIwOjg3NjUiLCJ0b2tlbiI6IjlmOGU3ZDZjNWI0YTM5MjgxNzA2ZjVlNGQzYzJiMWEwIn0	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+polaclip://base64 json	polaclip://eyJodWIiOiJodHRwOi8vMTkyLjE2OC4xLjIwOjg3NjUiLCJ0b2tlbiI6IjlmOGU3ZDZjNWI0YTM5MjgxNzA2ZjVlNGQzYzJiMWEwIn0=	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+polaclip://base64url no padding	polaclip://eyJodWIiOiJodHRwczovL2EuZXhhbXBsZS94IiwidG9rZW4iOiI5ZjhlN2Q2YzViNGEzOTI4MTcwNmY1ZTRkM2MyYjFhMCJ9	https://a.example/x	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+clipsync://base64 json	clipsync://eyJodWIiOiJodHRwOi8vMTkyLjE2OC4xLjIwOjg3NjUiLCJ0b2tlbiI6IjlmOGU3ZDZjNWI0YTM5MjgxNzA2ZjVlNGQzYzJiMWEwIn0=	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+hash fragment /#pair=	http://192.168.1.20:8765/#pair=9f8e7d6c5b4a39281706f5e4d3c2b1a0	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+hash fragment percent-encoded	http://192.168.1.20:8765/#pair=tok%2B1	http://192.168.1.20:8765	tok+1
+legacy ?pair= query with path	https://hub.example.com/sync/?pair=legacy1	https://hub.example.com/sync	legacy1
+raw JSON	{"hub": "http://192.168.1.20:8765", "token": "9f8e7d6c5b4a39281706f5e4d3c2b1a0"}	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+raw JSON escaped slashes	{"hub":"http:\/\/192.168.1.20:8765\/","token":"9f8e7d6c5b4a39281706f5e4d3c2b1a0"}	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+bare url + token (space)	http://192.168.1.20:8765 9f8e7d6c5b4a39281706f5e4d3c2b1a0	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+bare url + token (newline)	http://192.168.1.20:8765\n9f8e7d6c5b4a39281706f5e4d3c2b1a0	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+quoted with surrounding whitespace	  "polaclip://pair?hub=http://192.168.1.20:8765&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0"  	http://192.168.1.20:8765	9f8e7d6c5b4a39281706f5e4d3c2b1a0
+e2ee invite recognised, not hub pairing	polaclip://e2ee?relay=https%3A%2F%2Frelay.example&room=0123456789abcdef0123456789abcdef&auth=AAAA&key=BBBB	E2EE	
+reject javascript hub	polaclip://pair?hub=javascript:alert(1)&token=t	NULL	
+reject userinfo hub	polaclip://pair?hub=http://u:p@evil.example&token=t	NULL	
+reject missing token	polaclip://pair?hub=http://192.168.1.20:8765	NULL	
+reject empty fragment token	http://x.example/#pair=	NULL	
+reject token with space	polaclip://pair?hub=http://a.example&token=has%20space	NULL	
+reject ftp	ftp://a.example/#pair=x	NULL	
+reject garbage base64	polaclip://!!!not-base64	NULL	
+reject plain text	hello world	NULL	
+reject bare url without token	http://192.168.1.20:8765	NULL	
