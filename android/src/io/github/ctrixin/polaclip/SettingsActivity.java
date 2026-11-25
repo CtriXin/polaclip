@@ -56,8 +56,11 @@ public final class SettingsActivity extends Activity {
     private int activeTab = TAB_CONNECT;
     private boolean lanExpanded = false;
     private boolean lanUserToggled = false;
+    private int screenWidthDp;
+    private boolean splitPane;
 
     private LinearLayout[] tabButtons;
+    private ImageView[] tabIcons;
     private View[] tabDots;
     private ScrollView mainScroll;
     private LinearLayout pageConnect;
@@ -111,6 +114,8 @@ public final class SettingsActivity extends Activity {
         super.onCreate(savedInstanceState);
         SyncEngine.get().init(this);
         ui = new Ui(this);
+        screenWidthDp = getResources().getConfiguration().screenWidthDp;
+        splitPane = screenWidthDp >= 680;
         lanExpanded = !SyncPrefs.isPaired(this);
         buildUi();
         ui.applySystemBars(this);
@@ -120,6 +125,8 @@ public final class SettingsActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         ui = new Ui(this);
+        screenWidthDp = newConfig.screenWidthDp;
+        splitPane = screenWidthDp >= 680;
         buildUi();
         ui.applySystemBars(this);
         refreshUi();
@@ -262,27 +269,105 @@ public final class SettingsActivity extends Activity {
         bar.addView(dash);
         outer.addView(bar);
 
-        // 3-segment grouped tab switcher
-        outer.addView(buildSegmentedTabs());
-
-        mainScroll = new ScrollView(this);
-        mainScroll.setVerticalScrollBarEnabled(false);
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(36));
-
         pageConnect = buildConnectPage();
         pageClip = buildClipPage();
         pageAdvanced = buildAdvancedPage();
-        body.addView(pageConnect);
-        body.addView(pageClip);
-        body.addView(pageAdvanced);
 
-        mainScroll.addView(body);
-        outer.addView(mainScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        mainScroll = new ScrollView(this);
+        mainScroll.setVerticalScrollBarEnabled(false);
+
+        if (splitPane) {
+            // Fold 8 unfolded Master-Detail 2-pane layout: fixed 204dp left rail + max-580dp right detail pane
+            LinearLayout split = new LinearLayout(this);
+            split.setOrientation(LinearLayout.HORIZONTAL);
+            split.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), 0);
+
+            View rail = buildSidebarRail();
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ui.dp(204), -2);
+            rlp.rightMargin = ui.dp(22);
+            split.addView(rail, rlp);
+
+            FrameLayout detailWrap = new FrameLayout(this);
+            LinearLayout body = new LinearLayout(this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(0, 0, 0, ui.dp(36));
+            body.addView(pageConnect);
+            body.addView(pageClip);
+            body.addView(pageAdvanced);
+            int maxDetailPx = ui.dp(Math.min(580, Math.max(420, screenWidthDp - 274)));
+            detailWrap.addView(body, new FrameLayout.LayoutParams(maxDetailPx, -2, Gravity.START));
+            mainScroll.addView(detailWrap);
+            split.addView(mainScroll, new LinearLayout.LayoutParams(0, -1, 1f));
+            outer.addView(split, new LinearLayout.LayoutParams(-1, 0, 1f));
+        } else {
+            // Cover screen / phone: sleek 3-segment top pill switcher
+            outer.addView(buildSegmentedTabs());
+
+            LinearLayout body = new LinearLayout(this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(36));
+            body.addView(pageConnect);
+            body.addView(pageClip);
+            body.addView(pageAdvanced);
+            mainScroll.addView(body);
+            outer.addView(mainScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        }
 
         applyActiveTab();
         setContentView(outer);
+    }
+
+    /** Left vertical navigation rail for Fold 8 unfolded (>= 680dp). */
+    private View buildSidebarRail() {
+        LinearLayout rail = new LinearLayout(this);
+        rail.setOrientation(LinearLayout.VERTICAL);
+        rail.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
+        rail.setBackground(ui.round(ui.surface(), 18, ui.border(), 1));
+        ui.softCardShadow(rail, 4);
+
+        String[] names = {"连接与配对", "剪贴与权限", "高级与存储"};
+        int[] icons = {R.drawable.ic_cloud, R.drawable.ic_settings, R.drawable.ic_lock};
+        tabButtons = new LinearLayout[names.length];
+        tabIcons = new ImageView[names.length];
+        tabDots = new View[names.length];
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setClickable(true);
+            item.setFocusable(true);
+            item.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
+
+            ImageView iv = ui.icon(icons[i], 16, ui.muted());
+            ((LinearLayout.LayoutParams) iv.getLayoutParams()).rightMargin = ui.dp(10);
+            item.addView(iv);
+
+            TextView tv = ui.label(names[i], 13.5f, ui.muted(), true);
+            tv.setSingleLine(true);
+            item.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+            item.setTag(tv);
+
+            View dot = ui.dotView(Ui.CORAL, 7);
+            dot.setVisibility(View.GONE);
+            item.addView(dot);
+
+            item.setOnClickListener(v -> {
+                if (activeTab == idx) return;
+                maskPairing();
+                activeTab = idx;
+                applyActiveTab();
+                mainScroll.scrollTo(0, 0);
+            });
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, -2);
+            if (i < names.length - 1) ilp.bottomMargin = ui.dp(4);
+            rail.addView(item, ilp);
+
+            tabButtons[i] = item;
+            tabIcons[i] = iv;
+            tabDots[i] = dot;
+        }
+        return rail;
     }
 
     private View buildSegmentedTabs() {
@@ -294,6 +379,7 @@ public final class SettingsActivity extends Activity {
 
         String[] names = {"连接与配对", "剪贴与权限", "高级与存储"};
         tabButtons = new LinearLayout[names.length];
+        tabIcons = null;
         tabDots = new View[names.length];
         for (int i = 0; i < names.length; i++) {
             final int idx = i;
@@ -341,14 +427,26 @@ public final class SettingsActivity extends Activity {
             boolean sel = (i == activeTab);
             LinearLayout seg = tabButtons[i];
             TextView tv = (TextView) seg.getTag();
-            if (sel) {
-                seg.setBackground(ui.round(ui.surface(), 11, ui.border(), 1));
-                ui.softCardShadow(seg, 2);
-                tv.setTextColor(ui.text());
+            if (splitPane) {
+                if (sel) {
+                    seg.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 28), 12, 0, 0));
+                    tv.setTextColor(Ui.CORAL);
+                    if (tabIcons != null && tabIcons[i] != null) tabIcons[i].setColorFilter(Ui.CORAL, PorterDuff.Mode.SRC_IN);
+                } else {
+                    seg.setBackground(null);
+                    tv.setTextColor(ui.text());
+                    if (tabIcons != null && tabIcons[i] != null) tabIcons[i].setColorFilter(ui.muted(), PorterDuff.Mode.SRC_IN);
+                }
             } else {
-                seg.setBackground(null);
-                seg.setElevation(0f);
-                tv.setTextColor(ui.muted());
+                if (sel) {
+                    seg.setBackground(ui.round(ui.surface(), 11, ui.border(), 1));
+                    ui.softCardShadow(seg, 2);
+                    tv.setTextColor(ui.text());
+                } else {
+                    seg.setBackground(null);
+                    seg.setElevation(0f);
+                    tv.setTextColor(ui.muted());
+                }
             }
         }
     }

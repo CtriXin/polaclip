@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private Ui ui;
+    private int screenWidthDp;
     private boolean wide;
 
     private String filter = FILTER_ALL;
@@ -71,6 +72,7 @@ public final class MainActivity extends Activity {
     private LinearLayout alertBox;
     private LinearLayout otpBox;
     private String copiedOtpCode = "";
+    private View toolsWrap;
     private LinearLayout searchWrap;
     private EditText searchInput;
     private LinearLayout searchClear;
@@ -99,7 +101,8 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         SyncEngine.get().init(this);
         ui = new Ui(this);
-        wide = getResources().getConfiguration().screenWidthDp >= 600;
+        screenWidthDp = getResources().getConfiguration().screenWidthDp;
+        wide = screenWidthDp >= 600;
         handleDeepLink(getIntent());
         buildUi();
         ui.applySystemBars(this);
@@ -111,7 +114,8 @@ public final class MainActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         ui = new Ui(this);
-        wide = newConfig.screenWidthDp >= 600;
+        screenWidthDp = newConfig.screenWidthDp;
+        wide = screenWidthDp >= 600;
         buildUi();
         ui.applySystemBars(this);
         refreshAll();
@@ -191,7 +195,8 @@ public final class MainActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
         content.setClipChildren(false);
         content.setClipToPadding(false);
-        content.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(116));
+        int sidePad = ui.dp(wide ? 24 : 18);
+        content.setPadding(sidePad, ui.dp(12), sidePad, ui.dp(116));
 
         content.addView(buildHeader());
 
@@ -203,10 +208,13 @@ public final class MainActivity extends Activity {
         otpBox.setOrientation(LinearLayout.VERTICAL);
         otpBox.setClipChildren(false);
         otpBox.setClipToPadding(false);
-        content.addView(otpBox, ui.fullWidth(12));
+        LinearLayout.LayoutParams otpLp = new LinearLayout.LayoutParams(
+                wide ? ui.dp(Math.min(560, screenWidthDp - 48)) : LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        otpLp.topMargin = ui.dp(12);
+        content.addView(otpBox, otpLp);
 
         searchWrap = buildSearchBar();
-        content.addView(searchWrap, ui.fullWidth(14));
 
         filterScroll = new HorizontalScrollView(this);
         filterScroll.setHorizontalScrollBarEnabled(false);
@@ -216,7 +224,25 @@ public final class MainActivity extends Activity {
         filterRow.setGravity(Gravity.CENTER_VERTICAL);
         filterRow.setPadding(0, ui.dp(2), 0, ui.dp(2));
         filterScroll.addView(filterRow);
-        content.addView(filterScroll, ui.fullWidth(12));
+
+        if (wide) {
+            // Fold 8 unfolded: sleek single toolbar row (search on left + filter pills on right)
+            LinearLayout toolsRow = new LinearLayout(this);
+            toolsRow.setOrientation(LinearLayout.HORIZONTAL);
+            toolsRow.setGravity(Gravity.CENTER_VERTICAL);
+            toolsRow.setClipChildren(false);
+            toolsRow.setClipToPadding(false);
+            LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(0, -2, 0.44f);
+            swLp.rightMargin = ui.dp(14);
+            toolsRow.addView(searchWrap, swLp);
+            toolsRow.addView(filterScroll, new LinearLayout.LayoutParams(0, -2, 0.56f));
+            toolsWrap = toolsRow;
+            content.addView(toolsRow, ui.fullWidth(14));
+        } else {
+            toolsWrap = null;
+            content.addView(searchWrap, ui.fullWidth(14));
+            content.addView(filterScroll, ui.fullWidth(12));
+        }
 
         feedBox = new LinearLayout(this);
         feedBox.setOrientation(LinearLayout.VERTICAL);
@@ -484,6 +510,7 @@ public final class MainActivity extends Activity {
         refreshHeader(paired);
         rebuildAlertBanner();
         rebuildOtpBanner();
+        if (toolsWrap != null) toolsWrap.setVisibility(showChrome ? View.VISIBLE : View.GONE);
         searchWrap.setVisibility(showChrome ? View.VISIBLE : View.GONE);
         filterScroll.setVisibility(showChrome ? View.VISIBLE : View.GONE);
         bottomDockWrap.setVisibility(showChrome ? View.VISIBLE : View.GONE);
@@ -762,25 +789,26 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        LinearLayout[] cols;
-        int[] heights;
-        if (wide) {
+        int colCount = screenWidthDp >= 840 ? 3 : (wide ? 2 : 1);
+        LinearLayout[] cols = new LinearLayout[colCount];
+        int[] heights = new int[colCount];
+        if (colCount > 1) {
             LinearLayout rowBox = new LinearLayout(this);
             rowBox.setOrientation(LinearLayout.HORIZONTAL);
             rowBox.setClipChildren(false);
-            cols = new LinearLayout[]{newColumn(), newColumn()};
-            LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, -2, 1f);
-            a.rightMargin = ui.dp(8);
-            LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(0, -2, 1f);
-            b.leftMargin = ui.dp(8);
-            rowBox.addView(cols[0], a);
-            rowBox.addView(cols[1], b);
+            // 20dp hinge-safe center gutter for 2-col Fold 8 portrait; 16dp gallery gutters for 3-col landscape
+            int halfGap = ui.dp(colCount == 2 ? 10 : 8);
+            for (int k = 0; k < colCount; k++) {
+                cols[k] = newColumn();
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -2, 1f);
+                if (k > 0) clp.leftMargin = halfGap;
+                if (k < colCount - 1) clp.rightMargin = halfGap;
+                rowBox.addView(cols[k], clp);
+            }
             feedBox.addView(rowBox);
-            heights = new int[2];
         } else {
-            cols = new LinearLayout[]{newColumn()};
+            cols[0] = newColumn();
             feedBox.addView(cols[0], new LinearLayout.LayoutParams(-1, -2));
-            heights = new int[1];
         }
 
         final ClipCards.Callbacks cb = new ClipCards.Callbacks() {
@@ -934,7 +962,11 @@ public final class MainActivity extends Activity {
         chin.addView(ui.vermilionDash(24, 4f));
         heroCard.addView(chin);
 
-        wrap.addView(heroCard, new LinearLayout.LayoutParams(-1, -2));
+        // Action column (trust badges + 2 CTAs + quick links + disclaimer)
+        LinearLayout actionsCol = new LinearLayout(this);
+        actionsCol.setOrientation(LinearLayout.VERTICAL);
+        actionsCol.setClipChildren(false);
+        actionsCol.setClipToPadding(false);
 
         // 2. Three trust badges (exact iOS symmetry)
         LinearLayout badges = new LinearLayout(this);
@@ -949,20 +981,20 @@ public final class MainActivity extends Activity {
         badges.addView(b1, blp1);
         badges.addView(b2, blp2);
         badges.addView(b3, new LinearLayout.LayoutParams(0, -2, 1f));
-        wrap.addView(badges, ui.fullWidth(18));
+        actionsCol.addView(badges, new LinearLayout.LayoutParams(-1, -2));
 
         // 3. Two generous full-width CTAs
         LinearLayout scanBtn = ui.actionButton(R.drawable.ic_qr, "扫描桌面端配对二维码", 2);
         scanBtn.setMinimumHeight(ui.dp(52));
         scanBtn.setOnClickListener(v -> startActivityForResult(new Intent(this, QrScanActivity.class), REQ_QR_SCAN));
-        wrap.addView(scanBtn, ui.fullWidth(16));
+        actionsCol.addView(scanBtn, ui.fullWidth(16));
 
         LinearLayout pasteBtn = ui.actionButton(R.drawable.ic_copy, "一键粘贴剪贴板配对码", 0);
         pasteBtn.setMinimumHeight(ui.dp(50));
         pasteBtn.setOnClickListener(v -> pastePairingFromClipboard());
-        wrap.addView(pasteBtn, ui.fullWidth(10));
+        actionsCol.addView(pasteBtn, ui.fullWidth(10));
 
-        // 4. Clean understated secondary links (E2EE room creation / LAN PIN / manual note)
+        // 4. Clean understated secondary links
         LinearLayout links = new LinearLayout(this);
         links.setOrientation(LinearLayout.HORIZONTAL);
         links.setGravity(Gravity.CENTER);
@@ -986,14 +1018,30 @@ public final class MainActivity extends Activity {
         addLocal.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
         addLocal.setOnClickListener(v -> showAddDialog());
         links.addView(addLocal);
-        wrap.addView(links);
+        actionsCol.addView(links);
 
         // 5. Concise E2EE privacy caption
         TextView cap = ui.label(RelayCrypto.DISCLAIMER, 11.5f, ui.faint(), false);
         cap.setGravity(Gravity.CENTER);
         cap.setLineSpacing(ui.dp(3), 1f);
         cap.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), 0);
-        wrap.addView(cap);
+        actionsCol.addView(cap);
+
+        if (screenWidthDp >= 680) {
+            // Fold 8 unfolded: side-by-side Polaroid Darkroom Hero (fits 704dp/932dp in a single screen!)
+            wrap.setOrientation(LinearLayout.HORIZONTAL);
+            wrap.setGravity(Gravity.CENTER_VERTICAL);
+            wrap.setPadding(0, ui.dp(12), 0, ui.dp(12));
+            LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, -2, 1.05f);
+            leftLp.rightMargin = ui.dp(12);
+            wrap.addView(heroCard, leftLp);
+            LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, -2, 0.95f);
+            rightLp.leftMargin = ui.dp(12);
+            wrap.addView(actionsCol, rightLp);
+        } else {
+            wrap.addView(heroCard, new LinearLayout.LayoutParams(-1, -2));
+            wrap.addView(actionsCol, ui.fullWidth(18));
+        }
 
         return wrap;
     }
