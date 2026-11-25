@@ -13,16 +13,18 @@ namespace PolaClip
     /// Shows 60fps dwell progress (8% -> 100%) in warm vermilion #FF5A36, and lights up in Settings adjust mode.
     sealed class EdgeHandleWindow : ScreenWindow
     {
-        // Aligned with macOS EdgeHandleView.adjustBlue (#3D8FFF)
+        // Aligned with macOS EdgeHandleView.adjustBlue (#3D8FFF) & TopHandleView (invisible at rest)
         static readonly Color Brand = Color.FromRgb(0x3D, 0x8F, 0xFF);
         static readonly Color BrandLight = Color.FromRgb(0x88, 0xBD, 0xFF);
+        static readonly Color Vermilion = Color.FromRgb(0xFF, 0x5A, 0x36);
 
         public EdgeZone Zone { get; private set; }
         readonly Grid root = new Grid();
-        readonly Border line = new Border { CornerRadius = new CornerRadius(2), Opacity = 0.08 };
+        readonly Rectangle hit = new Rectangle { Fill = Brushes.Transparent };
+        readonly Border line = new Border { CornerRadius = new CornerRadius(2), Opacity = 0 };
         readonly Border progressBar = new Border { CornerRadius = new CornerRadius(2), Opacity = 0 };
         readonly ScaleTransform dotScale = new ScaleTransform(1, 1);
-        readonly Ellipse dot = new Ellipse { Width = 3.5, Height = 3.5, Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x5A, 0x36)), Opacity = 0.55, IsHitTestVisible = false, RenderTransformOrigin = new Point(0.5, 0.5) };
+        readonly Ellipse dot = new Ellipse { Width = 3.5, Height = 3.5, Fill = new SolidColorBrush(Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF)), Opacity = 0, Visibility = Visibility.Collapsed, IsHitTestVisible = false, RenderTransformOrigin = new Point(0.5, 0.5) };
         readonly Border glow = new Border { CornerRadius = new CornerRadius(2), Opacity = 0, IsHitTestVisible = false };
         readonly Border band = new Border { Background = new SolidColorBrush(Color.FromArgb(0x88, 0x3D, 0x8F, 0xFF)), CornerRadius = new CornerRadius(4), Visibility = Visibility.Collapsed };
         readonly Rectangle hitPreview = new Rectangle
@@ -62,7 +64,6 @@ namespace PolaClip
             progressBar.Background = new LinearGradientBrush(BrandLight, Brand, 0);
             progressBar.Effect = new DropShadowEffect { Color = Brand, BlurRadius = 10, ShadowDepth = 0, Opacity = 0.85 };
 
-            var hit = new Rectangle { Fill = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) };
             root.Children.Add(hit);
             root.Children.Add(hitPreview);
             root.Children.Add(band);
@@ -214,6 +215,7 @@ namespace PolaClip
 
         public void SetHitTestable(bool on)
         {
+            hit.Fill = on ? new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) : Brushes.Transparent;
             if (hwnd == IntPtr.Zero) return;
             Native.SetExStyle(hwnd, Native.WS_EX_TRANSPARENT, !on);
         }
@@ -251,6 +253,8 @@ namespace PolaClip
         public void PulseAbsorb()
         {
             if (adjust) return;
+            // In Top mode, TopGlowWindow renders the restrained top-edge breathing glow; keep handle invisible.
+            if (Zone != null && Zone.Side == EdgeSide.Top) return;
             var t = new Func<int, KeyTime>(ms => KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(ms)));
             var fade = new DoubleAnimationUsingKeyFrames();
             fade.KeyFrames.Add(new LinearDoubleKeyFrame(0, t(0)));
@@ -270,47 +274,114 @@ namespace PolaClip
         {
             if (unread == on) return;
             unread = on;
-            if (breathe != null) { breathe.Stop(this); breathe = null; }
-            if (on)
-            {
-                var a = new DoubleAnimation(0.25, 1.0, TimeSpan.FromSeconds(1.4)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
-                var sb = new Storyboard();
-                Storyboard.SetTarget(a, dot);
-                Storyboard.SetTargetProperty(a, new PropertyPath(UIElement.OpacityProperty));
-                sb.Children.Add(a);
-                breathe = sb;
-                sb.Begin(this, true);
-            }
-            else dot.Opacity = 0.45;
             UpdateVisuals();
+        }
+
+        void UpdateDotAnimation(bool isTop)
+        {
+            if (isTop)
+            {
+                if (breathe != null) { breathe.Stop(this); breathe = null; }
+                if (adjust)
+                {
+                    dot.Width = 5; dot.Height = 5;
+                    dot.Fill = new SolidColorBrush(Vermilion);
+                    dot.Visibility = Visibility.Visible;
+                    dot.Opacity = 0.95;
+                }
+                else
+                {
+                    // macOS TopHandleView parity: zero pixels visible day-to-day at top edge.
+                    dot.Visibility = Visibility.Collapsed;
+                    dot.Opacity = 0;
+                }
+                return;
+            }
+
+            // Side mode (macOS EdgeHandleView parity): subtle neutral dot at rest, blue breathing when unread.
+            dot.Width = 3.5; dot.Height = 3.5;
+            dot.Visibility = Visibility.Visible;
+            if (adjust)
+            {
+                if (breathe != null) { breathe.Stop(this); breathe = null; }
+                dot.Fill = new SolidColorBrush(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF));
+                dot.Opacity = 0.9;
+            }
+            else if (unread)
+            {
+                if (breathe == null)
+                {
+                    dot.Fill = new SolidColorBrush(Brand);
+                    var a = new DoubleAnimation(0.45, 1.0, TimeSpan.FromSeconds(1.2)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+                    var sb = new Storyboard();
+                    Storyboard.SetTarget(a, dot);
+                    Storyboard.SetTargetProperty(a, new PropertyPath(UIElement.OpacityProperty));
+                    sb.Children.Add(a);
+                    breathe = sb;
+                    sb.Begin(this, true);
+                }
+            }
+            else
+            {
+                if (breathe != null) { breathe.Stop(this); breathe = null; }
+                dot.Fill = new SolidColorBrush(Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF));
+                dot.Opacity = 0.28;
+            }
         }
 
         void UpdateVisuals()
         {
+            bool isTop = Zone == null || Zone.Side == EdgeSide.Top;
             band.Visibility = adjust ? Visibility.Visible : Visibility.Collapsed;
             hitPreview.Visibility = adjust ? Visibility.Visible : Visibility.Collapsed;
             ticks.Visibility = adjust ? Visibility.Visible : Visibility.Collapsed;
-            if (adjust) { line.Opacity = 0.85; progressBar.Opacity = 0; return; }
+            UpdateDotAnimation(isTop);
 
-            bool isTop = Zone != null && Zone.Side == EdgeSide.Top;
+            if (adjust)
+            {
+                line.Opacity = 0.85;
+                progressBar.Opacity = 0;
+                return;
+            }
+
+            if (isTop)
+            {
+                // Top mode: completely invisible at rest; only draw the blue dwell ribbon while actively dwelling.
+                line.Opacity = 0;
+                switch (state)
+                {
+                    case ZipperState.Pulling:
+                        progressBar.Opacity = 0.92;
+                        progressBar.Width = Math.Max(12, wdip * progress);
+                        break;
+                    case ZipperState.Triggered:
+                        progressBar.Opacity = 1;
+                        progressBar.Width = wdip;
+                        break;
+                    default:
+                        progressBar.Opacity = 0;
+                        progressBar.Width = 0;
+                        break;
+                }
+                return;
+            }
+
             switch (state)
             {
                 case ZipperState.Armed:
-                    line.Opacity = 0.28; progressBar.Opacity = 0;
+                    line.Opacity = 0.22; progressBar.Opacity = 0;
                     break;
                 case ZipperState.Pulling:
                     line.Opacity = 0.22;
                     progressBar.Opacity = 0.95;
-                    if (isTop) progressBar.Width = Math.Max(12, wdip * progress);
-                    else progressBar.Height = Math.Max(6, hdip * progress);
+                    progressBar.Height = Math.Max(6, hdip * progress);
                     break;
                 case ZipperState.Triggered:
                     line.Opacity = 0.5; progressBar.Opacity = 1;
-                    if (isTop) progressBar.Width = wdip;
-                    else progressBar.Height = hdip;
+                    progressBar.Height = hdip;
                     break;
                 default:
-                    line.Opacity = unread ? 0.16 : 0.06;
+                    line.Opacity = unread ? 0.16 : 0.08;
                     progressBar.Opacity = 0;
                     break;
             }
