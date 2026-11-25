@@ -153,7 +153,7 @@ enum TopGlowPath {
         let halfLength: CGFloat
     }
 
-    static let notchWingLength: CGFloat = 68
+    static let notchWingLength: CGFloat = 14
     static let notchShoulderRadius: CGFloat = 8
     /// Keeps the top wings just inside the screen edge so they never clip.
     static let notchTopWingInset: CGFloat = 2
