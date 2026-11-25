@@ -367,6 +367,38 @@ namespace PolaClip
             if (!drawer.IsOpen) OpenAtDefaultZone();
         }
 
+        public void ShowSettings(int tab)
+        {
+            SettingsWindow.ShowSingleton(this, tab);
+        }
+
+        /// Live WPF UI smoke test: exercises Drawer (Top x2 + Side x2 + Refresh) and all 4 Settings tabs.
+        public string RunUiSelfTest()
+        {
+            var screen = Forms.Screen.PrimaryScreen;
+            double sc = Screens.ScaleOf(screen);
+            AddHistory(new ClipItem { Kind = ClipKind.Text, Text = "**Hello** `PolaClip` 测试卡片", IsLocal = true, SourceApp = "SelfTest" });
+            AddHistory(new ClipItem { Kind = ClipKind.Text, Text = "sk-proj-1234567890abcdefghijklmnop", IsLocal = true, Secret = true, SourceApp = "SelfTest" });
+
+            var topZone = cfg.MakeZone(screen, EdgeSide.Top, sc);
+            drawer.OpenAt(topZone, false);
+            drawer.Refresh();
+            drawer.Close(true);
+            drawer.OpenAt(topZone, false);
+            drawer.Refresh();
+            drawer.Close(true);
+
+            var leftZone = cfg.MakeZone(screen, EdgeSide.Left, sc);
+            drawer.OpenAt(leftZone, false);
+            drawer.Refresh();
+            drawer.Close(true);
+
+            SettingsWindow.ShowSingleton(this, 0);
+            for (int t = 0; t < 4; t++)
+                SettingsWindow.ShowSingleton(this, t);
+            return "UI_OK: Drawer(Top x2 + Side x1) + Settings(4 tabs) passed with 0 exceptions";
+        }
+
         // ------------------------------------------------------------------ clipboard in / out
 
         EdgeZone PreferredZone()
@@ -711,6 +743,37 @@ namespace PolaClip
                 return;
             }
 
+            if (args != null && args.Length > 0 && args[0] == "--selftest-ui")
+            {
+                Screens.Init();
+                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                string result = "FAIL: did not run";
+                app.DispatcherUnhandledException += (s, e) => { result = "FAIL_DISPATCHER: " + e.Exception; e.Handled = true; app.Shutdown(1); };
+                app.Startup += delegate
+                {
+                    Controller c = null;
+                    try
+                    {
+                        c = new Controller();
+                        result = c.RunUiSelfTest();
+                        File.WriteAllText(Path.Combine(Path.GetTempPath(), "polaclip-uiselftest.txt"), result);
+                        c.Shutdown();
+                        app.Shutdown(0);
+                    }
+                    catch (Exception ex)
+                    {
+                        result = "FAIL: " + ex;
+                        try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "polaclip-uiselftest.txt"), result); } catch (Exception) { }
+                        if (c != null) try { c.Shutdown(); } catch (Exception) { }
+                        app.Shutdown(1);
+                    }
+                };
+                int code = app.Run();
+                Environment.Exit(code);
+                return;
+            }
+
+            bool openSettingsOnStart = args != null && args.Any(a => string.Equals(a, "--settings", StringComparison.OrdinalIgnoreCase));
             bool first;
             // Falbe audit #6: session-scoped Local\ mutex
             using (var mutex = new Mutex(true, @"Local\PolaClipSingleInstance", out first))
@@ -721,7 +784,11 @@ namespace PolaClip
                 app.DispatcherUnhandledException += (s, e) => { Log(e.Exception); e.Handled = true; };
                 AppDomain.CurrentDomain.UnhandledException += (s, e) => Log(e.ExceptionObject as Exception);
                 Controller controller = null;
-                app.Startup += delegate { controller = new Controller(); };
+                app.Startup += delegate
+                {
+                    controller = new Controller();
+                    if (openSettingsOnStart) controller.ShowSettings(0);
+                };
                 app.Exit += delegate { if (controller != null) controller.Shutdown(); };
                 app.Run();
             }

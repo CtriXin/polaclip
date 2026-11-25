@@ -792,8 +792,15 @@ namespace PolaClip
             return filtered;
         }
 
+        void DetachScroller()
+        {
+            var prev = scroller.Parent as Panel;
+            if (prev != null) prev.Children.Remove(scroller);
+        }
+
         FrameworkElement BuildHorizontalStrip(PinboardStore pinboard)
         {
+            DetachScroller();
             double cw, ch;
             GetCardSizeDip(out cw, out ch);
             var items = VisibleItems(pinboard);
@@ -838,6 +845,7 @@ namespace PolaClip
 
         FrameworkElement BuildVerticalStream(PinboardStore pinboard)
         {
+            DetachScroller();
             var items = VisibleItems(pinboard);
             var vStack = new StackPanel { Margin = new Thickness(4, 4, 4, 6) };
             if (activeShelf != PinboardStore.RecentTabName && pinboard != null)

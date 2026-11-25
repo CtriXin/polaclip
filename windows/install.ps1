@@ -125,4 +125,4 @@ if ($AutoStart) {
 
 Write-Host "Installed to $installDir"
 Write-Host "Settings:  $configDir   |  Mutex: Local\PolaClipSingleInstance"
-if (-not $NoLaunch) { Start-Process $exe }
+if (-not $NoLaunch) { Start-Process $exe -ArgumentList "--settings" }

@@ -401,19 +401,20 @@ namespace PolaClip
             string offHex = string.Format(CultureInfo.InvariantCulture, "#{0:X2}{1:X2}{2:X2}", SwitchOff.R, SwitchOff.G, SwitchOff.B);
             string brandHex = string.Format(CultureInfo.InvariantCulture, "#{0:X2}{1:X2}{2:X2}", Brand.R, Brand.G, Brand.B);
             string xaml =
-                "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Slider'>" +
+                "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Slider'>" +
                 "<Grid VerticalAlignment='Center'>" +
                 "<Border Height='4' CornerRadius='2' Background='" + offHex + "' VerticalAlignment='Center'/>" +
-                "<Track x:Name='PART_Track' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>" +
+                "<Track x:Name='PART_Track'>" +
                 "<Track.DecreaseRepeatButton>" +
-                "<RepeatButton Command='Slider.DecreaseLarge' Focusable='False'>" +
+                "<RepeatButton Command='{x:Static Slider.DecreaseLarge}' Focusable='False'>" +
                 "<RepeatButton.Template><ControlTemplate TargetType='RepeatButton'>" +
                 "<Border Height='4' CornerRadius='2' Background='" + brandHex + "' VerticalAlignment='Center'/>" +
                 "</ControlTemplate></RepeatButton.Template>" +
                 "</RepeatButton>" +
                 "</Track.DecreaseRepeatButton>" +
                 "<Track.IncreaseRepeatButton>" +
-                "<RepeatButton Command='Slider.IncreaseLarge' Focusable='False'>" +
+                "<RepeatButton Command='{x:Static Slider.IncreaseLarge}' Focusable='False'>" +
                 "<RepeatButton.Template><ControlTemplate TargetType='RepeatButton'>" +
                 "<Border Height='16' Background='Transparent'/>" +
                 "</ControlTemplate></RepeatButton.Template>" +

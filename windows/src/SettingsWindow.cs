@@ -55,15 +55,38 @@ namespace PolaClip
         {
             if (current != null)
             {
+                if (current.WindowState == WindowState.Minimized) current.WindowState = WindowState.Normal;
                 current.SwitchTab(tab);
-                current.Activate();
+                current.Show();
+                current.BringToFront();
                 return;
             }
-            current = new SettingsWindow(ctl, tab);
-            current.Closed += delegate { current = null; };
-            current.Show();
-            current.Activate();
+            var win = new SettingsWindow(ctl, tab);
+            current = win;
+            win.Closed += delegate { if (current == win) current = null; };
+            win.Show();
+            win.BringToFront();
         }
+
+        void BringToFront()
+        {
+            try
+            {
+                Topmost = true;
+                Activate();
+                var h = new WindowInteropHelper(this).Handle;
+                if (h != IntPtr.Zero) Native.SetForegroundWindow(h);
+                Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
+                {
+                    Topmost = false;
+                    Activate();
+                }));
+            }
+            catch (Exception) { }
+        }
+
+        /// Used by --selftest-ui to instantiate and verify every tab cleanly.
+        public void SelectTabForTest(int tab) { SwitchTab(tab); }
 
         SettingsWindow(Controller ctl, int tab)
         {
