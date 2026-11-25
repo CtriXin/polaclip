@@ -75,6 +75,9 @@ final class CrossSync: ObservableObject {
         let clients: Int?
         let devices: [RemoteDevice]?
         let latest_id: Int64?
+        /// A random id per hub process (A10): a new one means the hub
+        /// restarted and its clip ids started over from 1.
+        let instance_id: String?
     }
 
     struct PushPayload: Codable {
@@ -211,10 +214,16 @@ final class CrossSync: ObservableObject {
     private var networkDebounceWork: DispatchWorkItem?
     private var suppressAutoRestart = false
     private let maxBytes = 10 * 1024 * 1024
+    /// Inbound dedup: every hash seen recently, in either direction.
     private var recentHashes: [String: Date] = [:]
+    /// Outbound echo suppression (A11): only hashes that just *arrived* from
+    /// another device. A local re-copy (A → B → A) is never blocked.
+    private var remoteEchoHashes: [String: Date] = [:]
+    /// The hub's `instance_id` from the last `ready` (A10).
+    private(set) var lastHubInstanceID: String?
     let deviceID: String
     private var lastWorkingHub: String = ""
-    private var lastClipID: Int64 = 0
+    private(set) var lastClipID: Int64 = 0
     private var pendingOutbound: [Outbound] = []
     private var diagLogs: [String] = []
 
@@ -295,7 +304,7 @@ final class CrossSync: ObservableObject {
         let header = [
             "PolaClip macOS \(AppIdentity.version)",
             "device=\(deviceName) id=\(deviceID.prefix(8))",
-            "enabled=\(isEnabled) hostMode=\(hostMode) port=\(hostPort) state=\(state.label)",
+            "enabled=\(isEnabled) hostMode=\(hostMode) port=\(hostPort) bound=\(effectiveHostPort) state=\(state.label)",
             "activeHub=\(activeHubURL.isEmpty ? "-" : activeHubURL) targets=\(hubSupportsTargets)",
             "candidates=\(candidateURLs().joined(separator: ","))",
             "online=\(onlineDevices.map { "\($0.name)(\($0.platform))" }.joined(separator: ", "))",
@@ -397,7 +406,7 @@ final class CrossSync: ObservableObject {
             return
         }
 
-        let candidates = hostMode ? ["http://127.0.0.1:\(hostPort)"] : orderedCandidates()
+        let candidates = hostMode ? ["http://127.0.0.1:\(effectiveHostPort)"] : orderedCandidates()
         guard !candidates.isEmpty, !tok.isEmpty else {
             state = .error("请粘贴配对码或开启主机")
             return
@@ -545,12 +554,14 @@ final class CrossSync: ObservableObject {
             let hash = Self.computeHash(kind: "text", raw: Data(text.utf8))
             guard !seenRecently(hash) else { return }
             markHash(hash)
+            markRemoteEcho(hash)
             onRemoteText?(text, sender)
         case .image:
             guard syncImages, let image else { return }
             let hash = Self.computeHash(kind: "image", raw: image)
             guard !seenRecently(hash) else { return }
             markHash(hash)
+            markRemoteEcho(hash)
             onRemoteImage?(image, sender)
         case .ignoreSelf, .ignoreNotForMe, .ignoreBlocked, .ignoreEmpty:
             break
@@ -574,6 +585,7 @@ final class CrossSync: ObservableObject {
         lastWorkingHub = ""
         ud.removeObject(forKey: Keys.lastWorkingHub)
         lastClipID = 0
+        lastHubInstanceID = nil
         lastRoute = .lanPreferred
         if connect { isEnabled = true }
         suppressAutoRestart = false
@@ -666,7 +678,7 @@ final class CrossSync: ObservableObject {
         return "\(shareableHubURL)/#pair=\(encoded)"
     }
 
-    static func parsePairing(_ raw: String) -> (hub: String, token: String)? {
+    nonisolated static func parsePairing(_ raw: String) -> (hub: String, token: String)? {
         let s = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'<>`")))
         guard !s.isEmpty else { return nil }
         func decodeBase64Pair(_ b64Raw: String) -> (hub: String, token: String)? {
@@ -732,10 +744,43 @@ final class CrossSync: ObservableObject {
         hostMode = false
         hubURL = parsed.hub
         token = parsed.token
+        lastClipID = 0
+        lastHubInstanceID = nil
         isEnabled = true
         suppressAutoRestart = false
         restart()
         return true
+    }
+
+    // MARK: Copying pairing secrets (A3)
+
+    /// How long a copied pairing code / PIN may sit on the clipboard.
+    nonisolated static let sensitiveClipboardLifetime: TimeInterval = 60
+
+    /// The one way Settings copies a pairing code, invite link or PIN:
+    /// - marked Concealed + Transient, so other clipboard managers skip it;
+    /// - `ownChangeCount` set, so PolaClip itself never files it into the
+    ///   drawer nor broadcasts it (with the token inside) to every peer;
+    /// - wiped after `wipeAfter` seconds, but only if nothing else was copied since.
+    /// Returns the pasteboard change count it wrote.
+    @discardableResult
+    static func copySensitivePairing(_ text: String, pasteboard pb: NSPasteboard = .general,
+                                     wipeAfter: TimeInterval = sensitiveClipboardLifetime) -> Int {
+        pb.clearContents()
+        pb.declareTypes([.string, ClipboardWatcher.concealedType, ClipboardWatcher.transientType], owner: nil)
+        pb.setString(text, forType: .string)
+        pb.setString("", forType: ClipboardWatcher.concealedType)
+        pb.setString("", forType: ClipboardWatcher.transientType)
+        let count = pb.changeCount
+        ClipboardWatcher.ownChangeCount = count
+        DispatchQueue.main.asyncAfter(deadline: .now() + wipeAfter) {
+            MainActor.assumeIsolated {
+                guard pb.changeCount == count else { return }
+                pb.clearContents()
+                ClipboardWatcher.ownChangeCount = pb.changeCount
+            }
+        }
+        return count
     }
 
     /// "482916" → "482 916", easier to read aloud and type.
@@ -848,12 +893,26 @@ final class CrossSync: ObservableObject {
         lastWorkingHub = ""
         ud.removeObject(forKey: Keys.lastWorkingHub)
         lastClipID = 0
+        lastHubInstanceID = nil
         pendingOutbound.removeAll()
         clearE2EE()
         onlineDevices = []
         state = .disabled
         lastActionMessage = "已退出同步并清除配对"
         logDiag("left sync group")
+    }
+
+    /// Every hub answered 401 (A12): the token is wrong or was reset while
+    /// offline. Stop like `revoked` instead of retrying every few seconds.
+    func handleUnauthorized() {
+        logDiag("SSE 401 from every hub -> stop (token invalid)")
+        sseTask?.cancel()
+        suppressAutoRestart = true
+        isEnabled = false
+        suppressAutoRestart = false
+        stop()
+        state = .error("Token 无效，请重新配对")
+        lastActionMessage = "Token 无效，已停止同步：请重新导入配对码或输入 6 位配对码"
     }
 
     /// The hub said this device was kicked or the token was reset: stop for
@@ -924,6 +983,8 @@ final class CrossSync: ObservableObject {
                 self.hostMode = false
                 self.hubURL = list.joined(separator: ",")
                 self.token = tok
+                self.lastClipID = 0
+                self.lastHubInstanceID = nil
                 self.isEnabled = true
                 self.suppressAutoRestart = false
                 self.restart()
@@ -974,7 +1035,7 @@ final class CrossSync: ObservableObject {
         guard data.count <= maxBytes else { return false }
         let hash = Self.computeHash(kind: "text", raw: data)
         if target == nil {
-            guard !seenRecently(hash) else { return false }
+            guard !isRemoteEcho(hash) else { return false }
             markHash(hash)
         }
         sendAsync(Outbound(kind: "text", raw: data, target: target), completion: completion)
@@ -986,7 +1047,7 @@ final class CrossSync: ObservableObject {
         guard isEnabled, syncImages, !pngData.isEmpty, pngData.count <= maxBytes else { return false }
         let hash = Self.computeHash(kind: "image", raw: pngData)
         if target == nil {
-            guard !seenRecently(hash) else { return false }
+            guard !isRemoteEcho(hash) else { return false }
             markHash(hash)
         }
         sendAsync(Outbound(kind: "image", raw: pngData, target: target), completion: completion)
@@ -1009,15 +1070,7 @@ final class CrossSync: ObservableObject {
             sendE2EE(item, enqueueOnFail: enqueueOnFail, completion: completion)
             return
         }
-        let targets: [String]
-        if hostMode {
-            targets = ["http://127.0.0.1:\(hostPort)"]
-        } else {
-            var list: [String] = []
-            if !activeHubURL.isEmpty { list.append(activeHubURL) }
-            for c in orderedCandidates() where !list.contains(c) { list.append(c) }
-            targets = list
-        }
+        let targets = outboundBases
         let tok = token.trimmingCharacters(in: .whitespacesAndNewlines)
         let dev = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targets.isEmpty, !tok.isEmpty else { completion?(false); return }
@@ -1057,6 +1110,24 @@ final class CrossSync: ObservableObject {
             }
             completion?(ok)
         }
+    }
+
+    /// Where `POST /api/clip` goes. In host mode that is the port the local
+    /// hub actually bound (`effectiveHostPort`): when 8766 is taken by another
+    /// service the hub falls back to 8767…, and posting to `hostPort` would
+    /// hand the clip (and the Bearer token) to whatever owns 8766.
+    var outboundBases: [String] {
+        Self.outboundBases(hostMode: hostMode, effectivePort: effectiveHostPort,
+                           activeHub: activeHubURL, candidates: orderedCandidates())
+    }
+
+    nonisolated static func outboundBases(hostMode: Bool, effectivePort: Int, activeHub: String,
+                                          candidates: [String]) -> [String] {
+        if hostMode { return ["http://127.0.0.1:\(effectivePort)"] }
+        var list: [String] = []
+        if !activeHub.isEmpty { list.append(activeHub) }
+        for c in candidates where !list.contains(c) { list.append(c) }
+        return list
     }
 
     /// Encrypts once, then LAN first (250 ms per peer), relay as the fallback.
@@ -1155,6 +1226,9 @@ final class CrossSync: ObservableObject {
                             e2ee: Bool = false, lanURL: String? = nil) async {
         var idx = 0
         var backoffSec: Double = 1.0
+        /// Candidates that answered 401 in the current round; when every one
+        /// does, the token is simply wrong and retrying forever helps nobody.
+        var unauthorized = Set<String>()
         while !Task.isCancelled {
             let base = candidates[idx % candidates.count]
             idx += 1
@@ -1182,10 +1256,20 @@ final class CrossSync: ObservableObject {
                 let (bytes, resp) = try await Self.makeSession(for: base, sse: true).bytes(for: req)
                 if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
                     logDiag("SSE \(base) HTTP \(http.statusCode)")
-                    state = .error(http.statusCode == 401 ? "Token 无效" : "HTTP \(http.statusCode)")
+                    if http.statusCode == 401 {
+                        unauthorized.insert(base)
+                        if Set(candidates).isSubset(of: unauthorized) {
+                            handleUnauthorized()
+                            return
+                        }
+                        state = .error("Token 无效")
+                        continue
+                    }
+                    state = .error("HTTP \(http.statusCode)")
                     try? await Task.sleep(nanoseconds: 4_000_000_000)
                     continue
                 }
+                unauthorized.removeAll()
                 backoffSec = 1.0
                 activeHubURL = base
                 rememberWorkingHub(base)
@@ -1228,6 +1312,15 @@ final class CrossSync: ObservableObject {
         case "ready":
             if let ready = try? JSONDecoder().decode(ReadyPayload.self, from: data) {
                 if let devs = ready.devices { onlineDevices = devs }
+                if let inst = ready.instance_id, !inst.isEmpty {
+                    if let prev = lastHubInstanceID, prev != inst {
+                        // The hub restarted: its ids began again at 1, so an old
+                        // high-water mark would hide every new clip.
+                        logDiag("hub instance changed -> reset lastClipID (was \(lastClipID))")
+                        lastClipID = 0
+                    }
+                    lastHubInstanceID = inst
+                }
                 if let lid = ready.latest_id, lid > lastClipID { lastClipID = lid }
             }
         case "devices":
@@ -1269,10 +1362,15 @@ final class CrossSync: ObservableObject {
             case .text(let text):
                 guard !seenRecently(evHash) else { return }
                 markHash(evHash)
+                // The hub's hash and ours agree (same kind\0raw SHA-256); mark
+                // ours too in case an older hub hashed differently.
+                markRemoteEcho(evHash)
+                markRemoteEcho(Self.computeHash(kind: "text", raw: Data(text.utf8)))
                 onRemoteText?(text, sender)
             case .image:
                 guard syncImages, !seenRecently(evHash) else { return }
                 markHash(evHash)
+                markRemoteEcho(evHash)
                 if let b64 = ev.data_base64, let img = Data(base64Encoded: b64), !img.isEmpty {
                     onRemoteImage?(img, sender)
                 } else if let id = ev.id {
@@ -1313,6 +1411,19 @@ final class CrossSync: ObservableObject {
 
     private func seenRecently(_ hash: String) -> Bool {
         guard let ts = recentHashes[hash] else { return false }
+        return Date().timeIntervalSince(ts) <= 15.0
+    }
+
+    private func markRemoteEcho(_ hash: String) {
+        let now = Date()
+        remoteEchoHashes[hash] = now
+        remoteEchoHashes = remoteEchoHashes.filter { now.timeIntervalSince($0.value) <= 20.0 }
+    }
+
+    /// True only when `hash` just arrived from another device, i.e. pushing
+    /// it now would bounce it straight back (echo), not a fresh local copy.
+    func isRemoteEcho(_ hash: String) -> Bool {
+        guard let ts = remoteEchoHashes[hash] else { return false }
         return Date().timeIntervalSince(ts) <= 15.0
     }
 

@@ -5,7 +5,8 @@ import Security
 /// Embedded HTTP + SSE hub for host mode (LAN / Tailscale), ported from
 /// Clipline's and speaking the same protocol, with PolaClip's additions:
 /// - `target_device_id` / `target_device` (body or `X-Target-Device-Id`):
-///   the clip goes only to that device and stays out of shared history;
+///   the clip is relayed live to that device only and never stored, so
+///   neither `/api/history` nor `/api/history/{id}/raw` can ever serve it;
 /// - `kind: "otp"`, `ephemeral: true` or `ttl_seconds`: relayed live, never
 ///   kept in history (nor reachable through `/api/history/{id}/raw`).
 /// Authorization is checked before any body byte is buffered, and
@@ -16,8 +17,15 @@ import Security
 /// - `POST /api/devices/kick` (authenticated) sends `event: revoked` to the
 ///   matching subscribers and closes their streams; the owner never gets kicked;
 /// - `revokeAllAndRotateToken(_:)` swaps the token and revokes every remote client;
-/// - `POST /api/pair/exchange` (unauthenticated, rate limited) trades the
+/// - `POST /api/pair/exchange` (unauthenticated, rate limited, JSON only,
+///   `Host` must be an IP literal / `localhost` / `.local`) trades the
 ///   6-digit pairing PIN shown on the host for `{hub, token}`.
+///
+/// Hardening: image `mime` is whitelisted (raster only), at most
+/// `maxConnections` sockets, a request must arrive within
+/// `requestReadTimeout`, and an SSE client that stops reading is dropped
+/// once `maxPendingBytesPerSubscriber` is queued for it. `event: ready`
+/// carries a per-process `instance_id` so clients notice a restart.
 final class LocalSyncHub: @unchecked Sendable {
     private let preferredPort: UInt16
     /// Actual bound TCP port (may differ from `preferredPort` if the preferred port was in use).
@@ -72,6 +80,8 @@ final class LocalSyncHub: @unchecked Sendable {
         let device: DeviceRecord
         let metaOnly: Bool
         var isOwner = false
+        /// Bytes handed to `conn.send` whose completion has not fired yet.
+        var pendingBytes = 0
         init(conn: NWConnection, device: DeviceRecord, metaOnly: Bool) {
             self.conn = conn
             self.device = device
@@ -99,6 +109,66 @@ final class LocalSyncHub: @unchecked Sendable {
     private var totalHistoryBytes = 0
     private var history: [(clip: StoredClip, raw: Data, createdAt: Date)] = []
     private var subscribers: [ObjectIdentifier: Subscriber] = [:]
+
+    /// Random per process: a different one in `ready` means ids restarted.
+    let instanceID = UUID().uuidString.lowercased()
+
+    // MARK: Connection limits (all on `queue`)
+
+    /// Open sockets allowed at once; the next one gets 503 and is closed.
+    var maxConnections = 64
+    /// Seconds a client gets to send the full request head, and then the body.
+    var requestReadTimeout: TimeInterval = 10
+    var bodyReadTimeout: TimeInterval = 60
+    /// Unsent SSE bytes allowed per subscriber before it is dropped as stalled.
+    var maxPendingBytesPerSubscriber = 32 * 1024 * 1024
+    private final class ConnInfo {
+        let conn: NWConnection
+        var deadline: DispatchWorkItem?
+        init(conn: NWConnection) { self.conn = conn }
+    }
+    private var connections: [ObjectIdentifier: ConnInfo] = [:]
+    /// Open sockets right now (tests).
+    var openConnectionCount: Int { queue.sync { connections.count } }
+
+    /// Raster formats a client may label an image with. Anything else
+    /// (`image/svg+xml`, `text/html`, header-injection attempts) is refused,
+    /// because the hub echoes `mime` back as `Content-Type`.
+    static let allowedImageMimes: Set<String> = [
+        "image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", "image/heif", "image/tiff",
+    ]
+
+    /// The canonical whitelisted mime, or nil when not allowed.
+    static func sanitizedImageMime(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let base = (raw.split(separator: ";", maxSplits: 1).first.map(String.init) ?? "")
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        let canonical = base == "image/jpg" ? "image/jpeg" : base
+        return allowedImageMimes.contains(canonical) ? canonical : nil
+    }
+
+    /// DNS-rebinding guard for the unauthenticated pairing route: the `Host`
+    /// header must name this machine the way a LAN client would, i.e. an IP
+    /// literal, `localhost`, a Bonjour `.local` name or a Tailscale `.ts.net`
+    /// name. A browser tricked into calling us carries the attacker's domain.
+    static func isAllowedPairingHost(_ header: String?) -> Bool {
+        guard var h = header?.trimmingCharacters(in: .whitespaces).lowercased(), !h.isEmpty else { return false }
+        if h.hasPrefix("[") {
+            // [v6]:port
+            guard let end = h.firstIndex(of: "]") else { return false }
+            let inner = String(h[h.index(after: h.startIndex)..<end])
+            return IPv6Address(inner.split(separator: "%").first.map(String.init) ?? inner) != nil
+        }
+        if let colon = h.lastIndex(of: ":") {
+            let port = h[h.index(after: colon)...]
+            guard !port.isEmpty, port.allSatisfy(\.isNumber) else { return false }
+            h = String(h[..<colon])
+        }
+        if h.hasSuffix(".") { h.removeLast() }
+        if h == "localhost" || h.hasSuffix(".local") || h.hasSuffix(".ts.net") { return true }
+        if h.split(separator: ".").count == 4, IPv4Address(h) != nil { return true }
+        return false
+    }
 
     // MARK: Pairing PIN state (all on `queue`)
 
@@ -203,12 +273,55 @@ final class LocalSyncHub: @unchecked Sendable {
             self?.listener = nil
             for (_, sub) in self?.subscribers ?? [:] { sub.conn.cancel() }
             self?.subscribers.removeAll()
+            for (_, info) in self?.connections ?? [:] {
+                info.deadline?.cancel()
+                info.conn.cancel()
+            }
+            self?.connections.removeAll()
         }
     }
 
     private func accept(_ conn: NWConnection) {
+        let key = ObjectIdentifier(conn)
+        guard connections.count < maxConnections else {
+            conn.start(queue: queue)
+            writeResponse(conn, status: "503 Service Unavailable", contentType: "text/plain", body: Data("busy".utf8))
+            return
+        }
+        connections[key] = ConnInfo(conn: conn)
+        conn.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .cancelled, .failed: self?.connectionClosed(key)
+            default: break
+            }
+        }
         conn.start(queue: queue)
+        armDeadline(key, after: requestReadTimeout)
         receiveRequest(conn: conn, buffer: Data())
+    }
+
+    /// (Re)arms the read deadline: a client that has not finished sending
+    /// its request by then is disconnected (slowloris).
+    private func armDeadline(_ key: ObjectIdentifier, after seconds: TimeInterval) {
+        guard let info = connections[key] else { return }
+        info.deadline?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let info = self.connections[key] else { return }
+            info.deadline = nil
+            info.conn.cancel()
+        }
+        info.deadline = work
+        queue.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    private func disarmDeadline(_ key: ObjectIdentifier) {
+        connections[key]?.deadline?.cancel()
+        connections[key]?.deadline = nil
+    }
+
+    private func connectionClosed(_ key: ObjectIdentifier) {
+        if let info = connections.removeValue(forKey: key) { info.deadline?.cancel() }
+        removeSubscriber(key)
     }
 
     private func receiveRequest(conn: NWConnection, buffer: Data) {
@@ -219,6 +332,10 @@ final class LocalSyncHub: @unchecked Sendable {
             var buf = buffer
             if let data { buf.append(data) }
             if let headerRange = buf.range(of: Data("\r\n\r\n".utf8)) {
+                // The head is in; the body gets its own, longer allowance.
+                if buffer.range(of: Data("\r\n\r\n".utf8)) == nil {
+                    self.armDeadline(ObjectIdentifier(conn), after: self.bodyReadTimeout)
+                }
                 let headerData = buf.subdata(in: 0..<headerRange.lowerBound)
                 let bodyStart = headerRange.upperBound
                 guard let headerText = String(data: headerData, encoding: .utf8) else { conn.cancel(); return }
@@ -268,6 +385,7 @@ final class LocalSyncHub: @unchecked Sendable {
                 }
                 if buf.count - bodyStart >= contentLength {
                     let body = contentLength == 0 ? Data() : buf.subdata(in: bodyStart..<(bodyStart + contentLength))
+                    self.disarmDeadline(ObjectIdentifier(conn))
                     self.handle(conn: conn, method: method, path: path, query: query, headers: headers, body: body)
                     return
                 }
@@ -348,7 +466,7 @@ final class LocalSyncHub: @unchecked Sendable {
                 return
             }
             if query["raw"] == "1" {
-                writeResponse(conn, status: "200 OK", contentType: first.clip.mime ?? "text/plain; charset=utf-8", body: first.raw)
+                writeResponse(conn, status: "200 OK", contentType: Self.responseContentType(first.clip), body: first.raw)
             } else {
                 let full = inline(first.clip, raw: first.raw, metaOnly: false)
                 writeResponse(conn, status: "200 OK", contentType: "application/json",
@@ -361,18 +479,35 @@ final class LocalSyncHub: @unchecked Sendable {
         case ("POST", "/api/devices/kick"):
             handleKick(conn: conn, body: body)
         case ("POST", Self.pairExchangePath):
+            guard (headers["content-type"] ?? "").lowercased().hasPrefix("application/json") else {
+                writeResponse(conn, status: "415 Unsupported Media Type", contentType: "application/json",
+                              body: Data(#"{"error":"json_required"}"#.utf8))
+                return
+            }
+            guard Self.isAllowedPairingHost(headers["host"]) else {
+                writeResponse(conn, status: "403 Forbidden", contentType: "application/json",
+                              body: Data(#"{"error":"bad_host"}"#.utf8))
+                return
+            }
             handlePairExchange(conn: conn, body: body)
         default:
             if method == "GET", path.hasPrefix("/api/history/"), path.hasSuffix("/raw") {
                 let idStr = path.replacingOccurrences(of: "/api/history/", with: "").replacingOccurrences(of: "/raw", with: "")
-                if let id = Int64(idStr), let found = history.first(where: { $0.clip.id == id }) {
-                    writeResponse(conn, status: "200 OK", contentType: found.clip.mime ?? "application/octet-stream", body: found.raw,
+                // Targeted and one-time clips are never stored; filter anyway.
+                if let id = Int64(idStr), let found = sharedHistory.first(where: { $0.clip.id == id }) {
+                    writeResponse(conn, status: "200 OK", contentType: Self.responseContentType(found.clip), body: found.raw,
                                   extraHeaders: ["X-Clip-Kind": found.clip.kind, "X-Clip-Hash": found.clip.hash])
                     return
                 }
             }
             writeResponse(conn, status: "404 Not Found", contentType: "text/plain", body: Data("not found".utf8))
         }
+    }
+
+    /// Only ever a whitelisted image type or plain text: never the raw label.
+    static func responseContentType(_ clip: StoredClip) -> String {
+        if clip.kind == "image" { return sanitizedImageMime(clip.mime) ?? "application/octet-stream" }
+        return "text/plain; charset=utf-8"
     }
 
     private func inline(_ clip: StoredClip, raw: Data, metaOnly: Bool) -> StoredClip {
@@ -404,14 +539,22 @@ final class LocalSyncHub: @unchecked Sendable {
             kind = (obj["kind"] as? String) ?? ((obj["data_base64"] as? String) != nil ? "image" : "text")
             if kind == "image", let b64 = obj["data_base64"] as? String, let d = Data(base64Encoded: b64) {
                 raw = d
-                mime = (obj["mime"] as? String) ?? "image/png"
+                guard let safe = Self.sanitizedImageMime((obj["mime"] as? String) ?? "image/png") else {
+                    writeResponse(conn, status: "415 Unsupported Media Type", contentType: "text/plain", body: Data("unsupported mime".utf8))
+                    return
+                }
+                mime = safe
             } else {
                 if kind != "otp" { kind = "text" }
                 raw = Data(((obj["text"] as? String) ?? "").utf8)
             }
         } else if ct.hasPrefix("image/") {
             kind = "image"
-            mime = ct.components(separatedBy: ";").first ?? "image/png"
+            guard let safe = Self.sanitizedImageMime(ct) else {
+                writeResponse(conn, status: "415 Unsupported Media Type", contentType: "text/plain", body: Data("unsupported mime".utf8))
+                return
+            }
+            mime = safe
         }
         guard !raw.isEmpty else {
             writeResponse(conn, status: "400 Bad Request", contentType: "text/plain", body: Data("empty".utf8))
@@ -434,8 +577,9 @@ final class LocalSyncHub: @unchecked Sendable {
             target_device: targetName, target_device_id: targetID, ttl_seconds: isOTP ? (ttl ?? 60) : nil,
             ephemeral: isOTP ? true : nil)
 
-        // One-time codes are relayed live only: never history, never replay.
-        if !isOTP {
+        // One-time codes and targeted clips are relayed live only: never
+        // history, never replay, never `/api/history/{id}/raw`.
+        if !isOTP && !clip.isTargeted {
             history.insert((clip, raw, now), at: 0)
             totalHistoryBytes += raw.count
             while history.count > 30 || (history.count > 1 && totalHistoryBytes > maxHistoryBytes) {
@@ -459,13 +603,10 @@ final class LocalSyncHub: @unchecked Sendable {
         if let did = devID, !did.isEmpty, did == _ownerDeviceID { sub.isOwner = true }
         let key = ObjectIdentifier(conn)
         subscribers[key] = sub
-        conn.stateUpdateHandler = { [weak self] state in
-            if case .cancelled = state { self?.removeSubscriber(key) }
-            if case .failed = state { self?.removeSubscriber(key) }
-        }
+        // Closing is noticed by the handler `accept` installed (connectionClosed).
         let devs = currentDevices()
         let devsJSON = (try? JSONEncoder().encode(devs)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        var head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: ready\ndata: {\"clients\":\(devs.count),\"devices\":\(devsJSON),\"latest_id\":\(nextID)}\n\n"
+        var head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: ready\ndata: {\"clients\":\(devs.count),\"devices\":\(devsJSON),\"latest_id\":\(nextID),\"instance_id\":\"\(instanceID)\"}\n\n"
         if since > 0, let latest = history.first(where: { sub.accepts($0.clip) }), latest.clip.id > since,
            Date().timeIntervalSince(latest.createdAt) <= 600 {
             let isSelf: Bool
@@ -479,9 +620,7 @@ final class LocalSyncHub: @unchecked Sendable {
                 head += "event: clip\ndata: \(json)\n\n"
             }
         }
-        conn.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] err in
-            if err != nil { self?.removeSubscriber(key) }
-        })
+        send(Data(head.utf8), to: key)
         if let data = try? JSONEncoder().encode(devs) { broadcast(event: "devices", data: data) }
     }
 
@@ -667,12 +806,32 @@ final class LocalSyncHub: @unchecked Sendable {
         return map.values.sorted { $0.name < $1.name }
     }
 
+    /// Sends one SSE frame with backpressure: a subscriber that has more
+    /// than `maxPendingBytesPerSubscriber` unsent is stalled and dropped, so
+    /// it can neither grow the hub's memory nor hold up the others.
+    private func send(_ frame: Data, to key: ObjectIdentifier) {
+        guard let sub = subscribers[key] else { return }
+        if sub.pendingBytes + frame.count > maxPendingBytesPerSubscriber {
+            removeSubscriber(key)
+            sub.conn.cancel()
+            return
+        }
+        sub.pendingBytes += frame.count
+        let n = frame.count
+        sub.conn.send(content: frame, completion: .contentProcessed { [weak self, weak sub] err in
+            sub?.pendingBytes -= n
+            if err != nil { self?.removeSubscriber(key) }
+        })
+    }
+
     private func broadcastClip(clip: StoredClip, raw: Data) {
         var metaFrame: Data?
         var fullFrame: Data?
         for (key, sub) in subscribers where sub.accepts(clip) {
             let frame: Data?
-            if sub.metaOnly || clip.kind != "image" {
+            // A targeted image is never stored, so it cannot be fetched later:
+            // it always travels inline, even to `meta=1` subscribers.
+            if (sub.metaOnly && !clip.isTargeted) || clip.kind != "image" {
                 if metaFrame == nil, let d = try? JSONEncoder().encode(clip), let s = String(data: d, encoding: .utf8) {
                     metaFrame = Data("event: clip\ndata: \(s)\n\n".utf8)
                 }
@@ -685,29 +844,19 @@ final class LocalSyncHub: @unchecked Sendable {
                 frame = fullFrame
             }
             guard let out = frame else { continue }
-            sub.conn.send(content: out, completion: .contentProcessed { [weak self] err in
-                if err != nil { self?.removeSubscriber(key) }
-            })
+            send(out, to: key)
         }
     }
 
     private func broadcast(event: String, data: Data) {
         guard let str = String(data: data, encoding: .utf8) else { return }
         let frame = Data("event: \(event)\ndata: \(str)\n\n".utf8)
-        for (key, sub) in subscribers {
-            sub.conn.send(content: frame, completion: .contentProcessed { [weak self] err in
-                if err != nil { self?.removeSubscriber(key) }
-            })
-        }
+        for key in Array(subscribers.keys) { send(frame, to: key) }
     }
 
     private func sendPingAll() {
         let ping = Data(": ping\n\n".utf8)
-        for (key, sub) in subscribers {
-            sub.conn.send(content: ping, completion: .contentProcessed { [weak self] err in
-                if err != nil { self?.removeSubscriber(key) }
-            })
-        }
+        for key in Array(subscribers.keys) { send(ping, to: key) }
     }
 
     private func writeResponse(_ conn: NWConnection, status: String, contentType: String, body: Data,
