@@ -275,7 +275,7 @@ public final class MainActivity extends Activity {
 
         header.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        topCircleBtn = ui.floatingCircleBtn(R.drawable.ic_qr, 46, 19, Ui.CORAL, ui.faint(), "设置");
+        topCircleBtn = ui.floatingCircleBtn(R.drawable.ic_settings, 46, 19, ui.text(), ui.faint(), "设置");
         topCircleBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         header.addView(topCircleBtn);
         return header;
@@ -483,13 +483,13 @@ public final class MainActivity extends Activity {
         statusText.setText(text);
         statusText.setTextColor(revoked ? Ui.DANGER : ui.muted());
 
-        // Update floating circular button icon + live top-right dot
+        // Update floating circular settings button + live top-right connection dot
         Object[] refs = (Object[]) topCircleBtn.getTag();
         if (refs != null) {
             ImageView iv = (ImageView) refs[0];
             View dot = (View) refs[1];
-            iv.setImageResource(paired ? R.drawable.ic_radar : R.drawable.ic_qr);
-            iv.setColorFilter(paired ? ui.text() : Ui.CORAL, PorterDuff.Mode.SRC_IN);
+            iv.setImageResource(R.drawable.ic_settings);
+            iv.setColorFilter(ui.text(), PorterDuff.Mode.SRC_IN);
             dot.setBackground(ui.oval(dotColor, ui.bg(), 2));
             dot.setVisibility(View.VISIBLE);
         }
