@@ -171,6 +171,7 @@ final class CrossSync: ObservableObject {
     private var seq: UInt64 = 0
     private var lastSentSHA: String?
     private var lastStreamID: String?
+    private var reconnectImmediately = false
     private var relayDevices: [LocalSyncHub.DeviceView] = []
     private var hubDevices: [LocalSyncHub.DeviceView] = []
     private var probeCache: [String: (url: String, ok: Bool, until: Date)] = [:]
@@ -469,7 +470,7 @@ final class CrossSync: ObservableObject {
                 hint = (try? V3.sealLanHint(contentKey: keys.content, roomID: g.roomID, epoch: g.epoch, deviceID: g.deviceID, lanURL: lanListenURL)) ?? ""
             }
             var query = ""
-            if let since = lastStreamID { query = "since=" + (since.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_"))) ?? since) }
+            if let since = lastStreamID ?? "0:0" as String? { query = "since=" + (since.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_"))) ?? since) }
             guard var req = ep.makeRequest("GET", "events", query: query, timeout: 45,
                                            extraHeaders: hint.isEmpty ? [:] : ["X-Pola-Lan-Hint": hint]) else { return }
             req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -513,6 +514,7 @@ final class CrossSync: ObservableObject {
                     guard let self, self.runGeneration == gen else { return false }
                     return await self.handleStreamEvent(ev, endpoint: ep, viaRelay: useRelay)
                 }
+                if reconnectImmediately { reconnectImmediately = false; continue }
             } catch {
                 if Task.isCancelled || runGeneration != gen { return }
                 logDiag("stream error: \(error.localizedDescription)")
@@ -540,7 +542,7 @@ final class CrossSync: ObservableObject {
             if !g.isOwner && (ep2 > Int64(g.epoch) || rev > Int64(g.rosterRev)) {
                 let before = g.epoch
                 await fetchMailbox(ep)
-                if group?.epoch != before { return false }   // reconnect with the new epoch's lan_hint
+                if group?.epoch != before { reconnectImmediately = true; return false }   // reconnect with the new epoch's lan_hint
             }
         case "clip":
             if let id = o?["id"] as? String { lastStreamID = id }
@@ -553,7 +555,7 @@ final class CrossSync: ObservableObject {
             if !g.isOwner {
                 let before = g.epoch
                 await fetchMailbox(ep)
-                if group?.epoch != before { return false }
+                if group?.epoch != before { reconnectImmediately = true; return false }
             }
         case "revoked":
             let reason = o?["reason"] as? String
@@ -742,7 +744,9 @@ final class CrossSync: ObservableObject {
 
     /// One clip to every device (or one target): LAN-direct in parallel,
     /// then relay / owner hub. Never retried on `429 quota` (§11).
-    func send(kind: String, mime: String?, raw: Data, target: String?, ttl: Int = 0) async -> SendResult {
+    /// `lanOnly`: the user chose 「仅发送给同一 Wi-Fi 的设备」 (§4.7) — LAN
+    /// direct / owner hub only, bounded by MAX_RAW_BYTES, never the relay.
+    func send(kind: String, mime: String?, raw: Data, target: String?, ttl: Int = 0, lanOnly: Bool = false) async -> SendResult {
         guard let g = group else { return .failed }
         guard raw.count <= V3.maxRawBytes else {
             lastActionMessage = (kind == "image" ? "图片" : "文本") + " \(Self.formatSize(raw.count))，超过同步上限 12 MB，未发送到其他设备"
@@ -750,13 +754,13 @@ final class CrossSync: ObservableObject {
         }
         let sha = V3.b64u(V3.sha256(raw))
         if target == nil, sha == lastSentSHA { return .sent(lastRoute) }   // §4.4 SHOULD
-        var relayAllowed = !g.relay.isEmpty && !g.relayClosed
+        let relayAllowed = !lanOnly && !g.relay.isEmpty && !g.relayClosed
         if relayAllowed, let l = relayLimits {
             let cap = kind == "image" ? l.maxImage : l.maxText
-            if raw.count > cap {                                              // §4.7 pre-check, no network
-                notifyQuota("precheck_" + kind, "\(kind == "image" ? "图片" : "文本") \(Self.formatSize(raw.count))，超过中继上限 \(Self.formatSize(cap))，未发送到其他设备。请在同一 Wi-Fi 下发送或自建中继")
-                relayAllowed = false
-                if lanPeers(target: target).isEmpty && g.isOwner == false && g.hub.isEmpty { return .tooLarge(kind) }
+            if raw.count > cap {   // §4.7 pre-check: before encryption, no network, no truncation, no retry
+                let lanHint = lanPeers(target: target).isEmpty ? "" : "（同一 Wi-Fi 下可发送更大的图片：可选「仅发送给同一 Wi-Fi 的设备」）"
+                notifyQuota("precheck_" + kind, "\(kind == "image" ? "图片" : "文本") \(Self.formatSize(raw.count))，超过中继上限 \(Self.formatSize(cap))，未发送到其他设备。请在同一 Wi-Fi 下发送或自建中继" + lanHint)
+                return .tooLarge(kind)
             }
         }
         guard let env = try? makeEnvelope(kind: kind, mime: mime, raw: raw, target: target, ttl: ttl) else { return .failed }
@@ -1033,6 +1037,7 @@ final class CrossSync: ObservableObject {
             guard w != nil else { return .init(matched: nil, closed: true, remaining: 0) }
             return w!.enterSAS(input, now: Date())
         }
+        pairingWindow.remainingAttempts = r.remaining
         guard let sid = r.matched else {
             if r.closed {
                 pairingWindow.message = r.remaining == 0 ? "校验码连续 3 次不一致，已关闭配对；如非本人操作请检查网络" : "配对窗口已关闭"
@@ -1117,6 +1122,7 @@ final class CrossSync: ObservableObject {
 
     /// Relay pairing: `event: pair {sid, step, req_id, body}` → `/respond`.
     private func handleRelayPair(_ o: V3.JSONObject, endpoint ep: V3Endpoint) async {
+        logDiag("relay pair event step=\(o["step"] as? String ?? "?") sid match=\((o["sid"] as? String) == pairBox.inviteSID)")
         guard let sid = o["sid"] as? String, sid == pairBox.inviteSID, let step = o["step"] as? String,
               let reqID = o["req_id"] as? String, let bodyObj = o["body"] else { return }
         let body = (try? JSONSerialization.data(withJSONObject: bodyObj)) ?? Data()
@@ -1136,7 +1142,10 @@ final class CrossSync: ObservableObject {
             }
         case "wait":
             guard let session = (bodyObj as? V3.JSONObject)?["session_id"] as? String else { return }
-            answer = pairBox.read { $0?.waitAnswer(sessionID: session, now: now) ?? (404, V3PairWindow.err("not_found")) }
+            answer = pairBox.read { w -> (Int, Data)? in
+                guard let w else { return (404, V3PairWindow.err("not_found")) }
+                return w.waitAnswer(sessionID: session, now: now)
+            }
             if answer == nil { relayWaits[session] = reqID; return }   // park until the SAS decision
         default: return
         }
@@ -1156,7 +1165,7 @@ final class CrossSync: ObservableObject {
     private func respond(_ ep: V3Endpoint, sid: String, reqID: String, status: Int, body: Data) async {
         let b = Data("{\"req_id\":\(V3.jsonString(reqID)),\"status\":\(status),\"body\":".utf8) + body + Data("}".utf8)
         let r = try? await ep.call("POST", "pair/\(sid)/respond", body: b, owner: true)
-        if r?.status != 200 { logDiag("pair respond \(status) → \(r?.status ?? 0)") }
+        logDiag("pair respond \(status) → \(r?.status ?? 0) \(r?.error ?? "")")
     }
 
     // MARK: Owner: kick / epoch rotation (§6.4, §6.6)
