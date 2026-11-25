@@ -22,23 +22,20 @@ struct SharedLogicTests {
                 "containsMarkdown")
 
         // ---- §8.1 / §15: every v2 / v2.1 pairing vector is refused by the v3 intake
-        if let tsv = try? String(contentsOfFile: legacyVectorsPath, encoding: .utf8) {
-            var n = 0
-            for line in tsv.split(separator: "\n") where !line.hasPrefix("#") {
-                let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-                guard f.count == 4 else { continue }
-                let input = f[1].replacingOccurrences(of: "\\n", with: "\n")
-                let r = PairingIntake.evaluate(input)
-                let refused: Bool
-                if case .pending = r { refused = false } else { refused = true }
-                s.check(refused && V3.PairURI.parse(input) == nil, "legacy vector refused: \(f[0])")
-                if f[2] != "NULL" { s.check(r == .notice(PairingIntake.legacyNotice), "legacy vector gets 「来自旧版本」: \(f[0])") }
-                n += 1
-            }
-            s.check(n >= 20, "read \(n) legacy pairing vectors")
-        } else {
-            s.check(false, "cannot read \(legacyVectorsPath)")
+        let tsv = (try? String(contentsOfFile: legacyVectorsPath, encoding: .utf8)) ?? Self.embeddedLegacyVectorsTSV
+        var n = 0
+        for line in tsv.split(separator: "\n") where !line.hasPrefix("#") {
+            let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard f.count == 4 else { continue }
+            let input = f[1].replacingOccurrences(of: "\\n", with: "\n")
+            let r = PairingIntake.evaluate(input)
+            let refused: Bool
+            if case .pending = r { refused = false } else { refused = true }
+            s.check(refused && V3.PairURI.parse(input) == nil, "legacy vector refused: \(f[0])")
+            if f[2] != "NULL" { s.check(r == .notice(PairingIntake.legacyNotice), "legacy vector gets 「来自旧版本」: \(f[0])") }
+            n += 1
         }
+        s.check(n >= 20, "checked \(n) legacy pairing vectors")
         s.eq(PairingIntake.evaluate("polaclip://open"), .ignore, "polaclip://open triggers nothing (§8.2-4)")
         s.eq(PairingIntake.evaluate("clipsync://eyJodWIiOiJodHRwOi8vMTAuMC4wLjE6ODc2NSIsInRva2VuIjoieCJ9"), .notice(PairingIntake.legacyNotice), "clipsync:// refused")
 
@@ -62,4 +59,35 @@ struct SharedLogicTests {
         s.eq(V3SyncEngine.quotaMessage("whatever", limits: nil), "中继拒绝了本次发送（超出使用限制）", "unknown quota limit copy")
         return s
     }
+
+    private static let embeddedLegacyVectorsTSV = """
+    macos-qr polaclip://pair?hub&token (unencoded)\tpolaclip://pair?hub=http://192.168.1.20:8765&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0\thttp://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    pair?hub percent-encoded\tpolaclip://pair?hub=http%3A%2F%2F192.168.1.20%3A8765&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0\thttp://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    pair?hub https trailing slash\tpolaclip://pair?hub=https://hub.example.com/&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0\thttps://hub.example.com\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    pair?hub multi comma\tpolaclip://pair?hub=http://100.64.1.2:8765,http://192.168.1.20:8765&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0\thttp://100.64.1.2:8765,http://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    token with literal plus\tpolaclip://pair?hub=http://10.0.0.2:8765&token=ab+cd\thttp://10.0.0.2:8765\tab+cd
+    POLACLIP upper-case scheme\tPOLACLIP://pair?hub=http://192.168.1.20:8765&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0\thttp://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    pair?data=base64 json\tpolaclip://pair?data=eyJodWIiOiJodHRwOi8vMTkyLjE2OC4xLjIwOjg3NjUiLCJ0b2tlbiI6IjlmOGU3ZDZjNWI0YTM5MjgxNzA2ZjVlNGQzYzJiMWEwIn0\thttp://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    polaclip://base64 json\tpolaclip://eyJodWIiOiJodHRwOi8vMTkyLjE2OC4xLjIwOjg3NjUiLCJ0b2tlbiI6IjlmOGU3ZDZjNWI0YTM5MjgxNzA2ZjVlNGQzYzJiMWEwIn0=\thttp://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    polaclip://base64url no padding\tpolaclip://eyJodWIiOiJodHRwczovL2EuZXhhbXBsZS94IiwidG9rZW4iOiI5ZjhlN2Q2YzViNGEzOTI4MTcwNmY1ZTRkM2MyYjFhMCJ9\thttps://a.example/x\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    clipsync://base64 json\tclipsync://eyJodWIiOiJodHRwOi8vMTkyLjE2OC4xLjIwOjg3NjUiLCJ0b2tlbiI6IjlmOGU3ZDZjNWI0YTM5MjgxNzA2ZjVlNGQzYzJiMWEwIn0=\thttp://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    hash fragment /#pair=\thttp://192.168.1.20:8765/#pair=9f8e7d6c5b4a39281706f5e4d3c2b1a0\thttp://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    hash fragment percent-encoded\thttp://192.168.1.20:8765/#pair=tok%2B1\thttp://192.168.1.20:8765\ttok+1
+    legacy ?pair= query with path\thttps://hub.example.com/sync/?pair=legacy1\thttps://hub.example.com/sync\tlegacy1
+    raw JSON\t{"hub": "http://192.168.1.20:8765", "token": "9f8e7d6c5b4a39281706f5e4d3c2b1a0"}\thttp://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    raw JSON escaped slashes\t{"hub":"http:\\/\\/192.168.1.20:8765\\/","token":"9f8e7d6c5b4a39281706f5e4d3c2b1a0"}\thttp://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    bare url + token (space)\thttp://192.168.1.20:8765 9f8e7d6c5b4a39281706f5e4d3c2b1a0\thttp://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    bare url + token (newline)\thttp://192.168.1.20:8765\\n9f8e7d6c5b4a39281706f5e4d3c2b1a0\thttp://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    quoted with surrounding whitespace\t  "polaclip://pair?hub=http://192.168.1.20:8765&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0"  \thttp://192.168.1.20:8765\t9f8e7d6c5b4a39281706f5e4d3c2b1a0
+    e2ee invite recognised, not hub pairing\tpolaclip://e2ee?relay=https%3A%2F%2Frelay.example&room=0123456789abcdef0123456789abcdef&auth=AAAA&key=BBBB\tE2EE\t
+    reject javascript hub\tpolaclip://pair?hub=javascript:alert(1)&token=t\tNULL\t
+    reject userinfo hub\tpolaclip://pair?hub=http://u:p@evil.example&token=t\tNULL\t
+    reject missing token\tpolaclip://pair?hub=http://192.168.1.20:8765\tNULL\t
+    reject empty fragment token\thttp://x.example/#pair=\tNULL\t
+    reject token with space\tpolaclip://pair?hub=http://a.example&token=has%20space\tNULL\t
+    reject ftp\tftp://a.example/#pair=x\tNULL\t
+    reject garbage base64\tpolaclip://!!!not-base64\tNULL\t
+    reject plain text\thello world\tNULL\t
+    reject bare url without token\thttp://192.168.1.20:8765\tNULL\t
+    """
 }
