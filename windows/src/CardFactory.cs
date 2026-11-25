@@ -59,31 +59,24 @@ namespace PolaClip
         }
     }
 
-    /// Tiny tri-color Polaroid film micro-stripe (vermilion + amber + cobalt) in the bottom-left chin.
+    /// Single vermilion #FF5A36 micro-dash accent in the bottom-left Polaroid chin.
     sealed class TriColorStripe : StackPanel
     {
         public TriColorStripe()
         {
             Orientation = Orientation.Horizontal;
             VerticalAlignment = VerticalAlignment.Center;
-            Children.Add(MakeBar(Color.FromRgb(0xEB, 0x4D, 0x38))); // filmRed
-            Children.Add(MakeBar(Color.FromRgb(0xFA, 0xB8, 0x38))); // filmAmber
-            Children.Add(MakeBar(Color.FromRgb(0x33, 0x80, 0xEB))); // filmBlue
-        }
-
-        static Border MakeBar(Color c)
-        {
-            return new Border
+            Children.Add(new Border
             {
-                Width = 7, Height = 2.4, CornerRadius = new CornerRadius(1.2),
-                Background = ModernTheme.B(c), Margin = new Thickness(0, 0, 2, 0)
-            };
+                Width = 14, Height = 2.4, CornerRadius = new CornerRadius(1.2),
+                Background = ModernTheme.B(Color.FromRgb(0xFF, 0x5A, 0x36))
+            });
         }
     }
 
     /// Builds archival warm-paper Polaroid cards matching the macOS visual standard:
     /// subtle ±1.1° tilt, ruled notebook paper texture with left coral margin rule,
-    /// tri-color bottom micro-stripe, vermilion #FF5A36 bottom-right dog-ear corner,
+    /// single vermilion #FF5A36 bottom micro-dash, vermilion #FF5A36 bottom-right dog-ear corner,
     /// and Falbe-hardened uniform secret masking (fixed 12 bullets, re-masked by item.Id).
     sealed class CardFactory
     {
@@ -378,7 +371,7 @@ namespace PolaClip
                 BorderBrush = B(theme.PaperEdge),
                 BorderThickness = new Thickness(0.75),
                 Padding = new Thickness(10, 10, 10, 10),
-                Background = new LinearGradientBrush(Color.FromArgb(0x22, 0x3D, 0x8F, 0xFF), Color.FromArgb(0x06, 0x3D, 0x8F, 0xFF), 45),
+                Background = new LinearGradientBrush(Color.FromArgb(0x1F, 0xFF, 0x5A, 0x36), Color.FromArgb(0x06, 0xFF, 0x5A, 0x36), 45),
                 Child = panel
             };
         }

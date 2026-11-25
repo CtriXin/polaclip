@@ -34,14 +34,14 @@ namespace PolaClip
         public Color TextSecondary;
         public Color TextMuted;
 
-        // Brand & semantic (aligned 1:1 with macOS Paper.accent #3D8FFF + Paper.vermilion #FF5A36)
-        public Color Brand;       // #3D8FFF primary interactive accent (switches, sliders, tabs, primary buttons)
-        public Color BrandHover;
+        // Brand & semantic (unified PolaClip brand vermilion #FF5A36 across all controls & modals)
+        public Color Brand;       // #FF5A36 primary interactive accent (switches, sliders, tabs, pills, buttons, focus)
+        public Color BrandHover;  // #E64825 hover state
         public Color BrandPressed;
-        public Color BrandSoft;
-        public Color Vermilion;   // #FF5A36 Dieter Rams signature accent (peel corner, COPIED stamp, top glow, pin, secret)
+        public Color BrandSoft;   // rgba(255, 90, 54, 0.12) soft badge tint
+        public Color Vermilion;   // #FF5A36 Dieter Rams signature accent
         public Color VermilionSoft;
-        public Color Cobalt;
+        public Color Cobalt;      // unified to #FF5A36 (field kept for compatibility)
         public Color Success;
         public Color Warning;
         public Color Danger;
@@ -82,13 +82,13 @@ namespace PolaClip
                     TextPrimary = Color.FromRgb(0xF3, 0xF4, 0xF6),
                     TextSecondary = Color.FromRgb(0x9C, 0xA3, 0xAF),
                     TextMuted = Color.FromRgb(0x6B, 0x72, 0x80),
-                    Brand = Color.FromRgb(0x3D, 0x8F, 0xFF),
-                    BrandHover = Color.FromRgb(0x52, 0x9C, 0xFF),
-                    BrandPressed = Color.FromRgb(0x2A, 0x7A, 0xEC),
-                    BrandSoft = Color.FromArgb(0x28, 0x3D, 0x8F, 0xFF),
+                    Brand = Color.FromRgb(0xFF, 0x5A, 0x36),
+                    BrandHover = Color.FromRgb(0xE6, 0x48, 0x25),
+                    BrandPressed = Color.FromRgb(0xCC, 0x3C, 0x1D),
+                    BrandSoft = Color.FromArgb(0x1F, 0xFF, 0x5A, 0x36),
                     Vermilion = Color.FromRgb(0xFF, 0x5A, 0x36),
-                    VermilionSoft = Color.FromArgb(0x28, 0xFF, 0x5A, 0x36),
-                    Cobalt = Color.FromRgb(0x3D, 0x8F, 0xFF),
+                    VermilionSoft = Color.FromArgb(0x1F, 0xFF, 0x5A, 0x36),
+                    Cobalt = Color.FromRgb(0xFF, 0x5A, 0x36),
                     Success = Color.FromRgb(0x2B, 0xB6, 0x73),
                     Warning = Color.FromRgb(0xF5, 0xA6, 0x23),
                     Danger = Color.FromRgb(0xF0, 0x5A, 0x5A),
@@ -109,13 +109,13 @@ namespace PolaClip
                 TextPrimary = Color.FromRgb(0x1A, 0x1D, 0x24),
                 TextSecondary = Color.FromRgb(0x6B, 0x72, 0x80),
                 TextMuted = Color.FromRgb(0x9C, 0xA3, 0xAF),
-                Brand = Color.FromRgb(0x3D, 0x8F, 0xFF),
-                BrandHover = Color.FromRgb(0x2A, 0x7C, 0xEE),
-                BrandPressed = Color.FromRgb(0x1E, 0x6A, 0xD8),
-                BrandSoft = Color.FromArgb(0x24, 0x3D, 0x8F, 0xFF),
+                Brand = Color.FromRgb(0xFF, 0x5A, 0x36),
+                BrandHover = Color.FromRgb(0xE6, 0x48, 0x25),
+                BrandPressed = Color.FromRgb(0xCC, 0x3C, 0x1D),
+                BrandSoft = Color.FromArgb(0x1F, 0xFF, 0x5A, 0x36),
                 Vermilion = Color.FromRgb(0xFF, 0x5A, 0x36),
-                VermilionSoft = Color.FromArgb(0x20, 0xFF, 0x5A, 0x36),
-                Cobalt = Color.FromRgb(0x3D, 0x8F, 0xFF),
+                VermilionSoft = Color.FromArgb(0x1F, 0xFF, 0x5A, 0x36),
+                Cobalt = Color.FromRgb(0xFF, 0x5A, 0x36),
                 Success = Color.FromRgb(0x22, 0xA0, 0x62),
                 Warning = Color.FromRgb(0xD9, 0x77, 0x06),
                 Danger = Color.FromRgb(0xDC, 0x26, 0x26),
@@ -463,9 +463,9 @@ namespace PolaClip
                 for (int i = 0; i < buttons.Count; i++)
                 {
                     bool on = i == active;
-                    buttons[i].Background = on ? B(Card) : Brushes.Transparent;
-                    buttons[i].BorderBrush = on ? B(Border) : Brushes.Transparent;
-                    texts[i].Foreground = on ? B(TextPrimary) : B(TextSecondary);
+                    buttons[i].Background = on ? B(Brand) : Brushes.Transparent;
+                    buttons[i].BorderBrush = on ? B(Brand) : Brushes.Transparent;
+                    texts[i].Foreground = on ? Brushes.White : B(TextSecondary);
                     texts[i].FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
                 }
             };
@@ -598,7 +598,29 @@ namespace PolaClip
 
         // ------------------------------------------------------------------ Modern Modal Dialogs (Confirm & Input)
 
-        /// Modern styled confirmation dialog (WDA_EXCLUDEFROMCAPTURE enabled, Win11 chrome).
+        /// Helper to apply Win11 Acrylic system backdrop with safe fallback on older Windows builds,
+        /// plus a 1px top luminous glass highlight line.
+        public static void ApplyGlassBackdrop(Window win, Border tintHost, bool dark)
+        {
+            var h = new WindowInteropHelper(win).Handle;
+            bool glass = Native.ApplyWin11Backdrop(h, dark, Native.DWMSBT_TRANSIENTWINDOW);
+            if (glass)
+            {
+                win.Background = Brushes.Transparent;
+                var src = HwndSource.FromHwnd(h);
+                if (src != null && src.CompositionTarget != null)
+                    src.CompositionTarget.BackgroundColor = Colors.Transparent;
+                if (tintHost != null)
+                {
+                    tintHost.Background = B(dark ? Color.FromArgb(0xB4, 0x16, 0x18, 0x1D) : Color.FromArgb(0xC2, 0xF5, 0xF6, 0xF8));
+                    tintHost.BorderBrush = B(dark ? Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xC8, 0xFF, 0xFF, 0xFF));
+                    tintHost.BorderThickness = new Thickness(0, 1, 0, 0);
+                }
+            }
+            Native.ExcludeFromCapture(h);
+        }
+
+        /// Modern styled confirmation dialog (Win11 Acrylic glass + #FF5A36 vermilion accent + WDA_EXCLUDEFROMCAPTURE).
         public static bool ShowConfirm(Window owner, string title, string headline, string detail, string confirmLabel, bool danger)
         {
             var t = Current();
@@ -614,12 +636,6 @@ namespace PolaClip
                 Background = B(t.Canvas),
                 FontFamily = UiFont,
                 ShowInTaskbar = false
-            };
-            dlg.SourceInitialized += delegate
-            {
-                var h = new WindowInteropHelper(dlg).Handle;
-                Native.ApplyWin11Chrome(h, t.Dark);
-                Native.ExcludeFromCapture(h);
             };
 
             var root = new StackPanel { Margin = new Thickness(20) };
@@ -644,7 +660,9 @@ namespace PolaClip
             btns.Children.Add(ok);
             root.Children.Add(btns);
 
-            dlg.Content = root;
+            var glassHost = new Border { Child = root };
+            dlg.SourceInitialized += delegate { ApplyGlassBackdrop(dlg, glassHost, t.Dark); };
+            dlg.Content = glassHost;
             dlg.KeyDown += (s, e) => { if (e.Key == Key.Escape) { accepted = false; dlg.Close(); } };
             dlg.ShowDialog();
             return accepted;
@@ -670,12 +688,6 @@ namespace PolaClip
                 Background = B(t.Canvas),
                 FontFamily = UiFont,
                 ShowInTaskbar = false
-            };
-            dlg.SourceInitialized += delegate
-            {
-                var h = new WindowInteropHelper(dlg).Handle;
-                Native.ApplyWin11Chrome(h, t.Dark);
-                Native.ExcludeFromCapture(h);
             };
 
             var root = new StackPanel { Margin = new Thickness(20) };
@@ -714,7 +726,9 @@ namespace PolaClip
             btns.Children.Add(save);
             root.Children.Add(btns);
 
-            dlg.Content = root;
+            var glassHost = new Border { Child = root };
+            dlg.SourceInitialized += delegate { ApplyGlassBackdrop(dlg, glassHost, t.Dark); };
+            dlg.Content = glassHost;
             dlg.Loaded += delegate { tb1.Focus(); tb1.SelectAll(); };
             dlg.KeyDown += (s, e) =>
             {

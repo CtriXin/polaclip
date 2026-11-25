@@ -36,6 +36,8 @@ namespace PolaClip
         Theme theme = Theme.Current();
         ModernTheme mt = ModernTheme.Current();
         readonly Border panel = new Border();
+        readonly Border topGlassRim = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Margin = new Thickness(18, 0, 18, 0) };
+        readonly Border topGlassSheen = new Border { Height = 12, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, CornerRadius = new CornerRadius(22, 22, 0, 0) };
         readonly Grid layout = new Grid();
         readonly ScrollViewer scroller = new ScrollViewer();
         readonly Border dropOverlay = new Border { Visibility = Visibility.Collapsed, IsHitTestVisible = false };
@@ -92,6 +94,8 @@ namespace PolaClip
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var inner = new Grid();
+            inner.Children.Add(topGlassSheen);
+            inner.Children.Add(topGlassRim);
             inner.Children.Add(layout);
             inner.Children.Add(dropOverlay);
             panel.Child = inner;
@@ -134,13 +138,27 @@ namespace PolaClip
         {
             theme = Theme.Current();
             mt = ModernTheme.Current();
-            // Translucent frosted glass surface matching macOS TopTray
-            Color topBg = theme.Dark ? Color.FromArgb(0xEC, 0x1E, 0x22, 0x2B) : Color.FromArgb(0xE8, 0xE6, 0xEC, 0xEB);
-            Color botBg = theme.Dark ? Color.FromArgb(0xF2, 0x16, 0x19, 0x21) : Color.FromArgb(0xEE, 0xF1, 0xF3, 0xF5);
+            // Translucent frosted glass surface matching macOS TopTray + 1px top luminous glass highlight
+            Color topBg = theme.Dark ? Color.FromArgb(0xC6, 0x1B, 0x1F, 0x28) : Color.FromArgb(0xCC, 0xF2, 0xF5, 0xF7);
+            Color botBg = theme.Dark ? Color.FromArgb(0xD8, 0x13, 0x16, 0x1E) : Color.FromArgb(0xDC, 0xE8, 0xEE, 0xF2);
             panel.Background = new LinearGradientBrush(topBg, botBg, 90);
-            panel.BorderBrush = ModernTheme.B(theme.PanelEdge);
+            panel.BorderBrush = ModernTheme.B(theme.Dark ? Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xD2, 0xFF, 0xFF, 0xFF));
             panel.BorderThickness = new Thickness(1);
-            shadow.Opacity = theme.Dark ? 0.65 : 0.28;
+
+            var rimGrad = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+            Color rimPeak = theme.Dark ? Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
+            Color rimEdge = Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF);
+            rimGrad.GradientStops.Add(new GradientStop(rimEdge, 0.0));
+            rimGrad.GradientStops.Add(new GradientStop(rimPeak, 0.2));
+            rimGrad.GradientStops.Add(new GradientStop(rimPeak, 0.8));
+            rimGrad.GradientStops.Add(new GradientStop(rimEdge, 1.0));
+            topGlassRim.Background = rimGrad;
+
+            topGlassSheen.Background = new LinearGradientBrush(
+                Color.FromArgb(theme.Dark ? (byte)0x20 : (byte)0x48, 0xFF, 0xFF, 0xFF),
+                Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 90);
+
+            shadow.Opacity = theme.Dark ? 0.62 : 0.24;
             cards = new CardFactory(theme, OnCopyCard, OnCardContextMenu, OnDragState);
         }
 
@@ -527,7 +545,7 @@ namespace PolaClip
             var photo = new Rectangle
             {
                 Width = 6.8, Height = 8.0, RadiusX = 0.8, RadiusY = 0.8,
-                Fill = ModernTheme.B(Color.FromRgb(0x3D, 0x8F, 0xFF))
+                Fill = ModernTheme.B(Color.FromRgb(0xFF, 0x5A, 0x36))
             };
             Canvas.SetLeft(photo, 3.6);
             Canvas.SetTop(photo, 5.8);
@@ -538,7 +556,7 @@ namespace PolaClip
         StackPanel BuildShelfTabs(PinboardStore pinboard)
         {
             var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            sp.Children.Add(MakeShelfPill("◷", PinboardStore.RecentTabName, "#3D8FFF", activeShelf == PinboardStore.RecentTabName, () =>
+            sp.Children.Add(MakeShelfPill("◷", PinboardStore.RecentTabName, "#FF5A36", activeShelf == PinboardStore.RecentTabName, () =>
             {
                 activeShelf = PinboardStore.RecentTabName;
                 Rebuild();
@@ -575,7 +593,7 @@ namespace PolaClip
 
         Border MakeShelfPill(string icon, string label, string colorHex, bool selected, Action onClick)
         {
-            Color accent = ModernTheme.ParseHex(colorHex, mt.Cobalt);
+            Color accent = ModernTheme.ParseHex(colorHex, mt.Brand);
             var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(new TextBlock
             {
@@ -596,7 +614,7 @@ namespace PolaClip
                 CornerRadius = new CornerRadius(13),
                 Padding = new Thickness(10, 4, 10, 4),
                 Margin = new Thickness(0, 0, 5, 0),
-                Background = selected ? ModernTheme.B(accent) : ModernTheme.B(theme.Dark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x14, 0x00, 0x00, 0x00)),
+                Background = selected ? ModernTheme.B(mt.Brand) : ModernTheme.B(theme.Dark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x14, 0x00, 0x00, 0x00)),
                 Cursor = Cursors.Hand,
                 Child = row
             };
@@ -788,7 +806,7 @@ namespace PolaClip
                         PinnedId = p.Id,
                         Title = p.Title,
                         PinGroup = p.GroupName,
-                        PinColorHex = grp == null ? "#3D8FFF" : grp.ColorHex,
+                        PinColorHex = grp == null ? "#FF5A36" : grp.ColorHex,
                         SourceApp = p.Source,
                         At = dt
                     });

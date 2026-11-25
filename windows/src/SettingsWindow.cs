@@ -134,13 +134,12 @@ namespace PolaClip
             };
             Grid.SetRow(scroll, 1);
             root.Children.Add(scroll);
-            Content = root;
+            var glassHost = new Border { Child = root };
+            Content = glassHost;
 
             SourceInitialized += delegate
             {
-                var h = new WindowInteropHelper(this).Handle;
-                Native.ApplyWin11Chrome(h, mt.Dark);
-                Native.ExcludeFromCapture(h);
+                ModernTheme.ApplyGlassBackdrop(this, glassHost, mt.Dark);
             };
             Loaded += delegate { SwitchTab(tab); };
             Closed += delegate
@@ -158,7 +157,7 @@ namespace PolaClip
         {
             var outer = new Border
             {
-                Background = ModernTheme.B(mt.Card),
+                Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x88, 0x20, 0x23, 0x2B) : Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF)),
                 BorderBrush = ModernTheme.B(mt.Border),
                 BorderThickness = new Thickness(0, 0, 0, 1),
                 Padding = new Thickness(18, 12, 18, 12)
@@ -166,7 +165,7 @@ namespace PolaClip
 
             var strip = new Border
             {
-                Background = ModernTheme.B(mt.NavBg),
+                Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x99, 0x16, 0x18, 0x1D) : Color.FromArgb(0xB0, 0xEB, 0xEE, 0xF3)),
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(3),
                 BorderBrush = ModernTheme.B(mt.Border),
@@ -213,13 +212,13 @@ namespace PolaClip
             for (int i = 0; i < navButtons.Count; i++)
             {
                 bool on = i == activeTab;
-                navButtons[i].Background = on ? ModernTheme.B(mt.Card) : Brushes.Transparent;
-                navButtons[i].BorderBrush = on ? ModernTheme.B(mt.Border) : Brushes.Transparent;
-                navLabels[i].Foreground = on ? ModernTheme.B(mt.Brand) : ModernTheme.B(mt.TextSecondary);
+                navButtons[i].Background = on ? ModernTheme.B(mt.Brand) : Brushes.Transparent;
+                navButtons[i].BorderBrush = on ? ModernTheme.B(mt.Brand) : Brushes.Transparent;
+                navLabels[i].Foreground = on ? Brushes.White : ModernTheme.B(mt.TextSecondary);
                 navLabels[i].FontWeight = on ? FontWeights.SemiBold : FontWeights.Medium;
                 var sp = navButtons[i].Child as StackPanel;
                 if (sp != null && sp.Children.Count > 0 && sp.Children[0] is TextBlock)
-                    ((TextBlock)sp.Children[0]).Foreground = on ? ModernTheme.B(mt.Brand) : ModernTheme.B(mt.TextSecondary);
+                    ((TextBlock)sp.Children[0]).Foreground = on ? Brushes.White : ModernTheme.B(mt.TextSecondary);
             }
 
             ctl.SetAdjustMode(activeTab == 1);

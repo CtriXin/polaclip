@@ -36,11 +36,18 @@ namespace PolaClip
         public static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
         public const uint MONITOR_DEFAULTTONEAREST = 2;
 
-        // DWM attributes (Win10 2004+ / Win11)
+        // DWM attributes (Win10 2004+ / Win11 22H2+)
         public const int DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19;
         public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
         public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        public const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
         public const int DWMWCP_ROUND = 2;
+        public const int DWMSBT_MAINWINDOW = 2;        // Mica
+        public const int DWMSBT_TRANSIENTWINDOW = 3;   // Acrylic
+        public const int DWMSBT_TABBEDWINDOW = 4;      // Mica Alt
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MARGINS { public int Left, Right, Top, Bottom; }
 
         // Screen-capture exclusion (Win10 2004+ / Win11)
         public const uint WDA_NONE = 0x00000000;
@@ -76,6 +83,9 @@ namespace PolaClip
 
         [DllImport("dwmapi.dll")]
         public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
 
         [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
         [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
@@ -131,6 +141,23 @@ namespace PolaClip
                 DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, 4);
             }
             catch (Exception) { }
+        }
+
+        /// Enables Win11 22H2+ Acrylic/Mica system backdrop (DWMWA_SYSTEMBACKDROP_TYPE).
+        /// Returns true only when DWM confirms backdrop support so Win10 falls back cleanly without black artifacts.
+        public static bool ApplyWin11Backdrop(IntPtr hwnd, bool dark, int backdropType)
+        {
+            ApplyWin11Chrome(hwnd, dark);
+            if (hwnd == IntPtr.Zero) return false;
+            try
+            {
+                int bt = backdropType;
+                int hr = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref bt, 4);
+                if (hr != 0) return false;
+                var m = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+                return DwmExtendFrameIntoClientArea(hwnd, ref m) == 0;
+            }
+            catch (Exception) { return false; }
         }
 
         public static string ClassName(IntPtr hwnd)

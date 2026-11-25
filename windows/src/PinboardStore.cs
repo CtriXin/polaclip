@@ -11,7 +11,7 @@ namespace PolaClip
     {
         public string Id = Guid.NewGuid().ToString("D");
         public string Name = "";
-        public string ColorHex = "#3D8FFF";
+        public string ColorHex = "#FF5A36";
         public bool IsBuiltIn;
         public bool IsSecretGroup { get { return Name == PinboardStore.SecretGroupName; } }
     }
@@ -224,7 +224,7 @@ namespace PolaClip
                 {
                     Id = Guid.NewGuid().ToString("D"),
                     Name = n,
-                    ColorHex = string.IsNullOrWhiteSpace(colorHex) ? "#3D8FFF" : colorHex.Trim(),
+                    ColorHex = string.IsNullOrWhiteSpace(colorHex) ? "#FF5A36" : colorHex.Trim(),
                     IsBuiltIn = false
                 };
                 groups.Add(created);
@@ -410,7 +410,7 @@ namespace PolaClip
 
         void EnsureBuiltInGroupsLocked()
         {
-            EnsureBuiltInAtLocked(0, CommonGroupName, "#3D8FFF");
+            EnsureBuiltInAtLocked(0, CommonGroupName, "#FF5A36");
             EnsureBuiltInAtLocked(1, SecretGroupName, "#FF5A36");
             var validNames = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < groups.Count; i++) validNames.Add(groups[i].Name);
@@ -498,7 +498,7 @@ namespace PolaClip
                         {
                             Id = string.IsNullOrWhiteSpace(id) ? Guid.NewGuid().ToString("D") : id,
                             Name = name,
-                            ColorHex = string.IsNullOrWhiteSpace(color) ? "#3D8FFF" : color,
+                            ColorHex = string.IsNullOrWhiteSpace(color) ? "#FF5A36" : color,
                             IsBuiltIn = string.Equals(bi, "true", StringComparison.OrdinalIgnoreCase)
                         });
                     }

@@ -13,9 +13,9 @@ namespace PolaClip
     /// Shows 60fps dwell progress (8% -> 100%) in warm vermilion #FF5A36, and lights up in Settings adjust mode.
     sealed class EdgeHandleWindow : ScreenWindow
     {
-        // Aligned with macOS EdgeHandleView.adjustBlue (#3D8FFF) & TopHandleView (invisible at rest)
-        static readonly Color Brand = Color.FromRgb(0x3D, 0x8F, 0xFF);
-        static readonly Color BrandLight = Color.FromRgb(0x88, 0xBD, 0xFF);
+        // Unified PolaClip brand vermilion (#FF5A36); top mode remains 0px invisible at rest
+        static readonly Color Brand = Color.FromRgb(0xFF, 0x5A, 0x36);
+        static readonly Color BrandLight = Color.FromRgb(0xFF, 0x94, 0x7A);
         static readonly Color Vermilion = Color.FromRgb(0xFF, 0x5A, 0x36);
 
         public EdgeZone Zone { get; private set; }
@@ -26,11 +26,11 @@ namespace PolaClip
         readonly ScaleTransform dotScale = new ScaleTransform(1, 1);
         readonly Ellipse dot = new Ellipse { Width = 3.5, Height = 3.5, Fill = new SolidColorBrush(Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF)), Opacity = 0, Visibility = Visibility.Collapsed, IsHitTestVisible = false, RenderTransformOrigin = new Point(0.5, 0.5) };
         readonly Border glow = new Border { CornerRadius = new CornerRadius(2), Opacity = 0, IsHitTestVisible = false };
-        readonly Border band = new Border { Background = new SolidColorBrush(Color.FromArgb(0x88, 0x3D, 0x8F, 0xFF)), CornerRadius = new CornerRadius(4), Visibility = Visibility.Collapsed };
+        readonly Border band = new Border { Background = new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0x5A, 0x36)), CornerRadius = new CornerRadius(4), Visibility = Visibility.Collapsed };
         readonly Rectangle hitPreview = new Rectangle
         {
-            Stroke = new SolidColorBrush(Color.FromArgb(0xCC, 0x3D, 0x8F, 0xFF)), StrokeThickness = 1, StrokeDashArray = new DoubleCollection(new[] { 3.0, 3.0 }),
-            Fill = new SolidColorBrush(Color.FromArgb(0x1E, 0x3D, 0x8F, 0xFF)), Visibility = Visibility.Collapsed
+            Stroke = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0x5A, 0x36)), StrokeThickness = 1, StrokeDashArray = new DoubleCollection(new[] { 3.0, 3.0 }),
+            Fill = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0x5A, 0x36)), Visibility = Visibility.Collapsed
         };
         readonly Canvas ticks = new Canvas { Visibility = Visibility.Collapsed, IsHitTestVisible = false };
 

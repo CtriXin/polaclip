@@ -51,7 +51,15 @@ namespace PolaClip
 
         public Controller()
         {
-            try { TrayIcon = System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetEntryAssembly().Location); }
+            try
+            {
+                string exePath = System.Reflection.Assembly.GetEntryAssembly().Location;
+                string icoPath = Path.Combine(Path.GetDirectoryName(exePath) ?? "", "PolaClip.ico");
+                if (File.Exists(icoPath))
+                    TrayIcon = new System.Drawing.Icon(icoPath, Forms.SystemInformation.SmallIconSize);
+                else
+                    TrayIcon = System.Drawing.Icon.ExtractAssociatedIcon(exePath);
+            }
             catch (Exception) { TrayIcon = System.Drawing.SystemIcons.Application; }
 
             drawer.GetHistory = () => history;

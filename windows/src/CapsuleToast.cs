@@ -29,16 +29,28 @@ namespace PolaClip
             Focusable = false;
             IsHitTestVisible = false;
 
-            pill.Background = new SolidColorBrush(Color.FromArgb(0xEB, 0x1A, 0x1D, 0x24));
-            pill.BorderBrush = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
+            var pillBg = new LinearGradientBrush(
+                Color.FromArgb(0xCC, 0x20, 0x24, 0x2E),
+                Color.FromArgb(0xDC, 0x15, 0x18, 0x20), 90);
+            pill.Background = pillBg;
+            pill.BorderBrush = new SolidColorBrush(Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF));
             pill.BorderThickness = new Thickness(1);
             pill.CornerRadius = new CornerRadius(16);
             pill.Margin = new Thickness(PadDip);
             pill.Padding = new Thickness(12, 5, 12, 5);
             pill.VerticalAlignment = VerticalAlignment.Center;
             pill.HorizontalAlignment = HorizontalAlignment.Center;
-            pill.Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 2, Opacity = 0.35, Color = Colors.Black };
+            pill.Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 2, Opacity = 0.32, Color = Colors.Black };
             pill.IsHitTestVisible = false;
+
+            var topHighlight = new Border
+            {
+                Height = 1,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(10, -5, 10, 0),
+                IsHitTestVisible = false,
+                Background = new SolidColorBrush(Color.FromArgb(0x68, 0xFF, 0xFF, 0xFF))
+            };
 
             var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(new System.Windows.Shapes.Ellipse
@@ -56,7 +68,10 @@ namespace PolaClip
             label.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(label);
 
-            pill.Child = row;
+            var wrap = new Grid();
+            wrap.Children.Add(topHighlight);
+            wrap.Children.Add(row);
+            pill.Child = wrap;
             Content = new Grid { Children = { pill } };
         }
 

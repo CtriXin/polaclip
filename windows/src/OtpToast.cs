@@ -38,13 +38,24 @@ namespace PolaClip
             Focusable = false;
 
             var mt = ModernTheme.Current();
-            card.Background = ModernTheme.B(mt.Card);
-            card.BorderBrush = ModernTheme.B(mt.Border);
+            card.Background = new LinearGradientBrush(
+                mt.Dark ? Color.FromArgb(0xCC, 0x22, 0x26, 0x30) : Color.FromArgb(0xD4, 0xFF, 0xFF, 0xFF),
+                mt.Dark ? Color.FromArgb(0xDC, 0x17, 0x1A, 0x22) : Color.FromArgb(0xE2, 0xF3, 0xF5, 0xF8), 90);
+            card.BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF));
             card.BorderThickness = new Thickness(1);
-            card.CornerRadius = new CornerRadius(12);
+            card.CornerRadius = new CornerRadius(14);
             card.Margin = new Thickness(PadDip);
-            card.Effect = new DropShadowEffect { BlurRadius = 20, ShadowDepth = 4, Opacity = mt.Dark ? 0.65 : 0.22, Color = Colors.Black };
+            card.Effect = new DropShadowEffect { BlurRadius = 20, ShadowDepth = 4, Opacity = mt.Dark ? 0.60 : 0.20, Color = Colors.Black };
             card.Cursor = Cursors.Hand;
+
+            var topHighlight = new Border
+            {
+                Height = 1,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(12, 0, 12, 0),
+                IsHitTestVisible = false,
+                Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF))
+            };
 
             var body = new StackPanel { Margin = new Thickness(14, 10, 14, 10) };
             codeText.FontFamily = ModernTheme.MonoFont;
@@ -64,7 +75,10 @@ namespace PolaClip
             body.Children.Add(codeText);
             body.Children.Add(sub);
             body.Children.Add(barHost);
-            card.Child = body;
+            var cardHost = new Grid();
+            cardHost.Children.Add(topHighlight);
+            cardHost.Children.Add(body);
+            card.Child = cardHost;
             Content = new Grid { Children = { card } };
 
             MouseLeftButtonUp += delegate
@@ -118,8 +132,11 @@ namespace PolaClip
         public void Present(EdgeZone zone, string code, string fromDevice, int ttlSeconds, bool copied, bool showPlaintext)
         {
             var mt = ModernTheme.Current();
-            card.Background = ModernTheme.B(mt.Card);
-            card.BorderBrush = ModernTheme.B(mt.Border);
+            card.Background = new LinearGradientBrush(
+                mt.Dark ? Color.FromArgb(0xCC, 0x22, 0x26, 0x30) : Color.FromArgb(0xD4, 0xFF, 0xFF, 0xFF),
+                mt.Dark ? Color.FromArgb(0xDC, 0x17, 0x1A, 0x22) : Color.FromArgb(0xE2, 0xF3, 0xF5, 0xF8), 90);
+            card.BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF));
+            bar.Background = ModernTheme.B(mt.Brand);
             codeText.Foreground = ModernTheme.B(mt.TextPrimary);
             sub.Foreground = ModernTheme.B(mt.TextSecondary);
 
