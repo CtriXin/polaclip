@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -276,10 +277,22 @@ type server struct {
 	histBytes int64
 
 	inflight atomic.Int64
+
+	// instanceID is random per process start; it rides in every SSE `ready`
+	// so clients can tell a restarted relay (ids begin again) from a reconnect.
+	instanceID string
+}
+
+func newInstanceID() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("t%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
 }
 
 func newServer(lim limits) *server {
-	return &server{lim: lim, now: time.Now, pingEvery: 20 * time.Second, rooms: map[string]*room{}}
+	return &server{lim: lim, now: time.Now, pingEvery: 20 * time.Second, rooms: map[string]*room{}, instanceID: newInstanceID()}
 }
 
 // ---------------------------------------------------------------- helpers
@@ -1121,7 +1134,7 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request, rm *room) 
 	defer s.removeSub(rm, sb)
 
 	devsJSON, _ := json.Marshal(devs)
-	ready := fmt.Sprintf(`{"clients":%d,"devices":%s,"latest_id":%d}`, len(devs), devsJSON, latestID)
+	ready := fmt.Sprintf(`{"clients":%d,"devices":%s,"latest_id":%d,"instance_id":%q}`, len(devs), devsJSON, latestID, s.instanceID)
 	head := sseFrame("ready", []byte(ready))
 	if catchUp != nil {
 		self := false

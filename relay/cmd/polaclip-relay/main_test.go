@@ -1029,3 +1029,23 @@ func TestConcurrentTrafficRace(t *testing.T) {
 		}
 	}
 }
+
+func TestReadyIncludesStableInstanceID(t *testing.T) {
+	s1, ts1 := newTest(t, nil)
+	a := connectSSE(t, ts1, roomA, tokA, "device=a&device_id=dev-a")
+	ra := a.expect(t, "ready")
+	id1, _ := ra["instance_id"].(string)
+	if id1 == "" || id1 != s1.instanceID {
+		t.Fatalf("ready instance_id = %q, want server's %q", id1, s1.instanceID)
+	}
+	b := connectSSE(t, ts1, roomB, tokB, "device=b&device_id=dev-b")
+	if id2, _ := b.expect(t, "ready")["instance_id"].(string); id2 != id1 {
+		t.Fatalf("instance_id changed across connections: %q vs %q", id1, id2)
+	}
+
+	_, ts2 := newTest(t, nil)
+	c := connectSSE(t, ts2, roomA, tokA, "device=a&device_id=dev-a")
+	if id3, _ := c.expect(t, "ready")["instance_id"].(string); id3 == "" || id3 == id1 {
+		t.Fatalf("a restarted server must report a different instance_id (got %q, first %q)", id3, id1)
+	}
+}
