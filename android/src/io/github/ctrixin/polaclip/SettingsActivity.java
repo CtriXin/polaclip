@@ -590,9 +590,14 @@ public final class SettingsActivity extends Activity {
 
         inviteBox = new LinearLayout(this);
         inviteBox.setOrientation(LinearLayout.VERTICAL);
+
+        TextView step1 = ui.label("① 复制邀请链接发给新设备", 12f, ui.muted(), true);
+        step1.setPadding(0, ui.dp(12), 0, 0);
+        inviteBox.addView(step1);
+
         pairCodeView = ui.label(SecretDetector.FULL_MASK, 12.5f, ui.text(), false);
         pairCodeView.setTypeface(Typeface.MONOSPACE);
-        pairCodeView.setPadding(0, ui.dp(10), 0, ui.dp(10));
+        pairCodeView.setPadding(0, ui.dp(8), 0, ui.dp(10));
         inviteBox.addView(pairCodeView);
 
         LinearLayout pcRow = new LinearLayout(this);
@@ -616,7 +621,7 @@ public final class SettingsActivity extends Activity {
         pcRow.addView(pairCopy, new LinearLayout.LayoutParams(0, -2, 1f));
         inviteBox.addView(pcRow);
 
-        TextView sasLabel = ui.label("输入新设备上显示的 6 位校验码", 12f, ui.muted(), true);
+        TextView sasLabel = ui.label("② 输入新设备上显示的 6 位校验码", 12f, ui.muted(), true);
         sasLabel.setPadding(0, ui.dp(12), 0, ui.dp(6));
         inviteBox.addView(sasLabel);
         LinearLayout sasRow = new LinearLayout(this);

@@ -233,6 +233,10 @@ final class Ui {
         badge.setBackground(oval(dotColor, bg(), 2));
         badge.setVisibility(dotColor == 0 ? View.GONE : View.VISIBLE);
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(11), dp(11), Gravity.TOP | Gravity.END);
+        // Nest the dot centered on the circle rim (45°) so it reads as part of the button, not detached
+        int rimInset = Math.max(0, dp((boxDp + 4f) / 2f - boxDp * 0.3536f - 5.5f));
+        blp.topMargin = rimInset;
+        blp.rightMargin = rimInset;
         badge.setElevation(dp(6));
         wrap.addView(badge, blp);
 

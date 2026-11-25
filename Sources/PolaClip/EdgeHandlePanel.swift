@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 
 /// Draws one handle: the near-invisible daily bar with its breathing
-/// viewfinder dot, the blue adjustment band with end ticks and hit-zone
+/// viewfinder dot, the vermilion adjustment band with end ticks and hit-zone
 /// outline, and the zipper rail while pulling.
 final class EdgeHandleView: NSView {
     var zone: EdgeZone? { didSet { needsDisplay = true } }
@@ -27,7 +27,9 @@ final class EdgeHandleView: NSView {
     override var isFlipped: Bool { false }
     override var isOpaque: Bool { false }
 
-    static let adjustBlue = NSColor(calibratedRed: 0.24, green: 0.56, blue: 1.0, alpha: 1)
+    /// The one adjust-mode / light-trail colour: PolaClip vermilion #FF5A36,
+    /// same as the accent everywhere else (was system blue).
+    static let adjustAccent = Paper.accentNS
 
     override func draw(_ dirtyRect: NSRect) {
         guard let zone, let window else { return }
@@ -40,18 +42,18 @@ final class EdgeHandleView: NSView {
         let ctx = NSGraphicsContext.current?.cgContext
 
         if adjusting {
-            // 10 pt translucent blue band, glowing.
+            // 10 pt translucent vermilion band, glowing.
             let band = CGRect(x: isLeft ? bounds.minX : bounds.maxX - 10, y: visual.minY, width: 10, height: visual.height)
             ctx?.saveGState()
-            ctx?.setShadow(offset: .zero, blur: 14, color: Self.adjustBlue.withAlphaComponent(0.9).cgColor)
-            Self.adjustBlue.withAlphaComponent(0.42).setFill()
+            ctx?.setShadow(offset: .zero, blur: 14, color: Self.adjustAccent.withAlphaComponent(0.9).cgColor)
+            Self.adjustAccent.withAlphaComponent(0.42).setFill()
             NSBezierPath(roundedRect: band, xRadius: 5, yRadius: 5).fill()
             ctx?.restoreGState()
-            Self.adjustBlue.withAlphaComponent(0.85).setFill()
+            Self.adjustAccent.withAlphaComponent(0.85).setFill()
             NSBezierPath(roundedRect: band.insetBy(dx: 3.5, dy: 2), xRadius: 1.5, yRadius: 1.5).fill()
 
             // End ticks.
-            Self.adjustBlue.setStroke()
+            Self.adjustAccent.setStroke()
             for y in [visual.minY, visual.maxY] {
                 let tick = NSBezierPath()
                 tick.lineWidth = 2
@@ -73,7 +75,7 @@ final class EdgeHandleView: NSView {
             let outline = NSBezierPath(rect: hit.insetBy(dx: 0.5, dy: 0.5))
             outline.lineWidth = 1
             outline.setLineDash([3, 3], count: 2, phase: 0)
-            Self.adjustBlue.withAlphaComponent(0.55).setStroke()
+            Self.adjustAccent.withAlphaComponent(0.55).setStroke()
             outline.stroke()
         } else {
             // Daily: 8% bar, nearly invisible; a touch brighter when armed.
@@ -92,8 +94,8 @@ final class EdgeHandleView: NSView {
             let x = isLeft ? visual.minX : visual.maxX - w
             let trail = CGRect(x: x, y: visual.midY - h / 2, width: w, height: h)
             ctx?.saveGState()
-            ctx?.setShadow(offset: .zero, blur: 6 + 8 * k, color: Self.adjustBlue.withAlphaComponent(0.9).cgColor)
-            Self.adjustBlue.withAlphaComponent(0.45 + 0.5 * k).setFill()
+            ctx?.setShadow(offset: .zero, blur: 6 + 8 * k, color: Self.adjustAccent.withAlphaComponent(0.9).cgColor)
+            Self.adjustAccent.withAlphaComponent(0.45 + 0.5 * k).setFill()
             NSBezierPath(roundedRect: trail, xRadius: w / 2, yRadius: w / 2).fill()
             ctx?.restoreGState()
         }
@@ -123,8 +125,8 @@ final class EdgeHandleView: NSView {
         let dot = CGRect(x: dotX - dotSize / 2, y: visual.midY - dotSize / 2, width: dotSize, height: dotSize)
         if breathing {
             ctx?.saveGState()
-            ctx?.setShadow(offset: .zero, blur: 6 + 6 * pulse, color: Self.adjustBlue.withAlphaComponent(0.9).cgColor)
-            Self.adjustBlue.withAlphaComponent(0.55 + 0.45 * pulse).setFill()
+            ctx?.setShadow(offset: .zero, blur: 6 + 6 * pulse, color: Self.adjustAccent.withAlphaComponent(0.9).cgColor)
+            Self.adjustAccent.withAlphaComponent(0.55 + 0.45 * pulse).setFill()
             NSBezierPath(ovalIn: dot).fill()
             ctx?.restoreGState()
         } else {
@@ -142,8 +144,8 @@ final class EdgeHandleView: NSView {
             let fillH = pullDistance * CGFloat(progress)
             let fill = CGRect(x: x, y: armY - fillH, width: 4, height: fillH)
             ctx?.saveGState()
-            ctx?.setShadow(offset: .zero, blur: 8, color: Self.adjustBlue.cgColor)
-            Self.adjustBlue.withAlphaComponent(0.75 + 0.25 * CGFloat(progress)).setFill()
+            ctx?.setShadow(offset: .zero, blur: 8, color: Self.adjustAccent.cgColor)
+            Self.adjustAccent.withAlphaComponent(0.75 + 0.25 * CGFloat(progress)).setFill()
             NSBezierPath(roundedRect: fill, xRadius: 2, yRadius: 2).fill()
             ctx?.restoreGState()
             // Zipper teeth along the filled part.
@@ -157,7 +159,7 @@ final class EdgeHandleView: NSView {
             let tab = CGRect(x: x - 2, y: armY - fillH - 5, width: 8, height: 8)
             NSColor.white.setFill()
             NSBezierPath(roundedRect: tab, xRadius: 2.5, yRadius: 2.5).fill()
-            Self.adjustBlue.setStroke()
+            Self.adjustAccent.setStroke()
             let tabPath = NSBezierPath(roundedRect: tab, xRadius: 2.5, yRadius: 2.5)
             tabPath.lineWidth = 1.2
             tabPath.stroke()
@@ -345,7 +347,7 @@ final class EdgeTriggerController {
         return max(screen.safeAreaInsets.top, TopGeometry.fallbackMenuBarHeight)
     }
 
-    /// Adjustment mode: shows the real handle in blue. Several sources
+    /// Adjustment mode: shows the real handle in vermilion. Several sources
     /// (the tab being open, a slider being dragged) can hold it on.
     func setAdjusting(_ on: Bool, source: String) {
         if on { adjustingSources.insert(source) } else { adjustingSources.remove(source) }

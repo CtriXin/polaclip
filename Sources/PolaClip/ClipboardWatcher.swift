@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import ImageIO
 
 /// The system clipboard, wrapped for one-time codes: writes are marked
 /// concealed and transient (nspasteboard.org), so clipboard managers,
@@ -57,6 +58,11 @@ final class ClipboardWatcher {
     private var lastImageHash: String?
 
     private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp"]
+    /// Copying >4 image files at once in Finder is a bulk file operation (moving/copying
+    /// folders/batches), not a single clipboard snippet — never choke the main thread or
+    /// flood the drawer & E2EE sync with 20+ multi-megabyte PNG re-encodes.
+    private static let maxBatchImageFiles = 4
+    nonisolated private static let maxAutoSyncImageFileBytes = 20 * 1024 * 1024
     /// Password managers and the like mark what should not be kept.
     private static let skipTypes: Set<String> = [
         "org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
@@ -93,25 +99,59 @@ final class ClipboardWatcher {
         if let bid = front?.bundleIdentifier, excludedApps().contains(bid) { return }
         let me = ClipSender(name: CrossSync.shared.deviceName, id: CrossSync.shared.deviceID, platform: "macos")
 
-        // An image file copied in Finder: keep the file itself.
+        // Image file(s) copied in Finder: keep file references without blocking the main thread.
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             let images = urls.filter { Self.imageExtensions.contains($0.pathExtension.lowercased()) }
-            let readable = images.filter(Self.canRead)
-            if !readable.isEmpty || images.count != readable.count {
-                for url in readable {
-                    let item = store.addImageFile(url, sender: me)
-                    if let data = try? Data(contentsOf: url), let png = Self.pngData(data) { onCaptured?(nil, png, item) }
+            if !images.isEmpty {
+                // Bulk multi-image selection in Finder (e.g. 20+ photos): ignore to avoid freezing Mac & flooding history.
+                guard images.count <= Self.maxBatchImageFiles else { return }
+                let readable = images.filter(Self.canRead)
+                if !readable.isEmpty {
+                    let store = self.store
+                    let onCaptured = self.onCaptured
+                    let wantSyncImages = CrossSync.shared.syncImages
+                    Task.detached(priority: .utility) {
+                        for url in readable {
+                            let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                            guard fileSize > 0, fileSize <= Self.maxAutoSyncImageFileBytes,
+                                  let raw = try? Data(contentsOf: url) else { continue }
+                            let hash = Self.sha256ImageHash(raw)
+                            let imgSize = Self.imageDimensions(data: raw)
+                            let pngForSync: Data? = wantSyncImages ? Self.pngData(raw) : nil
+                            await MainActor.run {
+                                let item = store.addImageFilePrecomputed(url, size: imgSize, hash: hash, sender: me)
+                                if let png = pngForSync { onCaptured?(nil, png, item) }
+                            }
+                        }
+                    }
+                    return
                 }
                 return
             }
         }
         // Image data: a screenshot to the clipboard, or "Copy Image".
-        if let png = imagePNG(pb) {
-            let hash = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
+        if let rawPNG = pb.data(forType: .png) {
+            let hash = SHA256.hash(data: rawPNG).map { String(format: "%02x", $0) }.joined()
             guard hash != lastImageHash else { return }
             lastImageHash = hash
-            let item = store.addImage(data: png, sender: me, isRemote: false)
-            onCaptured?(nil, png, item)
+            let item = store.addImage(data: rawPNG, sender: me, isRemote: false)
+            onCaptured?(nil, rawPNG, item)
+            return
+        }
+        if let tiff = pb.data(forType: .tiff), tiff.count <= Self.maxAutoSyncImageFileBytes * 2 {
+            let store = self.store
+            let onCaptured = self.onCaptured
+            Task { [weak self] in
+                guard let (png, hash) = await Task.detached(priority: .utility, operation: { () -> (Data, String)? in
+                    guard let png = Self.pngData(tiff) else { return nil }
+                    let hash = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
+                    return (png, hash)
+                }).value else { return }
+                guard let self, hash != self.lastImageHash else { return }
+                self.lastImageHash = hash
+                let item = store.addImage(data: png, sender: me, isRemote: false)
+                onCaptured?(nil, png, item)
+            }
             return
         }
         if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -129,13 +169,31 @@ final class ClipboardWatcher {
         return data
     }
 
-    static func canRead(_ url: URL) -> Bool {
+    nonisolated static func canRead(_ url: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
         try? handle.close()
         return true
     }
 
-    static func pngData(_ data: Data) -> Data? {
+    nonisolated static func sha256ImageHash(_ data: Data) -> String {
+        var h = SHA256()
+        h.update(data: Data("image".utf8))
+        h.update(data: Data([0]))
+        h.update(data: data)
+        return h.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Reads pixel dimensions from image headers via ImageIO without decoding the full bitmap.
+    nonisolated static func imageDimensions(data: Data) -> CGSize {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? CGFloat,
+              let h = props[kCGImagePropertyPixelHeight] as? CGFloat, w > 0, h > 0
+        else { return .zero }
+        return CGSize(width: w, height: h)
+    }
+
+    nonisolated static func pngData(_ data: Data) -> Data? {
         if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return data }
         guard let rep = NSBitmapImageRep(data: data) else { return nil }
         return rep.representation(using: .png, properties: [:])
@@ -148,12 +206,6 @@ final class ClipboardWatcher {
         }
         guard let app = front, app.bundleIdentifier != Bundle.main.bundleIdentifier else { return nil }
         return app.localizedName
-    }
-
-    private func imagePNG(_ pb: NSPasteboard) -> Data? {
-        if let png = pb.data(forType: .png) { return png }
-        guard let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
     }
 
     // MARK: Writing a card back

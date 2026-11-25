@@ -66,6 +66,10 @@ namespace PolaClip
         string filterDeviceKey = "";
         string filterKind = "all";                         // all | text | image | link | secret
         int animToken;
+        // Smooth horizontal scrolling: wheel/page input moves an eased target offset.
+        double scrollTarget = double.NaN;
+        bool scrollAnimRunning;
+        EventHandler scrollTick;
 
         public DrawerWindow()
         {
@@ -436,6 +440,7 @@ namespace PolaClip
                 VerticalAlignment = VerticalAlignment.Center,
                 Content = BuildDevicePortsPanel(devs)
             };
+            WireHorizontalWheel(mid);
             Grid.SetColumn(mid, 1);
             bar.Children.Add(mid);
 
@@ -503,6 +508,7 @@ namespace PolaClip
                 Margin = new Thickness(0, 8, 0, 4),
                 Content = BuildShelfTabs(pinboard)
             };
+            WireHorizontalWheel(shelfScroll);
             stack.Children.Add(shelfScroll);
 
             var portsScroll = new ScrollViewer
@@ -512,8 +518,20 @@ namespace PolaClip
                 Margin = new Thickness(0, 2, 0, 2),
                 Content = BuildDevicePortsPanel(devs)
             };
+            WireHorizontalWheel(portsScroll);
             stack.Children.Add(portsScroll);
             return stack;
+        }
+
+        /// Horizontal pill strips: let a plain mouse wheel pan them left/right.
+        static void WireHorizontalWheel(ScrollViewer sv)
+        {
+            sv.PreviewMouseWheel += (s, e) =>
+            {
+                if (sv.ScrollableWidth <= 0) return;
+                e.Handled = true;
+                sv.ScrollToHorizontalOffset(Math.Max(0, Math.Min(sv.ScrollableWidth, sv.HorizontalOffset - e.Delta * 0.7)));
+            };
         }
 
         /// Matches macOS BrandMark: two overlapping Polaroids (muted back outline + warm paper front + #3D8FFF photo window).
@@ -646,12 +664,14 @@ namespace PolaClip
                     Padding = new Thickness(8, 3, 8, 3),
                     Margin = new Thickness(4, 0, 0, 0),
                     Cursor = Cursors.Hand,
-                    ToolTip = "点击取消定向发送，恢复广播给所有设备",
+                    ToolTip = "当前定向发送到「" + tLabel + "」　·　点击取消，恢复广播给所有设备",
                     Child = new TextBlock
                     {
                         Text = "➤ 定向 " + tLabel + "  ×",
                         FontFamily = ModernTheme.UiFont, FontSize = 11, FontWeight = FontWeights.SemiBold,
-                        Foreground = ModernTheme.B(Color.FromRgb(0xD9, 0x77, 0x06))
+                        Foreground = ModernTheme.B(Color.FromRgb(0xD9, 0x77, 0x06)),
+                        MaxWidth = 190,
+                        TextTrimming = TextTrimming.CharacterEllipsis
                     }
                 };
                 cancel.MouseLeftButtonUp += delegate { sync.ClearStickyTarget(); Rebuild(); };
@@ -677,7 +697,9 @@ namespace PolaClip
                 FontFamily = ModernTheme.UiFont, FontSize = 11.8,
                 FontWeight = selected ? FontWeights.SemiBold : FontWeights.Medium,
                 Foreground = selected ? Brushes.White : ModernTheme.B(theme.Ink),
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxWidth = 150,
+                TextTrimming = TextTrimming.CharacterEllipsis
             });
 
             var chip = new Border
@@ -690,7 +712,7 @@ namespace PolaClip
                 Background = selected ? ModernTheme.B(mt.Cobalt) : ModernTheme.B(theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x45, 0xFF, 0xFF, 0xFF)),
                 BorderBrush = ModernTheme.B(sticky ? Color.FromRgb(0xD9, 0x77, 0x06) : (selected ? mt.Cobalt : theme.PanelEdge)),
                 BorderThickness = new Thickness(sticky ? 1.5 : 0.8),
-                ToolTip = dev == null ? "显示全部设备内容" : "左键筛选来源 · 右键设为定向发送目标 · 可拖放卡片直发",
+                ToolTip = dev == null ? "显示全部设备内容" : dev.Name + "　·　左键筛选来源 · 右键设为定向发送目标 · 可拖放卡片直发",
                 Child = row
             };
 
@@ -870,6 +892,7 @@ namespace PolaClip
             scroller.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
             scroller.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
             scroller.Content = hStack;
+            scrollTarget = double.NaN;
 
             var host = new Grid();
             host.Children.Add(scroller);
@@ -960,11 +983,35 @@ namespace PolaClip
             ScrollHorizontal(-e.Delta * 0.85);
         }
 
+        /// Eased horizontal scroll: repeated wheel notches accumulate onto one animated target
+        /// so the strip glides instead of snapping per notch.
         void ScrollHorizontal(double delta)
         {
-            double next = Math.Max(0, Math.Min(scroller.ScrollableWidth, scroller.HorizontalOffset + delta));
-            scroller.ScrollToHorizontalOffset(next);
-            UpdatePageButtons();
+            double from = double.IsNaN(scrollTarget) ? scroller.HorizontalOffset : scrollTarget;
+            scrollTarget = Math.Max(0, Math.Min(scroller.ScrollableWidth, from + delta));
+            if (scrollAnimRunning) return;
+            scrollAnimRunning = true;
+            scrollTick = delegate
+            {
+                if (double.IsNaN(scrollTarget))
+                {
+                    scrollAnimRunning = false;
+                    CompositionTarget.Rendering -= scrollTick;
+                    return;
+                }
+                double cur = scroller.HorizontalOffset;
+                double next = cur + (scrollTarget - cur) * 0.28;
+                if (Math.Abs(scrollTarget - next) < 0.6 || cur == next)
+                {
+                    scroller.ScrollToHorizontalOffset(scrollTarget);
+                    scrollTarget = double.NaN;
+                    scrollAnimRunning = false;
+                    CompositionTarget.Rendering -= scrollTick;
+                    return;
+                }
+                scroller.ScrollToHorizontalOffset(next);
+            };
+            CompositionTarget.Rendering += scrollTick;
         }
 
         void UpdatePageButtons()

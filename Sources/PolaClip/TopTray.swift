@@ -412,8 +412,8 @@ struct KindSwitcher: View {
 // MARK: - The top-centre zone on the real screen
 
 /// The top zone, drawn on the real screen: invisible day to day except a
-/// thin dwell fill; in Settings a blue translucent bar, its dashed hit area,
-/// resize ticks and a breathing red/orange viewfinder dot.
+/// thin dwell fill; in Settings a vermilion translucent bar, its dashed hit
+/// area, resize ticks and a breathing red/orange viewfinder dot.
 final class TopHandleView: NSView {
     var zone: TopZone? { didSet { needsDisplay = true } }
     /// The contour this screen's glow hugs (notch U / island ring / bar),
@@ -432,21 +432,21 @@ final class TopHandleView: NSView {
         let wf = window.frame
         func local(_ r: CGRect) -> CGRect { r.offsetBy(dx: -wf.minX, dy: -wf.minY) }
         let ctx = NSGraphicsContext.current?.cgContext
-        let blue = EdgeHandleView.adjustBlue
+        let accent = EdgeHandleView.adjustAccent
         let bar = local(zone.visualRect)
 
         if adjusting {
             let band = CGRect(x: bar.minX, y: bounds.maxY - 8, width: bar.width, height: 8)
             ctx?.saveGState()
-            ctx?.setShadow(offset: .zero, blur: 14, color: blue.withAlphaComponent(0.9).cgColor)
-            blue.withAlphaComponent(0.42).setFill()
+            ctx?.setShadow(offset: .zero, blur: 14, color: accent.withAlphaComponent(0.9).cgColor)
+            accent.withAlphaComponent(0.42).setFill()
             NSBezierPath(roundedRect: band, xRadius: 4, yRadius: 4).fill()
             ctx?.restoreGState()
-            blue.withAlphaComponent(0.88).setFill()
+            accent.withAlphaComponent(0.88).setFill()
             NSBezierPath(roundedRect: band.insetBy(dx: 3, dy: 2.5), xRadius: 1.5, yRadius: 1.5).fill()
 
             // Resize ticks at both ends.
-            blue.setStroke()
+            accent.setStroke()
             for x in [bar.minX, bar.maxX] {
                 let tick = NSBezierPath()
                 tick.lineWidth = 2
@@ -460,7 +460,7 @@ final class TopHandleView: NSView {
             let outline = NSBezierPath(rect: CGRect(x: hit.minX + 0.5, y: hit.minY - 22, width: hit.width - 1, height: hit.height + 21))
             outline.lineWidth = 1
             outline.setLineDash([3, 3], count: 2, phase: 0)
-            blue.withAlphaComponent(0.55).setStroke()
+            accent.withAlphaComponent(0.55).setStroke()
             outline.stroke()
 
             // Breathing red/orange viewfinder dot under the bar's centre.
@@ -487,8 +487,8 @@ final class TopHandleView: NSView {
                 let w = bar.width * CGFloat(progress)
                 let fill = CGRect(x: bar.midX - w / 2, y: bounds.maxY - 2.5, width: w, height: 2.5)
                 ctx?.saveGState()
-                ctx?.setShadow(offset: .zero, blur: 6, color: blue.withAlphaComponent(0.8).cgColor)
-                blue.withAlphaComponent(0.35 + 0.5 * CGFloat(progress)).setFill()
+                ctx?.setShadow(offset: .zero, blur: 6, color: accent.withAlphaComponent(0.8).cgColor)
+                accent.withAlphaComponent(0.35 + 0.5 * CGFloat(progress)).setFill()
                 NSBezierPath(roundedRect: fill, xRadius: 1.25, yRadius: 1.25).fill()
                 ctx?.restoreGState()
             }

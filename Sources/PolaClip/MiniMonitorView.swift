@@ -24,9 +24,9 @@ struct MiniScreenInfo: Equatable {
 
 /// Settings → 触发区域: a miniature Mac screen (notch, menu bar, a Chrome
 /// vertical tab strip, a translucent Dock) with the live trigger drawn to
-/// scale. Click the top / left / right edge to switch modes; drag the blue
-/// bar to move it and its end handles to resize it. Every change goes
-/// straight to the settings, so the real screen edge moves 1:1.
+/// scale. Click the top / left / right edge to switch modes; drag the
+/// vermilion bar to move it and its end handles to resize it. Every change
+/// goes straight to the settings, so the real screen edge moves 1:1.
 struct MiniMonitorView: View {
     @ObservedObject var settings: PolaSettings
     let edge: EdgeTriggerController
@@ -59,7 +59,7 @@ struct MiniMonitorView: View {
             .onChanged { v in dragChanged(v) }
             .onEnded { v in dragEnded(v) })
         .onHover { inside in if inside { info = MiniScreenInfo.current() } }
-        .help("点击顶边 / 左边 / 右边切换模式；拖动蓝色触发条调整位置，拖动两端把手调整宽度")
+        .help("点击顶边 / 左边 / 右边切换模式；拖动朱红触发条调整位置，拖动两端把手调整宽度")
         .frame(maxWidth: .infinity)
     }
 
@@ -97,7 +97,7 @@ struct MiniMonitorView: View {
     // MARK: Drawing
 
     private func draw(_ g: inout GraphicsContext, phase: Double) {
-        let blue = Color(nsColor: EdgeHandleView.adjustBlue)
+        let accent = Color(nsColor: EdgeHandleView.adjustAccent)
         let s = screenRect
         // Bezel and stand.
         g.fill(Path(roundedRect: CGRect(x: 0, y: 0, width: width, height: height - 12), cornerRadius: 14),
@@ -126,7 +126,7 @@ struct MiniMonitorView: View {
         }
         // A Chrome-style vertical tab strip down the left.
         let tabs = CGRect(x: s.minX, y: mb.maxY, width: s.width * 0.07, height: s.height - menuBarH)
-        // A light ghost, so the blue bar, the viewfinder dot and the tray outline stay the focus.
+        // A light ghost, so the vermilion bar, the viewfinder dot and the tray outline stay the focus.
         g.fill(Path(tabs), with: .color(Color.black.opacity(0.24)))
         var ty = tabs.minY + 8
         while ty < tabs.maxY - 40 {
@@ -156,11 +156,11 @@ struct MiniMonitorView: View {
             let b = topBar
             var hit = CGRect(x: b.minX, y: s.minY, width: b.width, height: max(10, CGFloat(settings.topConfig.hitHeight) * scale + 8))
             hit = hit.insetBy(dx: 0.5, dy: 0.5)
-            g.stroke(Path(hit), with: .color(blue.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            g.fill(Path(hit), with: .color(blue.opacity(0.12)))
+            g.stroke(Path(hit), with: .color(accent.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            g.fill(Path(hit), with: .color(accent.opacity(0.12)))
             var glow = g
-            glow.addFilter(.shadow(color: blue.opacity(0.9), radius: 6))
-            glow.fill(Path(roundedRect: b, cornerRadius: 2.5), with: .color(blue.opacity(0.9)))
+            glow.addFilter(.shadow(color: accent.opacity(0.9), radius: 6))
+            glow.fill(Path(roundedRect: b, cornerRadius: 2.5), with: .color(accent.opacity(0.9)))
             let dot = CGRect(x: b.midX - 3 - pulse, y: hit.maxY + 4, width: 6 + 2 * pulse, height: 6 + 2 * pulse)
             var dg = g
             dg.addFilter(.shadow(color: dotColor, radius: 4))
@@ -170,11 +170,11 @@ struct MiniMonitorView: View {
             for b in sideBars() {
                 let hitW = max(8, CGFloat(settings.hitWidth) * scale + 4)
                 let hit = CGRect(x: b.minX < s.midX ? s.minX : s.maxX - hitW, y: b.minY, width: hitW, height: b.height).insetBy(dx: 0.5, dy: 0.5)
-                g.stroke(Path(hit), with: .color(blue.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                g.fill(Path(hit), with: .color(blue.opacity(0.12)))
+                g.stroke(Path(hit), with: .color(accent.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                g.fill(Path(hit), with: .color(accent.opacity(0.12)))
                 var glow = g
-                glow.addFilter(.shadow(color: blue.opacity(0.9), radius: 6))
-                glow.fill(Path(roundedRect: b, cornerRadius: 2.5), with: .color(blue.opacity(0.9)))
+                glow.addFilter(.shadow(color: accent.opacity(0.9), radius: 6))
+                glow.fill(Path(roundedRect: b, cornerRadius: 2.5), with: .color(accent.opacity(0.9)))
                 let dx: CGFloat = b.minX < s.midX ? hitW + 5 : -hitW - 11
                 let dot = CGRect(x: b.minX + dx, y: b.midY - 3 - pulse, width: 6 + 2 * pulse, height: 6 + 2 * pulse)
                 var dg = g
@@ -184,7 +184,7 @@ struct MiniMonitorView: View {
         }
         for (_, r) in handles() {
             g.fill(Path(roundedRect: r, cornerRadius: 3), with: .color(.white))
-            g.stroke(Path(roundedRect: r, cornerRadius: 3), with: .color(blue), lineWidth: 1.5)
+            g.stroke(Path(roundedRect: r, cornerRadius: 3), with: .color(accent), lineWidth: 1.5)
         }
 
         // Mode label.

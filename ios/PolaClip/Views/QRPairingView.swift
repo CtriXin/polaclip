@@ -193,6 +193,27 @@ struct QRPairingView: View {
             }
 
             if let g = sync.group {
+                // Crisp capability capsules matching macOS SyncBadge / Windows pills:
+                // 🔒 E2EE + ⚡ 局域网优先 + active relay host domain.
+                HStack(spacing: 6) {
+                    groupBadge(icon: "lock.shield.fill", text: "E2EE", tint: PolaTheme.coral)
+                    if g.relay.isEmpty || !g.hub.isEmpty {
+                        groupBadge(
+                            icon: "bolt.fill",
+                            text: lanDirectActive ? "局域网直连中" : "局域网优先",
+                            tint: PolaTheme.emerald
+                        )
+                    }
+                    if !g.relay.isEmpty {
+                        groupBadge(
+                            icon: sync.crossNetworkUnavailable ? "exclamationmark.icloud" : "icloud.fill",
+                            text: Self.relayHostLabel(g.relay),
+                            tint: sync.crossNetworkUnavailable ? PolaTheme.ochre : .secondary
+                        )
+                    }
+                    Spacer(minLength: 0)
+                }
+
                 VStack(alignment: .leading, spacing: 4) {
                     Text(g.relay.isEmpty ? g.hub : g.relay).font(.system(.caption, design: .monospaced)).foregroundStyle(PolaTheme.ink)
                     Text("组：\(g.roomID.prefix(8))… · 密钥轮次 \(g.epoch) · 主机 \(g.ownerName)")
@@ -237,6 +258,32 @@ struct QRPairingView: View {
         .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+    }
+
+    private var lanDirectActive: Bool { sync.devices.contains { $0.lanDirect } }
+
+    /// Small capsule capability badge — same visual grammar as macOS `SyncBadge` / Windows pills.
+    private func groupBadge(icon: String, text: String, tint: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 9, weight: .bold))
+            Text(text)
+                .font(.system(size: 10, weight: .bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(tint.opacity(0.10), in: Capsule())
+        .overlay(Capsule().strokeBorder(tint.opacity(0.22), lineWidth: 0.6))
+    }
+
+    /// Bare host domain for the relay capsule (`https://host/path` → `host`), matching macOS.
+    private static func relayHostLabel(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "未配置" }
+        if let host = URL(string: raw)?.host, !host.isEmpty { return host }
+        return raw
     }
 
     private var nearbyHostsCard: some View {

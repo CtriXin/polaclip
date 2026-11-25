@@ -264,7 +264,7 @@ struct GeneralTab: View {
                         }
                     }
                 }
-                Text("默认 ⌃⌥P，不与 Clipline 的 ⌃⌥T 冲突。抽屉内：⌘1–9 复制、←→ 选择、Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组、⌥ 翻看密钥、Esc 收起。")
+                Text("默认 ⌃⌥P 随时打开抽屉。抽屉内：⌘1–9 复制、←→ 选择、Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组、⌥ 翻看密钥、Esc 收起。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("收集") {
@@ -321,7 +321,7 @@ struct EdgeTriggerTab: View {
                     }
                     .controlSize(.regular)
                     .frame(maxWidth: .infinity)
-                    Text("点击迷你屏的顶边 / 左边 / 右边即可切换模式（⇧ 点击另一侧 = 双侧）；直接拖动蓝色触发条与两端把手调整位置和宽窄。")
+                    Text("点击迷你屏的顶边 / 左边 / 右边即可切换模式（⇧ 点击另一侧 = 双侧）；直接拖动朱红触发条与两端把手调整位置和宽窄。")
                         .font(.caption).foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -475,7 +475,7 @@ struct EdgeTriggerTab: View {
         } header: {
             Text("暗盒尺寸")
         } footer: {
-            Text("迷你屏中蓝色触发条下方的半透明轮廓就是展开后的暗盒；开启实时联调预览时，真实暗盒同步展开，拖动宽度或切换卡片尺寸即时缩放。")
+            Text("迷你屏中朱红触发条下方的半透明轮廓就是展开后的暗盒；开启实时联调预览时，真实暗盒同步展开，拖动宽度或切换卡片尺寸即时缩放。")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -552,6 +552,7 @@ struct SyncTab: View {
     @State private var pasteResult: String?
     @State private var pasteIsError = false
     @State private var sasInput = ""
+    @FocusState private var sasFocused: Bool
     @State private var confirmKick: CrossSync.RemoteDevice?
     @State private var confirmLeave = false
     @State private var advancedRelayOpen: Bool
@@ -615,9 +616,24 @@ struct SyncTab: View {
             } header: { Text("隐私与中继说明") }
         }
         .formStyle(.grouped)
-        .onAppear { if !sync.isPaired { lan.start() } }
+        .onAppear {
+            guard !sync.isPaired else { return }
+            lan.start()
+            // Pre-warm the built-in relay badge (§4.7 limits), so the green
+            // pill shows profile + size caps immediately, not after a send.
+            let stale = sync.relayLimits.map { Date().timeIntervalSince($0.fetchedAt) > 3600 } ?? true
+            if stale, !sync.effectiveRelay.isEmpty {
+                Task { await sync.refreshRelayHealth(base: sync.effectiveRelay) }
+            }
+        }
         .onDisappear { lan.stop(); reveal.hide() }
         .onChange(of: sync.isPaired) { _, paired in if paired { lan.stop() } else { lan.start() } }
+        .onChange(of: sync.pairingWindow.open) { _, open in
+            guard open else { return }
+            sasInput = ""
+            // The field only exists once the window opens; focus after layout.
+            DispatchQueue.main.async { sasFocused = true }
+        }
         .alert("断开 \(confirmKick?.name ?? "")？", isPresented: Binding(get: { confirmKick != nil }, set: { if !$0 { confirmKick = nil } })) {
             Button("断开并轮换组密钥", role: .destructive) {
                 if let d = confirmKick { Task { await sync.kickDevice(d) } }
@@ -754,6 +770,7 @@ struct SyncTab: View {
                                 ProgressView().controlSize(.small)
                             }
                             Text(creatingMode == .cloudE2EE ? "创建中…" : "一键创建 E2EE 组")
+                                .lineLimit(1).minimumScaleFactor(0.85)
                                 .frame(maxWidth: .infinity)
                         }
                     }
@@ -775,6 +792,7 @@ struct SyncTab: View {
                                 ProgressView().controlSize(.small)
                             }
                             Text(creatingMode == .lanOnly ? "开启中…" : "开启本机 Hub")
+                                .lineLimit(1).minimumScaleFactor(0.85)
                                 .frame(maxWidth: .infinity)
                         }
                     }
@@ -792,6 +810,7 @@ struct SyncTab: View {
                         importFromClipboard()
                     } label: {
                         Text("从剪贴板导入链接")
+                            .lineLimit(1).minimumScaleFactor(0.85)
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -1021,6 +1040,11 @@ struct SyncTab: View {
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
                                 .labelsHidden()
+                                .focused($sasFocused)
+                                .onChange(of: sasInput) { _, v in
+                                    let clean = Self.sanitizeSAS(v)
+                                    if clean != v { sasInput = clean }
+                                }
                                 .onSubmit { submitSAS() }
                             Button("确认加入") { submitSAS() }
                                 .buttonStyle(.borderedProminent)
@@ -1066,6 +1090,13 @@ struct SyncTab: View {
                 .padding(.vertical, 2)
             }
         }
+    }
+
+    /// Digits only, ≤ 6, grouped "482 916" — pasted "482-916" / "482,916"
+    /// cleans up the same way; `V3.normalizeSAS` strips the display space.
+    static func sanitizeSAS(_ raw: String) -> String {
+        let d = String(raw.filter { $0.isASCII && $0.isNumber }.prefix(6))
+        return d.count > 3 ? "\(d.prefix(3)) \(d.dropFirst(3))" : d
     }
 
     private func submitSAS() {
@@ -1238,14 +1269,14 @@ struct SetupCard<Action: View>: View {
             action()
         }
         .padding(11)
-        .frame(maxWidth: .infinity, minHeight: 162, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 162, maxHeight: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(highlighted ? Paper.accent.opacity(0.06) : Color.primary.opacity(0.04))
+                .fill(highlighted ? Paper.accent.opacity(0.08) : Color.primary.opacity(0.05))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(highlighted ? Paper.accent.opacity(0.35) : Color.primary.opacity(0.09), lineWidth: 1)
+                .strokeBorder(highlighted ? Paper.accent.opacity(0.45) : Color.primary.opacity(0.12), lineWidth: 1)
         )
     }
 }

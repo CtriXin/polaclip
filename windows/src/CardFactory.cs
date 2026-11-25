@@ -112,6 +112,12 @@ namespace PolaClip
             tg.Children.Add(rot);
             tg.Children.Add(lift);
 
+            double baseShadowOpacity = theme.Dark ? 0.55 : 0.20;
+            var cardShadow = new DropShadowEffect
+            {
+                BlurRadius = 14, ShadowDepth = 3, Direction = 270,
+                Opacity = baseShadowOpacity, Color = Colors.Black
+            };
             var card = new Border
             {
                 Background = B(theme.Paper),
@@ -121,11 +127,7 @@ namespace PolaClip
                 Margin = horizontalTray ? new Thickness(6, 8, 6, 10) : new Thickness(10, 6, 10, 10),
                 RenderTransform = tg,
                 RenderTransformOrigin = new Point(0.5, 0.5),
-                Effect = new DropShadowEffect
-                {
-                    BlurRadius = 14, ShadowDepth = 3, Direction = 270,
-                    Opacity = theme.Dark ? 0.55 : 0.20, Color = Colors.Black
-                },
+                Effect = cardShadow,
                 Cursor = Cursors.Hand,
                 SnapsToDevicePixels = true
             };
@@ -166,9 +168,9 @@ namespace PolaClip
             var stamp = new Border
             {
                 BorderBrush = B(theme.Brand),
-                BorderThickness = new Thickness(2),
+                BorderThickness = new Thickness(2.2),
                 CornerRadius = new CornerRadius(4),
-                Background = B(Color.FromArgb(0xE8, theme.Paper.R, theme.Paper.G, theme.Paper.B)),
+                Background = B(Color.FromArgb(0xF2, theme.Paper.R, theme.Paper.G, theme.Paper.B)),
                 Padding = new Thickness(9, 3, 9, 3),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -194,12 +196,16 @@ namespace PolaClip
             card.MouseEnter += delegate
             {
                 rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(120)));
-                lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-4, TimeSpan.FromMilliseconds(120)));
+                lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-5, TimeSpan.FromMilliseconds(120)));
+                cardShadow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(20, TimeSpan.FromMilliseconds(140)));
+                cardShadow.BeginAnimation(DropShadowEffect.OpacityProperty, new DoubleAnimation(Math.Min(0.85, baseShadowOpacity + 0.14), TimeSpan.FromMilliseconds(140)));
             };
             card.MouseLeave += delegate
             {
                 rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(tilt, TimeSpan.FromMilliseconds(160)));
                 lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)));
+                cardShadow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(14, TimeSpan.FromMilliseconds(160)));
+                cardShadow.BeginAnimation(DropShadowEffect.OpacityProperty, new DoubleAnimation(baseShadowOpacity, TimeSpan.FromMilliseconds(160)));
             };
 
             Point? down = null;
@@ -493,7 +499,8 @@ namespace PolaClip
                 FontWeight = FontWeights.Medium,
                 Foreground = B(theme.Muted),
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 86
+                MaxWidth = 86,
+                ToolTip = who
             });
             left.Children.Add(whoRow);
             var stripe = new TriColorStripe { Margin = new Thickness(0, 4, 0, 0) };

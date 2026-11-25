@@ -236,10 +236,18 @@ final class ClipStore: ObservableObject {
     /// An image file that already exists (a screenshot, a file copied in Finder).
     @discardableResult
     func addImageFile(_ url: URL, sender: ClipSender, isRemote: Bool = false) -> ClipItem? {
-        guard let data = try? Data(contentsOf: url), let image = NSImage(data: data) else { return nil }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let size = ClipboardWatcher.imageDimensions(data: data)
+        guard size != .zero || NSImage(data: data) != nil else { return nil }
         let hash = Self.hash(data, kind: "image")
+        return addImageFilePrecomputed(url, size: size, hash: hash, sender: sender, isRemote: isRemote)
+    }
+
+    /// Fast main-actor insert for image files whose hash and dimensions were computed off-thread.
+    @discardableResult
+    func addImageFilePrecomputed(_ url: URL, size: CGSize, hash: String, sender: ClipSender, isRemote: Bool = false) -> ClipItem? {
         if let existing = bringToTopIfPresent(hash) { return existing }
-        let item = ClipItem(kind: .image, text: nil, imageURL: url, imageSize: image.size, sender: sender,
+        let item = ClipItem(kind: .image, text: nil, imageURL: url, imageSize: size, sender: sender,
                             isRemote: isRemote, contentHash: hash)
         insert(item)
         return item

@@ -238,6 +238,30 @@ namespace PolaClip
             }
         }
 
+        /// §4.7/§10.5 live relay info for the Sync tab badge, e.g.
+        /// "polaclip.evilsngx.ccwu.cc · public · 文本 ≤ 256 KB · 图片 ≤ 5.0 MB".
+        /// Equal to RelayStatusLine whenever no finer-grained info exists.
+        public string RelayInfoLine
+        {
+            get
+            {
+                string rel = EffectiveRelay;
+                if (rel.Length == 0) return RelayConfig.MissingRelayNotice;
+                var g = Group;
+                if (g != null && g.RelayClosed) return "中继已关闭此组，跨网络同步不可用";
+                string host = rel;
+                try
+                {
+                    var u = new Uri(rel);
+                    if (!string.IsNullOrEmpty(u.Host)) host = u.Host;
+                }
+                catch (Exception) { }
+                var l = Limits;
+                if (l == null) return host + (CrossNetworkUnavailable ? " · 暂不可用" : " · 探测中…");
+                return host + " · " + l.Profile + " · 文本 ≤ " + FormatSize(l.MaxText) + " · 图片 ≤ " + FormatSize(l.MaxImage);
+            }
+        }
+
         public string TransportLabel
         {
             get

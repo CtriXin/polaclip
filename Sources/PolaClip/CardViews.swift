@@ -597,9 +597,11 @@ struct SecretBackFace: View {
     }
 }
 
-/// The tilted vermilion rubber-ink stamp.
+/// The tilted vermilion rubber-ink stamp. Multiply only on light paper: on
+/// the dark card it would multiply down to near-black and go unreadable.
 struct CopiedStamp: View {
     var compact = false
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
         Text("✓ COPIED")
             .font(.system(size: compact ? 12.5 : 15, weight: .black, design: .monospaced))
@@ -609,7 +611,7 @@ struct CopiedStamp: View {
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Paper.vermilion, lineWidth: 2.2))
             .rotationEffect(.degrees(-7))
             .opacity(0.9)
-            .blendMode(.multiply)
+            .blendMode(scheme == .dark ? .normal : .multiply)
             .allowsHitTesting(false)
     }
 }

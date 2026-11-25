@@ -723,16 +723,31 @@ final class ClipCards {
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             photo.addView(iv, new FrameLayout.LayoutParams(-1, -1));
         } else {
+            // Refined Polaroid photo placeholder: camera medallion + "照片 · 1.7 MB" + coral "轻触加载" pill
             LinearLayout ph = new LinearLayout(ctx);
             ph.setOrientation(LinearLayout.VERTICAL);
             ph.setGravity(Gravity.CENTER);
-            ImageView camIc = ui.icon(R.drawable.ic_camera, 22, ui.muted());
-            ((LinearLayout.LayoutParams) camIc.getLayoutParams()).gravity = Gravity.CENTER_HORIZONTAL;
-            ph.addView(camIc);
-            TextView t = ui.label(it.text, 11.5f, ui.muted(), false);
-            t.setPadding(0, ui.dp(5), 0, 0);
+
+            FrameLayout icWrap = new FrameLayout(ctx);
+            icWrap.setBackground(ui.oval(Ui.withAlpha(ui.muted(), 24), 0, 0));
+            ImageView camIc = ui.icon(R.drawable.ic_camera, compact ? 15 : 19, ui.muted());
+            icWrap.addView(camIc, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+            ph.addView(icWrap, new LinearLayout.LayoutParams(ui.dp(compact ? 30 : 40), ui.dp(compact ? 30 : 40)));
+
+            String size = ClipFormat.sizeLabel(it);
+            TextView t = ui.label("图片".equals(size) ? "照片" : "照片 · " + size, compact ? 11.5f : 12.5f, ui.text(), true);
             t.setGravity(Gravity.CENTER);
+            t.setPadding(0, ui.dp(compact ? 5 : 8), 0, 0);
             ph.addView(t);
+
+            TextView hint = ui.label("轻触加载", compact ? 10.5f : 11f, Ui.CORAL, true);
+            hint.setGravity(Gravity.CENTER);
+            hint.setPadding(ui.dp(compact ? 9 : 12), ui.dp(3.5f), ui.dp(compact ? 9 : 12), ui.dp(3.5f));
+            hint.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 30), 12, Ui.withAlpha(Ui.CORAL, 64), 1));
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-2, -2);
+            hlp.topMargin = ui.dp(compact ? 5 : 7);
+            ph.addView(hint, hlp);
+
             photo.addView(ph, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         }
         return photo;

@@ -80,21 +80,45 @@ final class PairingUi {
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setPadding(ui.dp(22), ui.dp(12), ui.dp(22), ui.dp(4));
-        final TextView hint = ui.label("正在连接主机…", 13.5f, ui.muted(), false);
+        box.setPadding(ui.dp(20), ui.dp(6), ui.dp(20), ui.dp(4));
+
+        final TextView hint = ui.label("正在连接主机…", 13f, ui.muted(), false);
         hint.setGravity(Gravity.CENTER);
         box.addView(hint);
-        final TextView sas = ui.label("··· ···", 44f, ui.text(), true);
+
+        // Crisp vermilion-accented Polaroid card container around the 6-digit code
+        LinearLayout card = new LinearLayout(act);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(ui.dp(18), ui.dp(14), ui.dp(18), ui.dp(15));
+        card.setBackground(ui.round(ui.surface(), 16, Ui.withAlpha(Ui.CORAL, 110), 1.3f));
+        ui.softCardShadow(card, 4);
+
+        TextView cap = ui.label("本机 6 位校验码", 11.5f, Ui.CORAL, true);
+        cap.setLetterSpacing(0.06f);
+        card.addView(cap);
+        final TextView sas = ui.label("··· ···", 40f, ui.text(), true);
         sas.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         sas.setLetterSpacing(0.08f);
         sas.setGravity(Gravity.CENTER);
-        sas.setPadding(0, ui.dp(14), 0, ui.dp(10));
-        box.addView(sas);
-        final View dash = ui.vermilionDash(28, 3f);
-        box.addView(dash);
-        final TextView foot = ui.label("校验码只用于确认这台手机，主机上输入即可，无需复制。", 12f, ui.faint(), false);
+        sas.setPadding(0, ui.dp(8), 0, ui.dp(9));
+        card.addView(sas);
+        card.addView(ui.vermilionDash(28, 3f));
+
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+        clp.topMargin = ui.dp(12);
+        box.addView(card, clp);
+
+        TextView step1 = ui.label("① 在电脑的「添加新设备」窗口输入上方 6 位数字", 12.5f, ui.muted(), false);
+        step1.setPadding(ui.dp(2), ui.dp(14), 0, 0);
+        box.addView(step1);
+        TextView step2 = ui.label("② 核对通过后自动完成加密绑定", 12.5f, ui.muted(), false);
+        step2.setPadding(ui.dp(2), ui.dp(6), 0, 0);
+        box.addView(step2);
+
+        final TextView foot = ui.label("校验码只用于确认这台手机，主机上输入即可，无需复制。", 11.5f, ui.faint(), false);
         foot.setGravity(Gravity.CENTER);
-        foot.setPadding(0, ui.dp(12), 0, 0);
+        foot.setPadding(0, ui.dp(10), 0, 0);
         box.addView(foot);
 
         final AlertDialog dlg = new AlertDialog.Builder(act)
@@ -113,7 +137,7 @@ final class PairingUi {
                 String status = eng.joinStatus();
                 if (code != null) {
                     sas.setText(V3Crypto.formatSas(code));
-                    hint.setText("在电脑上的「添加设备」窗口输入下面的 6 位数字");
+                    hint.setText("校验码已生成 · 等待电脑核对");
                 } else if (status == null) {
                     dlg.dismiss();
                     boolean ok = SyncPrefs.isPaired(act);

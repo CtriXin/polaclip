@@ -1,714 +1,891 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PolaClip · 拍立贴</title>
-<meta name="description" content="PolaClip 拍立贴 — The Polaroid Edge-Pocket Clipboard for All Your Devices. macOS · Windows · Android · iOS beta.">
+<title>PolaClip 拍立贴 — 屏幕顶边的拍立得剪贴板</title>
+<meta name="description" content="PolaClip 拍立贴：面向 macOS、Windows、Android 与 iOS 的端到端加密跨端剪贴板。截图无声入刘海，顶部正中落下拍立得暗盒，同网局域网直连，开源免费。">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/brand/web/favicon-32.png">
 <link rel="apple-touch-icon" href="assets/brand/web/apple-touch-icon.png">
 <style>
 :root{
-  --paper:#F7F4EE; --surface:#FFFDF8; --ink:#191816; --muted:#6C675D; --line:#DDD6C8;
-  --accent:#FF5A36; --accent-ink:#fff;
-  --polaroid:#F9F6F0; --polaroid-ink:#22201C; --photo:#EDE7DA;
-  --wall-a:#E9E3D6; --wall-b:#D6CDBB; --bar:rgba(247,244,238,.78);
-  --shadow:0 24px 60px rgba(60,48,30,.16);
+  --bg:#F7F9FB;
+  --surface:#FFFFFF;
+  --surface-subtle:#EFF3F7;
+  --ink:#111418;
+  --muted:#4F5966;
+  --faint:#7C8796;
+  --line:#DFE5ED;
+  --line-strong:#C8D2DF;
+  --accent:#FF5A36;
+  --accent-hover:#E84B28;
+  --accent-soft:rgba(255,90,54,.09);
+  --emerald:#168B55;
+  --emerald-soft:rgba(22,139,85,.10);
+  --shadow-sm:0 1px 2px rgba(15,23,42,.05),0 6px 18px rgba(15,23,42,.04);
+  --shadow-lg:0 24px 60px rgba(15,23,42,.09),0 2px 8px rgba(15,23,42,.04);
+  --radius-btn:8px;
+  --radius-card:12px;
+  --radius-stage:14px;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Inter","PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;
   --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
-  --sans:"Helvetica Neue",-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Noto Sans SC","Microsoft YaHei",Arial,sans-serif;
   color-scheme:light;
-}
-:root[data-theme="dark"]{
-  --paper:#141412; --surface:#1D1C19; --ink:#F4F0E8; --muted:#A39E92; --line:#34312C;
-  --polaroid:#2B2A27; --polaroid-ink:#EFEAE0; --photo:#1A1917;
-  --wall-a:#22211E; --wall-b:#151412; --bar:rgba(20,20,18,.72);
-  --shadow:0 24px 60px rgba(0,0,0,.5);
-  color-scheme:dark;
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
-body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 var(--sans);-webkit-font-smoothing:antialiased;transition:background .3s,color .3s}
-a{color:inherit}
-button{font:inherit;color:inherit;cursor:pointer}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--ink);
+  font:15.5px/1.62 var(--sans);
+  -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
+}
+img{display:block;max-width:100%}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+
+.wrap{max-width:1160px;margin:0 auto;padding:0 24px}
 .mono{font-family:var(--mono)}
-.stripe{display:inline-flex;vertical-align:middle}
-.stripe i{display:block;width:22px;height:3.5px;border-radius:99px;background:var(--accent)}
-.eyebrow{font:700 12px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin:0 0 16px;display:flex;align-items:center;gap:10px}
+.ico{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
-/* nav */
-.nav{position:sticky;top:0;z-index:50;background:var(--bar);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
-.nav .wrap{display:flex;align-items:center;gap:20px;height:64px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.06em;text-decoration:none}
-.brand img{width:30px;height:30px;border-radius:7px}
-.nav nav{margin-left:auto;display:flex;gap:22px;font-size:14px}
-.nav nav a{text-decoration:none;color:var(--muted)}.nav nav a:hover{color:var(--ink)}
-.pill{border:1px solid var(--line);background:transparent;border-radius:99px;padding:6px 13px;font-size:13px;line-height:1.2}
-.pill:hover{border-color:var(--ink)}
-.tools{display:flex;gap:8px}
-@media(max-width:820px){.nav nav{display:none}.tools{margin-left:auto}}
+/* Header */
+.nav{
+  position:sticky;top:0;z-index:40;
+  background:rgba(247,249,251,.86);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  border-bottom:1px solid var(--line);
+}
+.nav .wrap{height:60px;display:flex;align-items:center;gap:28px}
+.brand{display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:15.5px;letter-spacing:-.015em}
+.brand img{width:26px;height:26px;border-radius:6px;box-shadow:0 1px 4px rgba(15,23,42,.12)}
+.brand span.zh{font-weight:500;color:var(--muted);font-size:14px;margin-left:-2px}
+.nav-links{display:flex;align-items:center;gap:24px;margin-left:auto;font-size:14px;font-weight:500;color:var(--muted)}
+.nav-links a:hover{color:var(--ink)}
+.nav-actions{display:flex;align-items:center;gap:10px}
+.lang-btn{
+  height:32px;padding:0 10px;border-radius:var(--radius-btn);
+  border:1px solid var(--line);background:var(--surface);
+  font:600 12.5px/1 var(--mono);color:var(--muted);
+}
+.lang-btn:hover{border-color:var(--line-strong);color:var(--ink)}
+.nav-cta{
+  height:32px;padding:0 14px;border-radius:var(--radius-btn);
+  background:var(--accent);color:#fff;
+  display:inline-flex;align-items:center;gap:6px;
+  font-size:13.5px;font-weight:600;
+  transition:background .15s;
+}
+.nav-cta:hover{background:var(--accent-hover)}
+@media(max-width:780px){
+  .nav-links{display:none}
+  .nav-actions{margin-left:auto}
+}
 
-/* hero */
-.hero{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.25fr);gap:56px;align-items:center;padding:72px 0 48px}
-.hero h1{font-size:clamp(44px,6.4vw,84px);line-height:.98;letter-spacing:-.035em;margin:0 0 22px;font-weight:800}
-.hero h1 em{font-style:normal;color:var(--accent)}
-.hero .lede{font-size:19px;color:var(--muted);max-width:30em;margin:0 0 28px}
-.emblem{display:flex;align-items:center;gap:16px;margin-bottom:26px}
-.emblem img{width:84px;height:84px;border-radius:19px;box-shadow:0 10px 28px rgba(0,0,0,.18)}
-.emblem small{font:600 12px/1.5 var(--mono);letter-spacing:.08em;color:var(--muted)}
-.cta{display:flex;flex-wrap:wrap;gap:12px}
-.btn{display:inline-flex;align-items:center;gap:8px;padding:12px 20px;border-radius:99px;border:1px solid var(--ink);background:var(--ink);color:var(--paper);text-decoration:none;font-weight:700;font-size:15px}
-.btn.alt{background:transparent;color:var(--ink);border-color:var(--line)}
-.btn:hover{transform:translateY(-1px)}
-@media(max-width:940px){.hero{grid-template-columns:1fr;gap:36px;padding-top:40px}}
+/* Hero */
+.hero{padding:64px 0 44px}
+.hero-copy{max-width:760px;margin:0 auto 36px;text-align:center}
+.hero h1{
+  margin:0 0 16px;
+  font-size:clamp(34px,5.2vw,58px);
+  line-height:1.08;
+  letter-spacing:-.035em;
+  font-weight:800;
+  color:var(--ink);
+}
+.hero h1 .dash{
+  display:inline-block;width:28px;height:5px;border-radius:3px;
+  background:var(--accent);vertical-align:middle;margin:0 10px 4px 12px;
+}
+.hero .lede{
+  margin:0 auto 26px;
+  max-width:54ch;
+  font-size:clamp(16px,1.8vw,18px);
+  line-height:1.6;
+  color:var(--muted);
+}
+.hero-actions{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;
+}
+.btn-primary{
+  height:44px;padding:0 22px;border-radius:var(--radius-btn);
+  background:var(--accent);color:#fff;
+  display:inline-flex;align-items:center;gap:8px;
+  font-size:15px;font-weight:600;
+  box-shadow:0 2px 8px rgba(255,90,54,.24);
+  transition:background .15s,transform .12s;
+}
+.btn-primary:hover{background:var(--accent-hover);transform:translateY(-1px)}
+.btn-secondary{
+  height:44px;padding:0 18px;border-radius:var(--radius-btn);
+  background:var(--surface);color:var(--ink);
+  border:1px solid var(--line-strong);
+  display:inline-flex;align-items:center;gap:8px;
+  font-size:14.5px;font-weight:600;
+  transition:border-color .15s,background .15s;
+}
+.btn-secondary:hover{border-color:var(--ink);background:#fff}
+.hero-meta{
+  margin:18px 0 0;
+  display:flex;flex-wrap:wrap;justify-content:center;gap:8px 20px;
+  font-size:13px;color:var(--faint);
+}
+.hero-meta span{display:inline-flex;align-items:center;gap:6px}
+.hero-meta .dot{width:6px;height:6px;border-radius:50%;background:var(--emerald)}
 
-/* demo screen */
-.demo-cap{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px;font-size:13px;color:var(--muted)}
-.screen{position:relative;aspect-ratio:16/10.4;border-radius:18px;overflow:hidden;border:1px solid var(--line);box-shadow:var(--shadow);background:linear-gradient(135deg,var(--wall-a),var(--wall-b));user-select:none}
-.menubar{position:absolute;inset:0 0 auto 0;height:7.2%;min-height:22px;background:var(--bar);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:space-between;padding:0 14px;font:600 11px/1 var(--mono);color:var(--muted);z-index:3}
-.menubar b{color:var(--ink)}
-.notch{position:absolute;top:0;left:50%;width:15%;min-width:84px;height:7.2%;min-height:22px;transform:translateX(-50%);background:#000;border-radius:0 0 14px 14px;z-index:5;transition:box-shadow .25s}
-.notch .dot{position:absolute;right:14%;top:50%;width:6px;height:6px;border-radius:50%;background:var(--accent);opacity:0;transform:translateY(-50%)}
-.screen.tray-open .notch,.notch.glow{box-shadow:0 2px 0 var(--accent),0 6px 18px rgba(255,90,54,.55)}
-.notch.shutter .dot{animation:blink .5s 2}
-@keyframes blink{0%,100%{opacity:0}50%{opacity:1}}
-.rail{position:absolute;left:0;top:7.2%;bottom:0;width:7%;min-width:34px;background:color-mix(in srgb,var(--ink) 9%,transparent);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:8px;padding:10px 6px;align-items:center;z-index:1}
-.rail i{display:block;width:100%;height:28px;border-radius:6px;background:color-mix(in srgb,var(--ink) 12%,transparent)}
-.rail span{font:600 8px/1.2 var(--mono);color:var(--muted);text-align:center;margin-top:auto}
-.win{position:absolute;border-radius:10px;background:color-mix(in srgb,var(--surface) 70%,transparent);border:1px solid var(--line)}
-.win.a{left:14%;top:20%;width:46%;height:52%}.win.b{left:42%;top:34%;width:44%;height:50%;background:color-mix(in srgb,var(--surface) 88%,transparent)}
-.win::before{content:"";position:absolute;left:10px;top:9px;width:30px;height:6px;background:radial-gradient(circle,var(--accent) 3px,transparent 3.5px) 0 0/10px 6px repeat-x;opacity:.7}
-.win p{margin:34px 14px 0;font:12px/1.7 var(--mono);color:var(--muted)}
-.zone{position:absolute;top:7.2%;left:34%;width:32%;height:5.2%;min-height:18px;border:1px dashed color-mix(in srgb,var(--accent) 70%,transparent);border-top:0;border-radius:0 0 10px 10px;background:color-mix(in srgb,var(--accent) 7%,transparent);z-index:4;display:flex;align-items:center;justify-content:center;font:700 9px/1 var(--mono);letter-spacing:.14em;color:var(--accent);padding:0;cursor:pointer;animation:hint 2.6s ease-in-out infinite}
-.screen.tray-open .zone{opacity:0;pointer-events:none;animation:none}
-@keyframes hint{0%,100%{background:color-mix(in srgb,var(--accent) 5%,transparent)}50%{background:color-mix(in srgb,var(--accent) 18%,transparent)}}
+.hero-stage{
+  position:relative;
+  border-radius:var(--radius-stage);
+  overflow:hidden;
+  border:1px solid var(--line);
+  background:#EEF2F6;
+  box-shadow:var(--shadow-lg);
+}
+.hero-stage img{width:100%;aspect-ratio:16/9;object-fit:cover}
 
-.tray{position:absolute;top:9.5%;left:50%;width:min(88%,640px);transform:translate(-50%,-14px) scale(.96);transform-origin:top center;opacity:0;pointer-events:none;z-index:6;background:color-mix(in srgb,var(--surface) 82%,transparent);backdrop-filter:blur(22px) saturate(1.2);-webkit-backdrop-filter:blur(22px) saturate(1.2);border:1px solid color-mix(in srgb,var(--ink) 12%,transparent);border-radius:20px;padding:12px 14px 14px;box-shadow:0 22px 50px rgba(0,0,0,.26),inset 0 1px 0 rgba(255,255,255,.4);transition:transform .22s cubic-bezier(.2,.9,.25,1),opacity .18s}
-.tray.open{transform:translate(-50%,0) scale(1);opacity:1;pointer-events:auto}
-.tray.instant{transition:none}
-.ports{display:flex;align-items:center;gap:6px;margin-bottom:10px;font-size:11px}
-.ports .lbl{font:700 9px/1 var(--mono);letter-spacing:.14em;color:var(--muted);margin-right:4px}
-.port{border:1px solid var(--line);background:transparent;border-radius:99px;padding:4px 10px;font-size:11px;line-height:1.3}
-.port.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
-.port.over{background:var(--accent);color:#fff;border-color:var(--accent);transform:scale(1.08)}
-.ports .pin{margin-left:auto;border:0;background:none;font-size:14px;opacity:.45;padding:2px 4px}
-.ports .pin[aria-pressed="true"]{opacity:1}
-.track-wrap{position:relative}
-.track{display:flex;gap:14px;overflow-x:auto;padding:6px 4px 10px;scrollbar-width:none;scroll-behavior:smooth;overscroll-behavior-x:contain}
-.track::-webkit-scrollbar{display:none}
-.nav-btn{position:absolute;top:50%;transform:translateY(-50%);width:28px;height:28px;border-radius:50%;border:1px solid var(--line);background:var(--surface);z-index:2;font-size:16px;line-height:1;padding:0;display:grid;place-items:center;box-shadow:0 4px 10px rgba(0,0,0,.14)}
-.nav-btn.l{left:-10px}.nav-btn.r{right:-10px}
-.nav-btn:hover{background:var(--ink);color:var(--paper)}
+/* Section base */
+.sec{padding:76px 0;border-top:1px solid var(--line)}
+.sec-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:32px;flex-wrap:wrap}
+.sec-head h2{
+  margin:0;
+  font-size:clamp(26px,3.4vw,38px);
+  line-height:1.14;
+  letter-spacing:-.028em;
+  font-weight:800;
+}
+.sec-head p{margin:0;color:var(--muted);max-width:46ch;font-size:15.5px}
 
-/* polaroid card */
-.pc{--cw:122px;position:relative;flex:0 0 var(--cw);width:var(--cw);aspect-ratio:1/1.22;background:var(--polaroid);color:var(--polaroid-ink);border:0;border-radius:3px;padding:6px 6px 0;text-align:left;box-shadow:0 8px 18px rgba(30,24,12,.22),0 1px 0 rgba(255,255,255,.5) inset;transform:rotate(var(--tilt,0deg));transition:transform .2s cubic-bezier(.2,.9,.3,1.2),box-shadow .2s;display:flex;flex-direction:column;overflow:hidden}
-.pc:hover,.pc:focus-visible{transform:rotate(0) translateY(-5px);box-shadow:0 16px 28px rgba(30,24,12,.3)}
-.pc .perf{position:absolute;left:1px;top:8px;bottom:36px;width:3px;background:radial-gradient(circle,var(--pf,#bbb) 1.1px,transparent 1.5px) 0 0/3px 7px repeat-y}
-.pc[data-src="mac"]{--pf:#aeb2b8}.pc[data-src="win"]{--pf:#3bb5c7}.pc[data-src="ios"]{--pf:#fff}.pc[data-src="fold"]{--pf:#9b7ad6}
-.pc .photo{flex:1;background:var(--photo);border-radius:1px;box-shadow:inset 0 1px 3px rgba(0,0,0,.25);padding:7px 7px 5px;overflow:hidden;font-size:9.5px;line-height:1.4;position:relative}
-.pc .photo::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,rgba(255,255,255,.28),transparent 38%);pointer-events:none}
-.pc .photo.txt{font-family:var(--mono);background-image:repeating-linear-gradient(transparent 0 12.5px,rgba(120,100,60,.14) 12.5px 13.5px);color:#2b2822}
-:root[data-theme="dark"] .pc .photo.txt{color:#e8e2d4;background-image:repeating-linear-gradient(transparent 0 12.5px,rgba(255,255,255,.07) 12.5px 13.5px)}
-.pc .photo.img{background:linear-gradient(160deg,#ffb48f,#ff5a36 45%,#5f3a8a)}
-.pc .photo.link{background:linear-gradient(150deg,#d9e7ff,#9db9ee);color:#12306a}
-.pc .photo.link b{display:block;font-size:13px;margin-top:6px;letter-spacing:-.01em}
-.pc .foot{height:30px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:4px;padding:0 3px;font:600 8px/1 var(--mono);color:color-mix(in srgb,var(--polaroid-ink) 62%,transparent)}
-.pc .foot .st{display:flex;flex-direction:column;gap:3px;align-items:flex-end}
-.pc .foot .stripe i{width:15px;height:2.5px}
-.pc .stamp{position:absolute;right:4px;top:10px;font:800 11px/1 var(--mono);letter-spacing:.04em;color:var(--accent);border:2px solid var(--accent);border-radius:3px;padding:3px 5px;transform:rotate(-9deg) scale(1.5);opacity:0;pointer-events:none;background:color-mix(in srgb,var(--polaroid) 70%,transparent);z-index:3;text-align:center}
-.pc.copied .stamp{animation:stamp .35s cubic-bezier(.2,1.4,.4,1) forwards}
-@keyframes stamp{to{opacity:1;transform:rotate(-9deg) scale(1)}}
-.pc .peel{position:absolute;top:0;right:0;width:0;height:0;pointer-events:none;background:linear-gradient(225deg,transparent 50%,var(--accent) 50%);border-bottom-left-radius:5px;box-shadow:-2px 2px 4px rgba(0,0,0,.2);transition:width .18s,height:.18s;z-index:2}
-.pc:hover .peel,.pc:focus-visible .peel{width:20px;height:20px}
-.pc.secret .photo{background:#1c1a17;color:#f4f0e8;display:grid;place-items:center;text-align:center}
-.pc.secret .photo::after{display:none}
-.pc.secret .conf{font:800 9px/1.3 var(--mono);letter-spacing:.16em;color:var(--accent);border:1.5px solid var(--accent);padding:4px 5px;transform:rotate(-6deg);transition:opacity .5s,filter .5s}
-.pc.secret .real{position:absolute;inset:7px;font:11px/1.4 var(--mono);opacity:0;filter:blur(6px);transition:opacity 1.2s,filter 1.2s;word-break:break-all;display:grid;place-items:center}
-.pc.secret.revealed .conf{opacity:0;filter:blur(4px)}
-.pc.secret.revealed .real{opacity:1;filter:none}
-.pc .alt-btn{position:absolute;left:8px;bottom:36px;z-index:3;font:700 8px/1 var(--mono);border:1px solid color-mix(in srgb,var(--ink) 30%,transparent);background:var(--polaroid);color:var(--polaroid-ink);border-radius:99px;padding:3px 6px;display:none}
-.pc:hover .alt-btn,.pc:focus-within .alt-btn{display:block}
-.pc[draggable="true"]{cursor:grab}
-.pc .photo.rich{font:inherit;font-size:9.5px}
-.pc .photo.rich h4{margin:0 0 3px;font-size:11px}
-.pc .photo.rich li{margin-left:10px}
+/* Signature interactive 3-scene showcase */
+.showcase{
+  display:grid;
+  grid-template-columns:minmax(0,380px) minmax(0,1fr);
+  gap:24px;
+  align-items:stretch;
+}
+.scene-list{display:flex;flex-direction:column;gap:12px}
+.scene-btn{
+  flex:1;
+  display:flex;flex-direction:column;justify-content:center;
+  text-align:left;
+  padding:18px 18px 18px 20px;
+  border-radius:var(--radius-card);
+  border:1px solid var(--line);
+  background:var(--surface);
+  transition:border-color .15s,box-shadow .15s,background .15s;
+  position:relative;
+}
+.scene-btn:hover{border-color:var(--line-strong)}
+.scene-btn[aria-selected="true"]{
+  border-color:var(--accent);
+  box-shadow:var(--shadow-sm);
+  background:#fff;
+}
+.scene-btn[aria-selected="true"]::before{
+  content:"";position:absolute;left:0;top:14px;bottom:14px;width:3px;
+  border-radius:0 3px 3px 0;background:var(--accent);
+}
+.scene-btn h3{margin:0 0 6px;font-size:16.5px;font-weight:700;letter-spacing:-.015em;display:flex;align-items:center;gap:8px}
+.scene-btn p{margin:0;font-size:13.8px;line-height:1.55;color:var(--muted)}
+.scene-btn .ico{color:var(--faint)}
+.scene-btn[aria-selected="true"] .ico{color:var(--accent)}
 
-/* sections */
-section{padding:84px 0;border-top:1px solid var(--line)}
-section h2{font-size:clamp(30px,4vw,48px);line-height:1.05;letter-spacing:-.03em;margin:0 0 14px;font-weight:800}
-section .sub{color:var(--muted);max-width:40em;margin:0 0 40px;font-size:17px}
-.grid{display:grid;gap:22px}
-.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
-.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
-.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
-@media(max-width:960px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:1fr}}
-@media(max-width:640px){.g2,.g4{grid-template-columns:1fr}}
-.panel{border:1px solid var(--line);border-radius:18px;background:var(--surface);padding:26px;position:relative;overflow:hidden}
-.panel h3{margin:0 0 8px;font-size:21px;letter-spacing:-.015em;line-height:1.25}
-.panel p{margin:0 0 14px;color:var(--muted);font-size:15px}
-.panel .no{font:700 11px/1 var(--mono);color:var(--accent);letter-spacing:.14em;margin-bottom:14px;display:block}
-.facts{list-style:none;padding:0;margin:0;font-size:13.5px;color:var(--muted)}
-.facts li{padding:6px 0;border-top:1px dashed var(--line);display:flex;gap:10px}
-.facts li::before{content:"✓";color:var(--accent);font-weight:800}
+.scene-stage{
+  border-radius:var(--radius-stage);
+  border:1px solid var(--line);
+  background:var(--surface);
+  box-shadow:var(--shadow-sm);
+  overflow:hidden;
+  display:flex;flex-direction:column;
+}
+.scene-panel{display:none;flex-direction:column;height:100%}
+.scene-panel.active{display:flex}
+.scene-media{position:relative;background:#EEF2F6;flex:1;min-height:300px;overflow:hidden}
+.scene-media img{width:100%;height:100%;object-fit:cover;display:block}
+.scene-bar{
+  padding:14px 18px;
+  border-top:1px solid var(--line);
+  background:var(--surface);
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;
+  font-size:13.5px;color:var(--muted);
+}
+.scene-bar strong{color:var(--ink);font-weight:600}
+.mini-btn{
+  height:32px;padding:0 12px;border-radius:var(--radius-btn);
+  border:1px solid var(--line-strong);background:var(--surface);
+  font-size:13px;font-weight:600;color:var(--ink);
+  display:inline-flex;align-items:center;gap:6px;
+  transition:border-color .15s,background .15s;
+}
+.mini-btn:hover{border-color:var(--ink)}
+.mini-btn.active{background:var(--ink);color:#fff;border-color:var(--ink)}
 
-/* hardware */
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:99px;padding:3px;gap:2px;margin-bottom:16px;flex-wrap:wrap}
-.seg button{border:0;background:none;border-radius:99px;padding:6px 12px;font-size:12.5px}
-.seg button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
-.hw{position:relative;height:130px;border-radius:12px;background:linear-gradient(135deg,var(--wall-a),var(--wall-b));overflow:hidden;border:1px solid var(--line)}
-.hw .shape{position:absolute;top:0;left:50%;transform:translateX(-50%);background:#000;transition:all .3s}
-.hw[data-v="notch"] .shape{width:96px;height:22px;border-radius:0 0 14px 14px}
-.hw[data-v="island"] .shape{top:10px;width:96px;height:26px;border-radius:99px}
-.hw[data-v="bar"] .shape{width:180px;height:4px;border-radius:0 0 4px 4px;background:var(--ink)}
-.hw.on[data-v="notch"] .shape{box-shadow:0 2px 0 var(--accent),0 8px 22px rgba(255,90,54,.6)}
-.hw.on[data-v="island"] .shape{box-shadow:0 0 0 3px var(--accent),0 0 22px rgba(255,90,54,.55)}
-.hw.on[data-v="bar"] .shape{background:var(--accent);height:6px;box-shadow:0 0 20px 4px rgba(255,90,54,.6)}
-.hw .blank{position:absolute;left:50%;bottom:-34px;width:34px;height:42px;background:var(--polaroid);border:1px solid var(--line);box-shadow:0 4px 8px rgba(0,0,0,.2);transform:translateX(-50%);opacity:0}
-.hw.on .blank{animation:suck 1.1s cubic-bezier(.5,0,.8,.4) forwards}
-@keyframes suck{0%{opacity:1;bottom:-34px;transform:translateX(-50%) scale(1)}70%{opacity:1}100%{opacity:0;bottom:92px;transform:translateX(-50%) scale(.25)}}
-.hw .capsule{position:absolute;left:50%;top:44px;transform:translate(-50%,-6px);font:700 10px/1 var(--mono);padding:6px 10px;border-radius:99px;background:rgba(20,20,18,.78);color:#f4f0e8;opacity:0;white-space:nowrap}
-.hw[data-v="island"] .capsule{top:52px}
-.hw.on .capsule{animation:cap 1.2s .35s forwards}
-@keyframes cap{0%{opacity:0;transform:translate(-50%,-6px)}20%,70%{opacity:1;transform:translate(-50%,0)}100%{opacity:0}}
-.hw .cap-note{position:absolute;left:12px;bottom:8px;font:600 10px/1.3 var(--mono);color:var(--muted)}
+/* Privacy screen-share comparison overlay on Scene 1 */
+.privacy-mask{
+  position:absolute;inset:0;
+  background:rgba(238,242,246,.96);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:10px;padding:24px;text-align:center;
+  opacity:0;pointer-events:none;transition:opacity .25s;
+}
+.scene-media.shared-view .privacy-mask{opacity:1;pointer-events:auto}
+.privacy-mask .tag{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:5px 10px;border-radius:var(--radius-btn);
+  background:#fff;border:1px solid var(--line);
+  font:600 12px/1 var(--mono);color:var(--emerald);
+}
+.privacy-mask p{margin:0;max-width:34ch;font-size:14.5px;color:var(--muted)}
 
-/* pinboard */
-.pin-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
-.pin-tabs button{border:1px solid var(--line);background:none;border-radius:99px;padding:5px 12px;font-size:12.5px}
-.pin-tabs button[aria-selected="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
-.lock{margin-left:auto;font:700 10px/1 var(--mono);letter-spacing:.1em;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:5px 9px}
-.pin-list{display:grid;gap:8px;min-height:150px;align-content:start}
-.pin-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font:12.5px/1.3 var(--mono);background:color-mix(in srgb,var(--paper) 60%,transparent)}
-.pin-item small{margin-left:auto;color:var(--muted);font-size:10px}
+/* OTP live capsule overlay on Scene 2 */
+.otp-toast{
+  position:absolute;top:16px;right:16px;
+  background:rgba(17,20,24,.92);color:#fff;
+  backdrop-filter:blur(12px);
+  border-radius:10px;padding:10px 14px;
+  box-shadow:0 12px 30px rgba(0,0,0,.22);
+  font-size:13px;min-width:250px;
+  transform:translateY(-10px);opacity:0;pointer-events:none;
+  transition:opacity .22s,transform .22s;
+  overflow:hidden;
+}
+.otp-toast.show{opacity:1;transform:translateY(0);pointer-events:auto}
+.otp-toast small{display:block;color:rgba(255,255,255,.68);font-size:11.5px;margin-top:2px}
+.otp-toast .burn{
+  position:absolute;left:0;right:0;bottom:0;height:2.5px;background:var(--accent);
+  transform-origin:left;transform:scaleX(1);
+}
+.otp-toast.show .burn{animation:otpBurn 60s linear forwards}
+@keyframes otpBurn{to{transform:scaleX(0)}}
 
-/* sync / otp */
-.devices{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
-.dev{border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:12.5px;display:flex;gap:8px;align-items:center;background:var(--paper)}
-.dev i{width:8px;height:8px;border-radius:50%;background:#2fb344}
-.otp-stage{border:1px solid var(--line);border-radius:14px;padding:18px;background:var(--paper);min-height:132px;position:relative}
-.capsule-otp{display:none;border-radius:99px;background:#17161400;border:1px solid var(--line);padding:10px 14px;font-size:13px;position:relative;overflow:hidden}
-.capsule-otp.show{display:block;animation:in .3s}
-@keyframes in{from{opacity:0;transform:translateY(-6px)}}
-.capsule-otp .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--accent);width:100%;transform-origin:left;animation:burn 60s linear forwards}
-@keyframes burn{to{transform:scaleX(0)}}
-.otp-meta{display:flex;gap:16px;margin-top:12px;font:11.5px/1.4 var(--mono);color:var(--muted);flex-wrap:wrap}
-.toggle{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);margin-top:10px}
+/* Scene 3: Tactile Polaroid Cards Workbench */
+.card-bench{
+  flex:1;padding:28px 24px;
+  background:linear-gradient(180deg,#F3F6FA 0%,#EBF0F6 100%);
+  display:flex;align-items:center;justify-content:center;gap:18px;flex-wrap:wrap;
+}
+.pola{
+  width:188px;background:#fff;border-radius:6px;
+  padding:8px 8px 0;
+  border:1px solid rgba(15,23,42,.08);
+  box-shadow:0 10px 24px rgba(15,23,42,.10);
+  transform:rotate(var(--r,0deg));
+  transition:transform .2s cubic-bezier(.2,.9,.3,1.2),box-shadow .2s;
+  position:relative;text-align:left;
+}
+.pola:hover,.pola:focus-visible{transform:rotate(0deg) translateY(-5px);box-shadow:0 18px 34px rgba(15,23,42,.15)}
+.pola .well{
+  height:142px;border-radius:3px;padding:10px;
+  background:#F5F7FA;border:1px solid rgba(15,23,42,.06);
+  overflow:hidden;font:11.5px/1.5 var(--mono);color:#262E38;position:relative;
+}
+.pola .well.dark{background:#181B20;color:#E7ECF2;display:grid;place-items:center;text-align:center}
+.pola .chin{
+  height:34px;display:flex;align-items:center;justify-content:space-between;
+  padding:0 2px;font:600 10.5px/1 var(--mono);color:var(--faint);
+}
+.pola .chin i{display:block;width:16px;height:2.5px;border-radius:2px;background:var(--accent)}
+.pola .stamp{
+  position:absolute;top:14px;right:10px;
+  font:800 10.5px/1 var(--mono);letter-spacing:.05em;
+  color:var(--accent);border:2px solid var(--accent);border-radius:4px;
+  padding:3px 6px;background:rgba(255,255,255,.94);
+  transform:rotate(-8deg) scale(1.3);opacity:0;pointer-events:none;
+}
+.pola.stamped .stamp{animation:stampIn .3s cubic-bezier(.2,1.4,.4,1) forwards}
+@keyframes stampIn{to{opacity:1;transform:rotate(-8deg) scale(1)}}
+.secret-mask{
+  font:700 10px/1.3 var(--mono);letter-spacing:.14em;color:var(--accent);
+  border:1.5px solid var(--accent);border-radius:4px;padding:4px 7px;
+}
+.secret-real{display:none;font:11px/1.45 var(--mono);word-break:break-all;color:#E7ECF2}
+.pola.revealed .secret-mask{display:none}
+.pola.revealed .secret-real{display:block}
 
-/* downloads */
-.dl{display:flex;flex-direction:column;gap:10px;text-decoration:none;transition:transform .15s,border-color .15s}
-.dl:hover{transform:translateY(-3px);border-color:var(--ink)}
-.dl .os{font-size:22px;font-weight:800;letter-spacing:-.02em}
-.dl .file{font:12px/1.4 var(--mono);color:var(--accent);word-break:break-all}
-.dl .go{margin-top:auto;font-weight:700;font-size:14px;display:flex;justify-content:space-between}
-.beta-tag{position:absolute;right:16px;top:16px;font:700 9px/1 var(--mono);letter-spacing:.12em;border:1px solid var(--line);border-radius:99px;padding:4px 7px;color:var(--muted)}
-.note{font-size:13px;color:var(--muted);margin-top:22px}
-.limits{width:100%;border-collapse:collapse;font-size:14px}
-.limits th,.limits td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
-.limits td:last-child{font-family:var(--mono);text-align:right;white-space:nowrap}
-.selfhost{display:block;font:500 12.5px/1.6 var(--mono);background:color-mix(in srgb,var(--ink) 7%,transparent);border-radius:10px;padding:12px 14px;overflow-x:auto;white-space:pre;margin:0 0 14px}
-.note code{font-family:var(--mono);background:color-mix(in srgb,var(--ink) 7%,transparent);padding:1px 6px;border-radius:5px}
+@media(max-width:920px){
+  .showcase{grid-template-columns:1fr}
+  .scene-media{min-height:240px}
+}
 
-footer{border-top:1px solid var(--line);padding:40px 0 56px;color:var(--muted);font-size:13.5px}
-footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-between;align-items:center}
-footer img{width:36px;height:36px;border-radius:9px}
+/* Downloads 4-column matrix */
+.dl-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+@media(max-width:980px){.dl-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.dl-grid{grid-template-columns:1fr}}
+.dl-card{
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:var(--radius-card);
+  padding:22px 20px 20px;
+  display:flex;flex-direction:column;gap:10px;
+  transition:border-color .15s,transform .15s,box-shadow .15s;
+}
+.dl-card:hover{border-color:var(--ink);transform:translateY(-2px);box-shadow:var(--shadow-sm)}
+.dl-card.recommended{border-color:rgba(255,90,54,.45);box-shadow:0 6px 20px rgba(255,90,54,.08)}
+.dl-top{display:flex;align-items:center;justify-content:space-between}
+.dl-os{display:flex;align-items:center;gap:9px;font-size:18px;font-weight:700;letter-spacing:-.015em}
+.dl-os .ico{width:20px;height:20px;color:var(--ink)}
+.dl-tag{font:600 11px/1 var(--mono);color:var(--accent)}
+.dl-file{font:500 12.5px/1.4 var(--mono);color:var(--muted)}
+.dl-desc{margin:0;font-size:13.5px;line-height:1.55;color:var(--muted);flex:1}
+.dl-go{
+  margin-top:8px;padding-top:12px;border-top:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;
+  font-size:14px;font-weight:600;color:var(--ink);
+}
+.dl-card.recommended .dl-go{color:var(--accent)}
+.dl-foot{
+  margin:18px 0 0;font-size:13.5px;color:var(--muted);
+  display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;
+}
+.dl-foot code{
+  font-family:var(--mono);font-size:12.5px;
+  background:var(--surface-subtle);border:1px solid var(--line);
+  padding:1px 6px;border-radius:5px;color:var(--ink);
+}
 
-.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);background:var(--ink);color:var(--paper);padding:10px 16px;border-radius:99px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:80;max-width:90vw}
+/* Relay & Technical Spec Strip */
+.spec-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:24px;align-items:start}
+@media(max-width:860px){.spec-grid{grid-template-columns:1fr}}
+.spec-box{
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--radius-card);padding:24px;
+}
+.spec-box h3{margin:0 0 10px;font-size:18px;font-weight:700;letter-spacing:-.015em}
+.spec-box p{margin:0 0 14px;font-size:14.5px;color:var(--muted)}
+.spec-points{list-style:none;padding:0;margin:0 0 18px;display:grid;gap:10px;font-size:14px;color:var(--muted)}
+.spec-points li{display:flex;gap:10px;align-items:flex-start}
+.spec-points .ico{color:var(--emerald);margin-top:3px;width:15px;height:15px}
+.cmd-row{
+  display:flex;align-items:center;gap:10px;
+  background:#111418;color:#E7ECF2;
+  border-radius:var(--radius-btn);padding:11px 12px 11px 14px;
+}
+.cmd-row code{
+  font:500 11.5px/1.5 var(--mono);overflow-x:auto;white-space:pre-wrap;word-break:break-word;flex:1;
+}
+.cmd-copy{
+  flex:none;height:28px;padding:0 10px;border-radius:6px;
+  background:rgba(255,255,255,.12);color:#fff;font-size:12px;font-weight:600;
+}
+.cmd-copy:hover{background:var(--accent)}
+
+.limits{width:100%;border-collapse:collapse;font-size:13.8px}
+.limits th,.limits td{padding:9px 4px;border-bottom:1px solid var(--line);text-align:left}
+.limits tr:last-child th,.limits tr:last-child td{border-bottom:0}
+.limits th{font-weight:500;color:var(--muted)}
+.limits td{font:600 13px/1 var(--mono);text-align:right;color:var(--ink);white-space:nowrap}
+.limits-note{margin:12px 0 0;font-size:12.8px;color:var(--faint)}
+
+/* Footer */
+footer{border-top:1px solid var(--line);padding:32px 0 44px;font-size:13.5px;color:var(--muted)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justify-content:space-between}
+.foot-links{display:flex;gap:20px;font-weight:500}
+.foot-links a:hover{color:var(--ink)}
+
+/* Toast */
+.toast{
+  position:fixed;left:50%;bottom:22px;transform:translate(-50%,16px);
+  background:var(--ink);color:#fff;padding:9px 16px;border-radius:var(--radius-btn);
+  font-size:13.5px;font-weight:500;opacity:0;pointer-events:none;
+  transition:opacity .2s,transform .2s;z-index:60;box-shadow:var(--shadow-sm);
+}
 .toast.show{opacity:1;transform:translate(-50%,0)}
-.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.001s!important;transition-duration:.001s!important}}
 </style>
 </head>
 <body>
+
 <header class="nav">
   <div class="wrap">
-    <a class="brand" href="#top"><img src="assets/brand/PolaClip-1024.png" alt="PolaClip emblem"><span>POLACLIP</span></a>
-    <nav aria-label="Primary">
-      <a href="#tray" data-i="nav_tray">Tray</a>
-      <a href="#feel" data-i="nav_cards">Cards</a>
-      <a href="#sync" data-i="nav_sync">Sync</a>
-      <a href="#relay" data-i="nav_relay">Relay</a>
-      <a href="#download" data-i="nav_dl">Download</a>
+    <a class="brand" href="#top">
+      <img src="assets/brand/web/icon-512.png" alt="PolaClip">
+      <span>PolaClip</span>
+      <span class="zh" data-i="brand_zh">拍立贴</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#experience" data-i="nav_exp">交互</a>
+      <a href="#download" data-i="nav_dl">下载</a>
+      <a href="#relay" data-i="nav_relay">加密与中继</a>
+      <a href="https://github.com/ctrixin/polaclip" target="_blank" rel="noopener">GitHub</a>
     </nav>
-    <div class="tools">
-      <button class="pill" id="langBtn" aria-label="Language">EN</button>
-      <button class="pill" id="themeBtn" aria-pressed="false"><span data-i="theme_dark">Darkroom</span></button>
+    <div class="nav-actions">
+      <button class="lang-btn" id="langBtn" aria-label="Switch language">EN</button>
+      <a class="nav-cta" href="#download" data-i="nav_get">免费下载</a>
     </div>
   </div>
 </header>
 
 <main id="top">
-<div class="wrap">
-  <div class="hero">
-    <div>
-      <div class="emblem">
-        <img src="assets/brand/PolaClip-1024.png" alt="PolaClip emblem" width="84" height="84">
-        <small>POLACLIP · 1.0 BETA<br><span class="stripe" aria-hidden="true"><i></i></span></small>
+  <!-- Hero -->
+  <section class="hero">
+    <div class="wrap">
+      <div class="hero-copy">
+        <h1 data-ih="hero_h1">屏幕顶边的<span class="dash" aria-hidden="true"></span>拍立得剪贴板</h1>
+        <p class="lede" data-i="hero_lede">截图无声滑入刘海，光标轻停顶边正中落下暗盒。macOS、Windows、Android 与 iOS 四端原生构建，端到端加密同步，开源免费。</p>
+        <div class="hero-actions">
+          <a class="btn-primary" id="primaryDl" href="https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            <span id="primaryDlLabel" data-i="cta_mac">下载 macOS 版</span>
+          </a>
+          <a class="btn-secondary" href="#download" data-i="cta_all">全部 4 个平台</a>
+          <a class="btn-secondary" href="https://github.com/ctrixin/polaclip" target="_blank" rel="noopener">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
+            <span data-i="cta_gh">GitHub</span>
+          </a>
+        </div>
+        <div class="hero-meta">
+          <span><i class="dot" aria-hidden="true"></i><span data-i="m_notary">Apple 公证签名 · Win 免管理员安装</span></span>
+          <span data-i="m_e2ee">Protocol v3 端到端加密</span>
+          <span data-i="m_relay">内置公共中继 · 同网局域网直连</span>
+        </div>
       </div>
-      <p class="eyebrow" data-i="eyebrow">Polaroid Edge-Pocket Clipboard</p>
-      <h1 data-ih="h1">拍立贴<br><em>屏幕边缘</em>的暗袋</h1>
-      <p class="lede" data-i="lede">每一次复制，都像刚显影的拍立得。顶部正中轻轻一停，暗袋落下；点一张，盖章，收起。四个平台，独立安装，端到端加密同步。</p>
-      <div class="cta">
-        <a class="btn" href="#download" data-i="cta_dl">下载 Beta</a>
-        <a class="btn alt" href="#tray" data-i="cta_try">试试顶部暗袋 ↓</a>
-      </div>
+
+      <!-- Studio Hero Stage (supports drop-in <video> replacement when real captures are added) -->
+      <figure class="hero-stage" style="margin:0">
+        <img src="assets/media/hero-macbook-tray.jpg" alt="PolaClip 顶部正中毛玻璃拍立得暗盒在 MacBook Pro 上展开效果" width="1408" height="792">
+      </figure>
     </div>
+  </section>
 
-    <div id="tray">
-      <div class="screen" id="screen" aria-label="Interactive PolaClip demo">
-        <div class="menubar"><span><b></b> Finder &nbsp; File &nbsp; Edit</span><span>● ▮▮ 9:41</span></div>
-        <div class="notch" id="notch"><span class="dot"></span></div>
-        <div class="rail" aria-hidden="true"><i></i><i></i><i></i><span>Chrome<br>tabs</span></div>
-        <div class="win a" aria-hidden="true"><p>$ make dmg<br>✓ PolaClip-1.0.0.dmg</p></div>
-        <div class="win b" aria-hidden="true"><p data-i="win_b">编辑器 · 随便你在做什么</p></div>
-        <button class="zone" id="zone" aria-label="Open the top-center tray" data-i="zone">TOP · CENTER</button>
+  <!-- Signature Interactive 3-Scene Showcase -->
+  <section class="sec" id="experience">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2 data-i="exp_h2">收得干脆，同步无感，投屏隐身。</h2>
+        <p data-i="exp_sub">没有喧宾夺主的弹窗，也不抢占双屏和侧边标签栏。点选左侧查看三项核心体验。</p>
+      </div>
 
-        <div class="tray" id="trayPanel" role="region" aria-label="PolaClip film tray">
-          <div class="ports" id="ports">
-            <span class="lbl">PORTS</span>
-            <button class="port on" data-port="all" data-i="p_all">全部</button>
-            <button class="port" data-port="mac">Mac</button>
-            <button class="port" data-port="win">Win</button>
-            <button class="port" data-port="fold">Fold</button>
-            <button class="port" data-port="ios">iPhone</button>
-            <button class="pin" id="pinBtn" aria-pressed="false" aria-label="Pin tray">📌</button>
+      <div class="showcase">
+        <div class="scene-list" role="tablist" aria-label="PolaClip features">
+          <button class="scene-btn" role="tab" aria-selected="true" data-scene="notch">
+            <h3>
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M9 4v2a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1V4M8 21h8"/></svg>
+              <span data-i="sc1_t">刘海朱红微光与防投屏隐身</span>
+            </h3>
+            <p data-i="sc1_p">截图或复制图片绝不自动弹抽屉，仅在物理刘海或顶边轻闪 0.6 秒朱红微光；窗口默认对腾讯会议、录屏与投屏完全不可见。</p>
+          </button>
+
+          <button class="scene-btn" role="tab" aria-selected="false" data-scene="sync">
+            <h3>
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+              <span data-i="sc2_t">四端打通与验证码 60 秒自焚</span>
+            </h3>
+            <p data-i="sc2_p">Mac、Windows、Android 折叠屏与 iPhone 经 6 位校验码加密入组；拖到顶部设备口定向发送，安卓短信验证码直达电脑且 60 秒自动销毁。</p>
+          </button>
+
+          <button class="scene-btn" role="tab" aria-selected="false" data-scene="cards">
+            <h3>
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><rect x="7" y="6" width="10" height="9" rx="1"/><path d="M14 18h3"/></svg>
+              <span data-i="sc3_t">拍立得相纸卡片与去 Markdown 复制</span>
+            </h3>
+            <p data-i="sc3_p">点卡片盖红章即刻复制并收起；默认自动剥离 Markdown 标记发微信更干净；密钥卡背面朝上，按住 Option 临时查看。</p>
+          </button>
+        </div>
+
+        <div class="scene-stage">
+          <!-- Scene 1 -->
+          <div class="scene-panel active" data-panel="notch">
+            <div class="scene-media" id="notchMedia">
+              <img src="assets/media/feature-notch-glow.jpg" alt="MacBook Pro 物理刘海朱红微光与脱敏相纸吸入效果" width="1280" height="960">
+              <div class="privacy-mask" aria-live="polite">
+                <span class="tag">sharingType = .none / WDA_EXCLUDEFROMCAPTURE</span>
+                <p data-i="sc1_mask">会议投屏与系统录屏视角：PolaClip 暗盒、微光提示与设置窗完全隐身，同事只看到你的正常桌面。</p>
+              </div>
+            </div>
+            <div class="scene-bar">
+              <span><strong data-i="sc1_bar_b">实机防社死保护</strong> · <span data-i="sc1_bar_s">菜单栏可一键临时关闭，兼容远程桌面</span></span>
+              <button class="mini-btn" id="shareViewBtn" aria-pressed="false" data-i="sc1_btn">切换同事投屏视角</button>
+            </div>
           </div>
-          <div class="track-wrap">
-            <button class="nav-btn l" id="prev" aria-label="Scroll left">‹</button>
-            <div class="track" id="track"></div>
-            <button class="nav-btn r" id="next" aria-label="Scroll right">›</button>
+
+          <!-- Scene 2 -->
+          <div class="scene-panel" data-panel="sync">
+            <div class="scene-media">
+              <img src="assets/media/feature-four-devices.jpg" alt="MacBook Pro、Windows 笔记本、Galaxy Z Fold 与 iPhone 四端同框同步" width="1408" height="792">
+              <div class="otp-toast" id="otpToast" role="status" aria-live="polite">
+                <strong id="otpTitle">验证码已就绪 · 60 秒后自动清除</strong>
+                <small id="otpSub">来自 Z Fold · 按 ⌘V / Ctrl+V 直接粘贴，不写入历史</small>
+                <span class="burn" id="otpBurn"></span>
+              </div>
+            </div>
+            <div class="scene-bar">
+              <span><strong data-i="sc2_bar_b">同 Wi-Fi 优先局域网 Hub 直连</strong> · <span data-i="sc2_bar_s">远端内容默认不覆盖本机剪贴板</span></span>
+              <button class="mini-btn" id="otpSimBtn" data-i="sc2_btn">模拟安卓收到验证码</button>
+            </div>
+          </div>
+
+          <!-- Scene 3 -->
+          <div class="scene-panel" data-panel="cards">
+            <div class="card-bench">
+              <button class="pola" style="--r:-1.4deg" id="mdCard" type="button">
+                <div class="well" id="mdWell">## 发布清单<br>- **Apple 公证**<br>- 生成 Universal DMG</div>
+                <div class="chin"><span>Mac · 刚刚</span><i aria-hidden="true"></i></div>
+                <span class="stamp">COPIED</span>
+              </button>
+
+              <button class="pola" style="--r:1.2deg" id="keyCard" type="button">
+                <div class="well dark">
+                  <span class="secret-mask">CONFIDENTIAL</span>
+                  <span class="secret-real">sk-live-8a94••••2c7f</span>
+                </div>
+                <div class="chin"><span>Keychain · 密钥</span><i aria-hidden="true"></i></div>
+                <span class="stamp">COPIED</span>
+              </button>
+            </div>
+            <div class="scene-bar">
+              <span id="cardHint" data-i="sc3_hint">点击左侧相纸测试去 Markdown 复制；点击右侧密钥卡临时显影 3 秒。</span>
+              <button class="mini-btn active" id="stripMdToggle" aria-pressed="true" data-i="sc3_btn">去 Markdown：开</button>
+            </div>
           </div>
         </div>
       </div>
-      <div class="demo-cap">
-        <button class="pill" id="openBtn" data-i="open_btn">打开暗袋</button>
-        <button class="pill" id="capBtn" data-i="cap_btn">模拟截图吸入刘海</button>
-        <span id="demoHint" data-i="demo_hint">鼠标停在顶部虚线区 0.16 秒；离开 28pt 以上 0.22 秒收回；点卡片盖章。</span>
+    </div>
+  </section>
+
+  <!-- 4-Platform Downloads -->
+  <section class="sec" id="download">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2 data-i="dl_h2">四个平台，各自原生。</h2>
+        <p data-i="dl_sub">任选一台电脑创建 E2EE 同步组，点「添加新设备」打开 2 分钟配对窗，核对 6 位校验码即完成绑定。</p>
+      </div>
+
+      <div class="dl-grid">
+        <a class="dl-card" data-os="mac" href="https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg">
+          <div class="dl-top">
+            <span class="dl-os">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
+              macOS
+            </span>
+            <span class="dl-tag">Universal</span>
+          </div>
+          <span class="dl-file">PolaClip-1.0.0.dmg</span>
+          <p class="dl-desc" data-i="dl_mac">macOS 14+（Apple Silicon &amp; Intel），Apple 公证签名，拖入 Applications 即用。</p>
+          <span class="dl-go"><span data-i="dl_act_mac">下载 DMG</span><span>↓</span></span>
+        </a>
+
+        <a class="dl-card" data-os="win" href="https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip-Windows.zip">
+          <div class="dl-top">
+            <span class="dl-os">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>
+              Windows
+            </span>
+            <span class="dl-tag">Win 10/11</span>
+          </div>
+          <span class="dl-file">PolaClip-Windows.zip</span>
+          <p class="dl-desc" data-i="dl_win">解压后双击 Install-PolaClip.cmd 一键编译安装，无需管理员权限，自动对接 .NET 4.8。</p>
+          <span class="dl-go"><span data-i="dl_act_win">下载一键包</span><span>↓</span></span>
+        </a>
+
+        <a class="dl-card" data-os="and" href="https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip.apk">
+          <div class="dl-top">
+            <span class="dl-os">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+              Android
+            </span>
+            <span class="dl-tag">Fold 适配</span>
+          </div>
+          <span class="dl-file">PolaClip.apk</span>
+          <p class="dl-desc" data-i="dl_and">Android 8+，原生适配大折叠屏双栏画廊与通知验证码 60 秒直达电脑。</p>
+          <span class="dl-go"><span data-i="dl_act_and">下载 APK</span><span>↓</span></span>
+        </a>
+
+        <a class="dl-card" data-os="ios" href="https://testflight.apple.com/" target="_blank" rel="noopener">
+          <div class="dl-top">
+            <span class="dl-os">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M10 5h4"/></svg>
+              iOS
+            </span>
+            <span class="dl-tag">TestFlight</span>
+          </div>
+          <span class="dl-file">io.github.ctrixin.polaclip</span>
+          <p class="dl-desc" data-i="dl_ios">iOS 17+，包含拍立得主 App、零联网隔离的快捷键盘与系统分享扩展。</p>
+          <span class="dl-go"><span data-i="dl_act_ios">加入 TestFlight</span><span>→</span></span>
+        </a>
+      </div>
+
+      <p class="dl-foot" data-ih="dl_foot">
+        <span>安装包托管于 GitHub Releases；全端采用 Protocol v3（<code>polaclip://v3/pair</code>），旧版未加密配对码已停止支持。</span>
+      </p>
+    </div>
+  </section>
+
+  <!-- Relay & Protocol Spec Sheet -->
+  <section class="sec" id="relay">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2 data-i="rel_h2">只转发密文，一条命令自建。</h2>
+        <p data-ih="rel_sub">跨网络默认使用开源公共盲中继 <span class="mono">https://polaclip.evilsngx.ccwu.cc</span>，无需注册账号；同一局域网设备自动走本机 Hub 直连。</p>
+      </div>
+
+      <div class="spec-grid">
+        <div class="spec-box">
+          <h3 data-i="rel_box1_h">零知识设计 · 随时切自建</h3>
+          <p data-i="rel_box1_p">所有剪贴板正文、图片、设备名与局域网地址均在本机以 AES-256-GCM 加密后发出，中继无密钥也无法留存明文。</p>
+          <ul class="spec-points">
+            <li>
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
+              <span data-i="rel_p1">剪贴密文仅驻留内存最多 10 分钟，不落盘、重启即清空。</span>
+            </li>
+            <li>
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
+              <span data-i="rel_p2">6 位 SAS 限时配对窗，踢出设备即永久吊销并原子轮换组密钥（epoch +1）。</span>
+            </li>
+            <li>
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
+              <span data-i="rel_p3">无注册、无邮箱手机号；重要或大流量团队场景可在自有 VPS 一键启动私有中继。</span>
+            </li>
+          </ul>
+          <div class="cmd-row">
+            <code id="selfHostCmd">polaclip-relay -profile private -admin-token-file ./admin.token -state-file ./state.json</code>
+            <button class="cmd-copy" id="copyCmdBtn" data-i="copy_cmd">复制</button>
+          </div>
+        </div>
+
+        <div class="spec-box">
+          <h3 data-i="rel_box2_h">公共中继公开限额</h3>
+          <table class="limits">
+            <tbody>
+              <tr><th data-i="lim_t">单条文字 / 验证码</th><td>256 KiB</td></tr>
+              <tr><th data-i="lim_i">单张图片</th><td>5 MiB</td></tr>
+              <tr><th data-i="lim_d">每组设备上限</th><td>6 devices</td></tr>
+              <tr><th data-i="lim_m">每组速率</th><td>60 clips / min</td></tr>
+              <tr><th data-i="lim_b">每组每日密文流量</th><td>200 MiB / day</td></tr>
+              <tr><th data-i="lim_h">内存历史保留</th><td>10 min</td></tr>
+              <tr><th data-i="lim_r">单 IP 每小时新建组</th><td>5 rooms / hr</td></tr>
+            </tbody>
+          </table>
+          <p class="limits-note" data-i="lim_lan">同一局域网 Hub 直连不受上述中继限额限制（单条支持最高 12 MiB）。</p>
+        </div>
       </div>
     </div>
-  </div>
-</div>
-
-<section id="feel">
-  <div class="wrap">
-    <p class="eyebrow"><span class="stripe" aria-hidden="true"><i></i></span><span data-i="f_eyebrow">What we built</span></p>
-    <h2 data-i="f_h2">不是又一个剪贴板历史。</h2>
-    <p class="sub" data-i="f_sub">一件放在屏幕边缘的小物件：落下得快，收起得更快，不抢焦点，不泄露你正在共享的画面。</p>
-
-    <div class="grid g2">
-      <article class="panel">
-        <span class="no">01 · TOP-CENTER FILM TRAY</span>
-        <h3 data-i="f1_h">顶部正中的悬浮胶片暗袋</h3>
-        <p data-i="f1_p">默认出现在鼠标所在屏幕的顶部正中真空带：双显示器交界和 Chrome 垂直标签栏都不会误触。可改为左 / 右侧拉链或悬停边缘。</p>
-        <ul class="facts">
-          <li data-i="f1_a">光标停稳 0.16 秒展开（默认，可调 0.05–0.60 秒）；点击外部 0ms 收起</li>
-          <li data-i="f1_b">离开暗袋 28pt 以上 0.22 秒收回；Esc 即收</li>
-          <li data-i="f1_c">设置页迷你显示器，拖动即调整触发区域</li>
-        </ul>
-      </article>
-
-      <article class="panel">
-        <span class="no">02 · NOTCH / ISLAND GLOW</span>
-        <h3 data-i="f2_h">按硬件自适应的刘海 / 灵动岛光效</h3>
-        <p data-i="f2_p">截图或复制图片时不会弹出抽屉。快门红点短闪，一张空白相纸被吸入刘海。暗袋与提示胶囊 sharingType = .none，录屏 / 投屏不可见；菜单栏可一键切换「远程桌面可见」。</p>
-        <div class="seg" id="hwSeg" role="group" aria-label="Hardware">
-          <button data-v="notch" aria-pressed="true" data-i="hw_n">M1 刘海</button>
-          <button data-v="island" aria-pressed="false" data-i="hw_i">灵动岛外环</button>
-          <button data-v="bar" aria-pressed="false" data-i="hw_b">外接屏光条</button>
-        </div>
-        <div class="hw" id="hw" data-v="notch"><div class="shape"></div><div class="blank"></div><div class="capsule" data-i="capsule">已收入拍立贴</div><div class="cap-note" data-i="hw_note">sharingType = .none · 投屏不可见</div></div>
-        <p style="margin:12px 0 0"><button class="pill" id="hwBtn" data-i="hw_btn">试演快门</button></p>
-      </article>
-
-      <article class="panel">
-        <span class="no">03 · TACTILE PAPER</span>
-        <h3 data-i="f3_h">有手感的拍立得相纸卡片</h3>
-        <p data-i="f3_p">悬停时卡片转正、上浮，右上角朱红折角翻起。点击盖 ✓ COPIED 红章。</p>
-        <ul class="facts">
-          <li data-i="f3_a">密钥卡背面朝上，CONFIDENTIAL 未显影；按住 ⌥ 翻面，3 秒自动翻回</li>
-          <li data-i="f3_b">富文本一键去 Markdown 语法，只复制纯文本</li>
-          <li data-i="f3_c">只用鼠标也能横向浏览：‹ › 按钮与滚轮</li>
-        </ul>
-        <div class="track" style="padding-top:14px" id="demoCards2"></div>
-      </article>
-
-      <article class="panel">
-        <span class="no">04 · PASTE-STYLE PINBOARD</span>
-        <h3 data-i="f4_h">Paste 式加密 Tag 分组</h3>
-        <p data-i="f4_p">常用的放上墙，分组随手分：最近、常用、密钥，或自己的 Tag。整个 Pinboard 以 AES-GCM 加密落盘：签名版 macOS 的密钥存入 Keychain（开发 / 测试构建回退为 0600 文件），Windows 用 DPAPI，Android 用 AndroidKeyStore，iOS 存在主 App 的 Keychain、与键盘扩展隔离。</p>
-        <div class="pin-tabs" id="pinTabs" role="tablist"></div>
-        <div class="pin-list" id="pinList" role="tabpanel"></div>
-      </article>
-    </div>
-  </div>
-</section>
-
-<section id="sync">
-  <div class="wrap">
-    <p class="eyebrow"><span class="stripe" aria-hidden="true"><i></i></span><span data-i="s_eyebrow">Cross-device</span></p>
-    <h2 data-i="s_h2">跨设备同步，验证码用完即焚。</h2>
-    <p class="sub" data-i="s_sub">把卡片拖到在线设备口，就只发给那一台。Android 收到的验证码直达电脑剪贴板，60 秒后自动清除，不进历史。</p>
-    <div class="grid g2">
-      <article class="panel">
-        <span class="no">ONLINE DEVICE PORTS</span>
-        <h3 data-i="s1_h">拖到设备口 = 定向发送</h3>
-        <p data-i="s1_p">在暗袋里把卡片拖到 Mac / Win / Fold / iPhone 任意一个口；远端内容默认只进抽屉，不覆盖你本机剪贴板。</p>
-        <div class="devices" aria-hidden="true">
-          <span class="dev"><i></i>MacBook · macOS</span><span class="dev"><i></i>Office PC · Windows</span><span class="dev"><i></i>Z Fold · Android</span><span class="dev"><i></i>iPhone · iOS</span>
-        </div>
-        <ul class="facts"><li data-i="s1_a">Protocol v3 端到端加密：HKDF-SHA256 + AES-256-GCM，11 行 AAD 绑定房间 / epoch / 发送者 / 目标设备，二进制内帧</li><li data-i="s1_b">每个请求 HMAC-SHA256 签名；6 位 SAS 限时配对窗口；踢出设备即永久吊销并原子轮换 epoch</li><li data-i="s1_c">加密 lan_hint 同一局域网优先直连；中继不可达时只走局域网，提示「跨网络暂不可用」</li></ul>
-      </article>
-      <article class="panel">
-        <span class="no">ANDROID OTP · 60s AUTO-BURN</span>
-        <h3 data-i="s2_h">验证码直达电脑，60 秒后焚毁</h3>
-        <p data-i="s2_p">点下面的按钮，模拟 Android 收到短信验证码。</p>
-        <div class="otp-stage" aria-live="polite">
-          <div class="capsule-otp" id="otpCap"><span id="otpText"></span><span class="bar" id="otpBar"></span></div>
-          <p id="otpIdle" style="margin:0;color:var(--muted);font-size:13px" data-i="otp_idle">暂无验证码。</p>
-          <div class="otp-meta"><span id="otpHist">HISTORY: 0 OTP</span><span id="otpClip">CLIPBOARD: —</span></div>
-        </div>
-        <div class="toggle"><input type="checkbox" id="otpPlain"><label for="otpPlain" data-i="otp_plain">在提示胶囊中显示明文验证码（默认关闭）</label></div>
-        <p style="margin:14px 0 0"><button class="pill" id="otpBtn" data-i="otp_btn">模拟：Android 收到验证码</button></p>
-      </article>
-    </div>
-  </div>
-</section>
-
-<section id="relay">
-  <div class="wrap">
-    <p class="eyebrow"><span class="stripe" aria-hidden="true"><i></i></span><span data-i="r_eyebrow">Public relay</span></p>
-    <h2 data-i="r_h2">内置公共中继：只转发密文。</h2>
-    <p class="sub" data-ih="r_sub">跨网络同步默认走内置公共中继 <span class="mono">https://polaclip.evilsngx.ccwu.cc</span>。它运行的就是开源的 <span class="mono">polaclip-relay</span>（<span class="mono">public</span> 配置），随时可以换成你自己的。</p>
-    <div class="grid g2">
-      <article class="panel">
-        <span class="no">CIPHERTEXT ONLY · NO ACCOUNTS</span>
-        <h3 data-i="r1_h">看不到内容，也不留内容</h3>
-        <ul class="facts">
-          <li data-i="r1_a">只转发端到端加密信封：看不到剪贴板明文、设备名或局域网 IP；能看到的只有最少的元数据——谁在线、何时发送、大小、类型（文字 / 图片）、是否阅后即焚、是否定向。</li>
-          <li data-i="r1_b">剪贴内容不落盘：只在内存里最多保留 10 分钟，重启即清空；只有设备登记、吊销列表和加密邮箱以 0600 权限写盘。</li>
-          <li data-i="r1_c">无需账号：没有注册、邮箱或手机号，同步组只来自配对；24 小时内没有第二台设备加入的房间会被回收。</li>
-          <li data-i="r1_d">尽力而为：公共中继会限流，管理员可关闭房间，届时客户端回落到局域网同步。重要场景请自建。</li>
-        </ul>
-      </article>
-      <article class="panel">
-        <span class="no">PUBLIC PROFILE LIMITS</span>
-        <h3 data-i="r2_h">公共配置的确切限额</h3>
-        <table class="limits">
-          <tbody>
-            <tr><th data-i="r2_t">文字 / 验证码单条</th><td>256 KiB</td></tr>
-            <tr><th data-i="r2_i">图片单张</th><td>5 MiB</td></tr>
-            <tr><th data-i="r2_d">每组设备数</th><td>6</td></tr>
-            <tr><th data-i="r2_m">每组每分钟</th><td>60 clips</td></tr>
-            <tr><th data-i="r2_b">每组每天（密文）</th><td>200 MiB</td></tr>
-            <tr><th data-i="r2_h10">历史保留</th><td>10 min</td></tr>
-            <tr><th data-i="r2_r">每 IP 每小时新建组</th><td>5</td></tr>
-          </tbody>
-        </table>
-        <p style="margin:12px 0 0" data-i="r2_lan">同一局域网直连不受这些限额影响（单条最大 12 MiB）。</p>
-      </article>
-    </div>
-    <article class="panel" style="margin-top:22px">
-      <span class="no">SELF-HOST IN ONE COMMAND</span>
-      <h3 data-i="r3_h">一条命令自建中继</h3>
-      <code class="selfhost">polaclip-relay -profile private -admin-token-file ./admin.token -state-file ./state.json</code>
-      <p data-ih="r3_p">放在 TLS 反向代理之后，然后在各设备的设置里把中继地址改成你的域名，例如 <span class="mono">https://relay.example.com</span>。详见 <a href="https://github.com/ctrixin/polaclip/tree/main/relay">relay/README.md</a>。</p>
-    </article>
-  </div>
-</section>
-
-<section id="download">
-  <div class="wrap">
-    <p class="eyebrow"><span class="stripe" aria-hidden="true"><i></i></span><span data-i="d_eyebrow">Beta downloads</span></p>
-    <h2 data-i="d_h2">四个平台，各自独立。</h2>
-    <p class="sub" data-ih="d_sub">首次连接：在群主设备点「添加设备」打开限时配对窗口；新设备扫二维码（macOS / Android / iOS）或粘贴 <span class="mono">polaclip://v3/pair</span> 邀请链接（Windows 生成可复制链接），再在群主端输入新设备显示的 6 位 SAS。</p>
-    <div class="grid g4">
-      <a class="panel dl" href="https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg"><span class="beta-tag">BETA</span><span class="os">macOS</span><span class="file">PolaClip-1.0.0.dmg</span><p data-i="d_mac">macOS 14+，拖入 Applications。</p><span class="go"><span data-i="d_get">下载</span><span>↓</span></span></a>
-      <a class="panel dl" href="https://github.com/ctrixin/polaclip/tree/main/windows"><span class="beta-tag">BETA</span><span class="os">Windows</span><span class="file">PolaClip.exe · build.ps1</span><p data-i="d_win">无需管理员权限：运行 <span class="mono">build.ps1</span> 生成 <span class="mono">PolaClip.exe</span>，<span class="mono">install.ps1</span> 安装。</p><span class="go"><span data-i="d_src">查看脚本</span><span>→</span></span></a>
-      <a class="panel dl" href="https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip.apk"><span class="beta-tag">BETA</span><span class="os">Android</span><span class="file">PolaClip.apk</span><p data-i="d_and">Android 8+（Z Fold 友好）。授权通知访问后启用 OTP 直达电脑。</p><span class="go"><span data-i="d_get">下载</span><span>↓</span></span></a>
-      <a class="panel dl" href="https://testflight.apple.com/"><span class="beta-tag">TESTFLIGHT</span><span class="os">iOS</span><span class="file">io.github.ctrixin.polaclip</span><p data-i="d_ios">通过 TestFlight 邀请安装，含键盘与分享扩展。</p><span class="go"><span data-i="d_tf">加入 TestFlight</span><span>→</span></span></a>
-    </div>
-    <p class="note" data-ih="d_note">下载链接指向 GitHub Releases 的最新版本；TestFlight 邀请链接发布后会替换为公开邀请。旧版 <code>polaclip://pair</code>、<code>polaclip://e2ee</code> 配对码不再接受，会提示「PolaClip 已升级为端到端加密，请重新配对」。</p>
-  </div>
-</section>
+  </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <div style="display:flex;gap:14px;align-items:center"><img src="assets/brand/PolaClip-1024.png" alt=""><div><b>PolaClip 拍立贴</b><br><span data-i="foot_tag">The Polaroid Edge-Pocket Clipboard for All Your Devices</span></div></div>
-    <div data-ih="foot_lic">MIT License · 基于 Tendedero（© Alejandro Buján）及其衍生项目 Clipline；PolaClip 改动 © CtriXin。</div>
+    <div><strong>PolaClip 拍立贴</strong> · <span data-i="foot_lic">MIT License · 基于 Tendedero 与 Clipline 演进，PolaClip © CtriXin</span></div>
+    <div class="foot-links">
+      <a href="https://github.com/ctrixin/polaclip" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/ctrixin/polaclip/blob/main/PROTOCOL_V3.md" target="_blank" rel="noopener">Protocol v3</a>
+      <a href="https://github.com/ctrixin/polaclip/tree/main/relay" target="_blank" rel="noopener" data-i="foot_relay">自建中继文档</a>
+    </div>
   </div>
 </footer>
-<div class="toast" id="toast" role="status"></div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 (function(){
 "use strict";
-var $=function(s,r){return (r||document).querySelector(s)}, $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
-var store={get:function(k){try{return localStorage.getItem(k)}catch(e){return null}},set:function(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+var $=function(s,r){return (r||document).querySelector(s)};
+var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
 
-/* ---------- i18n ---------- */
-var D={zh:{
-nav_tray:"暗袋",nav_cards:"相纸",nav_sync:"同步",nav_relay:"中继",nav_dl:"下载",theme_dark:"暗房模式",theme_light:"档案纸模式",
-eyebrow:"Polaroid Edge-Pocket Clipboard",h1:"拍立贴<br><em>屏幕边缘</em>的暗袋",
-lede:"每一次复制，都像刚显影的拍立得。顶部正中轻轻一停，暗袋落下；点一张，盖章，收起。四个平台，独立安装，端到端加密同步。",
-cta_dl:"下载 Beta",cta_try:"试试顶部暗袋 ↓",win_b:"编辑器 · 随便你在做什么",zone:"顶部正中",p_all:"全部",
-open_btn:"打开暗袋",cap_btn:"模拟截图吸入刘海",demo_hint:"鼠标停在顶部虚线区 0.16 秒；离开 28pt 以上 0.22 秒收回；点卡片盖章。",
-f_eyebrow:"我们做了什么",f_h2:"不是又一个剪贴板历史。",f_sub:"一件放在屏幕边缘的小物件：落下得快，收起得更快，不抢焦点，不泄露你正在共享的画面。",
-f1_h:"顶部正中的悬浮胶片暗袋",f1_p:"默认出现在鼠标所在屏幕的顶部正中真空带：双显示器交界和 Chrome 垂直标签栏都不会误触。可改为左 / 右侧拉链或悬停边缘。",
-f1_a:"光标停稳 0.16 秒展开（默认，可调 0.05–0.60 秒）；点击外部 0ms 收起",f1_b:"离开暗袋 28pt 以上 0.22 秒收回；Esc 即收",f1_c:"设置页迷你显示器，拖动即调整触发区域",
-f2_h:"按硬件自适应的刘海 / 灵动岛光效",f2_p:"截图或复制图片时不会弹出抽屉。快门红点短闪，一张空白相纸被吸入刘海。暗袋与提示胶囊 sharingType = .none，录屏 / 投屏不可见；菜单栏可一键切换「远程桌面可见」。",
-hw_n:"M1 刘海",hw_i:"灵动岛外环",hw_b:"外接屏光条",capsule:"已收入拍立贴",hw_note:"sharingType = .none · 投屏不可见",hw_btn:"试演快门",
-f3_h:"有手感的拍立得相纸卡片",f3_p:"悬停时卡片转正、上浮，右上角朱红折角翻起。点击盖 ✓ COPIED 红章。",
-f3_a:"密钥卡背面朝上，CONFIDENTIAL 未显影；按住 ⌥ 翻面，3 秒自动翻回",f3_b:"富文本一键去 Markdown 语法，只复制纯文本",f3_c:"只用鼠标也能横向浏览：‹ › 按钮与滚轮",
-f4_h:"Paste 式加密 Tag 分组",f4_p:"常用的放上墙，分组随手分：最近、常用、密钥，或自己的 Tag。整个 Pinboard 以 AES-GCM 加密落盘：签名版 macOS 的密钥存入 Keychain（开发 / 测试构建回退为 0600 文件），Windows 用 DPAPI，Android 用 AndroidKeyStore，iOS 存在主 App 的 Keychain、与键盘扩展隔离。",
-s_eyebrow:"跨设备",s_h2:"跨设备同步，验证码用完即焚。",s_sub:"把卡片拖到在线设备口，就只发给那一台。Android 收到的验证码直达电脑剪贴板，60 秒后自动清除，不进历史。",
-s1_h:"拖到设备口 = 定向发送",s1_p:"在暗袋里把卡片拖到 Mac / Win / Fold / iPhone 任意一个口；远端内容默认只进抽屉，不覆盖你本机剪贴板。",
-s1_a:"Protocol v3 端到端加密：HKDF-SHA256 + AES-256-GCM，11 行 AAD 绑定房间 / epoch / 发送者 / 目标设备，二进制内帧",s1_b:"每个请求 HMAC-SHA256 签名；6 位 SAS 限时配对窗口；踢出设备即永久吊销并原子轮换 epoch",s1_c:"加密 lan_hint 同一局域网优先直连；中继不可达时只走局域网，提示「跨网络暂不可用」",
-s2_h:"验证码直达电脑，60 秒后焚毁",s2_p:"点下面的按钮，模拟 Android 收到短信验证码。",otp_idle:"暂无验证码。",otp_plain:"在提示胶囊中显示明文验证码（默认关闭）",otp_btn:"模拟：Android 收到验证码",
-r_eyebrow:"公共中继",r_h2:"内置公共中继：只转发密文。",r_sub:"跨网络同步默认走内置公共中继 <span class=\"mono\">https://polaclip.evilsngx.ccwu.cc</span>。它运行的就是开源的 <span class=\"mono\">polaclip-relay</span>（<span class=\"mono\">public</span> 配置），随时可以换成你自己的。",
-r1_h:"看不到内容，也不留内容",r1_a:"只转发端到端加密信封：看不到剪贴板明文、设备名或局域网 IP；能看到的只有最少的元数据——谁在线、何时发送、大小、类型（文字 / 图片）、是否阅后即焚、是否定向。",r1_b:"剪贴内容不落盘：只在内存里最多保留 10 分钟，重启即清空；只有设备登记、吊销列表和加密邮箱以 0600 权限写盘。",r1_c:"无需账号：没有注册、邮箱或手机号，同步组只来自配对；24 小时内没有第二台设备加入的房间会被回收。",r1_d:"尽力而为：公共中继会限流，管理员可关闭房间，届时客户端回落到局域网同步。重要场景请自建。",
-r2_h:"公共配置的确切限额",r2_t:"文字 / 验证码单条",r2_i:"图片单张",r2_d:"每组设备数",r2_m:"每组每分钟",r2_b:"每组每天（密文）",r2_h10:"历史保留",r2_r:"每 IP 每小时新建组",r2_lan:"同一局域网直连不受这些限额影响（单条最大 12 MiB）。",
-r3_h:"一条命令自建中继",r3_p:"放在 TLS 反向代理之后，然后在各设备的设置里把中继地址改成你的域名，例如 <span class=\"mono\">https://relay.example.com</span>。详见 <a href=\"https://github.com/ctrixin/polaclip/tree/main/relay\">relay/README.md</a>。",
-d_eyebrow:"Beta 下载",d_h2:"四个平台，各自独立。",d_sub:"首次连接：在群主设备点「添加设备」打开限时配对窗口；新设备扫二维码（macOS / Android / iOS）或粘贴 <span class=\"mono\">polaclip://v3/pair</span> 邀请链接（Windows 生成可复制链接），再在群主端输入新设备显示的 6 位 SAS。",
-d_mac:"macOS 14+，拖入 Applications。",d_win:"无需管理员权限：运行 <span class=\"mono\">build.ps1</span> 生成 <span class=\"mono\">PolaClip.exe</span>，<span class=\"mono\">install.ps1</span> 安装。",
-d_and:"Android 8+（Z Fold 友好）。授权通知访问后启用 OTP 直达电脑。",d_ios:"通过 TestFlight 邀请安装，含键盘与分享扩展。",d_get:"下载",d_src:"查看脚本",d_tf:"加入 TestFlight",
-d_note:"下载链接指向 GitHub Releases 的最新版本；TestFlight 邀请链接发布后会替换为公开邀请。旧版 <code>polaclip://pair</code>、<code>polaclip://e2ee</code> 配对码不再接受，会提示「PolaClip 已升级为端到端加密，请重新配对」。",
-foot_tag:"The Polaroid Edge-Pocket Clipboard for All Your Devices",foot_lic:"MIT License · 基于 Tendedero（© Alejandro Buján）及其衍生项目 Clipline；PolaClip 改动 © CtriXin。",
-// dynamic
-t_copied:"✓ COPIED",t_copied_plain:"✓ COPIED · 纯文本",t_sent:"已定向发送到 ",t_all:"全部设备",t_plain:"纯文本",t_md:"Markdown",t_rev:"翻面",
-t_pinned:"已锁钉常驻",t_unpinned:"已取消锁钉",otp_ready:"验证码已就绪 · 60 秒后自动清除",otp_hint:"来自 Z Fold · 按 ⌘V 直接粘贴",otp_code:"验证码 ",
-t_tag:"新分组",pin_recent:"最近",pin_fav:"常用",pin_key:"密钥",pin_add:"＋ Tag",pin_enc:"🔒 AES-GCM",
-tm_now:"刚刚",tm_2:"2 分钟前",tm_1h:"1 小时前",c_notes:"发布清单",c_notes_i1:"签名与公证",c_notes_i2:"生成 DMG",
-v_secret:"密钥 · 悬停预览",otp_clip_on:"CLIPBOARD: 验证码（60s 后清除）",otp_clip_off:"CLIPBOARD: 已清除",otp_hist:"HISTORY: 0 OTP（从不写入）",
-pi_cmd:"部署命令",pi_addr:"公司邮箱地址",pi_sign:"签名片段",pi_api:"API Token",pi_ssh:"SSH 私钥",pi_url:"常用链接",pi_new:"空分组 · 拖入卡片"
-},en:{
-nav_tray:"Tray",nav_cards:"Cards",nav_sync:"Sync",nav_relay:"Relay",nav_dl:"Download",theme_dark:"Darkroom",theme_light:"Archive paper",
-eyebrow:"Polaroid Edge-Pocket Clipboard",h1:"The <em>edge pocket</em><br>for every copy",
-lede:"Every copy develops like a fresh Polaroid. Rest the cursor at top-center, the tray drops; click a card, it stamps, then tucks away. Four platforms, independent installs, end-to-end encrypted sync.",
-cta_dl:"Get the beta",cta_try:"Try the top tray ↓",win_b:"Editor · whatever you're doing",zone:"TOP · CENTER",p_all:"All",
-open_btn:"Open tray",cap_btn:"Simulate capture → notch",demo_hint:"Rest the cursor on the dashed zone for 0.16 s; move 28 pt+ away and it retracts in 0.22 s; click a card to stamp it.",
-f_eyebrow:"What we built",f_h2:"Not another clipboard history.",f_sub:"A small object on the edge of your screen: quick to drop, quicker to leave, never steals focus, never leaks what you are sharing.",
-f1_h:"A floating film tray, top-center",f1_p:"It appears in the empty top-center band of the screen under your cursor: dual-monitor seams and Chrome's vertical tabs never trigger it. Prefer a side? Use a left/right zipper or hover edge.",
-f1_a:"Opens after a 0.16 s rest (default, 0.05–0.60 s adjustable); outside click dismisses at 0 ms",f1_b:"Leave by 28 pt+ and it retracts in 0.22 s; Esc closes at once",f1_c:"Mini-monitor in Settings: drag to tune the trigger zone",
-f2_h:"Notch and Island glow that fits your hardware",f2_p:"Capturing or copying an image never pops the tray open. The shutter dot flashes and a blank print is drawn into the notch. The tray and capsule use sharingType = .none so recordings and screen shares never see them; a menu-bar toggle makes them visible to remote desktop when you need it.",
-hw_n:"M1 notch",hw_i:"Dynamic Island ring",hw_b:"External light bar",capsule:"Saved to PolaClip",hw_note:"sharingType = .none · invisible in screen share",hw_btn:"Play shutter",
-f3_h:"Tactile Polaroid paper cards",f3_p:"On hover a card straightens and lifts while a vermilion corner peels up. Click to stamp ✓ COPIED.",
-f3_a:"Secrets sit face-down, CONFIDENTIAL undeveloped; hold ⌥ to flip, auto-hides in 3 s",f3_b:"Rich text copies as plain text with Markdown syntax stripped",f3_c:"Mouse-only browsing: ‹ › buttons and the wheel scroll sideways",
-f4_h:"Paste-style encrypted tag groups",f4_p:"Pin what you reuse and sort it your way: Recent, Favorites, Secrets, or your own tags. The whole pinboard is AES-GCM encrypted on disk: the key lives in the macOS Keychain on signed builds (dev / test builds fall back to a 0600 file), DPAPI on Windows, AndroidKeyStore on Android, and the main-app Keychain on iOS, isolated from the keyboard extension.",
-s_eyebrow:"Cross-device",s_h2:"Sync across devices. Codes burn after use.",s_sub:"Drag a card onto an online device port to send it to that device only. An Android code lands on your computer's clipboard and burns after 60 s, never in history.",
-s1_h:"Drag to a port = targeted send",s1_p:"Drag a card to Mac / Win / Fold / iPhone in the tray. Remote content goes to the drawer only and never overwrites your local clipboard.",
-s1_a:"Protocol v3 end-to-end encryption: HKDF-SHA256 + AES-256-GCM, an 11-line AAD binding room / epoch / sender / target, binary inner framing",s1_b:"Every request is HMAC-SHA256 signed; 6-digit SAS pairing in a short window; kicking a device revokes it for good and atomically rotates the epoch",s1_c:"An encrypted lan_hint goes direct on the same LAN first; if the relay is unreachable, sync stays LAN-only and says so",
-s2_h:"OTP goes straight to your computer, burns in 60 s",s2_p:"Press the button to simulate an SMS code arriving on Android.",otp_idle:"No code yet.",otp_plain:"Show the plain code in the capsule (off by default)",otp_btn:"Simulate: Android receives a code",
-r_eyebrow:"Public relay",r_h2:"A built-in public relay that only sees ciphertext.",r_sub:"Cross-network sync uses the built-in public relay <span class=\"mono\">https://polaclip.evilsngx.ccwu.cc</span> by default. It runs the same open-source <span class=\"mono\">polaclip-relay</span> (<span class=\"mono\">public</span> profile), and you can swap in your own at any time.",
-r1_h:"Can't read your clips, doesn't keep them",r1_a:"It only forwards end-to-end encrypted envelopes: no clipboard plaintext, device names or LAN IPs. It sees minimal metadata only: who is online, when and how much is sent, the kind (text / image), and whether a clip is ephemeral or targeted.",r1_b:"No clip persistence on disk: clips live in RAM for at most 10 minutes and vanish on restart. Only the device registry, revocation list and encrypted mailboxes are written, with 0600 permissions.",r1_c:"No accounts: no sign-up, e-mail or phone number. Groups come from pairing only; a room with no second device after 24 h is reclaimed.",r1_d:"Best effort: the public relay is rate-limited and an admin can close rooms; clients then fall back to LAN sync. For anything critical, self-host.",
-r2_h:"Exact public-profile limits",r2_t:"Text / OTP per item",r2_i:"Image per item",r2_d:"Devices per group",r2_m:"Per group per minute",r2_b:"Per group per day (ciphertext)",r2_h10:"History kept",r2_r:"New groups per IP per hour",r2_lan:"Direct LAN sync on the same network is not subject to these limits (up to 12 MiB per item).",
-r3_h:"Self-host in one command",r3_p:"Put it behind a TLS reverse proxy, then set each device's relay address to your domain, e.g. <span class=\"mono\">https://relay.example.com</span>. See <a href=\"https://github.com/ctrixin/polaclip/tree/main/relay\">relay/README.md</a>.",
-d_eyebrow:"Beta downloads",d_h2:"Four platforms, each on its own.",d_sub:"First connection: on the group owner, open 「添加设备」 (Add device) to start a short pairing window; the new device scans the QR (macOS / Android / iOS) or pastes the <span class=\"mono\">polaclip://v3/pair</span> invite link (Windows offers a copyable link), then the owner types the 6-digit SAS the new device shows.",
-d_mac:"macOS 14+. Drag to Applications.",d_win:"No admin rights: run <span class=\"mono\">build.ps1</span> to produce <span class=\"mono\">PolaClip.exe</span>, then <span class=\"mono\">install.ps1</span>.",
-d_and:"Android 8+ (Z Fold friendly). Grant notification access to enable OTP to computer.",d_ios:"Install via TestFlight invite; includes keyboard and share extensions.",d_get:"Download",d_src:"View scripts",d_tf:"Join TestFlight",
-d_note:"Download links point at the latest GitHub Release; the TestFlight link will be swapped for the public invite once published. Older <code>polaclip://pair</code> / <code>polaclip://e2ee</code> codes are refused with a prompt to re-pair.",
-foot_tag:"The Polaroid Edge-Pocket Clipboard for All Your Devices",foot_lic:"MIT License · Built on Tendedero (© Alejandro Buján) via Clipline; PolaClip changes © CtriXin.",
-t_copied:"✓ COPIED",t_copied_plain:"✓ COPIED · plain",t_sent:"Sent only to ",t_all:"all devices",t_plain:"Plain",t_md:"Markdown",t_rev:"Flip",
-t_pinned:"Pinned open",t_unpinned:"Unpinned",otp_ready:"Code ready · clears in 60 s",otp_hint:"From Z Fold · press ⌘V to paste",otp_code:"Code ",
-t_tag:"New tag",pin_recent:"Recent",pin_fav:"Favorites",pin_key:"Secrets",pin_add:"+ Tag",pin_enc:"🔒 AES-GCM",
-tm_now:"just now",tm_2:"2 min ago",tm_1h:"1 h ago",c_notes:"Release checklist",c_notes_i1:"Sign & notarize",c_notes_i2:"Build the DMG",
-v_secret:"secret · hover to preview",otp_clip_on:"CLIPBOARD: code (clears in 60 s)",otp_clip_off:"CLIPBOARD: cleared",otp_hist:"HISTORY: 0 OTP (never written)",
-pi_cmd:"Deploy command",pi_addr:"Work email address",pi_sign:"Signature snippet",pi_api:"API token",pi_ssh:"SSH private key",pi_url:"Favorite links",pi_new:"Empty tag · drag cards here"
-}};
-var lang="zh";
-function t(k){return (D[lang]&&D[lang][k])||D.zh[k]||k}
-function applyLang(){
-  document.documentElement.lang=lang==="zh"?"zh-CN":"en";
-  $$("[data-i]").forEach(function(e){e.textContent=t(e.getAttribute("data-i"))});
-  $$("[data-ih]").forEach(function(e){e.innerHTML=t(e.getAttribute("data-ih"))});
-  $$("[data-i]").forEach(function(e){ /* keep nested mono spans in list items */ if(/<span/.test(t(e.getAttribute("data-i")))) e.innerHTML=t(e.getAttribute("data-i")) });
-  $("#langBtn").textContent=lang==="zh"?"EN":"中文";
-  document.title=lang==="zh"?"PolaClip · 拍立贴":"PolaClip · The Polaroid Edge-Pocket Clipboard";
-  syncThemeLabel(); buildCards(); renderPin(); renderOtpMeta();
-  store.set("pc-lang",lang);
-}
-$("#langBtn").addEventListener("click",function(){lang=lang==="zh"?"en":"zh";applyLang()});
-
-/* ---------- theme ---------- */
-var theme="light";
-function syncThemeLabel(){var b=$("#themeBtn");b.setAttribute("aria-pressed",String(theme==="dark"));b.firstElementChild.textContent=theme==="dark"?t("theme_light"):t("theme_dark")}
-function setTheme(v){theme=v;document.documentElement.setAttribute("data-theme",v);syncThemeLabel();store.set("pc-theme",v)}
-$("#themeBtn").addEventListener("click",function(){setTheme(theme==="dark"?"light":"dark")});
-
-/* ---------- toast ---------- */
-var toastTimer;
-function toast(m){var e=$("#toast");e.textContent=m;e.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(function(){e.classList.remove("show")},1800)}
-
-/* ---------- cards ---------- */
-var tilts=[-1.6,1.2,-.8,1.6,-1.2,.9,-1.5];
-function stripeHTML(){return '<span class="stripe" aria-hidden="true"><i></i></span>'}
-function cardDefs(){return [
- {id:"c1",src:"mac",dev:"Mac",time:t("tm_now"),kind:"txt",html:"$ make dmg<br>&& open build/<br>PolaClip-1.0.0.dmg",copy:"make dmg && open build/PolaClip-1.0.0.dmg"},
- {id:"c2",src:"win",dev:"Win",time:t("tm_2"),kind:"link",html:'github.com<b>ctrixin/<br>polaclip</b>',copy:"https://github.com/ctrixin/polaclip"},
- {id:"c3",src:"ios",dev:"iPhone",time:t("tm_2"),kind:"img",html:"",copy:"[image]"},
- {id:"c4",src:"fold",dev:"Fold",time:t("tm_1h"),kind:"secret",real:"sk-live-4f9a…c07e",copy:"sk-live-4f9a-demo-c07e"},
- {id:"c5",src:"mac",dev:"Mac",time:t("tm_1h"),kind:"rich",md:"## "+t("c_notes")+"\n- **"+t("c_notes_i1")+"**\n- "+t("c_notes_i2"),plain:t("c_notes")+"\n"+t("c_notes_i1")+"\n"+t("c_notes_i2")},
- {id:"c6",src:"win",dev:"Win",time:t("tm_1h"),kind:"txt",html:"ssh deploy@<br>office-pc<br>-p 2222",copy:"ssh deploy@office-pc -p 2222"}
-]}
-function cardEl(c,i,opts){
-  var b=document.createElement("button");
-  b.type="button";b.className="pc"+(c.kind==="secret"?" secret":"");b.dataset.src=c.src;b.dataset.id=c.id;b.draggable=true;
-  b.style.setProperty("--tilt",tilts[i%tilts.length]+"deg");
-  var body="";
-  if(c.kind==="txt")body='<div class="photo txt">'+c.html+'</div>';
-  if(c.kind==="link")body='<div class="photo link">🔗'+c.html+'</div>';
-  if(c.kind==="img")body='<div class="photo img" role="img" aria-label="photo"></div>';
-  if(c.kind==="secret")body='<div class="photo"><span class="conf">CONFIDENTIAL</span><span class="real">'+c.real+'</span></div>';
-  if(c.kind==="rich"){c.showPlain=true;body='<div class="photo rich"><h4>'+t("c_notes")+'</h4><ul style="margin:0;padding:0"><li><b>'+t("c_notes_i1")+'</b></li><li>'+t("c_notes_i2")+'</li></ul></div>';}
-  b.innerHTML='<span class="perf"></span><span class="peel"></span><span class="stamp">'+t("t_copied")+'</span>'+body+
-    '<span class="foot"><span>'+c.time+'</span><span class="st">'+stripeHTML()+'<span>'+c.dev+'</span></span></span>';
-  b.setAttribute("aria-label",c.dev+" · "+(c.kind==="secret"?"CONFIDENTIAL":(c.copy||c.plain)));
-  if(c.kind==="secret"){
-    var rv=function(){b.classList.add("revealed");clearTimeout(b._rt);b._rt=setTimeout(function(){b.classList.remove("revealed")},3000)};
-    b.addEventListener("keydown",function(e){if(e.key==="Alt")rv()});
-    b.addEventListener("mousemove",function(e){if(e.altKey&&!b.classList.contains("revealed"))rv()});
-    var f=document.createElement("span");f.className="alt-btn";f.textContent="⌥ "+t("t_rev");f.setAttribute("role","button");f.tabIndex=0;
-    f.addEventListener("click",function(e){e.stopPropagation();rv()});
-    f.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();e.stopPropagation();rv()}});
-    b.appendChild(f);
+var I18N={
+  zh:{
+    brand_zh:"拍立贴",nav_exp:"交互",nav_dl:"下载",nav_relay:"加密与中继",nav_get:"免费下载",
+    hero_h1:'屏幕顶边的<span class="dash" aria-hidden="true"></span>拍立得剪贴板',
+    hero_lede:"截图无声滑入刘海，光标轻停顶边正中落下暗盒。macOS、Windows、Android 与 iOS 四端原生构建，端到端加密同步，开源免费。",
+    cta_mac:"下载 macOS 版",cta_win:"下载 Windows 版",cta_and:"下载 Android APK",cta_ios:"获取 iOS TestFlight",
+    cta_all:"全部 4 个平台",cta_gh:"GitHub",
+    m_notary:"Apple 公证签名 · Win 免管理员安装",m_e2ee:"Protocol v3 端到端加密",m_relay:"内置公共中继 · 同网局域网直连",
+    exp_h2:"收得干脆，同步无感，投屏隐身。",exp_sub:"没有喧宾夺主的弹窗，也不抢占双屏和侧边标签栏。点选左侧查看三项核心体验。",
+    sc1_t:"刘海朱红微光与防投屏隐身",sc1_p:"截图或复制图片绝不自动弹抽屉，仅在物理刘海或顶边轻闪 0.6 秒朱红微光；窗口默认对腾讯会议、录屏与投屏完全不可见。",
+    sc1_mask:"会议投屏与系统录屏视角：PolaClip 暗盒、微光提示与设置窗完全隐身，同事只看到你的正常桌面。",
+    sc1_bar_b:"实机防社死保护",sc1_bar_s:"菜单栏可一键临时关闭，兼容远程桌面",sc1_btn:"切换同事投屏视角",sc1_btn_back:"切回你的屏幕视角",
+    sc2_t:"四端打通与验证码 60 秒自焚",sc2_p:"Mac、Windows、Android 折叠屏与 iPhone 经 6 位校验码加密入组；拖到顶部设备口定向发送，安卓短信验证码直达电脑且 60 秒自动销毁。",
+    sc2_bar_b:"同 Wi-Fi 优先局域网 Hub 直连",sc2_bar_s:"远端内容默认不覆盖本机剪贴板",sc2_btn:"模拟安卓收到验证码",
+    sc3_t:"拍立得相纸卡片与去 Markdown 复制",sc3_p:"点卡片盖红章即刻复制并收起；默认自动剥离 Markdown 标记发微信更干净；密钥卡背面朝上，按住 Option 临时查看。",
+    sc3_hint:"点击左侧相纸测试去 Markdown 复制；点击右侧密钥卡临时显影 3 秒。",
+    sc3_btn_on:"去 Markdown：开",sc3_btn_off:"去 Markdown：关",
+    dl_h2:"四个平台，各自原生。",dl_sub:"任选一台电脑创建 E2EE 同步组，点「添加新设备」打开 2 分钟配对窗，核对 6 位校验码即完成绑定。",
+    dl_mac:"macOS 14+（Apple Silicon & Intel），Apple 公证签名，拖入 Applications 即用。",
+    dl_win:"解压后双击 Install-PolaClip.cmd 一键编译安装，无需管理员权限，自动对接 .NET 4.8。",
+    dl_and:"Android 8+，原生适配大折叠屏双栏画廊与通知验证码 60 秒直达电脑。",
+    dl_ios:"iOS 17+，包含拍立得主 App、零联网隔离的快捷键盘与系统分享扩展。",
+    dl_act_mac:"下载 DMG",dl_act_win:"下载一键包",dl_act_and:"下载 APK",dl_act_ios:"加入 TestFlight",
+    dl_foot:'<span>安装包托管于 GitHub Releases；全端采用 Protocol v3（<code>polaclip://v3/pair</code>），旧版未加密配对码已停止支持。</span>',
+    rel_h2:"只转发密文，一条命令自建。",
+    rel_sub:'跨网络默认使用开源公共盲中继 <span class="mono">https://polaclip.evilsngx.ccwu.cc</span>，无需注册账号；同一局域网设备自动走本机 Hub 直连。',
+    rel_box1_h:"零知识设计 · 随时切自建",rel_box1_p:"所有剪贴板正文、图片、设备名与局域网地址均在本机以 AES-256-GCM 加密后发出，中继无密钥也无法留存明文。",
+    rel_p1:"剪贴密文仅驻留内存最多 10 分钟，不落盘、重启即清空。",
+    rel_p2:"6 位 SAS 限时配对窗，踢出设备即永久吊销并原子轮换组密钥（epoch +1）。",
+    rel_p3:"无注册、无邮箱手机号；重要或大流量团队场景可在自有 VPS 一键启动私有中继。",
+    copy_cmd:"复制",copied_cmd:"已复制自建命令",
+    rel_box2_h:"公共中继公开限额",lim_t:"单条文字 / 验证码",lim_i:"单张图片",lim_d:"每组设备上限",lim_m:"每组速率",lim_b:"每组每日密文流量",lim_h:"内存历史保留",lim_r:"单 IP 每小时新建组",
+    lim_lan:"同一局域网 Hub 直连不受上述中继限额限制（单条支持最高 12 MiB）。",
+    foot_lic:"MIT License · 基于 Tendedero 与 Clipline 演进，PolaClip © CtriXin",foot_relay:"自建中继文档",
+    otp_t:"验证码已就绪 · 60 秒后自动清除",otp_s:"来自 Z Fold · 按 ⌘V / Ctrl+V 直接粘贴，不写入历史",
+    toast_md_clean:"已复制纯文本（已自动去除 Markdown 标记）",toast_md_raw:"已复制原文（保留 Markdown 格式）",
+    toast_key:"密钥卡显影 3 秒后自动翻回背面"
+  },
+  en:{
+    brand_zh:"",nav_exp:"Experience",nav_dl:"Download",nav_relay:"Relay & E2EE",nav_get:"Download",
+    hero_h1:'Top-edge<span class="dash" aria-hidden="true"></span>Polaroid clipboard',
+    hero_lede:"Screenshots slip quietly into the notch; hover top-center to drop a frosted Polaroid tray. Native macOS, Windows, Android & iOS apps with zero-knowledge E2EE sync.",
+    cta_mac:"Download for macOS",cta_win:"Download for Windows",cta_and:"Download Android APK",cta_ios:"Join iOS TestFlight",
+    cta_all:"All 4 platforms",cta_gh:"GitHub",
+    m_notary:"Apple Notarized · No Windows Admin",m_e2ee:"Protocol v3 End-to-End Encrypted",m_relay:"Built-in public relay · LAN direct fast path",
+    exp_h2:"Quiet capture. Seamless sync. Invisible on screen share.",exp_sub:"No intrusive popups, zero collision with multi-monitor edges or vertical browser tabs.",
+    sc1_t:"Notch vermilion glow & capture privacy",sc1_p:"Screenshots never pop the tray open—just a 0.6s vermilion hairline breath along the notch. All trays and settings stay invisible to screen sharing and recording by default.",
+    sc1_mask:"Colleague screen-share view: PolaClip trays, notch feedback, and Settings vanish completely while remaining crystal clear on your display.",
+    sc1_bar_b:"Screen-share privacy on by default",sc1_bar_s:"One-click menu bar toggle for remote desktop",sc1_btn:"Preview screen-share view",sc1_btn_back:"Back to your screen view",
+    sc2_t:"Four-platform E2EE & 60s auto-burn OTP",sc2_p:"Bind macOS, Windows, foldable Android & iOS with a 6-digit SAS code. Drag any print onto a device port to send directly; Android SMS OTPs land on your desktop and burn in 60s.",
+    sc2_bar_b:"LAN Hub direct on same Wi-Fi",sc2_bar_s:"Remote clips never clobber local clipboard by default",sc2_btn:"Simulate Android OTP",
+    sc3_t:"Tactile Polaroid prints & clean Markdown copy",sc3_p:"Click to stamp COPIED and dismiss; automatically strips Markdown symbols for clean pasting into chat; API keys stay face-down until Option-peeked.",
+    sc3_hint:"Click the left card to test clean copy; click the right secret card to peek for 3 seconds.",
+    sc3_btn_on:"Strip Markdown: On",sc3_btn_off:"Strip Markdown: Off",
+    dl_h2:"Four platforms, built native.",dl_sub:"Create an E2EE sync group on any computer, open the 2-minute Add Device window, and confirm the 6-digit SAS code.",
+    dl_mac:"macOS 14+ (Apple Silicon & Intel), Apple-notarized Universal build. Drag into Applications.",
+    dl_win:"Extract and double-click Install-PolaClip.cmd. No admin privileges needed; builds natively on .NET 4.8.",
+    dl_and:"Android 8+, adaptive multi-column layout for foldables + 60s SMS OTP forwarding to desktop.",
+    dl_ios:"iOS 17+, includes Polaroid feed, zero-network isolated keyboard extension & Share sheet.",
+    dl_act_mac:"Download DMG",dl_act_win:"Download Zip",dl_act_and:"Download APK",dl_act_ios:"Open TestFlight",
+    dl_foot:'<span>Releases are hosted on GitHub Releases. Protocol v3 (<code>polaclip://v3/pair</code>) replaces legacy unencrypted pairing codes.</span>',
+    rel_h2:"Ciphertext-only relay. Self-host in one command.",
+    rel_sub:'Cross-network sync defaults to the open-source blind relay <span class="mono">https://polaclip.evilsngx.ccwu.cc</span> with no accounts; same-Wi-Fi devices connect directly over your local Hub.',
+    rel_box1_h:"Zero-knowledge · Bring your own relay anytime",rel_box1_p:"Clipboard text, images, device names and LAN hints are encrypted on-device with AES-256-GCM before leaving your machine.",
+    rel_p1:"Encrypted clips stay in RAM for at most 10 minutes—never written to disk.",
+    rel_p2:"Timed 6-digit SAS pairing window; kicking a device revokes credentials and rotates the group key atomically.",
+    rel_p3:"No sign-up, email or phone required. Spin up a private relay on any VPS with one command.",
+    copy_cmd:"Copy",copied_cmd:"Self-host command copied",
+    rel_box2_h:"Public relay limits",lim_t:"Text / OTP clip",lim_i:"Image clip",lim_d:"Devices per group",lim_m:"Rate per group",lim_b:"Daily ciphertext budget",lim_h:"Memory retention",lim_r:"New groups per IP",
+    lim_lan:"Direct LAN Hub transfers bypass relay quotas (up to 12 MiB per item).",
+    foot_lic:"MIT License · Evolved from Tendedero & Clipline; PolaClip © CtriXin",foot_relay:"Relay docs",
+    otp_t:"OTP ready · auto-burns in 60s",otp_s:"From Z Fold · Press ⌘V / Ctrl+V to paste (excluded from history)",
+    toast_md_clean:"Copied clean text (Markdown stripped)",toast_md_raw:"Copied raw Markdown",
+    toast_key:"Secret card revealed for 3 seconds"
   }
-  if(c.kind==="rich"){
-    var m=document.createElement("span");m.className="alt-btn";m.setAttribute("role","button");m.tabIndex=0;m.textContent="⌥ "+t("t_plain");
-    var tg=function(e){e.stopPropagation();c.showPlain=!c.showPlain;m.textContent="⌥ "+(c.showPlain?t("t_plain"):t("t_md"))};
-    m.addEventListener("click",tg);m.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();tg(e)}});
-    b.appendChild(m);
-  }
-  b.addEventListener("click",function(e){
-    if(c.kind==="secret"&&!b.classList.contains("revealed")){return rv2(b)}
-    var text=c.kind==="rich"?(c.showPlain?c.plain:c.md):(c.kind==="secret"?c.copy:c.copy);
-    stampCard(b,c.kind==="rich"&&c.showPlain?t("t_copied_plain"):t("t_copied"));
-    try{navigator.clipboard&&navigator.clipboard.writeText(text).catch(function(){})}catch(err){}
-    if(opts&&opts.tray&&!pinned&&!e.shiftKey){clearTimeout(closeT);closeT=setTimeout(function(){closeTray()},350)}
-  });
-  b.addEventListener("dragstart",function(e){try{e.dataTransfer.setData("text/plain",c.id)}catch(err){}draggingId=c.id});
-  b.addEventListener("dragend",function(){draggingId=null;$$(".port").forEach(function(p){p.classList.remove("over")})});
-  return b;
-}
-function rv2(b){b.classList.add("revealed");clearTimeout(b._rt);b._rt=setTimeout(function(){b.classList.remove("revealed")},3000)}
-function stampCard(b,label){var s=$(".stamp",b);s.textContent=label;b.classList.remove("copied");void b.offsetWidth;b.classList.add("copied");clearTimeout(b._ct);b._ct=setTimeout(function(){b.classList.remove("copied")},1400)}
-
-var activePort="all", draggingId=null, pinned=false, closeT=null, leaveT=null;
-function buildCards(){
-  var defs=cardDefs(), track=$("#track"); track.innerHTML="";
-  defs.forEach(function(c,i){
-    if(activePort!=="all"&&c.src!==activePort)return;
-    track.appendChild(cardEl(c,i,{tray:true}));
-  });
-  var t2=$("#demoCards2"); t2.innerHTML="";
-  [defs[3],defs[4],defs[0]].forEach(function(c,i){var cc=JSON.parse(JSON.stringify(c));t2.appendChild(cardEl(cc,i+2,{}))});
-}
-
-/* ---------- tray ---------- */
-var screen=$("#screen"), tray=$("#trayPanel"), zone=$("#zone"), dwell;
-function openTray(){clearTimeout(closeT);clearTimeout(leaveT);leaveT=null;tray.classList.remove("instant");tray.classList.add("open");screen.classList.add("tray-open")}
-function closeTray(instant){
-  if(pinned||!tray.classList.contains("open"))return;
-  if(instant)tray.classList.add("instant");
-  tray.classList.remove("open");screen.classList.remove("tray-open");
-}
-zone.addEventListener("pointerenter",function(e){if(e.pointerType==="touch")return;clearTimeout(dwell);dwell=setTimeout(openTray,160)});
-zone.addEventListener("pointerleave",function(){clearTimeout(dwell)});
-zone.addEventListener("click",openTray);
-$("#openBtn").addEventListener("click",function(e){e.stopPropagation();openTray()});
-document.addEventListener("pointerdown",function(e){
-  if(tray.classList.contains("open")&&!tray.contains(e.target)&&e.target!==zone&&e.target.id!=="openBtn")closeTray(true);
-});
-document.addEventListener("keydown",function(e){if(e.key==="Escape"){if(tray.classList.contains("open")){closeTray(true)}}});
-screen.addEventListener("pointermove",function(e){
-  if(!tray.classList.contains("open")||pinned||e.pointerType==="touch")return;
-  var r=tray.getBoundingClientRect();
-  if(e.clientY>r.bottom+28){if(!leaveT)leaveT=setTimeout(function(){leaveT=null;closeTray()},220)}
-  else if(leaveT){clearTimeout(leaveT);leaveT=null}
-});
-$("#pinBtn").addEventListener("click",function(){pinned=!pinned;this.setAttribute("aria-pressed",String(pinned));toast(pinned?t("t_pinned"):t("t_unpinned"))});
-$("#prev").addEventListener("click",function(){$("#track").scrollBy({left:-260})});
-$("#next").addEventListener("click",function(){$("#track").scrollBy({left:260})});
-function wheelToX(el){el.addEventListener("wheel",function(e){if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){e.preventDefault();el.scrollLeft+=e.deltaY}},{passive:false})}
-wheelToX($("#track"));wheelToX($("#demoCards2"));
-
-/* ports: filter + drag-to-send */
-$$(".port").forEach(function(p){
-  p.addEventListener("click",function(){
-    activePort=p.dataset.port;$$(".port").forEach(function(x){x.classList.toggle("on",x===p)});buildCards();
-  });
-  p.addEventListener("dragover",function(e){if(p.dataset.port!=="all"){e.preventDefault();p.classList.add("over")}});
-  p.addEventListener("dragleave",function(){p.classList.remove("over")});
-  p.addEventListener("drop",function(e){
-    e.preventDefault();p.classList.remove("over");
-    if(p.dataset.port==="all")return;
-    toast(t("t_sent")+p.textContent);
-  });
-});
-
-/* capture (hero) */
-function capture(notch){notch.classList.add("glow","shutter");setTimeout(function(){notch.classList.remove("glow","shutter")},1300)}
-$("#capBtn").addEventListener("click",function(){capture($("#notch"));toast(lang==="zh"?"已收入拍立贴（无缩略图、无声）":"Saved to PolaClip (no thumbnail, silent)")});
-
-/* hardware variants */
-var hw=$("#hw");
-$$("#hwSeg button").forEach(function(b){b.addEventListener("click",function(){
-  $$("#hwSeg button").forEach(function(x){x.setAttribute("aria-pressed",String(x===b))});hw.dataset.v=b.dataset.v;playHw();
-})});
-function playHw(){hw.classList.remove("on");void hw.offsetWidth;hw.classList.add("on");clearTimeout(hw._t);hw._t=setTimeout(function(){hw.classList.remove("on")},1800)}
-$("#hwBtn").addEventListener("click",playHw);
-
-/* pinboard */
-var tags=["recent","fav","key"], pinTab="recent", extra=0;
-var pinData={
- recent:[["pi_cmd","make dmg","tm_now"],["pi_addr","name@company.com","tm_2"],["pi_sign","— Sent from PolaClip","tm_1h"]],
- fav:[["pi_url","github.com/ctrixin/polaclip","★"],["pi_cmd","ssh deploy@office-pc -p 2222","★"]],
- key:[["pi_api","sk-live-••••••••c07e","🔒"],["pi_ssh","-----BEGIN OPENSSH…","🔒"]]
 };
-function renderPin(){
-  var tabs=$("#pinTabs");tabs.innerHTML="";
-  tags.forEach(function(k,i){
-    var b=document.createElement("button");b.type="button";b.setAttribute("role","tab");
-    b.textContent=k==="recent"?t("pin_recent"):k==="fav"?t("pin_fav"):k==="key"?t("pin_key"):t("t_tag")+" "+(i-2);
-    b.setAttribute("aria-selected",String(k===pinTab));b.addEventListener("click",function(){pinTab=k;renderPin()});tabs.appendChild(b);
-  });
-  var add=document.createElement("button");add.type="button";add.textContent=t("pin_add");add.addEventListener("click",function(){extra++;var k="x"+extra;tags.push(k);pinTab=k;pinData[k]=[];renderPin()});tabs.appendChild(add);
-  var lk=document.createElement("span");lk.className="lock";lk.textContent=t("pin_enc");tabs.appendChild(lk);
-  var list=$("#pinList");list.innerHTML="";
-  var items=pinData[pinTab]||[];
-  if(!items.length){var e=document.createElement("div");e.className="pin-item";e.style.color="var(--muted)";e.textContent=t("pi_new");list.appendChild(e)}
-  items.forEach(function(it){
-    var d=document.createElement("div");d.className="pin-item";
-    var tm=it[2].indexOf("tm_")===0?t(it[2]):it[2];
-    d.innerHTML="<span></span><small></small>";d.firstChild.textContent=t(it[0])+" · "+it[1];d.lastChild.textContent=tm;list.appendChild(d);
-  });
+
+var lang = (navigator.language||"").toLowerCase().indexOf("zh")===0 ? "zh" : "zh";
+var stripMd = true;
+var sharedView = false;
+var toastTimer = null;
+var keyTimer = null;
+var otpTimer = null;
+
+function showToast(msg){
+  var el=$("#toast");
+  el.textContent=msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){el.classList.remove("show");},2200);
 }
 
-/* OTP demo */
-var otpTimer=null, otpOn=false;
-function renderOtpMeta(){
-  $("#otpHist").textContent=t("otp_hist");
-  $("#otpClip").textContent=otpOn?t("otp_clip_on"):t("otp_clip_off");
-  if(otpOn)fillOtp();
+function detectOS(){
+  var ua=navigator.userAgent||"";
+  if(/Android/i.test(ua)) return "and";
+  if(/iPhone|iPad|iPod/i.test(ua)) return "ios";
+  if(/Windows/i.test(ua)) return "win";
+  return "mac";
 }
-function fillOtp(){
-  var plain=$("#otpPlain").checked;
-  $("#otpText").innerHTML="<b>"+t("otp_ready")+"</b><br><span style='color:var(--muted);font-size:12px'>"+(plain?t("otp_code")+"<span class='mono'>482 913</span> · ":"")+t("otp_hint")+"</span>";
+
+var OS_MAP={
+  mac:{href:"https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg",key:"cta_mac"},
+  win:{href:"https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip-Windows.zip",key:"cta_win"},
+  and:{href:"https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip.apk",key:"cta_and"},
+  ios:{href:"https://testflight.apple.com/",key:"cta_ios"}
+};
+var visitorOS = detectOS();
+
+function applyLang(){
+  var t=I18N[lang];
+  document.documentElement.lang = lang==="zh" ? "zh-CN" : "en";
+  $("#langBtn").textContent = lang==="zh" ? "EN" : "中文";
+  $$("[data-i]").forEach(function(el){
+    var k=el.getAttribute("data-i");
+    if(t[k]!==undefined) el.textContent=t[k];
+  });
+  $$("[data-ih]").forEach(function(el){
+    var k=el.getAttribute("data-ih");
+    if(t[k]!==undefined) el.innerHTML=t[k];
+  });
+  var dl=OS_MAP[visitorOS]||OS_MAP.mac;
+  $("#primaryDl").href=dl.href;
+  $("#primaryDlLabel").textContent=t[dl.key];
+  $$(".dl-card").forEach(function(c){
+    c.classList.toggle("recommended", c.getAttribute("data-os")===visitorOS);
+  });
+  $("#shareViewBtn").textContent = sharedView ? t.sc1_btn_back : t.sc1_btn;
+  $("#stripMdToggle").textContent = stripMd ? t.sc3_btn_on : t.sc3_btn_off;
+  $("#otpTitle").textContent = t.otp_t;
+  $("#otpSub").textContent = t.otp_s;
 }
-function burnOtp(){otpOn=false;$("#otpCap").classList.remove("show");$("#otpIdle").style.display="";renderOtpMeta()}
-$("#otpBtn").addEventListener("click",function(){
-  clearTimeout(otpTimer);otpOn=true;
-  var cap=$("#otpCap"),bar=$("#otpBar");cap.classList.remove("show");void cap.offsetWidth;cap.classList.add("show");
-  bar.style.animation="none";void bar.offsetWidth;bar.style.animation="";
-  $("#otpIdle").style.display="none";renderOtpMeta();
-  otpTimer=setTimeout(burnOtp,60000);
+
+$("#langBtn").addEventListener("click",function(){
+  lang = lang==="zh" ? "en" : "zh";
+  applyLang();
 });
-$("#otpPlain").addEventListener("change",function(){if(otpOn)fillOtp()});
 
-/* init */
-var sl=store.get("pc-lang"); lang=sl==="en"||sl==="zh"?sl:((navigator.language||"").toLowerCase().indexOf("zh")===0?"zh":"en");
-var st=store.get("pc-theme");
-theme=st==="dark"||st==="light"?st:(window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
-document.documentElement.setAttribute("data-theme",theme);
+/* Scene switcher */
+$$(".scene-btn").forEach(function(btn){
+  btn.addEventListener("click",function(){
+    var id=btn.getAttribute("data-scene");
+    $$(".scene-btn").forEach(function(b){b.setAttribute("aria-selected", b===btn ? "true" : "false");});
+    $$(".scene-panel").forEach(function(p){p.classList.toggle("active", p.getAttribute("data-panel")===id);});
+  });
+});
+
+/* Scene 1: screen-share view toggle */
+$("#shareViewBtn").addEventListener("click",function(){
+  sharedView=!sharedView;
+  $("#notchMedia").classList.toggle("shared-view",sharedView);
+  $("#shareViewBtn").classList.toggle("active",sharedView);
+  $("#shareViewBtn").setAttribute("aria-pressed",String(sharedView));
+  applyLang();
+});
+
+/* Scene 2: OTP burn simulation */
+$("#otpSimBtn").addEventListener("click",function(){
+  var box=$("#otpToast");
+  var burn=$("#otpBurn");
+  box.classList.remove("show");
+  void box.offsetWidth;
+  burn.style.animation="none";
+  void burn.offsetWidth;
+  burn.style.animation="";
+  box.classList.add("show");
+  clearTimeout(otpTimer);
+  otpTimer=setTimeout(function(){box.classList.remove("show");},6500);
+});
+
+/* Scene 3: Polaroid card copy & secret peek */
+$("#stripMdToggle").addEventListener("click",function(){
+  stripMd=!stripMd;
+  $("#stripMdToggle").classList.toggle("active",stripMd);
+  $("#stripMdToggle").setAttribute("aria-pressed",String(stripMd));
+  $("#mdWell").innerHTML = stripMd
+    ? "发布清单<br>• Apple 公证<br>• 生成 Universal DMG"
+    : "## 发布清单<br>- **Apple 公证**<br>- 生成 Universal DMG";
+  applyLang();
+});
+
+$("#mdCard").addEventListener("click",function(){
+  var c=$("#mdCard");
+  c.classList.remove("stamped");
+  void c.offsetWidth;
+  c.classList.add("stamped");
+  showToast(stripMd ? I18N[lang].toast_md_clean : I18N[lang].toast_md_raw);
+});
+
+$("#keyCard").addEventListener("click",function(){
+  var c=$("#keyCard");
+  c.classList.add("revealed");
+  showToast(I18N[lang].toast_key);
+  clearTimeout(keyTimer);
+  keyTimer=setTimeout(function(){c.classList.remove("revealed");},3000);
+});
+
+/* Copy self-host command */
+$("#copyCmdBtn").addEventListener("click",function(){
+  var text=$("#selfHostCmd").textContent;
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).catch(function(){});
+  }
+  showToast(I18N[lang].copied_cmd);
+});
+
 applyLang();
 })();
 </script>

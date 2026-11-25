@@ -318,7 +318,7 @@ final class ClipDetailSheet {
     private void pickDevice() {
         final List<SyncEngine.DeviceInfo> remotes = SyncEngine.get().getRemoteDevices(act);
         if (remotes.isEmpty()) {
-            Toast.makeText(act, "暂无其他在线设备（需先加入房间或配对）", Toast.LENGTH_SHORT).show();
+            Toast.makeText(act, "暂无其他在线设备（需先加入同步组）", Toast.LENGTH_SHORT).show();
             return;
         }
         String[] labels = new String[remotes.size() + 1];

@@ -59,6 +59,17 @@ struct PolaColorStripe: View {
     }
 }
 
+/// Tactile press micro-interaction for Polaroid photo wells / cards: a gentle
+/// press-down with a springy release instead of a flat opacity blink.
+struct PolaroidPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.972 : 1)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
+    }
+}
+
 /// Tactile Polaroid film sprocket dots along the left edge of a card.
 struct FilmPerforations: View {
     let color: Color

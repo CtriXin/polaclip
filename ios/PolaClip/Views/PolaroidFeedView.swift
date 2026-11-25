@@ -390,10 +390,22 @@ struct PolaroidFeedView: View {
         if sync.crossNetworkUnavailable { return "\(RelayConfig.crossNetworkUnavailableNotice) · 仅局域网同步" }
         if sync.connected {
             let online = max(sync.devices.count, 1)
-            return "E2EE 在线 · \(online) 台设备已连通"
+            // Prefer the actual transport: ⚡ LAN when the group is LAN-only or any peer is direct,
+            // otherwise the active relay host domain.
+            if sync.group?.relay.isEmpty == true || sync.devices.contains(where: { $0.lanDirect }) {
+                return "E2EE 在线 · ⚡ 局域网 · \(online) 台设备"
+            }
+            let host = Self.relayHostLabel(sync.effectiveRelay)
+            return host.isEmpty ? "E2EE 在线 · \(online) 台设备已连通" : "E2EE 在线 · \(host) · \(online) 台设备"
         }
         if sync.isPaired { return "E2EE 连接中 · 等待中继或主机响应" }
         return "未配对 · 拍立得式跨端剪贴板"
+    }
+
+    /// Bare host domain (`https://host/path` → `host`) for the header status pill.
+    private static func relayHostLabel(_ raw: String) -> String {
+        guard !raw.isEmpty, let host = URL(string: raw)?.host, !host.isEmpty else { return "" }
+        return host
     }
 
     private var statusPill: some View {
@@ -617,7 +629,7 @@ struct PolaroidFeedView: View {
             }
 
             // Quick step caption
-            Text("在 Mac / Windows 的 PolaClip 设置里打开「配对二维码」，扫码或复制配对码即可完成连接。")
+            Text("在电脑的 PolaClip 设置里点「添加设备」，扫二维码或粘贴配对链接，即可加入端到端加密同步组（v3）。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -755,7 +767,7 @@ struct PolaroidFeedView: View {
                 .padding(13)
                 .background(PolaTheme.paper.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PolaroidPressStyle())
             .padding(.top, 10)
             .padding(.horizontal, 10)
 
@@ -776,16 +788,19 @@ struct PolaroidFeedView: View {
                 Spacer(minLength: 4)
 
                 if copied == clip.id {
-                    HStack(spacing: 3) {
-                        Image(systemName: "checkmark")
-                        Text("已复制")
-                    }
-                    .font(.caption2.weight(.black))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(PolaTheme.coral, in: Capsule())
-                    .transition(.scale.combined(with: .opacity))
+                    // Vermilion rubber-stamp "slam" feedback on the Polaroid chin.
+                    Text("✓ COPIED")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .tracking(1.5)
+                        .foregroundStyle(PolaTheme.coral)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(PolaTheme.coral, lineWidth: 1.4)
+                        )
+                        .rotationEffect(.degrees(-4))
+                        .transition(.scale(scale: 1.7).combined(with: .opacity))
                 } else {
                     PolaColorStripe(segmentWidth: 8, height: 2.5, spacing: 2)
                 }
@@ -1041,7 +1056,8 @@ struct PolaroidFeedView: View {
             sendIsError = isError
         }
         statusClearTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2.8))
+            // §4.7 oversize / quota errors carry a full sentence — give them longer dwell.
+            try? await Task.sleep(for: .seconds(isError ? 4.4 : 2.8))
             if !Task.isCancelled {
                 withAnimation(.easeOut(duration: 0.2)) { sendStatus = nil }
             }

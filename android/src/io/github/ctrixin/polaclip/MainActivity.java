@@ -83,6 +83,7 @@ public final class MainActivity extends Activity {
     private LinearLayout bottomDockWrap;
     private TextView dockTargetLabel;
     private LinearLayout dockSendBtn;
+    private ImageView dockSendIcon;
     private LinearLayout undoBar;
     private final java.util.Set<String> dismissedKeys = new java.util.HashSet<>();
     private String lastDismissedKey = null;
@@ -432,9 +433,9 @@ public final class MainActivity extends Activity {
         dockSendBtn.setBackground(ui.round(Ui.CORAL, 23, 0, 0));
         ui.softShadow(dockSendBtn, 4, Color.parseColor("#4DFF5A36"));
 
-        ImageView sendIc = ui.icon(R.drawable.ic_copy, 16, Color.WHITE);
-        ((LinearLayout.LayoutParams) sendIc.getLayoutParams()).rightMargin = ui.dp(7);
-        dockSendBtn.addView(sendIc);
+        dockSendIcon = ui.icon(R.drawable.ic_send, 16, Color.WHITE);
+        ((LinearLayout.LayoutParams) dockSendIcon.getLayoutParams()).rightMargin = ui.dp(7);
+        dockSendBtn.addView(dockSendIcon);
         TextView sendTv = ui.label("发送剪贴板", 14.5f, Color.WHITE, true);
         sendTv.setSingleLine(true);
         dockSendBtn.addView(sendTv);
@@ -562,12 +563,15 @@ public final class MainActivity extends Activity {
         String tn = SyncPrefs.getTargetName(this);
         if (!paired) {
             dockTargetLabel.setText("本机操作");
-            Ui.setActionText(dockSendBtn, "扫码加入房间");
+            dockSendIcon.setImageResource(R.drawable.ic_qr);
+            Ui.setActionText(dockSendBtn, "扫码加入同步组");
         } else if (tn.isEmpty()) {
             dockTargetLabel.setText("所有设备");
+            dockSendIcon.setImageResource(R.drawable.ic_send);
             Ui.setActionText(dockSendBtn, "发送剪贴板");
         } else {
             dockTargetLabel.setText(tn.length() > 8 ? tn.substring(0, 8) + "…" : tn);
+            dockSendIcon.setImageResource(R.drawable.ic_send);
             Ui.setActionText(dockSendBtn, "发给 " + (tn.length() > 6 ? tn.substring(0, 6) + "…" : tn));
         }
     }
@@ -987,7 +991,7 @@ public final class MainActivity extends Activity {
         scanBtn.setOnClickListener(v -> startActivityForResult(new Intent(this, QrScanActivity.class), REQ_QR_SCAN));
         actionsCol.addView(scanBtn, ui.fullWidth(16));
 
-        LinearLayout pasteBtn = ui.actionButton(R.drawable.ic_copy, "一键粘贴剪贴板配对码", 0);
+        LinearLayout pasteBtn = ui.actionButton(R.drawable.ic_copy, "一键粘贴剪贴板邀请链接", 0);
         pasteBtn.setMinimumHeight(ui.dp(50));
         pasteBtn.setOnClickListener(v -> pastePairingFromClipboard());
         actionsCol.addView(pasteBtn, ui.fullWidth(10));
@@ -998,7 +1002,7 @@ public final class MainActivity extends Activity {
         links.setGravity(Gravity.CENTER);
         links.setPadding(0, ui.dp(14), 0, ui.dp(4));
 
-        TextView createRoom = ui.label("创建 E2EE 房间", 12.5f, Ui.CORAL, true);
+        TextView createRoom = ui.label("创建 E2EE 同步组", 12.5f, Ui.CORAL, true);
         createRoom.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
         createRoom.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         links.addView(createRoom);

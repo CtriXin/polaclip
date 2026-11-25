@@ -304,7 +304,7 @@ struct EnvironmentStep: View {
                          }
                      }))
             Spacer()
-            Text("快捷键 \(settings.shortcut.display) 随时打开抽屉（不与 Clipline 的 ⌃⌥T 冲突）。")
+            Text("快捷键 \(settings.shortcut.display) 随时打开抽屉。")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .onAppear { checkScreenshots() }

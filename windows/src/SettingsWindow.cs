@@ -64,6 +64,8 @@ namespace PolaClip
         TextBox deviceBox;
         bool pairingRevealed;
         DispatcherTimer revealTimer;
+        string probedRelay;
+        bool sasFocusDone;
 
         public static void ShowSingleton(Controller ctl, int tab)
         {
@@ -323,10 +325,17 @@ namespace PolaClip
             // Card 1: Interactive Mini Monitor Preview + Placement + Enable
             var c1 = new StackPanel();
             c1.Children.Add(mt.SectionHeader("触发区域实时预览（与真实屏幕同步）"));
-            c1.Children.Add(mt.SubText("打开本页时，真实屏幕边缘会同步亮起朱红光条与虚线热区；拖动下方任意滑杆立即生效。点击迷你屏的顶边 / 左边 / 右边可直接切换停靠位置。"));
+            c1.Children.Add(mt.SubText("打开本页时，真实屏幕边缘会同步亮起朱红光条与虚线热区；拖动下方任意滑杆立即生效。点击迷你屏的顶边 / 左边 / 右边可切换停靠位置；按住虚线热区直接拖动（顶边左右拖 / 侧边上下拖）可实时移动触发区中心。"));
 
             // Mini Monitor Canvas (16:10)
             const double monW = 340, monH = 196;
+            // Direct-manipulation drag state: horizontal drag on the top dashed zone moves
+            // TopCenterPct, vertical drag on a side dashed zone moves CenterPct; the linked
+            // slider below is set live so badge + config + real screen handles stay in sync.
+            Slider miniPosSlider = null;
+            bool miniDrag = false, miniMoved = false;
+            Point miniDown = new Point();
+            double miniSpan = 1; // pixels that map onto the full 0..100% range for the active drag
             var monCanvas = new Canvas { Width = monW, Height = monH, ClipToBounds = true, Background = Brushes.Transparent };
             var monScreen = new Border
             {
@@ -343,6 +352,45 @@ namespace PolaClip
             monScreen.MouseLeftButtonDown += (s, e) =>
             {
                 var p = e.GetPosition(monCanvas);
+                miniDown = p;
+                miniMoved = false;
+                bool topZone = p.Y <= 44;
+                bool sideZone = !topZone && (p.X <= 62 || p.X >= monW - 62);
+                miniDrag = cfg.Placement == PlacementMode.Top ? topZone : sideZone;
+                miniSpan = cfg.Placement == PlacementMode.Top ? (monW - 6) : (monH - 6 - 18);
+                if (miniDrag) monScreen.CaptureMouse();
+            };
+            monScreen.MouseMove += (s, e) =>
+            {
+                var p = e.GetPosition(monCanvas);
+                if (miniDrag && e.LeftButton == MouseButtonState.Pressed)
+                {
+                    monScreen.Cursor = cfg.Placement == PlacementMode.Top ? Cursors.SizeWE : Cursors.SizeNS;
+                    double dist = cfg.Placement == PlacementMode.Top ? Math.Abs(p.X - miniDown.X) : Math.Abs(p.Y - miniDown.Y);
+                    if (dist >= 3) miniMoved = true;
+                    if (miniMoved && miniPosSlider != null)
+                    {
+                        double pct = (cfg.Placement == PlacementMode.Top ? p.X : p.Y) / miniSpan * 100.0;
+                        double v = EdgeConfig.Clamp(Math.Round(pct), cfg.Placement == PlacementMode.Top ? 25 : 10, cfg.Placement == PlacementMode.Top ? 75 : 90);
+                        if (Math.Abs(miniPosSlider.Value - v) >= 0.5) miniPosSlider.Value = v; // badge + cfg + real handles update via ValueChanged
+                    }
+                    return;
+                }
+                // Hover cursor cues: horizontal drag on the top band, vertical drag on a side band.
+                if (cfg.Placement == PlacementMode.Top)
+                    monScreen.Cursor = p.Y <= 44 ? Cursors.SizeWE : Cursors.Hand;
+                else
+                    monScreen.Cursor = (p.X <= 62 || p.X >= monW - 62) ? Cursors.SizeNS : Cursors.Hand;
+            };
+            monScreen.MouseLeftButtonUp += (s, e) =>
+            {
+                bool wasDrag = miniMoved;
+                miniDrag = false;
+                miniMoved = false;
+                monScreen.ReleaseMouseCapture();
+                monScreen.Cursor = Cursors.Hand;
+                if (wasDrag) { e.Handled = true; return; }
+                var p = e.GetPosition(monCanvas);
                 if (p.Y <= 44) cfg.Placement = PlacementMode.Top;
                 else if (p.X <= 62) cfg.Placement = (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? PlacementMode.Both : PlacementMode.Left;
                 else if (p.X >= monW - 62) cfg.Placement = (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? PlacementMode.Both : PlacementMode.Right;
@@ -350,6 +398,7 @@ namespace PolaClip
                 CommitTrigger();
                 pageHost.Content = BuildTriggerTab();
             };
+            monScreen.MouseLeave += delegate { if (!miniDrag) monScreen.Cursor = Cursors.Hand; };
 
             refreshMini = delegate
             {
@@ -587,7 +636,8 @@ namespace PolaClip
                 c2.Children.Add(mt.SliderRow("水平位置（% 屏宽）", 25, 75, cfg.TopCenterPct, 1,
                     v => string.Format(CultureInfo.InvariantCulture, "{0:0}%", v),
                     v => { if (!loading) { cfg.TopCenterPct = v; CommitTrigger(); refreshMini(); } }, out s2, out b2));
-                c2.Children.Add(SliderHint("触发区与光条的左右中心位置，默认 50% 居中，避开左上角标签和右上角关闭按钮。"));
+                miniPosSlider = s2;
+                c2.Children.Add(SliderHint("触发区与光条的左右中心位置，默认 50% 居中，避开左上角标签和右上角关闭按钮；也可以直接按住迷你屏顶边的虚线框左右拖动。"));
 
                 c2.Children.Add(mt.SliderRow("顶边感应厚度", 4, 18, cfg.TopHitHeightDip, 1,
                     v => string.Format(CultureInfo.InvariantCulture, "{0:0} pt", v),
@@ -634,6 +684,8 @@ namespace PolaClip
                 c2.Children.Add(mt.SliderRow("垂直位置（% 屏高）", 10, 90, cfg.CenterPct, 1,
                     v => string.Format(CultureInfo.InvariantCulture, "{0:0}%", v),
                     v => { if (!loading) { cfg.CenterPct = v; CommitTrigger(); refreshMini(); } }, out s1, out b1));
+                miniPosSlider = s1;
+                c2.Children.Add(SliderHint("触发条的上下中心位置；也可以直接按住迷你屏侧边的虚线框上下拖动。"));
                 c2.Children.Add(mt.SliderRow("触发条长度（% 屏高）", 10, 100, cfg.LengthPct, 1,
                     v => string.Format(CultureInfo.InvariantCulture, "{0:0}%", v),
                     v => { if (!loading) { cfg.LengthPct = v; CommitTrigger(); refreshMini(); } }, out s2, out b2));
@@ -729,6 +781,15 @@ namespace PolaClip
             string effectiveRelay = RelayConfig.EffectiveRelay(null, sync.RelayUrl);
             string activeRelay = sync.IsPaired && sync.Group != null ? sync.Group.Relay : effectiveRelay;
             string activeHost = RelayHostLabel(activeRelay);
+
+            // Live UX: opening this tab unpaired kicks off a background /api/health probe so the
+            // top badge immediately fills in "host · profile · 文本 ≤ … · 图片 ≤ …" before create.
+            if (!sync.IsPaired && sync.Limits == null && effectiveRelay.Length > 0 && !string.Equals(probedRelay, effectiveRelay, StringComparison.Ordinal))
+            {
+                probedRelay = effectiveRelay;
+                string probe = effectiveRelay;
+                System.Threading.ThreadPool.QueueUserWorkItem(_ => sync.RefreshRelayHealth(probe));
+            }
 
             // Card 1: status + E2EE / LAN Hub / Relay badges + enable switch
             var c1 = new StackPanel();
@@ -889,8 +950,8 @@ namespace PolaClip
         Border RoleCard(string title, string badge, string detail, bool highlighted, Button actionBtn)
         {
             var stack = new DockPanel { LastChildFill = false };
-            var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 5) };
-            head.Children.Add(new TextBlock { Text = title, FontSize = 12.8, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+            var head = new WrapPanel { Margin = new Thickness(0, 0, 0, 5) };
+            head.Children.Add(new TextBlock { Text = title, FontSize = 12.8, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 2) });
             if (!string.IsNullOrEmpty(badge))
             {
                 var b = new Border
@@ -898,6 +959,7 @@ namespace PolaClip
                     CornerRadius = new CornerRadius(8),
                     Background = ModernTheme.B(Color.FromArgb(0x28, 0xFF, 0x5A, 0x36)),
                     Padding = new Thickness(6, 1, 6, 1), Margin = new Thickness(6, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock { Text = badge, FontSize = 10, FontWeight = FontWeights.Bold, Foreground = ModernTheme.B(mt.Brand) }
                 };
                 head.Children.Add(b);
@@ -993,6 +1055,7 @@ namespace PolaClip
             pasteRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             pasteRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var pin = mt.RoundedInput(out pairBox, "粘贴 polaclip://v3/pair?… 邀请链接", 32, true);
+            pairBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) { e.Handled = true; ConfirmAndJoin(pairBox.Text); } };
             pin.Margin = new Thickness(0, 0, 8, 0);
             pasteRow.Children.Add(pin);
             var joinBtn = mt.PrimaryButton("加入", () => ConfirmAndJoin(pairBox.Text), 32);
@@ -1004,6 +1067,7 @@ namespace PolaClip
             lanRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             lanRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var lin = mt.RoundedInput(out lanHostBox, "或输入同网主机局域网地址，例如 http://192.168.1.20:8766", 32, true);
+            lanHostBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) { e.Handled = true; ConfirmLanJoin(); } };
             lin.Margin = new Thickness(0, 0, 8, 0);
             lanRow.Children.Add(lin);
             var lanBtn = mt.SecondaryButton("局域网配对", ConfirmLanJoin, 32);
@@ -1088,6 +1152,7 @@ namespace PolaClip
                 sasRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 sasRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 var sasIn = mt.RoundedInput(out sasBox, "如 482 916", 34, true);
+                sasBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) { e.Handled = true; SubmitSas(); } };
                 sasIn.Margin = new Thickness(0, 0, 8, 0);
                 sasRow.Children.Add(sasIn);
                 var okBtn = mt.PrimaryButton("确认加入", SubmitSas, 34);
@@ -1262,7 +1327,9 @@ namespace PolaClip
             string tr = sync.TransportLabel;
             transportBadgeText.Text = tr;
             transportBadge.Visibility = string.IsNullOrEmpty(tr) ? Visibility.Collapsed : Visibility.Visible;
-            relayStatusText.Text = "跨网络：" + sync.RelayStatusLine;
+            string rlLine = sync.RelayStatusLine;
+            string riLine = sync.RelayInfoLine;
+            relayStatusText.Text = "跨网络：" + rlLine + (riLine.Length == 0 || riLine == rlLine ? "" : "　·　" + riLine);
             string notice = sync.UpgradeNotice ?? sync.ClockSkewNotice;
             noticeText.Text = notice ?? "";
             noticeText.Visibility = string.IsNullOrEmpty(notice) ? Visibility.Collapsed : Visibility.Visible;
@@ -1280,8 +1347,17 @@ namespace PolaClip
                 var pw = sync.PairingWindow;
                 pairPanel.Visibility = pw.Open ? Visibility.Visible : Visibility.Collapsed;
                 openPairBtn.Content = pw.Open ? "重新打开" : "添加设备（开放 2 分钟）";
+                if (!pw.Open) sasFocusDone = false;
                 if (pw.Open)
                 {
+                    if (!sasFocusDone)
+                    {
+                        sasFocusDone = true;
+                        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate
+                        {
+                            if (sasBox != null) { sasBox.Focus(); Keyboard.Focus(sasBox); }
+                        }));
+                    }
                     pairCountdown.Text = "配对窗口开放中 · 剩余 " + pw.SecondsLeft + " 秒 · 还可输入 " + pw.RemainingAttempts + " 次";
                     string link = pw.InviteUri ?? "";
                     revealPairBtn.Content = pairingRevealed ? "隐藏" : "显示（30秒）";

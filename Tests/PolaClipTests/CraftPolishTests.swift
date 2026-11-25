@@ -231,3 +231,23 @@ final class TrayStripScrollTests: XCTestCase {
         XCTAssertEqual(StripMetrics(offset: 2000, contentWidth: 3000, visibleWidth: 1000).thumbOffset(track: 600), 400, accuracy: 0.01)
     }
 }
+
+final class SASSanitizeTests: XCTestCase {
+    func testTypedAndPastedDigitsCleanUp() {
+        XCTAssertEqual(SyncTab.sanitizeSAS(""), "")
+        XCTAssertEqual(SyncTab.sanitizeSAS("4"), "4")
+        XCTAssertEqual(SyncTab.sanitizeSAS("482"), "482")
+        XCTAssertEqual(SyncTab.sanitizeSAS("4829"), "482 9")
+        XCTAssertEqual(SyncTab.sanitizeSAS("482916"), "482 916")
+        // Pasted separators, spaces and stray characters are stripped.
+        XCTAssertEqual(SyncTab.sanitizeSAS("482-916"), "482 916")
+        XCTAssertEqual(SyncTab.sanitizeSAS("  482,916  "), "482 916")
+        XCTAssertEqual(SyncTab.sanitizeSAS("sas:482916"), "482 916")
+        // Overlong / non-ASCII digits never slip through.
+        XCTAssertEqual(SyncTab.sanitizeSAS("482916123"), "482 916")
+        XCTAssertEqual(SyncTab.sanitizeSAS("４８２９１６"), "")
+        // Always stays compatible with the protocol normalizer.
+        XCTAssertEqual(V3.normalizeSAS(SyncTab.sanitizeSAS("482-916")), "482916")
+        XCTAssertNil(V3.normalizeSAS(SyncTab.sanitizeSAS("48")))
+    }
+}

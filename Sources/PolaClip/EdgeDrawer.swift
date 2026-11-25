@@ -737,9 +737,15 @@ final class DrawerController {
         }
         let label = device.sourcePlatform.label(deviceName: device.name)
         item.syncing = true
+        let noticeBefore = sync.lastActionMessage
         let done: (Bool) -> Void = { [weak self, weak item] ok in
             item?.syncing = false
-            self?.toast?(ok ? "paperplane.fill" : "xmark.octagon", ok ? "已定向发送到 \(label)" : "发送失败，已排队重试", device.name)
+            guard let self else { return }
+            // §4.7: a fresh quota / oversize message just recorded by the
+            // failed send becomes the toast detail instead of a bare label.
+            let reason = self.sync.lastActionMessage != noticeBefore ? self.sync.lastActionMessage : nil
+            self.toast?(ok ? "paperplane.fill" : "xmark.octagon",
+                        ok ? "已定向发送到 \(label)" : (reason ?? "发送失败，已排队重试"), device.name)
         }
         switch item.kind {
         case .text, .link, .secret:
@@ -794,7 +800,14 @@ final class DrawerController {
         if let target { send(item, to: target); return }
         guard sync.isEnabled else { return }
         item.syncing = true
-        let done: (Bool) -> Void = { [weak item] _ in item?.syncing = false }
+        let noticeBefore = sync.lastActionMessage
+        let done: (Bool) -> Void = { [weak self, weak item] ok in
+            item?.syncing = false
+            // §4.7: oversize / quota sends record a fresh reason — show it
+            // instead of silently dropping the sync while the card stays.
+            guard !ok, let self, let reason = self.sync.lastActionMessage, reason != noticeBefore else { return }
+            self.toast?("exclamationmark.triangle", "未同步到其他设备", reason)
+        }
         let started: Bool
         switch item.kind {
         case .image:
