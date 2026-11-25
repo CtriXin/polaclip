@@ -1,6 +1,7 @@
 import io.github.ctrixin.polaclip.ClipItem;
 import io.github.ctrixin.polaclip.EchoGuard;
-import io.github.ctrixin.polaclip.PairingParser;
+import io.github.ctrixin.polaclip.V3Crypto;
+import io.github.ctrixin.polaclip.V3Pairing;
 import io.github.ctrixin.polaclip.PinboardStore;
 import io.github.ctrixin.polaclip.SecretBox;
 import io.github.ctrixin.polaclip.SecretDetector;
@@ -25,14 +26,20 @@ public class SecurityHardeningTest {
     }
 
     public static void main(String[] a) throws Exception {
-        // ---- A1 confirmation wording
-        String m = PairingParser.confirmMessage("http://192.168.1.20:8765,https://h.example", "http://old:1", true);
-        check(m.contains("http://192.168.1.20:8765") && m.contains("https://h.example"), "confirm shows every full hub URL");
-        check(m.contains("明文 HTTP"), "confirm warns about plaintext http://");
-        check(m.contains("将替换现有配对") && m.contains("http://old:1"), "confirm says it replaces the current pairing");
-        String m2 = PairingParser.confirmMessage("https://h.example", "", false);
-        check(!m2.contains("明文 HTTP") && !m2.contains("将替换现有配对"), "https + first pairing: no false warnings");
-        check(PairingParser.isPlainHttp("https://a, http://b") && !PairingParser.isPlainHttp("https://a"), "isPlainHttp per hub");
+        // ---- A1 / §8.2 confirmation wording
+        V3Crypto.PairUri u = new V3Crypto.PairUri();
+        u.via = "relay"; u.relay = "https://relay.example.com/polaclip"; u.room = "00112233445566778899aabbccddeeff";
+        u.sid = new byte[16]; u.inviteToken = new byte[32]; u.exp = 1000 + 90; u.name = "Owner Mac";
+        String m = V3Pairing.confirmMessage(u, true, 1000);
+        check(m.contains("https://relay.example.com/polaclip") && m.contains("Owner Mac") && m.contains("由链接提供，未验证"),
+                "confirm shows the full relay address and the unverified host name");
+        check(m.contains("将替换当前配对") && m.contains("90 秒") && m.contains("6 位校验码"), "confirm: replaces group, remaining time, SAS step");
+        check(!m.contains("明文 HTTP"), "https relay: no plaintext warning");
+        V3Crypto.PairUri lan = new V3Crypto.PairUri();
+        lan.via = "lan"; lan.hub = "http://192.168.1.20:8765"; lan.sid = new byte[16]; lan.inviteToken = new byte[32]; lan.exp = 900; lan.name = "";
+        String m2 = V3Pairing.confirmMessage(lan, false, 1000);
+        check(m2.contains("明文 HTTP") && m2.contains("已过期") && !m2.contains("将替换当前配对"), "http hub warns, expired invite flagged, first pairing no replace warning");
+        check(V3Pairing.confirmLanMessage("Mac", "http://192.168.1.20:8765", false).contains("http://192.168.1.20:8765"), "LAN host confirm shows the full address");
 
         // ---- A6 fixed masking
         String s1 = "sk-abcdEFGH1234567890abcd", s2 = "password: hunter2!x";

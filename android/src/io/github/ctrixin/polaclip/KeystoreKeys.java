@@ -13,6 +13,17 @@ final class KeystoreKeys {
     static final String ALIAS_STORE = "polaclip.board.v1";
     static final String ALIAS_TOKEN = "polaclip.token.v1";
     static final String ALIAS_E2EE_KEY = "polaclip.e2ee.v1";
+    /** Protocol v3 group credentials (§12). The two aliases above are v2 leftovers, deleted by the v3 upgrade. */
+    static final String ALIAS_V3_GROUP = "polaclip.v3.group";
+
+    /** Removes a Keystore entry (no-op when absent). */
+    static synchronized void delete(String alias) {
+        try {
+            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            if (ks.containsAlias(alias)) ks.deleteEntry(alias);
+        } catch (Exception ignored) {}
+    }
 
     static synchronized SecretKey getOrCreate(String alias) throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");

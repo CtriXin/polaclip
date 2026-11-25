@@ -1,12 +1,12 @@
 import io.github.ctrixin.polaclip.ClipPrivacy;
 import io.github.ctrixin.polaclip.ImageCache;
-import io.github.ctrixin.polaclip.PairingParser;
+import io.github.ctrixin.polaclip.V3Crypto;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Base64;
 
-/** Plain-JVM checks for the pure Protocol v2 safety helpers. Run: tests/run-tests.sh */
+/** Plain-JVM checks for the pure safety helpers (v3 link rejection, clipboard privacy, image cache). Run: tests/run-tests.sh */
 public class HardeningTest {
     static int fail = 0;
     static void check(boolean ok, String name) {
@@ -14,25 +14,21 @@ public class HardeningTest {
         if (!ok) fail++;
     }
     static String b64(String json) { return Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8)); }
-    static boolean eq(String[] got, String hub, String tok) { return got != null && got[0].equals(hub) && got[1].equals(tok); }
 
     public static void main(String[] a) throws Exception {
-        // ---- pairing formats
+        // ---- v3 pairing links: every v1 / v2 / v2.1 shape is refused as legacy (§8.1, §15.3)
         String json = "{\"hub\":\"http://100.64.1.2:8765\",\"token\":\"abc123\"}";
-        check(eq(PairingParser.parse("polaclip://" + b64(json)), "http://100.64.1.2:8765", "abc123"), "polaclip:// base64 json");
-        check(eq(PairingParser.parse("clipsync://" + b64(json)), "http://100.64.1.2:8765", "abc123"), "clipsync:// base64 json");
-        check(eq(PairingParser.parse("  POLACLIP://" + b64("{\"hub\":\"https:\\/\\/hub.example.com\\/\",\"token\":\"t\"}")), "https://hub.example.com", "t"), "escaped slash + trailing slash + case-insensitive scheme");
-        check(eq(PairingParser.parse("http://192.168.1.5:8765/#pair=tok%2B1"), "http://192.168.1.5:8765", "tok+1"), "http(s)://host/#pair=token fragment");
-        check(eq(PairingParser.parse("https://hub.example.com/sync/?pair=legacy"), "https://hub.example.com/sync", "legacy"), "legacy ?pair= query");
-        check(PairingParser.parse("http://x.example/#pair=") == null, "empty fragment token rejected");
-        check(PairingParser.parse("polaclip://" + b64("{\"hub\":\"javascript:alert(1)\",\"token\":\"t\"}")) == null, "non-http hub rejected");
-        check(PairingParser.parse("polaclip://" + b64("{\"hub\":\"http://u:p@evil.example\",\"token\":\"t\"}")) == null, "userinfo in hub rejected");
-        check(PairingParser.parse("polaclip://" + b64("{\"hub\":\"http://a.example\"}")) == null, "missing token rejected");
-        check(PairingParser.parse("polaclip://!!!not-base64") == null, "garbage payload rejected");
-        check(PairingParser.parse("ftp://a.example/#pair=x") == null && PairingParser.parse(null) == null && PairingParser.parse("") == null, "other schemes / null / empty rejected");
-        String[] multi = PairingParser.parse("polaclip://" + b64("{\"hub\":\"http://a.example:1, https://b.example/\",\"token\":\"t\"}"));
-        check(multi != null && multi[0].equals("http://a.example:1,https://b.example"), "comma-separated hubs are normalized");
-        check(PairingParser.cleanToken("has space") == null && PairingParser.cleanToken("ok-token_1") != null, "token with whitespace rejected");
+        String[] legacy = {"polaclip://" + b64(json), "clipsync://" + b64(json), "  POLACLIP://pair?hub=http%3A%2F%2Fa&token=t",
+                "polaclip://e2ee?relay=https%3A%2F%2Frelay.example.com&room=r&auth=a&key=k"};
+        for (String l : legacy) check(V3Crypto.PairUri.parse(l) == null && V3Crypto.PairUri.isLegacy(l), "legacy link refused: " + l.trim().substring(0, 16) + "…");
+        check(V3Crypto.PairUri.parse("http://192.168.1.5:8765/#pair=tok") == null && V3Crypto.PairUri.parse(null) == null
+                && V3Crypto.PairUri.parse("") == null && V3Crypto.PairUri.parse("polaclip://open") == null, "#pair= / null / empty / polaclip://open rejected");
+        String ok = "polaclip://v3/pair?via=lan&hub=http%3A%2F%2F192.168.1.20%3A8765&sid=" + V3Crypto.b64u(new byte[16])
+                + "&it=" + V3Crypto.b64u(new byte[32]) + "&exp=1764057720&n=Mac";
+        check(V3Crypto.PairUri.parse(ok) != null && !V3Crypto.PairUri.isLegacy(ok), "v3 lan invite accepted");
+        check(V3Crypto.PairUri.parse(ok.replace("192.168.1.20", "8.8.8.8")) == null, "via=lan hub must be a private / .local address");
+        check(V3Crypto.PairUri.parse(ok.replace("http%3A%2F%2F", "http%3A%2F%2Fu%3Ap%40")) == null, "userinfo in hub rejected");
+        check(V3Crypto.PairUri.parse(ok.replace("&n=Mac", "&n=Mac&n=Evil")) == null, "duplicate parameter rejected");
 
         // ---- clipboard privacy flags
         check(ClipPrivacy.shouldSkip(Boolean.TRUE, null), "IS_SENSITIVE=true is skipped (password managers)");

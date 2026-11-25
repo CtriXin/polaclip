@@ -18,26 +18,46 @@ import java.util.Map;
 
 /**
  * Browses {@code _polaclip._tcp.} with the platform {@link NsdManager} (no extra library, no Play Services) so a
- * phone on the same Wi-Fi sees nearby Mac PolaClip hosts. The sync token is never advertised — the TXT record only
- * carries the display name and host id; pairing goes through the 6-digit PIN ({@link LanPairing}).
+ * phone on the same Wi-Fi sees nearby PolaClip v3 hosts (§9.6 TXT {@code v=3}, {@code rt}, and while the owner's
+ * pairing window is open {@code pair=1} + {@code n}). v1 / v2 hosts are not shown. Names are display-only: security
+ * comes entirely from the §7 commit / reveal + 6-digit SAS typed on the host.
  */
 final class LanDiscovery {
-    interface Listener { void onHostsChanged(List<LanPairing.Host> hosts, boolean browsing); }
+    static final String SERVICE_TYPE = "_polaclip._tcp.";
+
+    /** One resolved v3 host. */
+    static final class Host {
+        final String serviceName, name, rt;
+        final int port;
+        final List<String> ipv4;
+        final boolean pairOpen;
+
+        Host(String serviceName, String name, String rt, int port, List<String> ipv4, boolean pairOpen) {
+            this.serviceName = serviceName; this.name = name; this.rt = rt; this.port = port; this.ipv4 = ipv4; this.pairOpen = pairOpen;
+        }
+
+        /** {@code http://<private IPv4>:<port>} (only §9.2-allowed LAN addresses), or null while unresolved. */
+        String baseUrl() {
+            if (port <= 0) return null;
+            for (String ip : ipv4) if (V3Crypto.lanHostOk(ip)) return "http://" + ip + ":" + port;
+            return null;
+        }
+    }
+
+    interface Listener { void onHostsChanged(List<Host> hosts, boolean browsing); }
 
     private final Context app;
-    private final String ownDeviceId;
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Map<String, LanPairing.Host> found = new LinkedHashMap<>();
+    private final Map<String, Host> found = new LinkedHashMap<>();
     private final Deque<NsdServiceInfo> queue = new ArrayDeque<>();
     private NsdManager nsd;
     private NsdManager.DiscoveryListener discovery;
     private boolean resolving = false;
     private boolean browsing = false;
 
-    LanDiscovery(Context ctx, String ownDeviceId, Listener l) {
+    LanDiscovery(Context ctx, Listener l) {
         this.app = ctx.getApplicationContext();
-        this.ownDeviceId = ownDeviceId == null ? "" : ownDeviceId;
         this.listener = l;
     }
 
@@ -62,7 +82,7 @@ final class LanDiscovery {
                     main.post(() -> { found.remove(info.getServiceName()); publish(); });
                 }
             };
-            nsd.discoverServices(LanPairing.SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery);
+            nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery);
         } catch (Exception e) {
             discovery = null;
             browsing = false;
@@ -100,10 +120,10 @@ final class LanDiscovery {
                     });
                 }
                 @Override public void onServiceResolved(NsdServiceInfo info) {
-                    final LanPairing.Host host = toHost(info);
+                    final Host host = toHost(info);
                     main.post(() -> {
                         resolving = false;
-                        if (host != null && (host.hostId.isEmpty() || !host.hostId.equalsIgnoreCase(ownDeviceId))) {
+                        if (host != null) {
                             found.put(host.serviceName, host);
                             publish();
                         }
@@ -117,7 +137,7 @@ final class LanDiscovery {
     }
 
     @SuppressWarnings("deprecation")
-    private static LanPairing.Host toHost(NsdServiceInfo info) {
+    private static Host toHost(NsdServiceInfo info) {
         if (info == null) return null;
         List<String> ipv4 = new ArrayList<>();
         try {
@@ -127,9 +147,10 @@ final class LanDiscovery {
             InetAddress a = info.getHost();
             if (a instanceof Inet4Address && !ipv4.contains(a.getHostAddress())) ipv4.add(a.getHostAddress());
         } catch (Throwable ignored) {}
-        String name = txt(info, "name");
-        String id = txt(info, "id");
-        return new LanPairing.Host(info.getServiceName(), name, id, "", info.getPort(), ipv4);
+        if (!"3".equals(txt(info, "v"))) return null;          // v1 / v2 hosts are not shown (§15)
+        String n = txt(info, "n");
+        return new Host(info.getServiceName(), n.isEmpty() ? info.getServiceName() : n, txt(info, "rt"), info.getPort(), ipv4,
+                "1".equals(txt(info, "pair")));
     }
 
     private static String txt(NsdServiceInfo info, String key) {

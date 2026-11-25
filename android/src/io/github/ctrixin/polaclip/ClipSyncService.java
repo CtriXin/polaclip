@@ -18,6 +18,10 @@ import android.os.Looper;
 
 public final class ClipSyncService extends Service {
     public static final String ACTION_PUSH_NOW = "io.github.ctrixin.polaclip.PUSH_NOW";
+    /** §4.7 / §11.1 oversize prompt actions ({@code op} = compress | lan | ignore). */
+    public static final String ACTION_OVERSIZE = "io.github.ctrixin.polaclip.OVERSIZE";
+    private static final String NOTICE_CHANNEL_ID = "polaclip_notice";
+    private static final int OVERSIZE_NOTIF_ID = 1002;
     private static final String CHANNEL_ID = "polaclip_sync";
     private static final int NOTIF_ID = 1001;
 
@@ -104,6 +108,12 @@ public final class ClipSyncService extends Service {
             OverlayClipboardReader.triggerReadAndPush(this);
             return START_STICKY;
         }
+        if (intent != null && ACTION_OVERSIZE.equals(intent.getAction())) {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(OVERSIZE_NOTIF_ID);
+            SyncEngine.get().resolveOversize(this, intent.getStringExtra("op"));
+            return SyncPrefs.isEnabled(this) ? START_STICKY : START_NOT_STICKY;
+        }
         if (!SyncPrefs.isEnabled(this)) {
             stopSelf();
             return START_NOT_STICKY;
@@ -126,6 +136,34 @@ public final class ClipSyncService extends Service {
             try { clipboard.removePrimaryClipChangedListener(clipListener); } catch (Exception ignored) {}
         }
         super.onDestroy();
+    }
+
+    /**
+     * Non-blocking §4.7 / §11.1 prompt (never a modal, never contains clip content):
+     * [压缩后发送] [仅发送给同一 Wi-Fi 的设备] (only when a LAN peer is reachable) [忽略].
+     */
+    static void notifyOversize(Context ctx, String message, boolean canCompress, boolean canLan) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(new NotificationChannel(NOTICE_CHANNEL_ID, "同步提示", NotificationManager.IMPORTANCE_DEFAULT));
+            }
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(ctx, NOTICE_CHANNEL_ID) : new Notification.Builder(ctx);
+            b.setContentTitle("未发送到其他设备").setContentText(message).setStyle(new Notification.BigTextStyle().bigText(message))
+                    .setSmallIcon(android.R.drawable.stat_notify_error).setAutoCancel(true);
+            String[][] ops = {{"compress", "压缩后发送"}, {"lan", "仅发送给同一 Wi-Fi 的设备"}, {"ignore", "忽略"}};
+            int req = 10;
+            for (String[] op : ops) {
+                if (op[0].equals("compress") && !canCompress) continue;
+                if (op[0].equals("lan") && !canLan) continue;
+                Intent i = new Intent(ctx, ClipSyncService.class).setAction(ACTION_OVERSIZE).putExtra("op", op[0]);
+                b.addAction(new Notification.Action.Builder(null, op[1], PendingIntent.getService(ctx, req++, i, piFlags)).build());
+            }
+            nm.notify(OVERSIZE_NOTIF_ID, b.build());
+        } catch (Exception ignored) {}
     }
 
     @Override

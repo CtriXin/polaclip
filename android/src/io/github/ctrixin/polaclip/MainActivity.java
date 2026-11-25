@@ -154,10 +154,10 @@ public final class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK && data != null) {
             String qr = data.getStringExtra(QrScanActivity.EXTRA_QR_TEXT);
-            if (SyncPrefs.parsePairing(qr) == null && !PairingParser.isE2eeInvite(qr)) {
-                Toast.makeText(this, "未识别到有效的 PolaClip 配对或 E2EE 房间二维码", Toast.LENGTH_LONG).show();
+            if (!PairingUi.looksLikePairing(qr)) {
+                Toast.makeText(this, "未识别到有效的 polaclip://v3/pair 邀请二维码", Toast.LENGTH_LONG).show();
             } else {
-                PairingUi.confirmPairing(this, qr, "配对成功，正在连接…", this::scheduleRefresh);
+                PairingUi.handleIncoming(this, qr, this::scheduleRefresh);
             }
         }
     }
@@ -166,11 +166,9 @@ public final class MainActivity extends Activity {
         if (intent == null || intent.getData() == null) return;
         final String raw = intent.getData().toString();
         intent.setData(null);
-        if (SyncPrefs.parsePairing(raw) == null && !PairingParser.isE2eeInvite(raw)) {
-            Toast.makeText(this, "无效的配对链接", Toast.LENGTH_LONG).show();
-            return;
-        }
-        PairingUi.confirmPairing(this, raw, "已完成配对，正在连接…", this::scheduleRefresh);
+        // §8.2-4: any other polaclip:// deep link (e.g. polaclip://open) triggers nothing at all.
+        if (!PairingUi.looksLikePairing(raw)) return;
+        PairingUi.handleIncoming(this, raw, this::scheduleRefresh);
     }
 
     private void requestNotifIfNeeded() {
@@ -539,7 +537,7 @@ public final class MainActivity extends Activity {
             text = (e2ee ? "E2EE 在线 · " : "在线 · ") + n + " 台设备已连通";
         } else if (paired && SyncPrefs.isEnabled(this)) {
             dotColor = Ui.OCHRE;
-            text = e2ee ? "正在连接悉尼 E2EE 房间…" : "连接中 · 等待主机响应";
+            text = eng.isCrossNetworkUnavailable() ? V3Sync.CROSS_NETWORK_UNAVAILABLE + " · 局域网继续同步" : "正在连接 E2EE 中继…";
         } else {
             dotColor = ui.faint();
             text = "未配对 · 拍立得式跨端剪贴板";
@@ -1021,7 +1019,7 @@ public final class MainActivity extends Activity {
         actionsCol.addView(links);
 
         // 5. Concise E2EE privacy caption
-        TextView cap = ui.label(RelayCrypto.DISCLAIMER, 11.5f, ui.faint(), false);
+        TextView cap = ui.label(V3Pairing.E2EE_DISCLAIMER, 11.5f, ui.faint(), false);
         cap.setGravity(Gravity.CENTER);
         cap.setLineSpacing(ui.dp(3), 1f);
         cap.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), 0);
@@ -1119,10 +1117,10 @@ public final class MainActivity extends Activity {
         ClipData clip = cm.getPrimaryClip();
         CharSequence cs = (clip != null && clip.getItemCount() > 0) ? clip.getItemAt(0).coerceToText(this) : null;
         String raw = cs == null ? "" : cs.toString();
-        if (SyncPrefs.parsePairing(raw) != null || PairingParser.isE2eeInvite(raw)) {
-            PairingUi.confirmPairing(this, raw, "配对成功，正在连接…", this::scheduleRefresh);
+        if (PairingUi.looksLikePairing(raw)) {
+            PairingUi.handleIncoming(this, raw, this::scheduleRefresh);
         } else {
-            Toast.makeText(this, "剪贴板中未找到有效的 polaclip://e2ee 或主机配对码", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "剪贴板中没有 polaclip://v3/pair 邀请链接", Toast.LENGTH_LONG).show();
         }
     }
 

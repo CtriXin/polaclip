@@ -1,22 +1,53 @@
 #!/usr/bin/env bash
-# JVM unit tests for the pure-Java (no Android classes) parts: OTP extraction, secret detection, pairing parser,
-# clipboard privacy flags, bounded image cache, Markdown stripping, pinboard / history persistence, hub API
-# (history pull, kick, LAN PIN exchange against an in-process HTTP server), canonical cross-platform pairing vectors
-# (tests/pairing_vectors.tsv, shared with iOS), echo-only dedup, tombstones, fixed masking, AES-GCM sealed storage.
-# Needs a JDK (javac + java) on PATH / JAVA_HOME.
+# JVM unit tests for the pure-Java (no Android classes) parts of PolaClip Android:
+#   - Gate 1  V3VectorsTest       — PROTOCOL_V3 §14: all 87 vectors + 20 negative tamper cases in ../spec/v3/vectors.json
+#                                   (+ P-256 off-curve rejection) recomputed by the Android V3Crypto implementation
+#   - Gate 2  V3RelayInteropTest  — real Java ↔ Go: builds ../relay/cmd/polaclip-relay and drives the same V3Sync engine
+#                                   the APK runs through it (pairing + SAS, E2EE text/image/OTP, LAN direct, kick + epoch,
+#                                   offline mailbox catch-up, public-profile 429 quota)
+#   - OTP extraction, secret detection, clipboard privacy, image cache, Markdown stripping, pinboard persistence,
+#     echo-only dedup, tombstones, fixed masking, AES-GCM sealed storage, v3 link rejection / confirmation text.
+# Needs a JDK 11+ (javac + java) on PATH / JAVA_HOME, and Go 1.22+ for Gate 2.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 JAVAC="${JAVA_HOME:+$JAVA_HOME/bin/}javac"; JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
-T="$(mktemp -d)"; trap 'rm -f "$T"/o/*.class 2>/dev/null; rm -f -- "$T"/o/io/github/ctrixin/polaclip/*.class 2>/dev/null; rmdir "$T"/o/io/github/ctrixin/polaclip "$T"/o/io/github/ctrixin "$T"/o/io/github "$T"/o/io "$T"/o "$T" 2>/dev/null || true' EXIT
+T="$(mktemp -d)"
+cleanup() {
+  find "$T" -type f -delete 2>/dev/null || true
+  find "$T" -depth -type d -exec rmdir {} \; 2>/dev/null || true
+}
+trap cleanup EXIT
 P=src/io/github/ctrixin/polaclip
-"$JAVAC" -d "$T/o" $P/OtpExtractor.java $P/SecretDetector.java $P/RelayCrypto.java $P/PairingParser.java $P/ClipPrivacy.java $P/ImageCache.java \
-  $P/MiniJson.java $P/ClipItem.java $P/ClipFormat.java $P/MarkdownStripper.java $P/PinboardStore.java $P/HubApi.java $P/LanPairing.java \
+"$JAVAC" -encoding UTF-8 -d "$T/o" \
+  $P/OtpExtractor.java $P/SecretDetector.java $P/ClipPrivacy.java $P/ImageCache.java \
+  $P/MiniJson.java $P/ClipItem.java $P/ClipFormat.java $P/MarkdownStripper.java $P/PinboardStore.java \
   $P/EchoGuard.java $P/SecretBox.java \
-  tests/OtpExtractorTest.java tests/HardeningTest.java tests/MarkdownStripperTest.java tests/PinboardStoreTest.java tests/HubApiTest.java \
-  tests/PairingVectorsTest.java tests/SecurityHardeningTest.java tests/RelayCryptoTest.java
-rc=0
-for t in OtpExtractorTest HardeningTest MarkdownStripperTest PinboardStoreTest HubApiTest PairingVectorsTest SecurityHardeningTest RelayCryptoTest; do
-  echo "== $t"
-  "$JAVA" -cp "$T/o" "$t" || rc=1
-done
+  $P/RelayConfig.java $P/V3Crypto.java $P/V3Net.java $P/V3Pairing.java $P/V3Sync.java \
+  tests/OtpExtractorTest.java tests/HardeningTest.java tests/MarkdownStripperTest.java tests/PinboardStoreTest.java \
+  tests/SecurityHardeningTest.java tests/V3VectorsTest.java tests/V3PairWindowTest.java tests/V3RelayInteropTest.java
+
+GO="$(command -v go || true)"
+[ -z "$GO" ] && [ -x /opt/homebrew/bin/go ] && GO=/opt/homebrew/bin/go
+[ -z "$GO" ] && [ -x /usr/local/go/bin/go ] && GO=/usr/local/go/bin/go
+RELAY_BIN="$T/polaclip-relay"
+if [ -n "$GO" ]; then
+  (cd ../relay && GOFLAGS=-mod=mod "$GO" build -o "$RELAY_BIN" ./cmd/polaclip-relay)
+fi
+
+rc=0; suites=0; passed=0
+run() {
+  suites=$((suites + 1))
+  echo "== $1"
+  if "$JAVA" -cp "$T/o" "$@"; then passed=$((passed + 1)); else rc=1; echo "!! $1 FAILED"; fi
+}
+for t in OtpExtractorTest HardeningTest MarkdownStripperTest PinboardStoreTest SecurityHardeningTest; do run "$t"; done
+run V3VectorsTest ../spec/v3/vectors.json
+run V3PairWindowTest ../spec/v3/vectors.json
+if [ -x "$RELAY_BIN" ]; then
+  mkdir -p "$T/interop"
+  run V3RelayInteropTest "$RELAY_BIN" "$T/interop"
+else
+  echo "!! Gate 2 needs Go to build ../relay/cmd/polaclip-relay"; rc=1
+fi
+echo "SUITES $passed/$suites passed"
 exit $rc
