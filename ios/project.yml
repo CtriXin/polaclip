@@ -54,7 +54,13 @@ targets:
   PolaClipKeyboard:
     type: app-extension
     platform: iOS
-    sources: [PolaClipKeyboard, Shared]
+    sources:
+      - path: PolaClipKeyboard
+      - path: Shared
+        excludes:
+          - PolaClipKeychain.swift
+          - PolaClipSyncClient.swift
+          - PolaClipPairing.swift
     info:
       path: PolaClipKeyboard/Info.plist
       properties:

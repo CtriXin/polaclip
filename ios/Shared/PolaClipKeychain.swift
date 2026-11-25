@@ -1,53 +1,63 @@
 import Foundation
 import Security
 
-/// The sync token lives in the iOS Keychain (never in UserDefaults / the App Group container), in the App Group's
-/// access group so the share extension and intents can send; the keyboard never reads it.
+/// The sync token lives in the dedicated `$(AppIdentifierPrefix)io.github.ctrixin.polaclip.sync` Keychain access group,
+/// granted ONLY to the main app (including App Intents) and `PolaClipShare` — NEVER to `PolaClipKeyboard`.
+///
+/// By omitting `kSecAttrAccessGroup` on `SecItemAdd`, iOS Keychain Services deterministically writes into the first
+/// entry of `keychain-access-groups` (`$(AppIdentifierPrefix)io.github.ctrixin.polaclip.sync`), completely isolating
+/// sync credentials from the shared App Group (`group.io.github.ctrixin.polaclip`) that `PolaClipKeyboard` reads for
+/// non-sensitive recent text clips.
+///
 /// `AfterFirstUnlockThisDeviceOnly`: available to background reconnects, never migrated to another device / backup.
 enum PolaClipKeychain {
     static let service = "io.github.ctrixin.polaclip.sync"
     static let account = "token"
-    static var accessGroup: String { PolaClipSharedStore.groupID }
+    private static var legacyAppGroup: String { PolaClipSharedStore.groupID }
 
-    private static func baseQuery(group: Bool) -> [String: Any] {
+    private static func baseQuery(accessGroup: String? = nil) -> [String: Any] {
         var q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        if group { q[kSecAttrAccessGroup as String] = accessGroup }
+        if let accessGroup { q[kSecAttrAccessGroup as String] = accessGroup }
         return q
     }
 
     static func read() -> String? {
-        for group in [true, false] {
-            var q = baseQuery(group: group)
-            q[kSecReturnData as String] = true
-            q[kSecMatchLimit as String] = kSecMatchLimitOne
-            var out: CFTypeRef?
-            if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data,
-               let s = String(data: d, encoding: .utf8), !s.isEmpty { return s }
+        var q = baseQuery()
+        q[kSecReturnData as String] = true
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+              let dict = out as? [String: Any],
+              let d = dict[kSecValueData as String] as? Data,
+              let s = String(data: d, encoding: .utf8), !s.isEmpty
+        else { return nil }
+
+        // If the token was stored in the legacy App Group Keychain by an older build,
+        // migrate it into the dedicated sync Keychain group and purge the legacy copy.
+        if (dict[kSecAttrAccessGroup as String] as? String) == legacyAppGroup {
+            write(s)
         }
-        return nil
+        return s
     }
 
     @discardableResult
     static func write(_ token: String) -> Bool {
         delete()
         guard !token.isEmpty else { return true }
-        for group in [true, false] {
-            var q = baseQuery(group: group)
-            q[kSecValueData as String] = Data(token.utf8)
-            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            let st = SecItemAdd(q as CFDictionary, nil)
-            if st == errSecSuccess { return true }
-            // errSecMissingEntitlement (unsigned simulator build): fall back to the app's default access group.
-            if st != errSecMissingEntitlement && st != errSecNoAccessForItem { return false }
-        }
-        return false
+        var q = baseQuery()
+        q[kSecValueData as String] = Data(token.utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
 
     static func delete() {
-        for group in [true, false] { SecItemDelete(baseQuery(group: group) as CFDictionary) }
+        // Delete from both the dedicated sync Keychain group and any legacy App Group Keychain entry.
+        SecItemDelete(baseQuery() as CFDictionary)
+        SecItemDelete(baseQuery(accessGroup: legacyAppGroup) as CFDictionary)
     }
 }
