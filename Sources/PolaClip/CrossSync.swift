@@ -151,6 +151,9 @@ final class CrossSync: ObservableObject {
     @Published private(set) var state: ConnectionState = .disabled
     @Published private(set) var onlineDevices: [RemoteDevice] = []
     @Published private(set) var activeHubURL: String = ""
+    /// Actual bound port when running in host mode (auto-falls back if `hostPort` is occupied).
+    @Published private(set) var activeHostPort: Int = 0
+    var effectiveHostPort: Int { activeHostPort > 0 ? activeHostPort : hostPort }
     /// Whether the connected hub forwards `target_device_id` itself. Older
     /// hubs broadcast every clip; receivers still drop what is not for them.
     @Published private(set) var hubSupportsTargets = false
@@ -294,12 +297,43 @@ final class CrossSync: ObservableObject {
                 tok = Self.randomToken()
                 token = tok
             }
-            let hub = LocalSyncHub(port: UInt16(clamping: hostPort), token: tok)
-            hub.onListenerFailed = { [weak self] msg in
+            let dev = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalDev = dev.isEmpty ? "mac" : dev
+            let devID = deviceID
+            let finalTok = tok
+            let hub = LocalSyncHub(port: UInt16(clamping: hostPort), token: finalTok)
+            hub.onListenerReady = { [weak self, weak hub] actualPort in
                 DispatchQueue.main.async {
-                    guard let self, self.localHub === hub else { return }
+                    guard let self, let hub, self.localHub === hub else { return }
+                    let bound = Int(actualPort)
+                    self.activeHostPort = bound
+                    if bound != self.hostPort {
+                        self.lastActionMessage = "端口 \(self.hostPort) 已被占用，已自动切换至端口 \(bound)"
+                    }
+                    self.lanAdvertiser?.stop()
+                    let adv = LanAdvertiser(name: dev.isEmpty ? "Mac" : dev, hostID: devID, port: bound)
+                    adv.start()
+                    self.lanAdvertiser = adv
+                    let localCandidates = ["http://127.0.0.1:\(bound)"]
+                    self.logDiag("host ready port=\(bound) candidates=\(localCandidates.joined(separator: ","))")
+                    self.sseTask?.cancel()
+                    self.sseTask = Task { [weak self] in
+                        await self?.runSSELoop(candidates: localCandidates, token: finalTok, device: finalDev, deviceID: devID)
+                    }
+                }
+            }
+            hub.onListenerFailed = { [weak self, weak hub] msg in
+                DispatchQueue.main.async {
+                    guard let self, let hub, self.localHub === hub else { return }
                     self.logDiag("local hub listener failed: \(msg)")
-                    self.state = .error("端口 \(self.hostPort) 启动失败")
+                    self.lanAdvertiser?.stop()
+                    self.lanAdvertiser = nil
+                    self.sseTask?.cancel()
+                    self.sseTask = nil
+                    self.pairPin = ""
+                    self.pairPinExpiresAt = nil
+                    self.activeHostPort = 0
+                    self.state = .error("端口 \(self.hostPort) 被占用或启动失败")
                 }
             }
             hub.ownerDeviceID = deviceID
@@ -316,10 +350,8 @@ final class CrossSync: ObservableObject {
                 let current = hub.currentPairPin()
                 pairPin = current.pin
                 pairPinExpiresAt = current.expiresAt
-                let dev = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-                let adv = LanAdvertiser(name: dev.isEmpty ? "Mac" : dev, hostID: deviceID, port: hostPort)
-                adv.start()
-                lanAdvertiser = adv
+                state = .connecting
+                return
             } else {
                 state = .error("端口 \(hostPort) 启动失败")
                 return
@@ -354,6 +386,7 @@ final class CrossSync: ObservableObject {
         pairPinExpiresAt = nil
         onlineDevices = []
         activeHubURL = ""
+        activeHostPort = 0
         hubSupportsTargets = false
         if !isEnabled { state = .disabled }
     }
@@ -378,10 +411,10 @@ final class CrossSync: ObservableObject {
     var shareableHubURL: String {
         if hostMode {
             let ip = Self.detectTailscaleIP() ?? Self.detectLANIP() ?? "127.0.0.1"
-            return "http://\(ip):\(hostPort)"
+            return "http://\(ip):\(effectiveHostPort)"
         }
         if let https = candidateURLs().first(where: { $0.lowercased().hasPrefix("https://") }) { return https }
-        let base = (activeHubURL.isEmpty ? candidateURLs().first : activeHubURL) ?? "http://127.0.0.1:\(hostPort)"
+        let base = (activeHubURL.isEmpty ? candidateURLs().first : activeHubURL) ?? "http://127.0.0.1:\(effectiveHostPort)"
         guard var comps = URLComponents(string: base), let host = comps.host?.lowercased(),
               host == "127.0.0.1" || host == "localhost" else { return base }
         if let ip = Self.detectTailscaleIP() ?? Self.detectLANIP() {

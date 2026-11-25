@@ -1,4 +1,5 @@
 import XCTest
+import Network
 @testable import PolaClip
 
 /// Collects SSE lines from a live stream, and whether it has ended.
@@ -253,6 +254,96 @@ final class HubHostControlsTests: XCTestCase {
                            ipv4: ["192.168.1.20"])
         XCTAssertEqual(host.baseURLs, ["http://192.168.1.20:8766", "http://Xins-MBP.local:8766"])
         XCTAssertEqual(host.label, "Xin MacBook Pro 16 · 局域网直连")
+    }
+}
+
+/// A busy preferred port (another service, or another hub) must not stop the hub:
+/// it falls back to the next free port and reports the real one once `.ready`.
+final class HubPortFallbackTests: XCTestCase {
+    private let preferred: UInt16 = 18781
+    private var blockers: [NWListener] = []
+    private var hubs: [LocalSyncHub] = []
+
+    override func tearDown() {
+        blockers.forEach { $0.cancel() }
+        blockers.removeAll()
+        hubs.forEach { $0.stop() }
+        hubs.removeAll()
+        Thread.sleep(forTimeInterval: 0.2)
+    }
+
+    private func occupyWithNWListener(_ port: UInt16) throws {
+        let l = try NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: port)!)
+        let ready = expectation(description: "blocker ready")
+        l.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
+        l.newConnectionHandler = { $0.cancel() }
+        l.start(queue: DispatchQueue(label: "test.blocker.\(port)"))
+        blockers.append(l)
+        wait(for: [ready], timeout: 5)
+    }
+
+    private func startHub(port: UInt16, token: String) -> (hub: LocalSyncHub, ready: XCTestExpectation, actual: () -> UInt16?) {
+        let hub = LocalSyncHub(port: port, token: token)
+        let exp = expectation(description: "hub ready on fallback port")
+        exp.assertForOverFulfill = false
+        let box = NSLock()
+        var value: UInt16?
+        hub.onListenerReady = { p in box.lock(); value = p; box.unlock(); exp.fulfill() }
+        hub.onListenerFailed = { XCTFail("listener failed instead of falling back: \($0)") }
+        hubs.append(hub)
+        XCTAssertTrue(hub.start())
+        return (hub, exp, { box.lock(); defer { box.unlock() }; return value })
+    }
+
+    private func get(_ url: String) async throws -> (Int, [String: Any]) {
+        let (data, resp) = try await directSession().data(from: URL(string: url)!)
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return ((resp as? HTTPURLResponse)?.statusCode ?? 0, obj)
+    }
+
+    private func assertServesOnFallback(_ hub: LocalSyncHub, token: String, fallback: UInt16) async throws {
+        XCTAssertEqual(hub.port, fallback)
+        let (health, _) = try await get("http://127.0.0.1:\(fallback)/api/health")
+        XCTAssertEqual(health, 200)
+
+        let pin = hub.currentPairPin().pin
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(fallback)\(LocalSyncHub.pairExchangePath)")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["pin": pin])
+        let (data, resp) = try await directSession().data(for: req)
+        XCTAssertEqual((resp as? HTTPURLResponse)?.statusCode, 200)
+        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        XCTAssertEqual(body["token"] as? String, token)
+        XCTAssertEqual(body["hub"] as? String, "http://127.0.0.1:\(fallback)",
+                       "pair exchange must advertise the actual fallback port, not the busy preferred one")
+    }
+
+    func testFallsBackToNextPortWhenPreferredIsHeldByAnotherListener() async throws {
+        try occupyWithNWListener(preferred)
+        let token = "fallback-token-a"
+        let (hub, ready, actual) = startHub(port: preferred, token: token)
+        await fulfillment(of: [ready], timeout: 8)
+        XCTAssertEqual(actual(), preferred + 1)
+        try await assertServesOnFallback(hub, token: token, fallback: preferred + 1)
+    }
+
+    func testSecondHubOnSamePreferredPortFallsBack() async throws {
+        let firstToken = "fallback-token-first"
+        let first = startHub(port: preferred + 10, token: firstToken)
+        await fulfillment(of: [first.ready], timeout: 8)
+        XCTAssertEqual(first.actual(), preferred + 10, "a free preferred port is used as-is")
+
+        let secondToken = "fallback-token-second"
+        let second = startHub(port: preferred + 10, token: secondToken)
+        await fulfillment(of: [second.ready], timeout: 8)
+        XCTAssertEqual(second.actual(), preferred + 11)
+        try await assertServesOnFallback(second.hub, token: secondToken, fallback: preferred + 11)
+
+        // The first hub is untouched on its own port.
+        XCTAssertEqual(first.hub.port, preferred + 10)
+        let (code, _) = try await get("http://127.0.0.1:\(preferred + 10)/api/health")
+        XCTAssertEqual(code, 200)
     }
 }
 

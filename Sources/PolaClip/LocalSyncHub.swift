@@ -19,7 +19,12 @@ import Security
 /// - `POST /api/pair/exchange` (unauthenticated, rate limited) trades the
 ///   6-digit pairing PIN shown on the host for `{hub, token}`.
 final class LocalSyncHub: @unchecked Sendable {
-    private let port: UInt16
+    private let preferredPort: UInt16
+    /// Actual bound TCP port (may differ from `preferredPort` if the preferred port was in use).
+    private(set) var port: UInt16
+    private var bindAttempt = 0
+    private var hasBound = false
+    static let maxPortFallbackAttempts = 8
     /// Only read or written on `queue`.
     private var token: String
     /// Largest body accepted on `POST /api/clip` (PROTOCOL.md §1).
@@ -80,6 +85,7 @@ final class LocalSyncHub: @unchecked Sendable {
         }
     }
 
+    var onListenerReady: ((UInt16) -> Void)?
     var onListenerFailed: ((String) -> Void)?
     private var nextID: Int64 = 0
     private let maxHistoryBytes = 48 * 1024 * 1024
@@ -117,29 +123,65 @@ final class LocalSyncHub: @unchecked Sendable {
     private var _advertisedHost: String?
 
     init(port: UInt16, token: String) {
+        self.preferredPort = port
         self.port = port
         self.token = token
         queue.sync { rotatePinLocked() }
     }
 
     func start() -> Bool {
-        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return false }
+        queue.sync {
+            bindAttempt = 0
+            hasBound = false
+            return startListenerLocked(on: preferredPort)
+        }
+    }
+
+    private func startListenerLocked(on candidate: UInt16) -> Bool {
         do {
-            let l = try NWListener(using: .tcp, on: nwPort)
-            l.stateUpdateHandler = { [weak self] state in
-                if case .failed(let err) = state { self?.onListenerFailed?(err.localizedDescription) }
+            let l: NWListener
+            if candidate == 0 {
+                l = try NWListener(using: .tcp)
+            } else {
+                guard let nwPort = NWEndpoint.Port(rawValue: candidate) else { return false }
+                l = try NWListener(using: .tcp, on: nwPort)
+            }
+            l.stateUpdateHandler = { [weak self, weak l] state in
+                guard let self, let l, self.listener === l else { return }
+                switch state {
+                case .ready:
+                    self.hasBound = true
+                    let actual = l.port?.rawValue ?? candidate
+                    self.port = actual
+                    if self.pingTimer == nil {
+                        let t = DispatchSource.makeTimerSource(queue: self.queue)
+                        t.schedule(deadline: .now() + 20, repeating: 20)
+                        t.setEventHandler { [weak self] in
+                            self?.sendPingAll()
+                            self?.rotatePinIfExpiredLocked()
+                        }
+                        t.resume()
+                        self.pingTimer = t
+                    }
+                    self.onListenerReady?(actual)
+                case .failed(let err):
+                    l.cancel()
+                    if self.listener === l { self.listener = nil }
+                    if !self.hasBound && self.preferredPort > 0 && self.bindAttempt < Self.maxPortFallbackAttempts {
+                        let next = UInt32(self.preferredPort) + UInt32(self.bindAttempt + 1)
+                        if next <= UInt32(UInt16.max) {
+                            self.bindAttempt += 1
+                            if self.startListenerLocked(on: UInt16(next)) { return }
+                        }
+                    }
+                    self.onListenerFailed?(err.localizedDescription)
+                default:
+                    break
+                }
             }
             l.newConnectionHandler = { [weak self] conn in self?.accept(conn) }
             l.start(queue: queue)
             listener = l
-            let t = DispatchSource.makeTimerSource(queue: queue)
-            t.schedule(deadline: .now() + 20, repeating: 20)
-            t.setEventHandler { [weak self] in
-                self?.sendPingAll()
-                self?.rotatePinIfExpiredLocked()
-            }
-            t.resume()
-            pingTimer = t
             return true
         } catch {
             return false
