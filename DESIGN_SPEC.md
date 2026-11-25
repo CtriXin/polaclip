@@ -1,6 +1,6 @@
 # PolaClip（拍立贴）产品与交互设计主规格（终版共识）
 
-> 归属仓库：`/Users/xin/auto-skills/polaclip`（与 `/Users/xin/auto-skills/clipline` 完全独立隔离并存）  
+> 归属仓库：`polaclip`（独立仓库，可与旧版 Clipline 同机并存）  
 > 标准包名 / Bundle ID：`io.github.ctrixin.polaclip`（iOS 扩展：`io.github.ctrixin.polaclip.keyboard` / `io.github.ctrixin.polaclip.share`）  
 > 协议 Scheme：`polaclip://`
 
@@ -8,9 +8,9 @@
 
 ## 1. 双项目完全隔离并存约束
 
-- **仓库隔离**：`/Users/xin/auto-skills/clipline` 保持只读稳定基线；全部 PolaClip 源码、Icon 资产、四端构建产物与落地页均位于 `/Users/xin/auto-skills/polaclip`。
+- **仓库隔离**：PolaClip 的全部源码、Icon 资产、四端构建脚本与落地页均位于本仓库，与 Clipline 不共享代码目录或构建产物。
 - **运行态与安装包隔离**：
-  - **macOS**：`/Applications/PolaClip.app`、`io.github.ctrixin.polaclip`、独立 Keychain Service、独立 UserDefaults 域与独立临时缓存目录；沿用 `Developer ID Application: xin song (2HJP9YYL3H)` 签名公证产出 `PolaClip.dmg`。
+  - **macOS**：`/Applications/PolaClip.app`、`io.github.ctrixin.polaclip`、独立 Keychain Service、独立 UserDefaults 域与独立临时缓存目录；使用本机 Developer ID Application 证书（构建脚本动态查找，Team ID 不写入仓库）签名公证产出 `PolaClip.dmg`。
   - **Android**：包名 `io.github.ctrixin.polaclip`、`polaclip://`、输出 `PolaClip.apk`，与现有 `local.clipline.android` 同机并存。
   - **Windows**：独立安装目录、独立配置目录、进程名 `PolaClip.exe`。
   - **iOS**：独立 Bundle ID + App Group 共享容器，走 TestFlight 分发。
@@ -49,7 +49,7 @@
 
 ### 3.2 纯正拍立得相纸卡片系统（1:1.22 实体画幅）
 - **统一实体基底**：`148×176pt` 纯正拍立得比例，浅色暖白相纸（`#F9F6F0`）/ 暗色炭灰相纸，上/左/右 `7pt` 留白 + **`32pt` 经典加厚底边**；相片区带微凹陷内影与斜向淡反光；自然微倾斜 `±1.6°`，悬停丝滑转正 `0°` 并上浮 `5pt`。
-- **底边印刻**：左侧等宽/手写质感时间戳，右侧 `R2-01` 经典红黄蓝三色微条 + 来源设备徽章；点击复制在右上角压印倾斜朱红 `✓ COPIED` 印章。
+- **底边印刻**：左侧等宽/手写质感时间戳，右侧单条朱红 `#FF5A36` 微横 + 来源设备徽章；点击复制在右上角压印倾斜朱红 `✓ COPIED` 印章。
 - **图片 / 文本 / 链接 / 密钥四类卡片**：均采用同一拍立得实体相纸外框——文本为暖白横线索引纸 + SF Mono 预览；链接带站点主色微渐变与大号域名；密钥卡背面朝上带 `CONFIDENTIAL` 印章，按住 `⌥` 3D 翻面查看、3 秒自动翻回。
 - **标志性细节**：左缘按来源设备着色的胶片齿孔（Mac 银、Win 青、iPhone 白、Fold 紫，同步中逐格亮起）+ 新卡片 `1.2s` 棕褐底片显影成彩色动画（不阻断点击/拖拽）。
 

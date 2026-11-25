@@ -140,7 +140,7 @@ struct PolaroidCardView: View {
             }
         }
         .animation(.spring(response: 0.42, dampingFraction: 0.8), value: revealed)
-        // The vermilion corner (R2-01): the paper is cut along the fold and
+        // The vermilion corner: the paper is cut along the fold and
         // the flap lifts up-left, its ink side showing.
         .mask(PeeledCardShape(peel: peel))
         .overlay(PeelFlap(peel: peel, lifted: hovering).allowsHitTesting(false))

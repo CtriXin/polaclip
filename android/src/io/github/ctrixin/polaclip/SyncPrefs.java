@@ -113,7 +113,7 @@ public final class SyncPrefs {
         prefs(ctx).edit().putString("relay_url", n == null ? "" : n).apply();
     }
 
-    /** Settings > {@link RelayConfig#DEFAULT_RELAY_URL}; "" means 「需要填写中继地址」. */
+    /** Settings > {@link RelayConfig#DEFAULT_RELAY_URL}; an empty result means 「需要填写中继地址」. */
     public static String effectiveDefaultRelay(Context ctx) { return RelayConfig.effectiveRelay(null, getRelayUrl(ctx)); }
 
     // ------------------------------------------------------------------ device & general prefs

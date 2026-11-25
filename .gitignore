@@ -7,5 +7,3 @@ ios/PolaClip.xcodeproj/
 ios/build/
 ios/Local.xcconfig
 ios/ExportOptions.local.plist
-assets/icon-candidates/round2/_thumbs/
-assets/icon-candidates/round2/_gen_r2.py

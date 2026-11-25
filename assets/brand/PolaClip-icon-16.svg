@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none">
+  <!-- Dedicated 16px hand-tuned vector: NO text lines — only warm rounded plate + metal clip (vermilion bar) + white frame + dark square window -->
+  <defs>
+    <linearGradient id="p16bg" x1="8" y1="0.5" x2="8" y2="15.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EAE3D6"/>
+      <stop offset="100%" stop-color="#D7CEBC"/>
+    </linearGradient>
+    <linearGradient id="p16clip" x1="8" y1="1.2" x2="8" y2="5.4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EFF2F6"/>
+      <stop offset="100%" stop-color="#A3AAB6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded warm archival paper plate -->
+  <rect x="0.5" y="0.5" width="15" height="15" rx="3.4" fill="url(#p16bg)" stroke="#8B7F6B" stroke-opacity="0.34" stroke-width="0.6"/>
+
+  <!-- Subtle rear slate-blue card edge for copy silhouette -->
+  <rect x="2.6" y="4.2" width="10.2" height="10.2" rx="1.1" fill="#B8C8DA" transform="rotate(-8 8 9.2)"/>
+
+  <!-- Crisp dark shadow under white card -->
+  <rect x="3" y="4.2" width="10" height="10.6" rx="1.1" fill="#2A2116" fill-opacity="0.24"/>
+
+  <!-- Pure white instant-photo frame -->
+  <rect x="3" y="3.5" width="10" height="10.7" rx="1.1" fill="#FFFFFF" stroke="#7E7260" stroke-opacity="0.32" stroke-width="0.5"/>
+
+  <!-- Solid dark graphite photo window (clean, NO horizontal lines at 16px) -->
+  <rect x="4.2" y="4.8" width="7.6" height="6.8" rx="0.6" fill="#232831"/>
+
+  <!-- Bold top metal clipboard clip + vermilion #FF5A36 bar -->
+  <path d="M6.2 2.4C6.2 1.65 6.85 1.15 8 1.15C9.15 1.15 9.8 1.65 9.8 2.4V2.8H10.9C11.4 2.8 11.75 3.15 11.75 3.65V4.85C11.75 5.3 11.4 5.6 10.9 5.6H5.1C4.6 5.6 4.25 5.3 4.25 4.85V3.65C4.25 3.15 4.6 2.8 5.1 2.8H6.2V2.4Z" fill="url(#p16clip)" stroke="#626975" stroke-opacity="0.55" stroke-width="0.55"/>
+  <rect x="5.3" y="3.85" width="5.4" height="1.1" rx="0.55" fill="#FF5A36"/>
+</svg>

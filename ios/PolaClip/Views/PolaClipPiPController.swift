@@ -307,7 +307,7 @@ final class PolaClipPiPController: NSObject, ObservableObject {
         let bodyRect = CGRect(x: 34, y: 74, width: rect.width - 68, height: 46)
         (displayBody as NSString).draw(in: bodyRect, withAttributes: bodyAttrs)
 
-        // Bottom caption + R2-01 three-color Polaroid stripe
+        // Bottom caption + vermilion Polaroid stripe
         let hintText = snapshot.isSecret
             ? "机密内容已隐藏 · 回到主界面 Face ID 解锁"
             : "新卡片自动同步 · 向屏幕侧边轻推可收起"

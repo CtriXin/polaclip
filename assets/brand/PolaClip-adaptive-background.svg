@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108" fill="none">
+  <!-- Android Adaptive Icon Background Layer (108x108dp): Warm archival paper -->
+  <defs>
+    <linearGradient id="andBg" x1="54" y1="0" x2="54" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ECE6DA"/>
+      <stop offset="55%" stop-color="#E4DDD0"/>
+      <stop offset="100%" stop-color="#D9D0C0"/>
+    </linearGradient>
+    <radialGradient id="andVig" cx="50%" cy="38%" r="72%">
+      <stop offset="0%" stop-color="#FFFDF8" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#9A8E78" stop-opacity="0.14"/>
+    </radialGradient>
+  </defs>
+  <rect width="108" height="108" fill="url(#andBg)"/>
+  <rect width="108" height="108" fill="url(#andVig)"/>
+</svg>

@@ -495,12 +495,12 @@ namespace PolaClip
             c1.Children.Add(feedbackLabel);
             syncRoot.Children.Add(mt.CardBox(c1));
 
-            // Card 2: privacy statement (no built-in relay domain, §9.1 / §16)
+            // Card 2: privacy statement (§9.1 / §16)
             var disc = new StackPanel();
             disc.Children.Add(new TextBlock { Text = "🔒 端到端加密（Protocol v3）", FontSize = 12.2, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), Margin = new Thickness(0, 0, 0, 4) });
             disc.Children.Add(new TextBlock
             {
-                Text = "所有内容在本机用 AES-256-GCM 加密后才发出；中继（自建或自选）只转发密文，看不到内容、设备名和局域网地址。组密钥仅保存在本机 DPAPI 中。同一 Wi-Fi 的设备自动走局域网直连；中继不可达时只走局域网并显示「跨网络暂不可用」。",
+                Text = "所有内容在本机用 AES-256-GCM 加密后才发出；中继（内置公共中继或自建）只转发密文，看不到内容、设备名和局域网地址。组密钥仅保存在本机 DPAPI 中。同一 Wi-Fi 的设备自动走局域网直连；中继不可达时只走局域网并显示「跨网络暂不可用」。",
                 FontSize = 11.5, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, LineHeight = 18
             });
             syncRoot.Children.Add(mt.CardBox(disc, new Thickness(14, 12, 14, 12)));

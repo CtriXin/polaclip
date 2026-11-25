@@ -36,7 +36,7 @@ import java.util.List;
  * 0. 连接与配对 — sync switch, live route & online devices, Protocol v3 E2EE group (scan / paste a polaclip://v3/pair
  *    invite → 6-digit SAS; owner: create group, 2-minute add-device window + SAS entry), collapsible LAN v3 hosts
  * 1. 剪贴与权限 — clipboard & Markdown & secret sync switches, OTP notification pickup, auto-copy permissions
- * 2. 高级与存储 — device name & relay address (default {@link RelayConfig#DEFAULT_RELAY_URL} = ""), diagnostics, history
+ * 2. 高级与存储 — device name & relay address (default {@link RelayConfig#DEFAULT_RELAY_URL}, the built-in public relay), diagnostics, history
  */
 public final class SettingsActivity extends Activity {
     private static final int REQ_QR_SCAN = 301;

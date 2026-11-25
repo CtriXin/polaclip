@@ -15,7 +15,7 @@ import UniformTypeIdentifiers
 /// Security invariants:
 /// - v3 credentials are stored only in the main-app Keychain group
 ///   (`AfterFirstUnlockThisDeviceOnly`), never in the App Group, never in the keyboard.
-/// - There is no bearer token, no `?token=`, no plaintext clip path, no built-in relay domain.
+/// - There is no bearer token, no `?token=`, no plaintext clip path, no relay domain outside `RelayConfig.defaultRelayURL`.
 /// - Every pasteboard write is `localOnly`; OTP / ephemeral text expire after the sender's `ttl_seconds`.
 /// - Detected secrets are never sent unless `syncSecrets` is on and never reach the App Group.
 @MainActor

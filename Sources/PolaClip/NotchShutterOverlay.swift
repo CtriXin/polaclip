@@ -301,7 +301,7 @@ final class NotchShutterView: NSView {
             let photo = CGRect(x: rect.minX + inset, y: rect.minY + 8 * scale, width: rect.width - 2 * inset, height: rect.height - 8 * scale - inset)
             ctx.setFillColor(NSColor(srgbRed: 0.86, green: 0.84, blue: 0.80, alpha: 1).cgColor)
             ctx.fill(photo)
-            // The R2-01 vermilion corner at the print's bottom-right.
+            // The vermilion corner at the print's bottom-right.
             let corner = 6 * scale
             ctx.setFillColor(NSColor.shutterVermilion.cgColor)
             ctx.move(to: CGPoint(x: rect.maxX - corner, y: rect.minY))

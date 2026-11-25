@@ -1183,16 +1183,16 @@ PolaClip 尚未开源、仓库无 remote，因此 **v3 一次性切换，不保�
 
 ### 16.1 默认 relay 地址常量（D8）
 
-每个平台 MUST 恰好有**一个**默认 relay 常量，其余代码（设置页、配对、测试）只引用它；当前值一律为 `""`，在用户给出最终公共域名之前不得填入任何生产域名。
+每个平台 MUST 恰好有**一个**默认 relay 常量，其余代码（设置页、配对、测试）只引用它；当前值一律为已确认的内置公共中继 `https://polaclip.evilsngx.ccwu.cc`（2026-11-25 用户确认）。
 
 | 平台 | 常量位置（实现时新建 / 收敛到此处） | 当前值 |
 |---|---|---|
-| macOS | `Sources/PolaClip/RelayConfig.swift`：`static let defaultRelayURL` | `""` |
-| Windows | `windows/src/RelayConfig.cs`：`public const string DefaultRelayUrl` | `""` |
-| Android | `android/src/io/github/ctrixin/polaclip/RelayConfig.java`：`static final String DEFAULT_RELAY_URL` | `""` |
-| iOS | `ios/Shared/RelayConfig.swift`：`static let defaultRelayURL` | `""` |
+| macOS | `Sources/PolaClip/RelayConfig.swift`：`static let defaultRelayURL` | `https://polaclip.evilsngx.ccwu.cc` |
+| Windows | `windows/src/RelayConfig.cs`：`public const string DefaultRelayUrl` | `https://polaclip.evilsngx.ccwu.cc` |
+| Android | `android/src/io/github/ctrixin/polaclip/RelayConfig.java`：`static final String DEFAULT_RELAY_URL` | `https://polaclip.evilsngx.ccwu.cc` |
+| iOS | `ios/Shared/RelayConfig.swift`：`static let defaultRelayURL` | `https://polaclip.evilsngx.ccwu.cc` |
 
-- 设置页可编辑；生效优先级为 grant / QR 中的 `relay` > 用户设置 > 常量（§11.1）。常量为空时相关入口显示「需要填写中继地址」。
+- 设置页可编辑；生效优先级为 grant / QR 中的 `relay` > 用户设置 > 常量（§11.1）。有效 relay 为空（常量、设置与 grant 均为空）时相关入口显示「需要填写中继地址」。
 - 现有代码中写死的 relay 域名（§16 表）在实现时全部改为引用该常量。
 - 填入公共域名是一次单独的、需用户确认的变更（只改这四个常量 + README）。
 

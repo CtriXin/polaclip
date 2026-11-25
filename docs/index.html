@@ -10,7 +10,7 @@
 <style>
 :root{
   --paper:#F7F4EE; --surface:#FFFDF8; --ink:#191816; --muted:#6C675D; --line:#DDD6C8;
-  --accent:#FF5A36; --accent-ink:#fff; --sy:#F2B705; --sb:#2F6FD6;
+  --accent:#FF5A36; --accent-ink:#fff;
   --polaroid:#F9F6F0; --polaroid-ink:#22201C; --photo:#EDE7DA;
   --wall-a:#E9E3D6; --wall-b:#D6CDBB; --bar:rgba(247,244,238,.78);
   --shadow:0 24px 60px rgba(60,48,30,.16);
@@ -33,9 +33,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .wrap{max-width:1180px;margin:0 auto;padding:0 24px}
 .mono{font-family:var(--mono)}
-.stripe{display:inline-flex;gap:2px;vertical-align:middle}
-.stripe i{display:block;width:14px;height:4px}
-.stripe i:nth-child(1){background:var(--accent)}.stripe i:nth-child(2){background:var(--sy)}.stripe i:nth-child(3){background:var(--sb)}
+.stripe{display:inline-flex;vertical-align:middle}
+.stripe i{display:block;width:22px;height:3.5px;border-radius:99px;background:var(--accent)}
 .eyebrow{font:700 12px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin:0 0 16px;display:flex;align-items:center;gap:10px}
 
 /* nav */
@@ -116,7 +115,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .pc .photo.link b{display:block;font-size:13px;margin-top:6px;letter-spacing:-.01em}
 .pc .foot{height:30px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:4px;padding:0 3px;font:600 8px/1 var(--mono);color:color-mix(in srgb,var(--polaroid-ink) 62%,transparent)}
 .pc .foot .st{display:flex;flex-direction:column;gap:3px;align-items:flex-end}
-.pc .foot .stripe i{width:9px;height:2.5px}
+.pc .foot .stripe i{width:15px;height:2.5px}
 .pc .stamp{position:absolute;right:4px;top:10px;font:800 11px/1 var(--mono);letter-spacing:.04em;color:var(--accent);border:2px solid var(--accent);border-radius:3px;padding:3px 5px;transform:rotate(-9deg) scale(1.5);opacity:0;pointer-events:none;background:color-mix(in srgb,var(--polaroid) 70%,transparent);z-index:3;text-align:center}
 .pc.copied .stamp{animation:stamp .35s cubic-bezier(.2,1.4,.4,1) forwards}
 @keyframes stamp{to{opacity:1;transform:rotate(-9deg) scale(1)}}
@@ -204,6 +203,10 @@ section .sub{color:var(--muted);max-width:40em;margin:0 0 40px;font-size:17px}
 .dl .go{margin-top:auto;font-weight:700;font-size:14px;display:flex;justify-content:space-between}
 .beta-tag{position:absolute;right:16px;top:16px;font:700 9px/1 var(--mono);letter-spacing:.12em;border:1px solid var(--line);border-radius:99px;padding:4px 7px;color:var(--muted)}
 .note{font-size:13px;color:var(--muted);margin-top:22px}
+.limits{width:100%;border-collapse:collapse;font-size:14px}
+.limits th,.limits td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+.limits td:last-child{font-family:var(--mono);text-align:right;white-space:nowrap}
+.selfhost{display:block;font:500 12.5px/1.6 var(--mono);background:color-mix(in srgb,var(--ink) 7%,transparent);border-radius:10px;padding:12px 14px;overflow-x:auto;white-space:pre;margin:0 0 14px}
 .note code{font-family:var(--mono);background:color-mix(in srgb,var(--ink) 7%,transparent);padding:1px 6px;border-radius:5px}
 
 footer{border-top:1px solid var(--line);padding:40px 0 56px;color:var(--muted);font-size:13.5px}
@@ -224,6 +227,7 @@ footer img{width:36px;height:36px;border-radius:9px}
       <a href="#tray" data-i="nav_tray">Tray</a>
       <a href="#feel" data-i="nav_cards">Cards</a>
       <a href="#sync" data-i="nav_sync">Sync</a>
+      <a href="#relay" data-i="nav_relay">Relay</a>
       <a href="#download" data-i="nav_dl">Download</a>
     </nav>
     <div class="tools">
@@ -238,12 +242,12 @@ footer img{width:36px;height:36px;border-radius:9px}
   <div class="hero">
     <div>
       <div class="emblem">
-        <img src="assets/brand/PolaClip-1024.png" alt="PolaClip R2-01 emblem" width="84" height="84">
-        <small>R2-01 · 1.0 BETA<br><span class="stripe" aria-hidden="true"><i></i><i></i><i></i></span></small>
+        <img src="assets/brand/PolaClip-1024.png" alt="PolaClip emblem" width="84" height="84">
+        <small>POLACLIP · 1.0 BETA<br><span class="stripe" aria-hidden="true"><i></i></span></small>
       </div>
       <p class="eyebrow" data-i="eyebrow">Polaroid Edge-Pocket Clipboard</p>
       <h1 data-ih="h1">拍立贴<br><em>屏幕边缘</em>的暗袋</h1>
-      <p class="lede" data-i="lede">每一次复制，都像刚显影的拍立得。顶部正中轻轻一停，暗袋落下；点一张，盖章，收起。四个平台，独立安装，与 Clipline 并存。</p>
+      <p class="lede" data-i="lede">每一次复制，都像刚显影的拍立得。顶部正中轻轻一停，暗袋落下；点一张，盖章，收起。四个平台，独立安装，端到端加密同步。</p>
       <div class="cta">
         <a class="btn" href="#download" data-i="cta_dl">下载 Beta</a>
         <a class="btn alt" href="#tray" data-i="cta_try">试试顶部暗袋 ↓</a>
@@ -279,7 +283,7 @@ footer img{width:36px;height:36px;border-radius:9px}
       <div class="demo-cap">
         <button class="pill" id="openBtn" data-i="open_btn">打开暗袋</button>
         <button class="pill" id="capBtn" data-i="cap_btn">模拟截图吸入刘海</button>
-        <span id="demoHint" data-i="demo_hint">鼠标停在顶部虚线区 0.22 秒；点空白处 0ms 收起；点卡片盖章。</span>
+        <span id="demoHint" data-i="demo_hint">鼠标停在顶部虚线区 0.16 秒；离开 28pt 以上 0.22 秒收回；点卡片盖章。</span>
       </div>
     </div>
   </div>
@@ -287,7 +291,7 @@ footer img{width:36px;height:36px;border-radius:9px}
 
 <section id="feel">
   <div class="wrap">
-    <p class="eyebrow"><span class="stripe" aria-hidden="true"><i></i><i></i><i></i></span><span data-i="f_eyebrow">What we built</span></p>
+    <p class="eyebrow"><span class="stripe" aria-hidden="true"><i></i></span><span data-i="f_eyebrow">What we built</span></p>
     <h2 data-i="f_h2">不是又一个剪贴板历史。</h2>
     <p class="sub" data-i="f_sub">一件放在屏幕边缘的小物件：落下得快，收起得更快，不抢焦点，不泄露你正在共享的画面。</p>
 
@@ -297,7 +301,7 @@ footer img{width:36px;height:36px;border-radius:9px}
         <h3 data-i="f1_h">顶部正中的悬浮胶片暗袋</h3>
         <p data-i="f1_p">默认出现在鼠标所在屏幕的顶部正中真空带：双显示器交界和 Chrome 垂直标签栏都不会误触。可改为左 / 右侧拉链或悬停边缘。</p>
         <ul class="facts">
-          <li data-i="f1_a">光标停稳 0.22 秒展开；点击外部 0ms 收起</li>
+          <li data-i="f1_a">光标停稳 0.16 秒展开（默认，可调 0.05–0.60 秒）；点击外部 0ms 收起</li>
           <li data-i="f1_b">离开暗袋 28pt 以上 0.22 秒收回；Esc 即收</li>
           <li data-i="f1_c">设置页迷你显示器，拖动即调整触发区域</li>
         </ul>
@@ -306,7 +310,7 @@ footer img{width:36px;height:36px;border-radius:9px}
       <article class="panel">
         <span class="no">02 · NOTCH / ISLAND GLOW</span>
         <h3 data-i="f2_h">按硬件自适应的刘海 / 灵动岛光效</h3>
-        <p data-i="f2_p">截图或复制图片时不会弹出抽屉。快门红点短闪，一张空白相纸被吸入刘海。</p>
+        <p data-i="f2_p">截图或复制图片时不会弹出抽屉。快门红点短闪，一张空白相纸被吸入刘海。暗袋与提示胶囊 sharingType = .none，录屏 / 投屏不可见；菜单栏可一键切换「远程桌面可见」。</p>
         <div class="seg" id="hwSeg" role="group" aria-label="Hardware">
           <button data-v="notch" aria-pressed="true" data-i="hw_n">M1 刘海</button>
           <button data-v="island" aria-pressed="false" data-i="hw_i">灵动岛外环</button>
@@ -331,7 +335,7 @@ footer img{width:36px;height:36px;border-radius:9px}
       <article class="panel">
         <span class="no">04 · PASTE-STYLE PINBOARD</span>
         <h3 data-i="f4_h">Paste 式加密 Tag 分组</h3>
-        <p data-i="f4_p">常用的放上墙，分组随手分：最近、常用、密钥，或自己的 Tag。整个 Pinboard 以 AES-GCM 加密落盘。</p>
+        <p data-i="f4_p">常用的放上墙，分组随手分：最近、常用、密钥，或自己的 Tag。整个 Pinboard 以 AES-GCM 加密落盘：签名版 macOS 的密钥存入 Keychain（开发 / 测试构建回退为 0600 文件），Windows 用 DPAPI，Android 用 AndroidKeyStore，iOS 存在主 App 的 Keychain、与键盘扩展隔离。</p>
         <div class="pin-tabs" id="pinTabs" role="tablist"></div>
         <div class="pin-list" id="pinList" role="tabpanel"></div>
       </article>
@@ -341,7 +345,7 @@ footer img{width:36px;height:36px;border-radius:9px}
 
 <section id="sync">
   <div class="wrap">
-    <p class="eyebrow"><span class="stripe" aria-hidden="true"><i></i><i></i><i></i></span><span data-i="s_eyebrow">Cross-device</span></p>
+    <p class="eyebrow"><span class="stripe" aria-hidden="true"><i></i></span><span data-i="s_eyebrow">Cross-device</span></p>
     <h2 data-i="s_h2">跨设备同步，验证码用完即焚。</h2>
     <p class="sub" data-i="s_sub">把卡片拖到在线设备口，就只发给那一台。Android 收到的验证码直达电脑剪贴板，60 秒后自动清除，不进历史。</p>
     <div class="grid g2">
@@ -352,7 +356,7 @@ footer img{width:36px;height:36px;border-radius:9px}
         <div class="devices" aria-hidden="true">
           <span class="dev"><i></i>MacBook · macOS</span><span class="dev"><i></i>Office PC · Windows</span><span class="dev"><i></i>Z Fold · Android</span><span class="dev"><i></i>iPhone · iOS</span>
         </div>
-        <ul class="facts"><li data-i="s1_a">Protocol v2：<span class="mono">target_device_id</span> 定向，<span class="mono">since</span> 断点续传</li><li data-i="s1_b">图片 <span class="mono">meta=1</span> 懒加载，仅在需要时取原图</li><li data-i="s1_c">与 Clipline 完全独立并存：包名、端口、Keychain、数据目录各用各的</li></ul>
+        <ul class="facts"><li data-i="s1_a">Protocol v3 端到端加密：HKDF-SHA256 + AES-256-GCM，11 行 AAD 绑定房间 / epoch / 发送者 / 目标设备，二进制内帧</li><li data-i="s1_b">每个请求 HMAC-SHA256 签名；6 位 SAS 限时配对窗口；踢出设备即永久吊销并原子轮换 epoch</li><li data-i="s1_c">加密 lan_hint 同一局域网优先直连；中继不可达时只走局域网，提示「跨网络暂不可用」</li></ul>
       </article>
       <article class="panel">
         <span class="no">ANDROID OTP · 60s AUTO-BURN</span>
@@ -370,18 +374,60 @@ footer img{width:36px;height:36px;border-radius:9px}
   </div>
 </section>
 
+<section id="relay">
+  <div class="wrap">
+    <p class="eyebrow"><span class="stripe" aria-hidden="true"><i></i></span><span data-i="r_eyebrow">Public relay</span></p>
+    <h2 data-i="r_h2">内置公共中继：只转发密文。</h2>
+    <p class="sub" data-ih="r_sub">跨网络同步默认走内置公共中继 <span class="mono">https://polaclip.evilsngx.ccwu.cc</span>。它运行的就是开源的 <span class="mono">polaclip-relay</span>（<span class="mono">public</span> 配置），随时可以换成你自己的。</p>
+    <div class="grid g2">
+      <article class="panel">
+        <span class="no">CIPHERTEXT ONLY · NO ACCOUNTS</span>
+        <h3 data-i="r1_h">看不到内容，也不留内容</h3>
+        <ul class="facts">
+          <li data-i="r1_a">只转发端到端加密信封：看不到剪贴板明文、设备名或局域网 IP；能看到的只有最少的元数据——谁在线、何时发送、大小、类型（文字 / 图片）、是否阅后即焚、是否定向。</li>
+          <li data-i="r1_b">剪贴内容不落盘：只在内存里最多保留 10 分钟，重启即清空；只有设备登记、吊销列表和加密邮箱以 0600 权限写盘。</li>
+          <li data-i="r1_c">无需账号：没有注册、邮箱或手机号，同步组只来自配对；24 小时内没有第二台设备加入的房间会被回收。</li>
+          <li data-i="r1_d">尽力而为：公共中继会限流，管理员可关闭房间，届时客户端回落到局域网同步。重要场景请自建。</li>
+        </ul>
+      </article>
+      <article class="panel">
+        <span class="no">PUBLIC PROFILE LIMITS</span>
+        <h3 data-i="r2_h">公共配置的确切限额</h3>
+        <table class="limits">
+          <tbody>
+            <tr><th data-i="r2_t">文字 / 验证码单条</th><td>256 KiB</td></tr>
+            <tr><th data-i="r2_i">图片单张</th><td>5 MiB</td></tr>
+            <tr><th data-i="r2_d">每组设备数</th><td>6</td></tr>
+            <tr><th data-i="r2_m">每组每分钟</th><td>60 clips</td></tr>
+            <tr><th data-i="r2_b">每组每天（密文）</th><td>200 MiB</td></tr>
+            <tr><th data-i="r2_h10">历史保留</th><td>10 min</td></tr>
+            <tr><th data-i="r2_r">每 IP 每小时新建组</th><td>5</td></tr>
+          </tbody>
+        </table>
+        <p style="margin:12px 0 0" data-i="r2_lan">同一局域网直连不受这些限额影响（单条最大 12 MiB）。</p>
+      </article>
+    </div>
+    <article class="panel" style="margin-top:22px">
+      <span class="no">SELF-HOST IN ONE COMMAND</span>
+      <h3 data-i="r3_h">一条命令自建中继</h3>
+      <code class="selfhost">polaclip-relay -profile private -admin-token-file ./admin.token -state-file ./state.json</code>
+      <p data-ih="r3_p">放在 TLS 反向代理之后，然后在各设备的设置里把中继地址改成你的域名，例如 <span class="mono">https://relay.example.com</span>。详见 <a href="https://github.com/ctrixin/polaclip/tree/main/relay">relay/README.md</a>。</p>
+    </article>
+  </div>
+</section>
+
 <section id="download">
   <div class="wrap">
-    <p class="eyebrow"><span class="stripe" aria-hidden="true"><i></i><i></i><i></i></span><span data-i="d_eyebrow">Beta downloads</span></p>
+    <p class="eyebrow"><span class="stripe" aria-hidden="true"><i></i></span><span data-i="d_eyebrow">Beta downloads</span></p>
     <h2 data-i="d_h2">四个平台，各自独立。</h2>
-    <p class="sub" data-i="d_sub">首次连接：在任一台设备的设置里显示配对二维码，其他设备扫码即可。</p>
+    <p class="sub" data-ih="d_sub">首次连接：在群主设备点「添加设备」打开限时配对窗口；新设备扫二维码（macOS / Android / iOS）或粘贴 <span class="mono">polaclip://v3/pair</span> 邀请链接（Windows 生成可复制链接），再在群主端输入新设备显示的 6 位 SAS。</p>
     <div class="grid g4">
       <a class="panel dl" href="https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg"><span class="beta-tag">BETA</span><span class="os">macOS</span><span class="file">PolaClip-1.0.0.dmg</span><p data-i="d_mac">macOS 14+，拖入 Applications。</p><span class="go"><span data-i="d_get">下载</span><span>↓</span></span></a>
       <a class="panel dl" href="https://github.com/ctrixin/polaclip/tree/main/windows"><span class="beta-tag">BETA</span><span class="os">Windows</span><span class="file">PolaClip.exe · build.ps1</span><p data-i="d_win">无需管理员权限：运行 <span class="mono">build.ps1</span> 生成 <span class="mono">PolaClip.exe</span>，<span class="mono">install.ps1</span> 安装。</p><span class="go"><span data-i="d_src">查看脚本</span><span>→</span></span></a>
       <a class="panel dl" href="https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip.apk"><span class="beta-tag">BETA</span><span class="os">Android</span><span class="file">PolaClip.apk</span><p data-i="d_and">Android 8+（Z Fold 友好）。授权通知访问后启用 OTP 直达电脑。</p><span class="go"><span data-i="d_get">下载</span><span>↓</span></span></a>
       <a class="panel dl" href="https://testflight.apple.com/"><span class="beta-tag">TESTFLIGHT</span><span class="os">iOS</span><span class="file">io.github.ctrixin.polaclip</span><p data-i="d_ios">通过 TestFlight 邀请安装，含键盘与分享扩展。</p><span class="go"><span data-i="d_tf">加入 TestFlight</span><span>→</span></span></a>
     </div>
-    <p class="note" data-ih="d_note">下载链接指向 GitHub Releases 的最新版本；TestFlight 邀请链接发布后会替换为公开邀请。配对码支持 <code>polaclip://</code>、<code>clipsync://</code> 与 <code>http(s)://host/#pair=token</code>。</p>
+    <p class="note" data-ih="d_note">下载链接指向 GitHub Releases 的最新版本；TestFlight 邀请链接发布后会替换为公开邀请。旧版 <code>polaclip://pair</code>、<code>polaclip://e2ee</code> 配对码不再接受，会提示「PolaClip 已升级为端到端加密，请重新配对」。</p>
   </div>
 </section>
 </main>
@@ -389,7 +435,7 @@ footer img{width:36px;height:36px;border-radius:9px}
 <footer>
   <div class="wrap">
     <div style="display:flex;gap:14px;align-items:center"><img src="assets/brand/PolaClip-1024.png" alt=""><div><b>PolaClip 拍立贴</b><br><span data-i="foot_tag">The Polaroid Edge-Pocket Clipboard for All Your Devices</span></div></div>
-    <div data-ih="foot_lic">MIT License · 基于 Tendedero（© Alejandro Buján）。PolaClip 与 Clipline 的改动 © CtriXin。</div>
+    <div data-ih="foot_lic">MIT License · 基于 Tendedero（© Alejandro Buján）及其衍生项目 Clipline；PolaClip 改动 © CtriXin。</div>
   </div>
 </footer>
 <div class="toast" id="toast" role="status"></div>
@@ -402,28 +448,32 @@ var store={get:function(k){try{return localStorage.getItem(k)}catch(e){return nu
 
 /* ---------- i18n ---------- */
 var D={zh:{
-nav_tray:"暗袋",nav_cards:"相纸",nav_sync:"同步",nav_dl:"下载",theme_dark:"暗房模式",theme_light:"档案纸模式",
+nav_tray:"暗袋",nav_cards:"相纸",nav_sync:"同步",nav_relay:"中继",nav_dl:"下载",theme_dark:"暗房模式",theme_light:"档案纸模式",
 eyebrow:"Polaroid Edge-Pocket Clipboard",h1:"拍立贴<br><em>屏幕边缘</em>的暗袋",
-lede:"每一次复制，都像刚显影的拍立得。顶部正中轻轻一停，暗袋落下；点一张，盖章，收起。四个平台，独立安装，与 Clipline 并存。",
+lede:"每一次复制，都像刚显影的拍立得。顶部正中轻轻一停，暗袋落下；点一张，盖章，收起。四个平台，独立安装，端到端加密同步。",
 cta_dl:"下载 Beta",cta_try:"试试顶部暗袋 ↓",win_b:"编辑器 · 随便你在做什么",zone:"顶部正中",p_all:"全部",
-open_btn:"打开暗袋",cap_btn:"模拟截图吸入刘海",demo_hint:"鼠标停在顶部虚线区 0.22 秒；点空白处 0ms 收起；点卡片盖章。",
+open_btn:"打开暗袋",cap_btn:"模拟截图吸入刘海",demo_hint:"鼠标停在顶部虚线区 0.16 秒；离开 28pt 以上 0.22 秒收回；点卡片盖章。",
 f_eyebrow:"我们做了什么",f_h2:"不是又一个剪贴板历史。",f_sub:"一件放在屏幕边缘的小物件：落下得快，收起得更快，不抢焦点，不泄露你正在共享的画面。",
 f1_h:"顶部正中的悬浮胶片暗袋",f1_p:"默认出现在鼠标所在屏幕的顶部正中真空带：双显示器交界和 Chrome 垂直标签栏都不会误触。可改为左 / 右侧拉链或悬停边缘。",
-f1_a:"光标停稳 0.22 秒展开；点击外部 0ms 收起",f1_b:"离开暗袋 28pt 以上 0.22 秒收回；Esc 即收",f1_c:"设置页迷你显示器，拖动即调整触发区域",
-f2_h:"按硬件自适应的刘海 / 灵动岛光效",f2_p:"截图或复制图片时不会弹出抽屉。快门红点短闪，一张空白相纸被吸入刘海。",
+f1_a:"光标停稳 0.16 秒展开（默认，可调 0.05–0.60 秒）；点击外部 0ms 收起",f1_b:"离开暗袋 28pt 以上 0.22 秒收回；Esc 即收",f1_c:"设置页迷你显示器，拖动即调整触发区域",
+f2_h:"按硬件自适应的刘海 / 灵动岛光效",f2_p:"截图或复制图片时不会弹出抽屉。快门红点短闪，一张空白相纸被吸入刘海。暗袋与提示胶囊 sharingType = .none，录屏 / 投屏不可见；菜单栏可一键切换「远程桌面可见」。",
 hw_n:"M1 刘海",hw_i:"灵动岛外环",hw_b:"外接屏光条",capsule:"已收入拍立贴",hw_note:"sharingType = .none · 投屏不可见",hw_btn:"试演快门",
 f3_h:"有手感的拍立得相纸卡片",f3_p:"悬停时卡片转正、上浮，右上角朱红折角翻起。点击盖 ✓ COPIED 红章。",
 f3_a:"密钥卡背面朝上，CONFIDENTIAL 未显影；按住 ⌥ 翻面，3 秒自动翻回",f3_b:"富文本一键去 Markdown 语法，只复制纯文本",f3_c:"只用鼠标也能横向浏览：‹ › 按钮与滚轮",
-f4_h:"Paste 式加密 Tag 分组",f4_p:"常用的放上墙，分组随手分：最近、常用、密钥，或自己的 Tag。整个 Pinboard 以 AES-GCM 加密落盘。",
+f4_h:"Paste 式加密 Tag 分组",f4_p:"常用的放上墙，分组随手分：最近、常用、密钥，或自己的 Tag。整个 Pinboard 以 AES-GCM 加密落盘：签名版 macOS 的密钥存入 Keychain（开发 / 测试构建回退为 0600 文件），Windows 用 DPAPI，Android 用 AndroidKeyStore，iOS 存在主 App 的 Keychain、与键盘扩展隔离。",
 s_eyebrow:"跨设备",s_h2:"跨设备同步，验证码用完即焚。",s_sub:"把卡片拖到在线设备口，就只发给那一台。Android 收到的验证码直达电脑剪贴板，60 秒后自动清除，不进历史。",
 s1_h:"拖到设备口 = 定向发送",s1_p:"在暗袋里把卡片拖到 Mac / Win / Fold / iPhone 任意一个口；远端内容默认只进抽屉，不覆盖你本机剪贴板。",
-s1_a:"Protocol v2：<span class=\"mono\">target_device_id</span> 定向，<span class=\"mono\">since</span> 断点续传",s1_b:"图片 <span class=\"mono\">meta=1</span> 懒加载，仅在需要时取原图",s1_c:"与 Clipline 完全独立并存：包名、端口、Keychain、数据目录各用各的",
+s1_a:"Protocol v3 端到端加密：HKDF-SHA256 + AES-256-GCM，11 行 AAD 绑定房间 / epoch / 发送者 / 目标设备，二进制内帧",s1_b:"每个请求 HMAC-SHA256 签名；6 位 SAS 限时配对窗口；踢出设备即永久吊销并原子轮换 epoch",s1_c:"加密 lan_hint 同一局域网优先直连；中继不可达时只走局域网，提示「跨网络暂不可用」",
 s2_h:"验证码直达电脑，60 秒后焚毁",s2_p:"点下面的按钮，模拟 Android 收到短信验证码。",otp_idle:"暂无验证码。",otp_plain:"在提示胶囊中显示明文验证码（默认关闭）",otp_btn:"模拟：Android 收到验证码",
-d_eyebrow:"Beta 下载",d_h2:"四个平台，各自独立。",d_sub:"首次连接：在任一台设备的设置里显示配对二维码，其他设备扫码即可。",
+r_eyebrow:"公共中继",r_h2:"内置公共中继：只转发密文。",r_sub:"跨网络同步默认走内置公共中继 <span class=\"mono\">https://polaclip.evilsngx.ccwu.cc</span>。它运行的就是开源的 <span class=\"mono\">polaclip-relay</span>（<span class=\"mono\">public</span> 配置），随时可以换成你自己的。",
+r1_h:"看不到内容，也不留内容",r1_a:"只转发端到端加密信封：看不到剪贴板明文、设备名或局域网 IP；能看到的只有最少的元数据——谁在线、何时发送、大小、类型（文字 / 图片）、是否阅后即焚、是否定向。",r1_b:"剪贴内容不落盘：只在内存里最多保留 10 分钟，重启即清空；只有设备登记、吊销列表和加密邮箱以 0600 权限写盘。",r1_c:"无需账号：没有注册、邮箱或手机号，同步组只来自配对；24 小时内没有第二台设备加入的房间会被回收。",r1_d:"尽力而为：公共中继会限流，管理员可关闭房间，届时客户端回落到局域网同步。重要场景请自建。",
+r2_h:"公共配置的确切限额",r2_t:"文字 / 验证码单条",r2_i:"图片单张",r2_d:"每组设备数",r2_m:"每组每分钟",r2_b:"每组每天（密文）",r2_h10:"历史保留",r2_r:"每 IP 每小时新建组",r2_lan:"同一局域网直连不受这些限额影响（单条最大 12 MiB）。",
+r3_h:"一条命令自建中继",r3_p:"放在 TLS 反向代理之后，然后在各设备的设置里把中继地址改成你的域名，例如 <span class=\"mono\">https://relay.example.com</span>。详见 <a href=\"https://github.com/ctrixin/polaclip/tree/main/relay\">relay/README.md</a>。",
+d_eyebrow:"Beta 下载",d_h2:"四个平台，各自独立。",d_sub:"首次连接：在群主设备点「添加设备」打开限时配对窗口；新设备扫二维码（macOS / Android / iOS）或粘贴 <span class=\"mono\">polaclip://v3/pair</span> 邀请链接（Windows 生成可复制链接），再在群主端输入新设备显示的 6 位 SAS。",
 d_mac:"macOS 14+，拖入 Applications。",d_win:"无需管理员权限：运行 <span class=\"mono\">build.ps1</span> 生成 <span class=\"mono\">PolaClip.exe</span>，<span class=\"mono\">install.ps1</span> 安装。",
 d_and:"Android 8+（Z Fold 友好）。授权通知访问后启用 OTP 直达电脑。",d_ios:"通过 TestFlight 邀请安装，含键盘与分享扩展。",d_get:"下载",d_src:"查看脚本",d_tf:"加入 TestFlight",
-d_note:"下载链接指向 GitHub Releases 的最新版本；TestFlight 邀请链接发布后会替换为公开邀请。配对码支持 <code>polaclip://</code>、<code>clipsync://</code> 与 <code>http(s)://host/#pair=token</code>。",
-foot_tag:"The Polaroid Edge-Pocket Clipboard for All Your Devices",foot_lic:"MIT License · 基于 Tendedero（© Alejandro Buján）。PolaClip 与 Clipline 的改动 © CtriXin。",
+d_note:"下载链接指向 GitHub Releases 的最新版本；TestFlight 邀请链接发布后会替换为公开邀请。旧版 <code>polaclip://pair</code>、<code>polaclip://e2ee</code> 配对码不再接受，会提示「PolaClip 已升级为端到端加密，请重新配对」。",
+foot_tag:"The Polaroid Edge-Pocket Clipboard for All Your Devices",foot_lic:"MIT License · 基于 Tendedero（© Alejandro Buján）及其衍生项目 Clipline；PolaClip 改动 © CtriXin。",
 // dynamic
 t_copied:"✓ COPIED",t_copied_plain:"✓ COPIED · 纯文本",t_sent:"已定向发送到 ",t_all:"全部设备",t_plain:"纯文本",t_md:"Markdown",t_rev:"翻面",
 t_pinned:"已锁钉常驻",t_unpinned:"已取消锁钉",otp_ready:"验证码已就绪 · 60 秒后自动清除",otp_hint:"来自 Z Fold · 按 ⌘V 直接粘贴",otp_code:"验证码 ",
@@ -432,28 +482,32 @@ tm_now:"刚刚",tm_2:"2 分钟前",tm_1h:"1 小时前",c_notes:"发布清单",c_
 v_secret:"密钥 · 悬停预览",otp_clip_on:"CLIPBOARD: 验证码（60s 后清除）",otp_clip_off:"CLIPBOARD: 已清除",otp_hist:"HISTORY: 0 OTP（从不写入）",
 pi_cmd:"部署命令",pi_addr:"公司邮箱地址",pi_sign:"签名片段",pi_api:"API Token",pi_ssh:"SSH 私钥",pi_url:"常用链接",pi_new:"空分组 · 拖入卡片"
 },en:{
-nav_tray:"Tray",nav_cards:"Cards",nav_sync:"Sync",nav_dl:"Download",theme_dark:"Darkroom",theme_light:"Archive paper",
+nav_tray:"Tray",nav_cards:"Cards",nav_sync:"Sync",nav_relay:"Relay",nav_dl:"Download",theme_dark:"Darkroom",theme_light:"Archive paper",
 eyebrow:"Polaroid Edge-Pocket Clipboard",h1:"The <em>edge pocket</em><br>for every copy",
-lede:"Every copy develops like a fresh Polaroid. Rest the cursor at top-center, the tray drops; click a card, it stamps, then tucks away. Four platforms, independent installs, living beside Clipline.",
+lede:"Every copy develops like a fresh Polaroid. Rest the cursor at top-center, the tray drops; click a card, it stamps, then tucks away. Four platforms, independent installs, end-to-end encrypted sync.",
 cta_dl:"Get the beta",cta_try:"Try the top tray ↓",win_b:"Editor · whatever you're doing",zone:"TOP · CENTER",p_all:"All",
-open_btn:"Open tray",cap_btn:"Simulate capture → notch",demo_hint:"Rest the cursor on the dashed zone for 0.22 s; click anywhere else to dismiss at 0 ms; click a card to stamp it.",
+open_btn:"Open tray",cap_btn:"Simulate capture → notch",demo_hint:"Rest the cursor on the dashed zone for 0.16 s; move 28 pt+ away and it retracts in 0.22 s; click a card to stamp it.",
 f_eyebrow:"What we built",f_h2:"Not another clipboard history.",f_sub:"A small object on the edge of your screen: quick to drop, quicker to leave, never steals focus, never leaks what you are sharing.",
 f1_h:"A floating film tray, top-center",f1_p:"It appears in the empty top-center band of the screen under your cursor: dual-monitor seams and Chrome's vertical tabs never trigger it. Prefer a side? Use a left/right zipper or hover edge.",
-f1_a:"Opens after the cursor rests 0.22 s; outside click dismisses at 0 ms",f1_b:"Leave by 28 pt+ and it retracts in 0.22 s; Esc closes at once",f1_c:"Mini-monitor in Settings: drag to tune the trigger zone",
-f2_h:"Notch and Island glow that fits your hardware",f2_p:"Capturing or copying an image never pops the tray open. The shutter dot flashes and a blank print is drawn into the notch.",
+f1_a:"Opens after a 0.16 s rest (default, 0.05–0.60 s adjustable); outside click dismisses at 0 ms",f1_b:"Leave by 28 pt+ and it retracts in 0.22 s; Esc closes at once",f1_c:"Mini-monitor in Settings: drag to tune the trigger zone",
+f2_h:"Notch and Island glow that fits your hardware",f2_p:"Capturing or copying an image never pops the tray open. The shutter dot flashes and a blank print is drawn into the notch. The tray and capsule use sharingType = .none so recordings and screen shares never see them; a menu-bar toggle makes them visible to remote desktop when you need it.",
 hw_n:"M1 notch",hw_i:"Dynamic Island ring",hw_b:"External light bar",capsule:"Saved to PolaClip",hw_note:"sharingType = .none · invisible in screen share",hw_btn:"Play shutter",
 f3_h:"Tactile Polaroid paper cards",f3_p:"On hover a card straightens and lifts while a vermilion corner peels up. Click to stamp ✓ COPIED.",
 f3_a:"Secrets sit face-down, CONFIDENTIAL undeveloped; hold ⌥ to flip, auto-hides in 3 s",f3_b:"Rich text copies as plain text with Markdown syntax stripped",f3_c:"Mouse-only browsing: ‹ › buttons and the wheel scroll sideways",
-f4_h:"Paste-style encrypted tag groups",f4_p:"Pin what you reuse and sort it your way: Recent, Favorites, Secrets, or your own tags. The whole pinboard is AES-GCM encrypted on disk.",
+f4_h:"Paste-style encrypted tag groups",f4_p:"Pin what you reuse and sort it your way: Recent, Favorites, Secrets, or your own tags. The whole pinboard is AES-GCM encrypted on disk: the key lives in the macOS Keychain on signed builds (dev / test builds fall back to a 0600 file), DPAPI on Windows, AndroidKeyStore on Android, and the main-app Keychain on iOS, isolated from the keyboard extension.",
 s_eyebrow:"Cross-device",s_h2:"Sync across devices. Codes burn after use.",s_sub:"Drag a card onto an online device port to send it to that device only. An Android code lands on your computer's clipboard and burns after 60 s, never in history.",
 s1_h:"Drag to a port = targeted send",s1_p:"Drag a card to Mac / Win / Fold / iPhone in the tray. Remote content goes to the drawer only and never overwrites your local clipboard.",
-s1_a:"Protocol v2: <span class=\"mono\">target_device_id</span> targeting, <span class=\"mono\">since</span> resume",s1_b:"Images load lazily with <span class=\"mono\">meta=1</span>; the original is fetched only when needed",s1_c:"Fully independent from Clipline: own bundle id, port, Keychain and data folder",
+s1_a:"Protocol v3 end-to-end encryption: HKDF-SHA256 + AES-256-GCM, an 11-line AAD binding room / epoch / sender / target, binary inner framing",s1_b:"Every request is HMAC-SHA256 signed; 6-digit SAS pairing in a short window; kicking a device revokes it for good and atomically rotates the epoch",s1_c:"An encrypted lan_hint goes direct on the same LAN first; if the relay is unreachable, sync stays LAN-only and says so",
 s2_h:"OTP goes straight to your computer, burns in 60 s",s2_p:"Press the button to simulate an SMS code arriving on Android.",otp_idle:"No code yet.",otp_plain:"Show the plain code in the capsule (off by default)",otp_btn:"Simulate: Android receives a code",
-d_eyebrow:"Beta downloads",d_h2:"Four platforms, each on its own.",d_sub:"First connection: show the pairing QR in any device's settings and scan it from the others.",
+r_eyebrow:"Public relay",r_h2:"A built-in public relay that only sees ciphertext.",r_sub:"Cross-network sync uses the built-in public relay <span class=\"mono\">https://polaclip.evilsngx.ccwu.cc</span> by default. It runs the same open-source <span class=\"mono\">polaclip-relay</span> (<span class=\"mono\">public</span> profile), and you can swap in your own at any time.",
+r1_h:"Can't read your clips, doesn't keep them",r1_a:"It only forwards end-to-end encrypted envelopes: no clipboard plaintext, device names or LAN IPs. It sees minimal metadata only: who is online, when and how much is sent, the kind (text / image), and whether a clip is ephemeral or targeted.",r1_b:"No clip persistence on disk: clips live in RAM for at most 10 minutes and vanish on restart. Only the device registry, revocation list and encrypted mailboxes are written, with 0600 permissions.",r1_c:"No accounts: no sign-up, e-mail or phone number. Groups come from pairing only; a room with no second device after 24 h is reclaimed.",r1_d:"Best effort: the public relay is rate-limited and an admin can close rooms; clients then fall back to LAN sync. For anything critical, self-host.",
+r2_h:"Exact public-profile limits",r2_t:"Text / OTP per item",r2_i:"Image per item",r2_d:"Devices per group",r2_m:"Per group per minute",r2_b:"Per group per day (ciphertext)",r2_h10:"History kept",r2_r:"New groups per IP per hour",r2_lan:"Direct LAN sync on the same network is not subject to these limits (up to 12 MiB per item).",
+r3_h:"Self-host in one command",r3_p:"Put it behind a TLS reverse proxy, then set each device's relay address to your domain, e.g. <span class=\"mono\">https://relay.example.com</span>. See <a href=\"https://github.com/ctrixin/polaclip/tree/main/relay\">relay/README.md</a>.",
+d_eyebrow:"Beta downloads",d_h2:"Four platforms, each on its own.",d_sub:"First connection: on the group owner, open 「添加设备」 (Add device) to start a short pairing window; the new device scans the QR (macOS / Android / iOS) or pastes the <span class=\"mono\">polaclip://v3/pair</span> invite link (Windows offers a copyable link), then the owner types the 6-digit SAS the new device shows.",
 d_mac:"macOS 14+. Drag to Applications.",d_win:"No admin rights: run <span class=\"mono\">build.ps1</span> to produce <span class=\"mono\">PolaClip.exe</span>, then <span class=\"mono\">install.ps1</span>.",
 d_and:"Android 8+ (Z Fold friendly). Grant notification access to enable OTP to computer.",d_ios:"Install via TestFlight invite; includes keyboard and share extensions.",d_get:"Download",d_src:"View scripts",d_tf:"Join TestFlight",
-d_note:"Download links point at the latest GitHub Release; the TestFlight link will be swapped for the public invite once published. Pairing accepts <code>polaclip://</code>, <code>clipsync://</code> and <code>http(s)://host/#pair=token</code>.",
-foot_tag:"The Polaroid Edge-Pocket Clipboard for All Your Devices",foot_lic:"MIT License · Built on Tendedero (© Alejandro Buján). PolaClip and Clipline changes © CtriXin.",
+d_note:"Download links point at the latest GitHub Release; the TestFlight link will be swapped for the public invite once published. Older <code>polaclip://pair</code> / <code>polaclip://e2ee</code> codes are refused with a prompt to re-pair.",
+foot_tag:"The Polaroid Edge-Pocket Clipboard for All Your Devices",foot_lic:"MIT License · Built on Tendedero (© Alejandro Buján) via Clipline; PolaClip changes © CtriXin.",
 t_copied:"✓ COPIED",t_copied_plain:"✓ COPIED · plain",t_sent:"Sent only to ",t_all:"all devices",t_plain:"Plain",t_md:"Markdown",t_rev:"Flip",
 t_pinned:"Pinned open",t_unpinned:"Unpinned",otp_ready:"Code ready · clears in 60 s",otp_hint:"From Z Fold · press ⌘V to paste",otp_code:"Code ",
 t_tag:"New tag",pin_recent:"Recent",pin_fav:"Favorites",pin_key:"Secrets",pin_add:"+ Tag",pin_enc:"🔒 AES-GCM",
@@ -487,7 +541,7 @@ function toast(m){var e=$("#toast");e.textContent=m;e.classList.add("show");clea
 
 /* ---------- cards ---------- */
 var tilts=[-1.6,1.2,-.8,1.6,-1.2,.9,-1.5];
-function stripeHTML(){return '<span class="stripe" aria-hidden="true"><i></i><i></i><i></i></span>'}
+function stripeHTML(){return '<span class="stripe" aria-hidden="true"><i></i></span>'}
 function cardDefs(){return [
  {id:"c1",src:"mac",dev:"Mac",time:t("tm_now"),kind:"txt",html:"$ make dmg<br>&& open build/<br>PolaClip-1.0.0.dmg",copy:"make dmg && open build/PolaClip-1.0.0.dmg"},
  {id:"c2",src:"win",dev:"Win",time:t("tm_2"),kind:"link",html:'github.com<b>ctrixin/<br>polaclip</b>',copy:"https://github.com/ctrixin/polaclip"},
@@ -557,7 +611,7 @@ function closeTray(instant){
   if(instant)tray.classList.add("instant");
   tray.classList.remove("open");screen.classList.remove("tray-open");
 }
-zone.addEventListener("pointerenter",function(e){if(e.pointerType==="touch")return;clearTimeout(dwell);dwell=setTimeout(openTray,220)});
+zone.addEventListener("pointerenter",function(e){if(e.pointerType==="touch")return;clearTimeout(dwell);dwell=setTimeout(openTray,160)});
 zone.addEventListener("pointerleave",function(){clearTimeout(dwell)});
 zone.addEventListener("click",openTray);
 $("#openBtn").addEventListener("click",function(e){e.stopPropagation();openTray()});

@@ -15,7 +15,7 @@ Native Windows 10/11 client for **PolaClip（拍立贴）** — zero external SD
   - Every request is HMAC-SHA256 signed (`X-Pola-*` headers, server-corrected clock); no bearer tokens, no `?token=`, no plaintext path.
   - Pairing: the owner opens a 120 s window (「添加设备」), the new device shows a 6-digit SAS that is typed on the owner (3 attempts, separate 3-commit quotas for LAN / invite, slot token on invite links `polaclip://v3/pair?...`). No PIN.
   - Kick = permanent credential revocation + atomic epoch rotation + per-device encrypted rekey mailbox; offline devices catch up from the mailbox first.
-  - Relay is optional and blind (self-hosted `polaclip-relay`, `private` / `public` profiles with pre-send quota checks). **No relay is built in**: `RelayConfig.DefaultRelayUrl = ""`, the UI shows 「需要填写中继地址」. Grant / QR relay > Settings > constant.
+  - Relay is optional and blind (self-hosted `polaclip-relay`, `private` / `public` profiles with pre-send quota checks). Built-in default: the best-effort public relay `RelayConfig.DefaultRelayUrl = "https://polaclip.evilsngx.ccwu.cc"` (ciphertext only, `public` profile limits); switch to your own relay in Settings. Grant / QR relay > Settings > constant; with no relay at all the UI shows 「需要填写中继地址」.
   - CrossDesk-style LAN fast path: encrypted `lan_hint`, 250 ms `/api/lan/hello` HMAC probe, direct inbox; relay unreachable → LAN only with 「跨网络暂不可用」.
   - Upgrading from v2 wipes the old pairing and shows 「PolaClip 已升级为端到端加密，请重新配对」.
 - **Screen-Capture & Clipboard Privacy**:

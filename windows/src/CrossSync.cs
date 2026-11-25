@@ -64,7 +64,7 @@ namespace PolaClip
     /// (CrossDesk-style LAN fast path), and pairing is a 120 s window confirmed
     /// by the 6-digit SAS typed on the owner. UI-free: the app wires callbacks.
     /// No v1/v2 path exists: no ?token=, X-Token, Bearer, plaintext clip,
-    /// kick-by-name, PIN, embedded web page, clipsync:// or built-in relay domain.
+    /// kick-by-name, PIN, embedded web page, clipsync://, and no relay domain outside RelayConfig.DefaultRelayUrl.
     sealed partial class CrossSync
     {
         const int LanProbeTimeoutMs = 250;
