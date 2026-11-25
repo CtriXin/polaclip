@@ -8,21 +8,22 @@ import SwiftUI
 
 /// Settings → 隐私: how arrivals are announced.
 enum SyncFeedbackMode: String, CaseIterable, Identifiable {
-    /// 仅边条呼吸灯
+    /// 顶边微光呼吸 (default): one whisper-soft vermilion breath along the
+    /// top edge / notch contour. 提醒，但不要太明确 — no lip, no card, no text.
     case breathOnly
-    /// 脱敏微胶囊 (default)
+    /// 微光 + 脱敏文字胶囊
     case capsule
     /// 完全静音
     case silent
 
-    static let `default`: SyncFeedbackMode = .capsule
+    static let `default`: SyncFeedbackMode = .breathOnly
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .breathOnly: return "仅边条呼吸灯"
-        case .capsule: return "脱敏微胶囊"
+        case .breathOnly: return "顶边微光呼吸（克制）"
+        case .capsule: return "微光 + 脱敏文字胶囊"
         case .silent: return "完全静音"
         }
     }
@@ -37,6 +38,8 @@ enum SyncFeedbackMode: String, CaseIterable, Identifiable {
 enum DiscreetEvent: Equatable {
     /// A screenshot or copied image on this Mac went into the drawer.
     case localCapture
+    /// Copied text on this Mac went into the drawer (off by default).
+    case localTextCapture
     /// A clip from another device went into the (closed) drawer.
     case remoteArrival(device: String, isImage: Bool)
     /// A one-time code went to the clipboard (never into the drawer).
@@ -73,6 +76,18 @@ enum DiscreetFeedback {
 
     static let localCaptureTitle = "已收入拍立贴"
 
+    /// Settings → 到达提示: which triggers may announce at all. One-time
+    /// codes always get their (contentless) cue: the code is on the clipboard.
+    static func isTriggerEnabled(_ event: DiscreetEvent, flashOnLocalText: Bool, flashOnLocalImage: Bool,
+                                 flashOnRemoteArrival: Bool) -> Bool {
+        switch event {
+        case .localTextCapture: return flashOnLocalText
+        case .localCapture: return flashOnLocalImage
+        case .remoteArrival: return flashOnRemoteArrival
+        case .otp: return true
+        }
+    }
+
     /// Device names are shortened so the capsule stays ~180 px wide.
     static func shortDeviceName(_ name: String, limit: Int = 12) -> String {
         let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -99,6 +114,9 @@ enum DiscreetFeedback {
     static func plan(for event: DiscreetEvent, mode: SyncFeedbackMode, showPlaintextOTP: Bool,
                      drawerOpen: Bool) -> FeedbackPlan {
         switch event {
+        case .localTextCapture:
+            // Text is copied all day long: only the restrained breath, never a capsule.
+            return mode == .silent ? .none : FeedbackPlan(absorbPulse: true)
         case .localCapture:
             switch mode {
             case .silent: return .none

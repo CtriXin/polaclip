@@ -87,6 +87,13 @@ final class LocalSyncHub: @unchecked Sendable {
 
     var onListenerReady: ((UInt16) -> Void)?
     var onListenerFailed: ((String) -> Void)?
+    /// E2EE LAN fast path ("direct mode"): when set before `start()`, the hub
+    /// is a quiet peer inbox authenticated with the room auth. `POST /api/clip`
+    /// hands the raw body to this handler (on the hub's queue) and answers
+    /// 200 when it returns true, 400 otherwise. Nothing is stored or
+    /// broadcast, and every other route except `/api/health` is 404 (no PIN
+    /// exchange, no mini web page, no history).
+    var directClipHandler: (@Sendable (Data) -> Bool)?
     private var nextID: Int64 = 0
     private let maxHistoryBytes = 48 * 1024 * 1024
     private var totalHistoryBytes = 0
@@ -304,6 +311,21 @@ final class LocalSyncHub: @unchecked Sendable {
 
     private func handle(conn: NWConnection, method: String, path: String, query: [String: String],
                         headers: [String: String], body: Data) {
+        if let direct = directClipHandler {
+            if path == "/api/health" {
+                writeResponse(conn, status: "200 OK", contentType: "application/json",
+                              body: Data(#"{"ok":true,"app":"PolaClip","mode":"e2ee-lan","features":["e2ee","lan_direct"]}"#.utf8))
+            } else if method == "POST", path == "/api/clip" {
+                if direct(body) {
+                    writeResponse(conn, status: "200 OK", contentType: "application/json", body: Data(#"{"ok":true}"#.utf8))
+                } else {
+                    writeResponse(conn, status: "400 Bad Request", contentType: "application/json", body: Data(#"{"error":"rejected"}"#.utf8))
+                }
+            } else {
+                writeResponse(conn, status: "404 Not Found", contentType: "text/plain", body: Data("not found".utf8))
+            }
+            return
+        }
         if path == "/api/health" {
             let health = #"{"ok":true,"app":"PolaClip","protocol":3,"features":["target_device","otp","meta","ephemeral","kick","pair_pin"]}"#
             writeResponse(conn, status: "200 OK", contentType: "application/json", body: Data(health.utf8))

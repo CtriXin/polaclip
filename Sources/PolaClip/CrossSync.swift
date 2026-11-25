@@ -37,23 +37,27 @@ final class CrossSync: ObservableObject {
         let name: String
         let platform: String
         let connected_at: String?
+        /// Relay v2.1: where this device's quiet LAN inbox listens (E2EE mode).
+        var lanURL: String? = nil
         var id: String { (deviceID?.isEmpty == false ? deviceID! : name) }
 
         enum CodingKeys: String, CodingKey {
             case deviceID = "id"
             case name, platform, connected_at
+            case lanURL = "lan_url"
         }
 
         var sourcePlatform: SourcePlatform { SourcePlatform(platform: platform, deviceName: name) }
     }
 
     struct ClipEvent: Codable {
-        let id: Int64
+        /// Hub / relay sequence number (absent on a direct LAN envelope).
+        let id: Int64?
         let kind: String
         let text: String?
         let mime: String?
         let data_base64: String?
-        let hash: String
+        let hash: String?
         let device: String
         let device_id: String?
         let platform: String?
@@ -61,6 +65,10 @@ final class CrossSync: ObservableObject {
         let target_device_id: String?
         let ttl_seconds: Double?
         let ephemeral: Bool?
+        // `kind == "e2ee"` envelopes (see RelayCrypto).
+        var nonce: String? = nil
+        var ciphertext: String? = nil
+        var meta_kind: String? = nil
     }
 
     private struct ReadyPayload: Codable {
@@ -103,7 +111,12 @@ final class CrossSync: ObservableObject {
         static let deviceId = "sync.deviceId"
         static let lastWorkingHub = "sync.lastWorkingHub"
         static let syncImages = "sync.syncImages"
+        static let e2eeRelay = "sync.e2eeRelay"
+        static let e2eeRoomID = "sync.e2eeRoomID"
     }
+
+    /// The 0600 file (next to the token) holding the end-to-end key.
+    static let e2eeKeyFileName = "e2ee-key"
 
     private let ud: UserDefaults
     /// Where the 0600 token file lives (tests pass a temp folder).
@@ -147,6 +160,23 @@ final class CrossSync: ObservableObject {
     @Published var syncImages: Bool {
         didSet { ud.set(syncImages, forKey: Keys.syncImages) }
     }
+
+    /// E2EE relay mode: the end-to-end key (base64url, 32 bytes). Lives only
+    /// in a 0600 file on this Mac and never travels to the relay.
+    @Published var e2eeKey: String {
+        didSet { TokenStore.save(e2eeKey, directory: tokenDirectory, name: Self.e2eeKeyFileName) }
+    }
+    /// The relay base (e.g. `https://polaclip.evilsngx.ccwu.cc`) and room id.
+    @Published var e2eeRelay: String {
+        didSet { ud.set(e2eeRelay, forKey: Keys.e2eeRelay) }
+    }
+    @Published var e2eeRoomID: String {
+        didSet { ud.set(e2eeRoomID, forKey: Keys.e2eeRoomID) }
+    }
+    /// The path the last clip took (E2EE mode).
+    @Published private(set) var lastRoute: SyncRoute = .lanPreferred
+    /// This Mac's quiet LAN inbox, advertised to the relay as `lan_url`.
+    @Published private(set) var lanListenURL: String = ""
 
     @Published private(set) var state: ConnectionState = .disabled
     @Published private(set) var onlineDevices: [RemoteDevice] = []
@@ -217,6 +247,9 @@ final class CrossSync: ObservableObject {
         token = TokenStore.load(directory: tokenDirectory, migrateKeychain: observeSystem)
         deviceName = savedDevice.isEmpty ? defaultName : savedDevice
         syncImages = ud.object(forKey: Keys.syncImages) == nil ? true : ud.bool(forKey: Keys.syncImages)
+        e2eeKey = TokenStore.load(directory: tokenDirectory, name: Self.e2eeKeyFileName)
+        e2eeRelay = ud.string(forKey: Keys.e2eeRelay) ?? ""
+        e2eeRoomID = ud.string(forKey: Keys.e2eeRoomID) ?? ""
         lanDiscovery.ownDeviceID = deviceID
 
         guard observeSystem else { return }
@@ -267,6 +300,7 @@ final class CrossSync: ObservableObject {
             "candidates=\(candidateURLs().joined(separator: ","))",
             "online=\(onlineDevices.map { "\($0.name)(\($0.platform))" }.joined(separator: ", "))",
             "lastClipID=\(lastClipID) pendingOutbound=\(pendingOutbound.count)",
+            "e2ee=\(e2eeActive) room=\(e2eeRoomID.prefix(6))… route=\(lastRoute.rawValue) lan=\(lanListenURL.isEmpty ? "-" : lanListenURL)",
             "--- recent logs ---"
         ]
         return (header + diagLogs).joined(separator: "\n")
@@ -358,6 +392,11 @@ final class CrossSync: ObservableObject {
             }
         }
 
+        if e2eeActive {
+            startE2EE()
+            return
+        }
+
         let candidates = hostMode ? ["http://127.0.0.1:\(hostPort)"] : orderedCandidates()
         guard !candidates.isEmpty, !tok.isEmpty else {
             state = .error("请粘贴配对码或开启主机")
@@ -375,6 +414,182 @@ final class CrossSync: ObservableObject {
         }
     }
 
+    // MARK: E2EE relay + LAN fast path
+
+    /// E2EE relay mode: an end-to-end key is set and this Mac is not the LAN host.
+    var e2eeActive: Bool {
+        !hostMode && !e2eeKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The full room, when every piece is present and well-formed.
+    var e2eeConfig: RelayCrypto.RoomConfig? {
+        guard e2eeActive, let relay = RelayCrypto.normalizeRelay(e2eeRelay) else { return nil }
+        let cfg = RelayCrypto.RoomConfig(relay: relay, roomID: e2eeRoomID,
+                                         roomAuth: token.trimmingCharacters(in: .whitespacesAndNewlines),
+                                         e2eeKey: e2eeKey.trimmingCharacters(in: .whitespacesAndNewlines))
+        return cfg.isValid ? cfg : nil
+    }
+
+    /// Bumped by every restart, so late listener callbacks from an old run are dropped.
+    private var runGeneration = 0
+
+    /// Starts the quiet LAN inbox (8766…8774, room-auth protected), then the
+    /// relay SSE stream advertising it as `lan_url`.
+    private func startE2EE() {
+        guard let cfg = e2eeConfig else {
+            state = .error("E2EE 配对信息不完整，请重新导入配对码")
+            return
+        }
+        state = .connecting
+        lastRoute = .lanPreferred
+        runGeneration += 1
+        let gen = runGeneration
+        let hub = LocalSyncHub(port: UInt16(clamping: AppIdentity.defaultHostPort), token: cfg.roomAuth)
+        hub.directClipHandler = directLanHandler(key: cfg.e2eeKey)
+        hub.onListenerReady = { [weak self, weak hub] port in
+            DispatchQueue.main.async {
+                guard let self, let hub, self.localHub === hub, self.runGeneration == gen else { return }
+                if let ip = Self.detectLANIP() { self.lanListenURL = "http://\(ip):\(port)" }
+                self.logDiag("e2ee LAN inbox ready port=\(port) lan=\(self.lanListenURL.isEmpty ? "-" : self.lanListenURL)")
+                self.beginE2EEStream(cfg, generation: gen)
+            }
+        }
+        hub.onListenerFailed = { [weak self, weak hub] msg in
+            DispatchQueue.main.async {
+                guard let self, let hub, self.localHub === hub, self.runGeneration == gen else { return }
+                self.logDiag("e2ee LAN inbox failed: \(msg) (relay only)")
+                self.lanListenURL = ""
+                self.beginE2EEStream(cfg, generation: gen)
+            }
+        }
+        if hub.start() {
+            localHub = hub
+            // Never wait on the LAN inbox for long: the relay is the safety net.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.runGeneration == gen, self.isEnabled, self.e2eeActive else { return }
+                self.beginE2EEStream(cfg, generation: gen)
+            }
+        } else {
+            beginE2EEStream(cfg, generation: gen)
+        }
+    }
+
+    private func beginE2EEStream(_ cfg: RelayCrypto.RoomConfig, generation: Int) {
+        guard sseTask == nil, runGeneration == generation, isEnabled else { return }
+        let dev = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalDev = dev.isEmpty ? "mac" : dev
+        let devID = deviceID
+        let lan = lanListenURL
+        hubSupportsTargets = true   // relay v2.1 always routes target_device_id
+        logDiag("e2ee relay \(cfg.relay) room=\(cfg.roomID.prefix(6))…")
+        sseTask = Task { [weak self] in
+            await self?.runSSELoop(candidates: [cfg.roomBaseURL], token: cfg.roomAuth, device: finalDev,
+                                   deviceID: devID, e2ee: true, lanURL: lan.isEmpty ? nil : lan)
+        }
+    }
+
+    /// The LAN inbox handler: authenticated-decrypts on the hub's queue (so
+    /// the sender gets an honest 200 / 400), then routes on the main actor.
+    func directLanHandler(key: String) -> @Sendable (Data) -> Bool {
+        return { [weak self] body in
+            guard let (ev, inner) = CrossSync.decryptEnvelope(body, key: key) else { return false }
+            Task { @MainActor in self?.handleDecryptedClip(ev, inner) }
+            return true
+        }
+    }
+
+    /// Decodes an `e2ee` envelope and opens it with `key`; nil on any failure.
+    nonisolated static func decryptEnvelope(_ body: Data, key: String) -> (ClipEvent, RelayCrypto.InnerPayload)? {
+        guard let ev = try? JSONDecoder().decode(ClipEvent.self, from: body), ev.kind == "e2ee",
+              let nonce = ev.nonce, let ct = ev.ciphertext,
+              let inner = try? RelayCrypto.decryptInner(nonce: nonce, ciphertext: ct, keyB64url: key) else { return nil }
+        return (ev, inner)
+    }
+
+    /// A LAN-delivered envelope (tests call it directly). True when it decrypted.
+    @discardableResult
+    func onDirectLanClip(_ body: Data) -> Bool {
+        let key = e2eeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, let (ev, inner) = Self.decryptEnvelope(body, key: key) else {
+            logDiag("LAN direct clip rejected (not decryptable)")
+            return false
+        }
+        handleDecryptedClip(ev, inner)
+        return true
+    }
+
+    /// One decrypted clip, whichever path it came by. Dedup is by envelope
+    /// nonce (the same envelope may arrive over LAN and the relay) and by
+    /// content hash (the regular 15 s window).
+    func handleDecryptedClip(_ ev: ClipEvent, _ inner: RelayCrypto.InnerPayload) {
+        if let nonce = ev.nonce {
+            let key = "nonce:" + nonce
+            guard !seenRecently(key) else { return }
+            markHash(key)
+        }
+        let isImage = inner.kind == "image"
+        let image = isImage ? inner.contentBytes : nil
+        if isImage && (image?.isEmpty ?? true) { return }
+        let fields = IncomingClipFields(kind: inner.kind, text: inner.text, hasImage: isImage,
+                                        device: ev.device, deviceID: ev.device_id, platform: ev.platform,
+                                        targetDevice: ev.target_device, targetDeviceID: ev.target_device_id,
+                                        ttlSeconds: inner.ttl_seconds ?? ev.ttl_seconds,
+                                        ephemeral: ev.ephemeral == true || inner.kind == "otp")
+        let decision = IncomingRouter.route(fields, localDeviceID: deviceID, localDeviceName: deviceName,
+                                            blockedDeviceIDs: blockedDeviceIDs())
+        let sender = ClipSender(name: ev.device, id: ev.device_id, platform: ev.platform)
+        switch decision {
+        case .otp(let code, let ttl):
+            onOTP?(code, ttl, sender)
+        case .text(let text):
+            let hash = Self.computeHash(kind: "text", raw: Data(text.utf8))
+            guard !seenRecently(hash) else { return }
+            markHash(hash)
+            onRemoteText?(text, sender)
+        case .image:
+            guard syncImages, let image else { return }
+            let hash = Self.computeHash(kind: "image", raw: image)
+            guard !seenRecently(hash) else { return }
+            markHash(hash)
+            onRemoteImage?(image, sender)
+        case .ignoreSelf, .ignoreNotForMe, .ignoreBlocked, .ignoreEmpty:
+            break
+        }
+    }
+
+    /// 「一键创建 E2EE 同步房间」 on the public relay.
+    func createE2EERoom(relay: String = RelayCrypto.defaultPublicRelay, connect: Bool = true) {
+        applyE2EE(RelayCrypto.generateRoom(relay: relay), connect: connect)
+    }
+
+    /// Adopts a room (created here or imported from `polaclip://e2ee?…`).
+    func applyE2EE(_ cfg: RelayCrypto.RoomConfig, connect: Bool = true) {
+        suppressAutoRestart = true
+        hostMode = false
+        e2eeRelay = cfg.relay
+        e2eeRoomID = cfg.roomID
+        e2eeKey = cfg.e2eeKey
+        hubURL = cfg.roomBaseURL
+        token = cfg.roomAuth
+        lastWorkingHub = ""
+        ud.removeObject(forKey: Keys.lastWorkingHub)
+        lastClipID = 0
+        lastRoute = .lanPreferred
+        if connect { isEnabled = true }
+        suppressAutoRestart = false
+        if connect { restart() }
+    }
+
+    /// Forgets the end-to-end key (0600 file included), relay and room.
+    func clearE2EE() {
+        e2eeKey = ""
+        TokenStore.save("", directory: tokenDirectory, name: Self.e2eeKeyFileName)
+        e2eeRelay = ""
+        e2eeRoomID = ""
+        lanListenURL = ""
+        lastRoute = .lanPreferred
+    }
+
     func stop() {
         sseTask?.cancel()
         sseTask = nil
@@ -388,6 +603,7 @@ final class CrossSync: ObservableObject {
         activeHubURL = ""
         activeHostPort = 0
         hubSupportsTargets = false
+        lanListenURL = ""
         if !isEnabled { state = .disabled }
     }
 
@@ -426,6 +642,7 @@ final class CrossSync: ObservableObject {
 
     /// `polaclip://pair?hub=…&token=…`, what the PolaClip apps scan.
     var pairingCode: String {
+        if let cfg = e2eeConfig { return cfg.pairingURI }
         let tok = token.trimmingCharacters(in: .whitespacesAndNewlines)
         var comps = URLComponents()
         comps.scheme = AppIdentity.urlScheme
@@ -505,8 +722,13 @@ final class CrossSync: ObservableObject {
 
     @discardableResult
     func importPairing(_ raw: String) -> Bool {
+        if let room = RelayCrypto.parsePairingURI(raw) {
+            applyE2EE(room)
+            return true
+        }
         guard let parsed = Self.parsePairing(raw) else { return false }
         suppressAutoRestart = true
+        clearE2EE()
         hostMode = false
         hubURL = parsed.hub
         token = parsed.token
@@ -627,6 +849,7 @@ final class CrossSync: ObservableObject {
         ud.removeObject(forKey: Keys.lastWorkingHub)
         lastClipID = 0
         pendingOutbound.removeAll()
+        clearE2EE()
         onlineDevices = []
         state = .disabled
         lastActionMessage = "已退出同步并清除配对"
@@ -697,6 +920,7 @@ final class CrossSync: ObservableObject {
                 var list = [hub]
                 for b in [via] + bases where !list.contains(b) { list.append(b) }
                 self.suppressAutoRestart = true
+                self.clearE2EE()
                 self.hostMode = false
                 self.hubURL = list.joined(separator: ",")
                 self.token = tok
@@ -718,7 +942,7 @@ final class CrossSync: ObservableObject {
     /// True when the configured hub list points at something other than a
     /// LAN / Tailscale address, i.e. a self-hosted server.
     var hasCustomServerURL: Bool {
-        !hostMode && candidateURLs().contains { !Self.isDirectLANOrTailscale($0) }
+        !hostMode && !e2eeActive && candidateURLs().contains { !Self.isDirectLANOrTailscale($0) }
     }
 
     static func makeQRCode(for string: String, size: CGFloat = 180) -> NSImage? {
@@ -781,6 +1005,10 @@ final class CrossSync: ObservableObject {
     }
 
     private func sendAsync(_ item: Outbound, enqueueOnFail: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        if e2eeActive {
+            sendE2EE(item, enqueueOnFail: enqueueOnFail, completion: completion)
+            return
+        }
         let targets: [String]
         if hostMode {
             targets = ["http://127.0.0.1:\(hostPort)"]
@@ -831,6 +1059,69 @@ final class CrossSync: ObservableObject {
         }
     }
 
+    /// Encrypts once, then LAN first (250 ms per peer), relay as the fallback.
+    private func sendE2EE(_ item: Outbound, enqueueOnFail: Bool, completion: ((Bool) -> Void)?) {
+        guard let cfg = e2eeConfig else { completion?(false); return }
+        let inner: RelayCrypto.InnerPayload
+        switch item.kind {
+        case "image": inner = .image(item.raw)
+        default:
+            guard let text = String(data: item.raw, encoding: .utf8) else { completion?(false); return }
+            inner = .text(text)
+        }
+        let dev = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalDev = dev.isEmpty ? "mac" : dev
+        let target = item.target.map { (name: Optional($0.name), id: $0.deviceID) }
+        guard let env = try? RelayCrypto.makeEnvelope(inner, roomID: cfg.roomID, keyB64url: cfg.e2eeKey,
+                                                      device: finalDev, deviceID: deviceID, target: target),
+              let body = try? RelayCrypto.encodeEnvelope(env) else { completion?(false); return }
+        let plan = LanFastPath.plan(target: item.target, peers: otherDevices, ownLanURL: lanListenURL)
+        let base = cfg.roomBaseURL
+        let auth = cfg.roomAuth
+        let devID = deviceID
+        let targetID = item.target?.deviceID
+        Task { [weak self] in
+            let result = await LanFastPath.deliver(body: body, plan: plan, auth: auth, deviceName: finalDev,
+                                                   deviceID: devID) {
+                await Self.postRelay(base: base, body: body, auth: auth, device: finalDev, deviceID: devID,
+                                     targetID: targetID)
+            }
+            guard let self else { completion?(result.ok); return }
+            if result.ok {
+                self.lastRoute = result.route
+                if result.route == .e2eeRelay { self.rememberWorkingHub(base) }
+            } else {
+                self.logDiag("e2ee push \(item.kind) failed (LAN + relay)")
+                if enqueueOnFail {
+                    self.pendingOutbound.append(item)
+                    if self.pendingOutbound.count > 3 { self.pendingOutbound.removeFirst(self.pendingOutbound.count - 3) }
+                }
+            }
+            completion?(result.ok)
+        }
+    }
+
+    nonisolated static func postRelay(base: String, body: Data, auth: String, device: String, deviceID: String,
+                                      targetID: String?) async -> Bool {
+        guard let url = URL(string: "\(base)/api/clip") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.assumesHTTP3Capable = false
+        req.setValue("Bearer \(auth)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(device, forHTTPHeaderField: "X-Device")
+        req.setValue(deviceID, forHTTPHeaderField: "X-Device-Id")
+        req.setValue("macos", forHTTPHeaderField: "X-Platform")
+        if let targetID { req.setValue(targetID, forHTTPHeaderField: "X-Target-Device-Id") }
+        req.httpBody = body
+        do {
+            let (_, resp) = try await makeSession(for: base, sse: false).data(for: req)
+            return (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
+        } catch {
+            return false
+        }
+    }
+
     private func flushPendingOutbound() {
         guard !pendingOutbound.isEmpty else { return }
         let items = pendingOutbound
@@ -860,7 +1151,8 @@ final class CrossSync: ObservableObject {
 
     // MARK: Inbound SSE
 
-    private func runSSELoop(candidates: [String], token: String, device: String, deviceID: String) async {
+    private func runSSELoop(candidates: [String], token: String, device: String, deviceID: String,
+                            e2ee: Bool = false, lanURL: String? = nil) async {
         var idx = 0
         var backoffSec: Double = 1.0
         while !Task.isCancelled {
@@ -871,8 +1163,11 @@ final class CrossSync: ObservableObject {
                 URLQueryItem(name: "device", value: device),
                 URLQueryItem(name: "device_id", value: deviceID),
                 URLQueryItem(name: "platform", value: "macos"),
-                URLQueryItem(name: "meta", value: "1"),
             ]
+            // E2EE needs the ciphertext inline (the relay's meta form drops it);
+            // otherwise images come as metadata and are fetched on demand.
+            if !e2ee { items.append(URLQueryItem(name: "meta", value: "1")) }
+            if let lanURL { items.append(URLQueryItem(name: "lan_url", value: lanURL)) }
             if lastClipID > 0 { items.append(URLQueryItem(name: "since", value: String(lastClipID))) }
             comps?.queryItems = items
             guard let url = comps?.url else {
@@ -896,7 +1191,7 @@ final class CrossSync: ObservableObject {
                 rememberWorkingHub(base)
                 state = .connected
                 logDiag("SSE connected to \(base)")
-                probeFeatures(base: base, token: token)
+                if !e2ee { probeFeatures(base: base, token: token) }
                 flushPendingOutbound()
                 var eventType = ""
                 for try await line in bytes.lines {
@@ -943,7 +1238,23 @@ final class CrossSync: ObservableObject {
             handleRevoked(reason: obj?["reason"] as? String ?? "kicked_by_host")
         case "clip":
             guard let ev = try? JSONDecoder().decode(ClipEvent.self, from: data) else { return }
-            if ev.id > lastClipID { lastClipID = ev.id }
+            if let id = ev.id, id > lastClipID { lastClipID = id }
+            if ev.kind == "e2ee" {
+                let key = e2eeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !key.isEmpty, let nonce = ev.nonce, let ct = ev.ciphertext,
+                      let inner = try? RelayCrypto.decryptInner(nonce: nonce, ciphertext: ct, keyB64url: key) else {
+                    logDiag("e2ee clip #\(ev.id ?? 0) ignored (no key / cannot decrypt)")
+                    return
+                }
+                handleDecryptedClip(ev, inner)
+                return
+            }
+            // A blind relay could forge clear-text clips: E2EE mode takes envelopes only.
+            if e2eeActive {
+                logDiag("plaintext clip #\(ev.id ?? 0) ignored in E2EE mode")
+                return
+            }
+            let evHash = ev.hash ?? Self.computeHash(kind: ev.kind, raw: Data((ev.text ?? ev.data_base64 ?? "").utf8))
             let fields = IncomingClipFields(kind: ev.kind, text: ev.text, hasImage: ev.kind == "image",
                                             device: ev.device, deviceID: ev.device_id, platform: ev.platform,
                                             targetDevice: ev.target_device, targetDeviceID: ev.target_device_id,
@@ -956,16 +1267,16 @@ final class CrossSync: ObservableObject {
                 // Codes repeat legitimately, so they skip the hash dedup.
                 onOTP?(code, ttl, sender)
             case .text(let text):
-                guard !seenRecently(ev.hash) else { return }
-                markHash(ev.hash)
+                guard !seenRecently(evHash) else { return }
+                markHash(evHash)
                 onRemoteText?(text, sender)
             case .image:
-                guard syncImages, !seenRecently(ev.hash) else { return }
-                markHash(ev.hash)
+                guard syncImages, !seenRecently(evHash) else { return }
+                markHash(evHash)
                 if let b64 = ev.data_base64, let img = Data(base64Encoded: b64), !img.isEmpty {
                     onRemoteImage?(img, sender)
-                } else {
-                    fetchRemoteImage(clipID: ev.id, base: activeBase, token: authToken, sender: sender)
+                } else if let id = ev.id {
+                    fetchRemoteImage(clipID: id, base: activeBase, token: authToken, sender: sender)
                 }
             case .ignoreSelf, .ignoreNotForMe, .ignoreBlocked, .ignoreEmpty:
                 break
@@ -1097,6 +1408,26 @@ enum TokenStore {
     }
 
     static func tokenURL(in dir: URL) -> URL { dir.appendingPathComponent("token") }
+    static func fileURL(in dir: URL, name: String) -> URL { dir.appendingPathComponent(name) }
+
+    /// Another 0600 secret next to the token (e.g. the E2EE key). No migration.
+    static func load(directory dir: URL = defaultDirectory, name: String) -> String {
+        let file = fileURL(in: dir, name: name)
+        guard let t = readTrimmed(file) else { return "" }
+        ensurePermissions(file: file, dir: dir)
+        return t
+    }
+
+    static func save(_ value: String, directory dir: URL = defaultDirectory, name: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let file = fileURL(in: dir, name: name)
+        guard !trimmed.isEmpty else {
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
+        if readTrimmed(file) == trimmed { return }
+        _ = write(trimmed, directory: dir, file: file)
+    }
     private static func legacyFileURL(in dir: URL) -> URL { dir.appendingPathComponent("sync-token") }
 
     private static var keychainQuery: [String: Any] {
@@ -1150,11 +1481,11 @@ enum TokenStore {
     /// Writes through a 0600 temp file and an atomic rename, so the token is
     /// never readable by others, not even for a moment.
     @discardableResult
-    private static func write(_ token: String, directory dir: URL) -> Bool {
+    private static func write(_ token: String, directory dir: URL, file target: URL? = nil) -> Bool {
         let fm = FileManager.default
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         chmod(dir.path, 0o700)
-        let file = tokenURL(in: dir)
+        let file = target ?? tokenURL(in: dir)
         let tmp = dir.appendingPathComponent(".token.\(UUID().uuidString.prefix(8))")
         let fd = open(tmp.path, O_WRONLY | O_CREAT | O_EXCL | O_TRUNC, 0o600)
         guard fd >= 0 else { return false }

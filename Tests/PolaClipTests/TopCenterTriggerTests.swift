@@ -391,7 +391,8 @@ final class NotchGeometryTests: XCTestCase {
 
     func testShutterOnlyWhenNotSilent() {
         XCTAssertEqual(NotchFeedback.kind(for: .localCapture, mode: .capsule, drawerOpen: false), .shutter)
-        XCTAssertEqual(NotchFeedback.kind(for: .localCapture, mode: .breathOnly, drawerOpen: true), .shutter)
+        // 顶边微光呼吸 (the default) never fires the loud shutter, even for a screenshot.
+        XCTAssertEqual(NotchFeedback.kind(for: .localCapture, mode: .breathOnly, drawerOpen: true), .gentle)
         XCTAssertNil(NotchFeedback.kind(for: .localCapture, mode: .silent, drawerOpen: false))
         XCTAssertEqual(NotchFeedback.kind(for: .remoteArrival(device: "Fold", isImage: true), mode: .capsule, drawerOpen: false), .gentle)
         XCTAssertNil(NotchFeedback.kind(for: .remoteArrival(device: "Fold", isImage: true), mode: .capsule, drawerOpen: true))

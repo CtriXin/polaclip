@@ -44,6 +44,10 @@ final class PolaSettings: ObservableObject {
         static let excludedApps = "privacy.excludedApps"
         static let syncFeedbackMode = "privacy.syncFeedbackMode"
         static let showPlaintextOTP = "privacy.showPlaintextOTPInToast"
+        static let flashOnLocalText = "feedback.flashOnLocalText"
+        static let flashOnLocalImage = "feedback.flashOnLocalImage"
+        static let flashOnRemoteArrival = "feedback.flashOnRemoteArrival"
+        static let feedbackScreenScope = "feedback.screenScope"
         static let blockedDevices = "groups.blockedDevices"
         static let deviceAliases = "groups.deviceAliases"
         static let sound = "feedback.sound"
@@ -139,6 +143,12 @@ final class PolaSettings: ObservableObject {
     @Published var syncFeedbackMode: SyncFeedbackMode { didSet { d.set(syncFeedbackMode.rawValue, forKey: K.syncFeedbackMode) } }
     /// Off by default: the OTP capsule never shows the digits on screen.
     @Published var showPlaintextOTPInToast: Bool { didSet { d.set(showPlaintextOTPInToast, forKey: K.showPlaintextOTP) } }
+    /// 到达提示 triggers: 本机复制文字 (off) / 本机截图·复制图片 (on) / 远端同步到达 (on).
+    @Published var flashOnLocalText: Bool { didSet { d.set(flashOnLocalText, forKey: K.flashOnLocalText) } }
+    @Published var flashOnLocalImage: Bool { didSet { d.set(flashOnLocalImage, forKey: K.flashOnLocalImage) } }
+    @Published var flashOnRemoteArrival: Bool { didSet { d.set(flashOnRemoteArrival, forKey: K.flashOnRemoteArrival) } }
+    /// 提示显示在: the screen under the pointer (default) or every screen at once.
+    @Published var feedbackScreenScope: FeedbackScreenScope { didSet { d.set(feedbackScreenScope.rawValue, forKey: K.feedbackScreenScope) } }
     @Published var blockedDevices: [String] { didSet { d.set(blockedDevices, forKey: K.blockedDevices) } }
     @Published var deviceAliases: [String: String] { didSet { d.set(deviceAliases, forKey: K.deviceAliases) } }
 
@@ -196,6 +206,10 @@ final class PolaSettings: ObservableObject {
         excludedApps = d.stringArray(forKey: K.excludedApps) ?? ["com.agilebits.onepassword7", "com.1password.1password", "com.apple.keychainaccess"]
         syncFeedbackMode = SyncFeedbackMode.resolve(d.string(forKey: K.syncFeedbackMode))
         showPlaintextOTPInToast = bool(K.showPlaintextOTP, DiscreetFeedback.showPlaintextOTPDefault)
+        flashOnLocalText = bool(K.flashOnLocalText, FeedbackTriggers.defaultLocalText)
+        flashOnLocalImage = bool(K.flashOnLocalImage, FeedbackTriggers.defaultLocalImage)
+        flashOnRemoteArrival = bool(K.flashOnRemoteArrival, FeedbackTriggers.defaultRemoteArrival)
+        feedbackScreenScope = FeedbackScreenScope.resolve(d.string(forKey: K.feedbackScreenScope))
         blockedDevices = d.stringArray(forKey: K.blockedDevices) ?? []
         deviceAliases = (d.dictionary(forKey: K.deviceAliases) as? [String: String]) ?? [:]
         sound = bool(K.sound, true)
@@ -294,5 +308,49 @@ enum HistoryLimit {
     static func clamp(_ n: Int) -> Int {
         let c = min(max(n, range.lowerBound), range.upperBound)
         return Int((Double(c) / Double(step)).rounded()) * step
+    }
+}
+
+/// Default 到达提示 triggers.
+enum FeedbackTriggers {
+    static let defaultLocalText = false
+    static let defaultLocalImage = true
+    static let defaultRemoteArrival = true
+}
+
+/// Where the ambient glow plays on a multi-monitor desk.
+enum FeedbackScreenScope: String, CaseIterable, Identifiable {
+    /// 当前鼠标所在屏 (default)
+    case mouseScreen
+    /// 所有屏幕: every display breathes its own hardware-adapted glow at once.
+    case allScreens
+
+    static let `default`: FeedbackScreenScope = .mouseScreen
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .mouseScreen: return "当前鼠标所在屏"
+        case .allScreens: return "所有屏幕"
+        }
+    }
+
+    static func resolve(_ raw: String?) -> FeedbackScreenScope {
+        FeedbackScreenScope(rawValue: raw ?? "") ?? .default
+    }
+
+    /// The screens (by index into `count`) a cue plays on. `.mouseScreen`
+    /// falls back to `fallbackIndex` (the main screen) when the pointer is
+    /// on none of them.
+    func targetIndices(count: Int, pointerIndex: Int?, fallbackIndex: Int? = 0) -> [Int] {
+        guard count > 0 else { return [] }
+        switch self {
+        case .allScreens: return Array(0..<count)
+        case .mouseScreen:
+            if let p = pointerIndex, (0..<count).contains(p) { return [p] }
+            if let f = fallbackIndex, (0..<count).contains(f) { return [f] }
+            return []
+        }
     }
 }

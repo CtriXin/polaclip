@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let capsule = DiscreetCapsuleController()
     private let shutter = NotchShutterOverlay()
     private var lastLocalCaptureFeedback: TimeInterval = 0
+    private var lastLocalTextFeedback: TimeInterval = 0
     private var clipboard: ClipboardWatcher!
     private var screenshots: ScreenshotWatcher?
     private var hotKey: HotKey?
@@ -74,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return TopGlowGeometry.resolve(style: style, screen: screen, zoneMidX: zoneMidX,
                                            tuning: self?.settings.glowTuning ?? .default)
         }
+        shutter.scope = { [weak self] in self?.settings.feedbackScreenScope ?? .default }
 
         // Any edge-related preference change redraws the real handle at once.
         settings.objectWillChange
@@ -142,11 +144,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Discreet feedback (DESIGN_SPEC §5: never auto-open the drawer)
 
     private func announce(_ event: DiscreetEvent) {
+        // Settings → 到达提示: 本机复制文字 / 本机截图·复制图片 / 远端同步到达.
+        guard DiscreetFeedback.isTriggerEnabled(event, flashOnLocalText: settings.flashOnLocalText,
+                                                flashOnLocalImage: settings.flashOnLocalImage,
+                                                flashOnRemoteArrival: settings.flashOnRemoteArrival) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
         if event == .localCapture {
             // A screenshot often arrives both as a file and on the clipboard.
-            let now = ProcessInfo.processInfo.systemUptime
             guard now - lastLocalCaptureFeedback > 1.0 else { return }
             lastLocalCaptureFeedback = now
+        } else if event == .localTextCapture {
+            guard now - lastLocalTextFeedback > 1.0 else { return }
+            lastLocalTextFeedback = now
         }
         let plan = DiscreetFeedback.plan(for: event, mode: settings.syncFeedbackMode,
                                          showPlaintextOTP: settings.showPlaintextOTPInToast,
@@ -248,7 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clipboard.excludedApps = { [weak self] in self?.settings.excludedApps ?? [] }
         clipboard.onCaptured = { [weak self] text, png, item in
             guard let self else { return }
-            if png != nil { self.announce(.localCapture) }
+            if png != nil { self.announce(.localCapture) } else if text != nil { self.announce(.localTextCapture) }
             self.pushLocal(text: text, png: png, item: item)
         }
         clipboard.start()
@@ -333,7 +342,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 settingsWindow.show(tab: tab ?? .general)
             default:
                 if sync.importPairing(raw) {
-                    toast.show(symbol: "link", title: "已导入配对码", detail: CrossSync.parsePairing(raw)?.hub)
+                    toast.show(symbol: sync.e2eeActive ? "lock.icloud" : "link", title: "已导入配对码",
+                               detail: sync.e2eeActive ? "云端 E2EE 同步 · 局域网优先" : CrossSync.parsePairing(raw)?.hub)
                     settingsWindow.show(tab: .sync)
                 }
             }

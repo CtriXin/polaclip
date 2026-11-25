@@ -9,14 +9,15 @@ final class DiscreetFeedbackTests: XCTestCase {
     let secretText = "password=hunter2-very-secret-9f3k"
 
     func testDefaults() {
-        XCTAssertEqual(SyncFeedbackMode.default, .capsule)
-        XCTAssertEqual(SyncFeedbackMode.resolve(nil), .capsule)
-        XCTAssertEqual(SyncFeedbackMode.resolve(""), .capsule)
-        XCTAssertEqual(SyncFeedbackMode.resolve("bogus"), .capsule)
+        XCTAssertEqual(SyncFeedbackMode.default, .breathOnly)
+        XCTAssertEqual(SyncFeedbackMode.resolve(nil), .breathOnly)
+        XCTAssertEqual(SyncFeedbackMode.resolve(""), .breathOnly)
+        XCTAssertEqual(SyncFeedbackMode.resolve("bogus"), .breathOnly)
+        XCTAssertEqual(SyncFeedbackMode.resolve("capsule"), .capsule)
         XCTAssertEqual(SyncFeedbackMode.resolve("silent"), .silent)
         XCTAssertEqual(SyncFeedbackMode.resolve("breathOnly"), .breathOnly)
         XCTAssertFalse(DiscreetFeedback.showPlaintextOTPDefault)
-        XCTAssertEqual(SyncFeedbackMode.allCases.map(\.label), ["仅边条呼吸灯", "脱敏微胶囊", "完全静音"])
+        XCTAssertEqual(SyncFeedbackMode.allCases.map(\.label), ["顶边微光呼吸（克制）", "微光 + 脱敏文字胶囊", "完全静音"])
     }
 
     func testLocalCapturePulsesAndShowsOnlyFixedCopy() throws {
@@ -85,6 +86,7 @@ final class DiscreetFeedbackTests: XCTestCase {
         // device name only.
         let events: [DiscreetEvent] = [
             .localCapture,
+            .localTextCapture,
             .remoteArrival(device: "Fold", isImage: false),
             .remoteArrival(device: "Fold", isImage: true),
             .otp(code: code, ttl: 60, device: "Fold"),

@@ -538,6 +538,12 @@ struct SyncTab: View {
     @State private var confirmReset = false
     @State private var confirmLeave = false
 
+    /// 隐私与中继说明 (shown calmly at the foot of the Sync tab).
+    static let relayDisclaimer = "公共中继服务器（polaclip.evilsngx.ccwu.cc）仅做加密密文转发，不存储、不解密、不拦截任何数据；端到端加密密钥仅保存在你的设备本地，同局域网设备自动优先直连。"
+
+    /// 0 = 云端 E2EE, 1 = 纯局域网主机, 2 = 加入已有设备.
+    private var roleIndex: Int { sync.e2eeActive ? 0 : (sync.hostMode ? 1 : 2) }
+
     init(sync: CrossSync, settings: PolaSettings) {
         self.sync = sync
         self.settings = settings
@@ -557,18 +563,35 @@ struct SyncTab: View {
                 Section("选择本机角色") { setupCards }
             } else {
                 Section {
-                    Picker("本机角色", selection: Binding(
-                        get: { sync.hostMode ? 0 : 1 },
+                    Picker("同步方式", selection: Binding(
+                        get: { roleIndex },
                         set: { v in
-                            if v == 0 { sync.becomeHost() } else { sync.hostMode = false }
+                            switch v {
+                            case 0:
+                                if !sync.e2eeActive {
+                                    if sync.e2eeConfig == nil || sync.hostMode { sync.createE2EERoom() } else { sync.hostMode = false }
+                                }
+                            case 1:
+                                sync.becomeHost()
+                            default:
+                                if sync.e2eeActive {
+                                    sync.leaveSyncGroup()
+                                } else {
+                                    sync.hostMode = false
+                                }
+                            }
                         })) {
-                        Text("作为主机").tag(0)
-                        Text("加入已有设备").tag(1)
+                        Text("云端 E2EE").tag(0)
+                        Text("纯局域网主机").tag(1)
+                        Text("加入已有设备").tag(2)
                     }
                     .pickerStyle(.segmented)
                 }
             }
-            if sync.hostMode {
+            if sync.e2eeActive {
+                e2eeSection
+                joinSection
+            } else if sync.hostMode {
                 hostSection
             } else {
                 joinSection
@@ -585,6 +608,16 @@ struct SyncTab: View {
                 DisclosureGroup("高级设置 · 手动配置 / 自建服务器", isExpanded: $advancedOpen) {
                     advancedContent.padding(.top, 6)
                 }
+            }
+            Section {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "lock.shield").foregroundStyle(.secondary)
+                    Text(Self.relayDisclaimer)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } header: {
+                Text("隐私与中继说明")
             }
         }
         .formStyle(.grouped)
@@ -621,7 +654,12 @@ struct SyncTab: View {
     }
 
     private var statusSubtitle: String {
-        if !configured { return "还没配对：选一个角色，30 秒搞定" }
+        if !configured { return "还没配对：推荐一键创建 E2EE 同步房间，30 秒搞定" }
+        if sync.e2eeActive {
+            let others = sync.otherDevices.count
+            let head = sync.state == .connected ? "云端 E2EE 已连接" : "云端 E2EE"
+            return "\(head) · \(sync.lastRoute.label)" + (others > 0 ? " · \(others) 台在线" : "")
+        }
         if sync.hostMode {
             let others = sync.otherDevices.count
             return others > 0 ? "本机是主机 · \(others) 台设备在线" : "本机是主机 · 等待其它设备连接"
@@ -636,15 +674,43 @@ struct SyncTab: View {
 
     private var setupCards: some View {
         HStack(alignment: .top, spacing: 12) {
-            SetupCard(symbol: "desktopcomputer", title: "作为主机（其他设备连我）",
-                      detail: "本机内置 Hub，无需服务器。开启后显示 6 位配对码，其它设备输入即可加入。") {
-                Button("设为主机并开启") { sync.becomeHost() }
+            SetupCard(symbol: "lock.icloud", title: "云端 E2EE 同步（免配置 · 局域网优先）",
+                      detail: "端到端加密，经公共中继转发密文；同一局域网的设备自动直连，不经云端。推荐。") {
+                Button("一键创建 E2EE 同步房间") { sync.createE2EERoom() }
                     .buttonStyle(.borderedProminent)
             }
+            SetupCard(symbol: "desktopcomputer", title: "纯局域网主机",
+                      detail: "本机内置 Hub，无需任何服务器。开启后显示 6 位配对码，同网设备输入即可加入。") {
+                Button("设为主机并开启") { sync.becomeHost() }
+            }
             SetupCard(symbol: "link", title: "加入已有设备",
-                      detail: "在下方「附近局域网主机」点「连接」并输入 6 位码；或导入从主机复制的配对码。") {
+                      detail: "导入 polaclip://e2ee 邀请链接或主机配对码；也可在下方「附近局域网主机」输入 6 位码。") {
                 Button("从剪贴板导入配对码") { importFromClipboard() }
             }
+        }
+    }
+
+    // MARK: E2EE
+
+    @ViewBuilder
+    private var e2eeSection: some View {
+        Section("云端 E2EE 同步房间") {
+            HStack(spacing: 8) {
+                Image(systemName: sync.lastRoute == .lanDirect ? "bolt.fill" : "lock.icloud")
+                    .foregroundStyle(sync.lastRoute == .lanDirect ? Color.orange : Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("当前线路：\(sync.lastRoute.label)").font(.callout.weight(.semibold))
+                    Text(sync.lanListenURL.isEmpty ? "局域网直连未就绪 · 全部走 E2EE 加密中继"
+                         : "本机局域网直连入口已开启 · 同网设备优先直连")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            Text("在其它设备扫码，或复制下面的 polaclip://e2ee 邀请链接导入。链接含端到端密钥，请只发给自己的设备。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section("邀请其它设备") {
+            PairingCard(sync: sync)
         }
     }
 
@@ -719,7 +785,7 @@ struct SyncTab: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("或粘贴配对码").font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
-                    TextField("", text: $pasteCode, prompt: Text("polaclip://、clipsync:// 或网页配对链接"))
+                    TextField("", text: $pasteCode, prompt: Text("polaclip://e2ee、polaclip://pair、clipsync:// 或网页配对链接"))
                         .textFieldStyle(.roundedBorder)
                         .labelsHidden()
                     Button("导入") { importCode(pasteCode, fromClipboard: false) }
@@ -762,10 +828,11 @@ struct SyncTab: View {
             return
         }
         if sync.importPairing(trimmed) {
-            pasteResult = fromClipboard ? "已从剪贴板导入并连接" : "已导入并连接"
+            let what = sync.e2eeActive ? "E2EE 房间" : "配对码"
+            pasteResult = fromClipboard ? "已从剪贴板导入\(what)并连接" : "已导入\(what)并连接"
             pasteCode = ""
         } else {
-            pasteResult = fromClipboard ? "剪贴板内容不是有效配对码" : "无法识别的配对码（支持 polaclip://、clipsync://、/#pair= 链接或 JSON）"
+            pasteResult = fromClipboard ? "剪贴板内容不是有效配对码" : "无法识别的配对码（支持 polaclip://e2ee、polaclip://pair、clipsync://、/#pair= 链接、JSON 或 6 位局域网码）"
         }
     }
 
@@ -869,7 +936,7 @@ struct SyncTab: View {
                     NSPasteboard.general.setString(sync.diagnosticReport(), forType: .string)
                 }
                 Spacer()
-                if sync.hostMode {
+                if sync.hostMode && !sync.e2eeActive {
                     Button("重置 Token（全部下线）", role: .destructive) { confirmReset = true }
                 } else if configured {
                     Button("退出同步并清除配对", role: .destructive) { confirmLeave = true }
@@ -884,7 +951,7 @@ struct SyncTab: View {
         .confirmationDialog("退出同步？", isPresented: $confirmLeave) {
             Button("退出并清除配对", role: .destructive) { sync.leaveSyncGroup() }
         } message: {
-            Text("本机将停止同步，并清除 Hub 地址与 Token。")
+            Text("本机将停止同步，并清除 Hub 地址、Token 与本机保存的端到端密钥。")
         }
     }
 }
@@ -918,6 +985,7 @@ struct PairingCard: View {
     @State private var mode = 0
 
     private var payload: String {
+        if sync.e2eeActive { return sync.pairingCode }
         switch mode {
         case 0: return sync.pairingCode
         case 1: return sync.pairingWebURL
@@ -944,6 +1012,11 @@ struct PairingCard: View {
             }
             .frame(width: 166, height: 190)
             VStack(alignment: .leading, spacing: 8) {
+                if sync.e2eeActive {
+                    Text("E2EE 邀请链接").font(.caption.weight(.semibold))
+                    Text("用 PolaClip 扫码或导入 polaclip://e2ee 链接即可加入；中继只见密文。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
                 Picker("", selection: $mode) {
                     Text("PolaClip App").tag(0)
                     Text("浏览器").tag(1)
@@ -955,13 +1028,14 @@ struct PairingCard: View {
                      : mode == 1 ? "手机浏览器扫码即可打开迷你网页收发（Token 放在 # 片段里，不进服务器日志）。"
                      : "兼容 Clipline 时代的 clipsync:// 配对码。")
                     .font(.caption).foregroundStyle(.secondary)
+                }
                 Text(ready ? payload : "—").font(.system(size: 10, design: .monospaced)).lineLimit(3).textSelection(.enabled)
-                Button("复制配对码") {
+                Button(sync.e2eeActive ? "复制邀请链接" : "复制配对码") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(payload, forType: .string)
                 }
                 .disabled(!ready)
-                if !sync.isEnabled {
+                if !sync.isEnabled && !sync.e2eeActive {
                     Button("本机作为主机并开启同步") {
                         sync.hostMode = true
                         sync.isEnabled = true
@@ -986,8 +1060,17 @@ struct PrivacyTab: View {
                 FeedbackModePicker(settings: settings)
                 Toggle("提示胶囊中显示明文验证码", isOn: $settings.showPlaintextOTPInToast)
                     .disabled(settings.syncFeedbackMode != .capsule)
-                Text("抽屉从不自动弹出。胶囊只显示「已收入拍立贴」或「来自 <设备> · 收到 1 项新内容」，不含缩略图与正文；验证码默认不显示数字，60 秒后自动清除。")
+                Text("提醒，但不要太明确：默认只在屏幕顶边（或刘海边缘）轻轻亮起一次朱红微光，约 0.6 秒淡入淡出；外接屏不会画假刘海、不飞卡片、不显示文字。抽屉从不自动弹出；胶囊模式也只显示「已收入拍立贴」或「来自 <设备> · 收到 1 项新内容」，验证码默认不显示数字。")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle("本机复制文字时轻闪", isOn: $settings.flashOnLocalText)
+                Toggle("本机截图 / 复制图片时轻闪", isOn: $settings.flashOnLocalImage)
+                Toggle("远端同步到达时轻闪", isOn: $settings.flashOnRemoteArrival)
+                Picker("提示显示在", selection: $settings.feedbackScreenScope) {
+                    ForEach(FeedbackScreenScope.allCases) { Text($0.label).tag($0) }
+                }
+                Text("「所有屏幕」会让每块屏幕按各自硬件同时呼吸：MacBook 沿刘海边缘，外接屏是顶边细光条。屏幕共享与录屏中不可见。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .disabled(settings.syncFeedbackMode == .silent)
             }
             Section("隐私") {
                 Toggle("在卡片与预览中遮挡密钥", isOn: $settings.maskSecrets)
@@ -1084,7 +1167,7 @@ struct DeviceGroupRow: View {
     }
 }
 
-/// 仅边条呼吸灯 / 脱敏微胶囊 / 完全静音, shared by General and Privacy.
+/// 顶边微光呼吸 / 微光 + 脱敏文字胶囊 / 完全静音, shared by General and Privacy.
 struct FeedbackModePicker: View {
     @ObservedObject var settings: PolaSettings
 

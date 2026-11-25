@@ -318,7 +318,8 @@ enum TopGlowPulse {
     static let duration: TimeInterval = 0.6
 
     static func start(for kind: NotchAnimationKind) -> TimeInterval {
-        kind == .shutter ? 0.04 : 0.2
+        // The ambient breath starts almost at once and is over in ~0.65 s.
+        kind == .shutter ? 0.04 : 0.05
     }
 
     /// 0…1: a quick smooth rise, a short hold, a soft fade, dark outside
