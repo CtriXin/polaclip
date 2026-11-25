@@ -1006,8 +1006,10 @@ struct PrivacyTab: View {
                             .buttonStyle(.borderless)
                     }
                 }
-                HStack {
-                    TextField("Bundle ID，如 com.example.app", text: $newApp)
+                HStack(spacing: 8) {
+                    TextField("", text: $newApp, prompt: Text("Bundle ID，如 com.example.app"))
+                        .textFieldStyle(.roundedBorder)
+                        .labelsHidden()
                     Button("添加") {
                         let t = newApp.trimmingCharacters(in: .whitespaces)
                         if !t.isEmpty && !settings.excludedApps.contains(t) { settings.excludedApps.append(t) }

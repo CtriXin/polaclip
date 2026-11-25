@@ -360,7 +360,10 @@ struct PinboardSettingsSection: View {
                 }
             }
             HStack(spacing: 8) {
-                TextField("新分组名", text: $newName).frame(width: 140)
+                TextField("", text: $newName, prompt: Text("新分组名"))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .frame(width: 150)
                 ColorChips(selection: $newColor)
                 Spacer()
                 if let groupError { Text(groupError).font(.caption).foregroundStyle(.red) }
@@ -372,20 +375,29 @@ struct PinboardSettingsSection: View {
                     }
                 }
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("添加常驻条目").font(.system(size: 12, weight: .semibold))
-                HStack {
-                    TextField("标签（可留空）", text: $addTitle).frame(width: 160)
+                HStack(spacing: 8) {
+                    TextField("", text: $addTitle, prompt: Text("标签（可留空）"))
+                        .textFieldStyle(.roundedBorder)
+                        .labelsHidden()
+                        .frame(width: 180)
                     Picker("", selection: $addGroup) {
                         ForEach(pinboard.groups) { Text($0.name).tag($0.name) }
                     }
-                    .labelsHidden().frame(width: 120)
+                    .labelsHidden()
+                    .frame(width: 120)
+                    Spacer(minLength: 0)
                 }
-                HStack {
+                HStack(spacing: 8) {
                     if addGroup == Pinboard.secretGroupName {
-                        SecureField("密码 / Token", text: $addText)
+                        SecureField("", text: $addText, prompt: Text("密码 / Token"))
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
                     } else {
-                        TextField("文字或链接", text: $addText)
+                        TextField("", text: $addText, prompt: Text("文字或链接"))
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
                     }
                     Button("添加") {
                         if pinboard.pin(text: addText, title: addTitle, group: addGroup) != nil {
@@ -446,8 +458,10 @@ private struct GroupNameField: View {
     @State private var text = ""
 
     var body: some View {
-        TextField("", text: $text)
-            .frame(width: 120)
+        TextField("", text: $text, prompt: Text("分组名"))
+            .textFieldStyle(.roundedBorder)
+            .labelsHidden()
+            .frame(width: 130)
             .onAppear { text = group.name }
             .onSubmit { if !pinboard.renameGroup(group.id, to: text) { text = group.name } }
     }
@@ -460,7 +474,9 @@ private struct PinnedItemRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField("标签", text: $title)
+            TextField("", text: $title, prompt: Text("标签"))
+                .textFieldStyle(.roundedBorder)
+                .labelsHidden()
                 .frame(width: 150)
                 .onAppear { title = item.title }
                 .onSubmit { if !pinboard.rename(item.id, title: title) { title = item.title } }

@@ -75,7 +75,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSDesktopFolderUsageDescription</key>
   <string>PolaClip watches the folder where macOS saves your screenshots so new ones appear in the drawer.</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>PolaClip connects to your local or Tailscale sync hub to share clipboard items across your devices.</string>
+  <string>PolaClip discovers nearby PolaClip devices on your local network and connects to your sync hub to share clipboard items across your devices.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_polaclip._tcp</string>
+  </array>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsArbitraryLoads</key><true/>
