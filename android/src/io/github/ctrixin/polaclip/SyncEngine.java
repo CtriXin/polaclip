@@ -1184,13 +1184,10 @@ public final class SyncEngine {
         if (ctx == null || uri == null) return;
         final Context app = ctx.getApplicationContext();
         main.post(() -> {
-            try {
-                ClipboardManager cm = (ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm != null) {
-                    ClipData clip = ClipData.newUri(app.getContentResolver(), "PolaClip", uri);
-                    cm.setPrimaryClip(clip);
-                }
-            } catch (Exception ignored) {}
+            ClipData clip = ClipData.newUri(app.getContentResolver(), "PolaClip", uri);
+            if (!setPrimaryClipSafe(app, clip)) {
+                writeViaOverlayFallback(app, clip);
+            }
         });
     }
 
@@ -1211,11 +1208,56 @@ public final class SyncEngine {
         suppressEcho(text);
         final boolean sensitive = SecretDetector.looksSecret(text);
         main.post(() -> {
-            try {
-                ClipboardManager cm = (ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm != null) cm.setPrimaryClip(ClipActions.plainClip(text, sensitive));
-            } catch (Exception ignored) {}
+            ClipData clip = ClipActions.plainClip(text, sensitive);
+            if (!setPrimaryClipSafe(app, clip)) {
+                writeViaOverlayFallback(app, clip);
+            }
         });
+    }
+
+    private boolean setPrimaryClipSafe(Context app, ClipData clip) {
+        try {
+            ClipboardManager cm = (ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return false;
+            cm.setPrimaryClip(clip);
+            logDiag("wrote clipboard ok");
+            return true;
+        } catch (Exception e) {
+            logDiag("direct clipboard write err: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /** Fallback for strict OEM ROMs that reject background setPrimaryClip without window focus. */
+    private void writeViaOverlayFallback(Context app, ClipData clip) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M
+                && !android.provider.Settings.canDrawOverlays(app)) return;
+        android.view.WindowManager wm = (android.view.WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
+        if (wm == null) return;
+        final android.view.View tiny = new android.view.View(app);
+        tiny.setAlpha(0f);
+        int type = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+                ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : android.view.WindowManager.LayoutParams.TYPE_PHONE;
+        android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(
+                1, 1, type,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | android.view.WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                        | android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
+                android.graphics.PixelFormat.TRANSLUCENT);
+        lp.gravity = android.view.Gravity.TOP | android.view.Gravity.START;
+        try {
+            wm.addView(tiny, lp);
+        } catch (Exception e) {
+            return;
+        }
+        tiny.postDelayed(() -> {
+            try {
+                setPrimaryClipSafe(app, clip);
+            } finally {
+                try { wm.removeViewImmediate(tiny); } catch (Exception ignored) {}
+            }
+        }, 55);
     }
 
     private static String computeHash(String kind, byte[] raw) {

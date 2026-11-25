@@ -201,13 +201,16 @@ public final class SyncPrefs {
         prefs(ctx).edit().putString("last_working_hub", v == null ? "" : v.trim()).apply();
     }
 
-    /** P0: remote clips only land in the drawer; the local clipboard is NOT overwritten unless enabled. */
+    /**
+     * Remote clips automatically update this phone's system clipboard so they can be pasted directly
+     * in WeChat / any chat app (matching Clipline). Default ON; turn off in Settings for drawer-only mode.
+     */
     public static boolean isRemoteOverwrite(Context ctx) {
-        return prefs(ctx).getBoolean("remote_overwrite", false);
+        return prefs(ctx).getBoolean("remote_overwrite_v2", true);
     }
 
     public static void setRemoteOverwrite(Context ctx, boolean v) {
-        prefs(ctx).edit().putBoolean("remote_overwrite", v).apply();
+        prefs(ctx).edit().putBoolean("remote_overwrite_v2", v).putBoolean("remote_overwrite", v).apply();
     }
 
     /** P0: SMS / app verification codes are pushed to the other devices (never stored locally). */

@@ -394,16 +394,16 @@ public final class SettingsActivity extends Activity {
         // ---- Card 4: Sync & Privacy policy
         LinearLayout policy = ui.panel();
         nonClobberSwitch = new Switch(this);
-        nonClobberSwitch.setText("远端仅进抽屉，不自动覆盖本机剪贴板");
+        nonClobberSwitch.setText("远端复制自动写入本机剪贴板");
         nonClobberSwitch.setTextSize(14.5f);
         nonClobberSwitch.setTextColor(ui.text());
         ui.styleSwitch(nonClobberSwitch);
         nonClobberSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (updatingUi) return;
-            SyncPrefs.setRemoteOverwrite(this, !checked);
+            SyncPrefs.setRemoteOverwrite(this, checked);
         });
         policy.addView(nonClobberSwitch);
-        TextView policyNote = ui.label("开启（默认）：其他设备复制的内容仅显示在首页拍立得流，点一下才复制，避免覆盖本机剪贴板。", 12f, ui.muted(), false);
+        TextView policyNote = ui.label("开启（默认）：Mac / Windows 复制文字或图片后自动写入手机系统剪贴板，可在微信等聊天窗口直接粘贴；关闭：仅收入拍立贴暗袋，点卡片后才复制。", 12f, ui.muted(), false);
         policyNote.setLineSpacing(ui.dp(2.5f), 1f);
         policyNote.setPadding(0, ui.dp(6), 0, 0);
         policy.addView(policyNote);
@@ -693,7 +693,7 @@ public final class SettingsActivity extends Activity {
 
         updatingUi = true;
         enableSwitch.setChecked(SyncPrefs.isEnabled(this));
-        nonClobberSwitch.setChecked(!SyncPrefs.isRemoteOverwrite(this));
+        nonClobberSwitch.setChecked(SyncPrefs.isRemoteOverwrite(this));
         otpSwitch.setChecked(SyncPrefs.isOtpPushEnabled(this));
         secretsSwitch.setChecked(SyncPrefs.isSyncSecrets(this));
         if (!hubInput.hasFocus()) hubInput.setText(SyncPrefs.getHubUrl(this));
