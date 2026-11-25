@@ -235,8 +235,9 @@ public final class MainActivity extends Activity {
         undoBar.setBackground(ui.round(ui.surface(), 22, ui.border(), 1));
         ui.softCardShadow(undoBar, 6);
         TextView undoMsg = ui.label("已从本机列表移除", 12.5f, ui.text(), true);
-        ((LinearLayout.LayoutParams) undoMsg.getLayoutParams()).rightMargin = ui.dp(12);
-        undoBar.addView(undoMsg);
+        LinearLayout.LayoutParams uml = new LinearLayout.LayoutParams(-2, -2);
+        uml.rightMargin = ui.dp(12);
+        undoBar.addView(undoMsg, uml);
         TextView undoBtn = ui.label("撤销", 12.5f, Ui.CORAL, true);
         undoBtn.setPadding(ui.dp(8), ui.dp(4), ui.dp(6), ui.dp(4));
         undoBtn.setOnClickListener(v -> {
