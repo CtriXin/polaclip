@@ -200,7 +200,8 @@ struct MiniMonitorView: View {
         let notch = info.notch.map { CGRect(x: $0.minX, y: h - $0.height, width: $0.width, height: $0.height) }
         let span = settings.topConfig.span
         return TopGlowGeometry.resolve(style: settings.topGlowStyle, screenFrame: CGRect(origin: .zero, size: info.size),
-                                       notch: notch, zoneMidX: info.size.width * CGFloat((span.left + span.right) / 2))
+                                       notch: notch, zoneMidX: info.size.width * CGFloat((span.left + span.right) / 2),
+                                       tuning: settings.glowTuning)
     }
 
     /// The matching notch U / island ring / bar, subtle, to scale.
@@ -233,12 +234,14 @@ struct MiniMonitorView: View {
         guard let contour = TopGlowPath.full(for: glow).copy(using: &t) else { return }
         var gg = g
         gg.opacity = 0.55 + 0.35 * pulse
-        gg.addFilter(.shadow(color: bloom.opacity(0.95), radius: 3))
+        // 光带粗细 to scale, never thinner than a hairline in the mini screen.
+        let stroke = max(0.8, glow.lineWidth * 0.6)
+        gg.addFilter(.shadow(color: bloom.opacity(0.95), radius: max(2, stroke * 2.2)))
         if glow.shape == .bar {
             gg.fill(Path(contour), with: .color(core))
-            gg.stroke(Path(contour), with: .color(core), lineWidth: 1)
+            gg.stroke(Path(contour), with: .color(core), lineWidth: stroke * 0.75)
         } else {
-            gg.stroke(Path(contour), with: .color(core), style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+            gg.stroke(Path(contour), with: .color(core), style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
         }
     }
 

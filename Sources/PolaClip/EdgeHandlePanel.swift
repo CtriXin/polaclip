@@ -312,7 +312,8 @@ final class EdgeTriggerController {
             // Per screen: the notch U on a notched MacBook, the bar on an
             // external display (or the explicit override).
             let screen = i < screens.count ? screens[i] : nil
-            let glow = screen.map { TopGlowGeometry.resolve(style: settings.topGlowStyle, screen: $0, zoneMidX: zone.midX) }
+            let glow = screen.map { TopGlowGeometry.resolve(style: settings.topGlowStyle, screen: $0, zoneMidX: zone.midX,
+                                                             tuning: settings.glowTuning) }
             let safeTop = screen?.safeAreaInsets.top ?? 0
             if i < topPanels.count {
                 topPanels[i].update(zone: zone, glow: glow, safeAreaTop: safeTop)

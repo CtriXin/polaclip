@@ -41,18 +41,63 @@ enum TopGlowShape: String, Equatable {
     }
 }
 
+// MARK: - User tuning
+
+/// 刘海两翼长度 / 外接屏光条长度 / 光带粗细: the three user-tunable glow
+/// dimensions, in points. Every value is clamped to its range.
+struct TopGlowTuning: Equatable {
+    var wingLength: CGFloat
+    var barLength: CGFloat
+    var lineWidth: CGFloat
+
+    static let wingRange: ClosedRange<Double> = 0...80
+    static let wingStep: Double = 2
+    static let defaultWing: Double = 14
+    /// 无翼 / 微翼 / 舒展 quick picks.
+    static let wingPresets: [(title: String, value: Double)] = [("无翼", 0), ("微翼", 14), ("舒展", 36)]
+
+    static let barRange: ClosedRange<Double> = 80...360
+    static let barStep: Double = 4
+    static let defaultBar: Double = 148
+
+    static let lineWidthRange: ClosedRange<Double> = 1.5...4.5
+    static let lineWidthStep: Double = 0.1
+    static let defaultLineWidth: Double = 2.2
+
+    static let `default` = TopGlowTuning(wingLength: CGFloat(defaultWing), barLength: CGFloat(defaultBar),
+                                         lineWidth: CGFloat(defaultLineWidth))
+
+    init(wingLength: CGFloat, barLength: CGFloat, lineWidth: CGFloat) {
+        self.wingLength = CGFloat(Self.clamp(Double(wingLength), Self.wingRange))
+        self.barLength = CGFloat(Self.clamp(Double(barLength), Self.barRange))
+        self.lineWidth = CGFloat(Self.clamp(Double(lineWidth), Self.lineWidthRange))
+    }
+
+    static func clamp(_ v: Double, _ r: ClosedRange<Double>) -> Double {
+        guard v.isFinite else { return r.lowerBound }
+        return min(max(v, r.lowerBound), r.upperBound)
+    }
+
+    /// The bar's thickness follows the stroke (3.5 pt at the default 2.2 pt).
+    var barHeight: CGFloat { lineWidth + 1.3 }
+}
+
 // MARK: - Per-screen geometry
 
 /// The resolved glow of one screen, in AppKit global coordinates (origin
 /// bottom-left, y up). `rect` is the cutout the glow hugs (notch / island)
 /// or the bar itself.
 struct TopGlowGeometry: Equatable {
-    let shape: TopGlowShape
-    let rect: CGRect
-    let cornerRadius: CGFloat
+    var shape: TopGlowShape
+    var rect: CGRect
+    var cornerRadius: CGFloat
     /// True when `rect` is real hardware (the physical notch / island);
     /// false when synthesized for a preview or the external-monitor bar.
-    let isPhysical: Bool
+    var isPhysical: Bool
+    /// 刘海两翼长度: how far the notch contour's wings run along the top edge.
+    var wingLength: CGFloat = TopGlowTuning.default.wingLength
+    /// 光带粗细: the contour's crisp stroke width; the bloom scales with it.
+    var lineWidth: CGFloat = TopGlowTuning.default.lineWidth
 
     // Synthesized classic notch (a 14"/16" MacBook Pro's, in points).
     static let syntheticNotchSize = CGSize(width: 186, height: 32)
@@ -61,7 +106,7 @@ struct TopGlowGeometry: Equatable {
     static let islandTopInset: CGFloat = 6
     static let islandCornerRadius: CGFloat = 13
     // External-monitor bar.
-    static let barSize = CGSize(width: 148, height: 3.5)
+    static let barSize = CGSize(width: CGFloat(TopGlowTuning.defaultBar), height: TopGlowTuning.default.barHeight)
     static let barTopInset: CGFloat = 2
 
     /// Resolves one screen from what `NSScreen` reports. `islandCutout` is a
@@ -69,20 +114,32 @@ struct TopGlowGeometry: Equatable {
     /// ships today, so it is nil in practice. `zoneMidX` centres the bar.
     static func resolve(style: TopGlowStyle, screenFrame sf: CGRect, safeAreaTop: CGFloat,
                         leftAux: CGRect?, rightAux: CGRect?, islandCutout: CGRect? = nil,
-                        zoneMidX: CGFloat? = nil) -> TopGlowGeometry {
+                        zoneMidX: CGFloat? = nil, tuning: TopGlowTuning = .default) -> TopGlowGeometry {
         let notch = NotchGeometry.notchRect(screenFrame: sf, safeAreaTop: safeAreaTop, leftAux: leftAux, rightAux: rightAux)
-        return resolve(style: style, screenFrame: sf, notch: notch, islandCutout: islandCutout, zoneMidX: zoneMidX)
+        return resolve(style: style, screenFrame: sf, notch: notch, islandCutout: islandCutout, zoneMidX: zoneMidX,
+                       tuning: tuning)
     }
 
     /// The same, from an already-known physical notch (or nil).
     static func resolve(style: TopGlowStyle, screenFrame sf: CGRect, notch: CGRect?,
-                        islandCutout: CGRect? = nil, zoneMidX: CGFloat? = nil) -> TopGlowGeometry {
+                        islandCutout: CGRect? = nil, zoneMidX: CGFloat? = nil,
+                        tuning: TopGlowTuning = .default) -> TopGlowGeometry {
+        var g = resolveShape(style: style, screenFrame: sf, notch: notch, islandCutout: islandCutout,
+                             zoneMidX: zoneMidX, tuning: tuning)
+        g.wingLength = tuning.wingLength
+        g.lineWidth = tuning.lineWidth
+        return g
+    }
+
+    private static func resolveShape(style: TopGlowStyle, screenFrame sf: CGRect, notch: CGRect?,
+                                     islandCutout: CGRect?, zoneMidX: CGFloat?,
+                                     tuning: TopGlowTuning) -> TopGlowGeometry {
         let island = islandCutout.flatMap { $0.isEmpty ? nil : $0 }
         switch style {
         case .auto:
             if let notch { return notchGeometry(notch, physical: true) }
             if let island { return islandGeometry(island, physical: true) }
-            return bar(screenFrame: sf, midX: zoneMidX)
+            return bar(screenFrame: sf, midX: zoneMidX, tuning: tuning)
         case .notch:
             if let notch { return notchGeometry(notch, physical: true) }
             let s = syntheticNotchSize
@@ -95,7 +152,7 @@ struct TopGlowGeometry: Equatable {
                            width: s.width, height: s.height)
             return islandGeometry(r, physical: false)
         case .bar:
-            return bar(screenFrame: sf, midX: zoneMidX)
+            return bar(screenFrame: sf, midX: zoneMidX, tuning: tuning)
         }
     }
 
@@ -107,8 +164,8 @@ struct TopGlowGeometry: Equatable {
         TopGlowGeometry(shape: .island, rect: r, cornerRadius: min(islandCornerRadius, r.height / 2), isPhysical: physical)
     }
 
-    private static func bar(screenFrame sf: CGRect, midX: CGFloat?) -> TopGlowGeometry {
-        let s = barSize
+    private static func bar(screenFrame sf: CGRect, midX: CGFloat?, tuning: TopGlowTuning) -> TopGlowGeometry {
+        let s = CGSize(width: min(tuning.barLength, sf.width), height: tuning.barHeight)
         var x = (midX ?? sf.midX) - s.width / 2
         x = min(max(x, sf.minX), sf.maxX - s.width)
         let r = CGRect(x: x, y: sf.maxY - barTopInset - s.height, width: s.width, height: s.height)
@@ -117,17 +174,22 @@ struct TopGlowGeometry: Equatable {
 
     /// Everything the glow can paint, bloom included.
     var paintBounds: CGRect {
-        TopGlowPath.full(for: self).boundingBoxOfPath.insetBy(dx: -TopGlowPath.bloomMargin, dy: -TopGlowPath.bloomMargin)
+        let m = TopGlowPath.bloomMargin(lineWidth: lineWidth)
+        return TopGlowPath.full(for: self).boundingBoxOfPath.insetBy(dx: -m, dy: -m)
     }
 
     func offsetBy(dx: CGFloat, dy: CGFloat) -> TopGlowGeometry {
-        TopGlowGeometry(shape: shape, rect: rect.offsetBy(dx: dx, dy: dy), cornerRadius: cornerRadius, isPhysical: isPhysical)
+        var g = self
+        g.rect = rect.offsetBy(dx: dx, dy: dy)
+        return g
     }
 
     /// The same shape around a different cutout (e.g. the grown shutter lip).
     func with(rect r: CGRect) -> TopGlowGeometry {
-        TopGlowGeometry(shape: shape, rect: r,
-                        cornerRadius: shape == .island ? r.height / 2 : cornerRadius, isPhysical: isPhysical)
+        var g = self
+        g.rect = r
+        if shape == .island { g.cornerRadius = r.height / 2 }
+        return g
     }
 }
 
@@ -141,10 +203,14 @@ enum TopGlowPath {
     static let notchOutset: CGFloat = 1.5
     static let notchCornerRadius: CGFloat = 10
     static let islandOutset: CGFloat = 2
-    static let innerLineWidth: CGFloat = 2.2
-    static let bloomBlur: CGFloat = 10
-    /// How far the bloom can reach past the path.
-    static let bloomMargin: CGFloat = 14
+    /// The default crisp stroke (光带粗细 default).
+    static let innerLineWidth = CGFloat(TopGlowTuning.defaultLineWidth)
+    /// Bloom blur scales with the stroke: 4.5 × line width.
+    static func bloomBlur(lineWidth: CGFloat) -> CGFloat { lineWidth * 4.5 }
+    /// How far the bloom can reach past the path (14 pt at the default stroke).
+    static func bloomMargin(lineWidth: CGFloat) -> CGFloat { (bloomBlur(lineWidth: lineWidth) + 4).rounded(.up) }
+    static var bloomBlur: CGFloat { bloomBlur(lineWidth: innerLineWidth) }
+    static var bloomMargin: CGFloat { bloomMargin(lineWidth: innerLineWidth) }
 
     struct Halves {
         let left: CGPath
@@ -153,7 +219,8 @@ enum TopGlowPath {
         let halfLength: CGFloat
     }
 
-    static let notchWingLength: CGFloat = 14
+    /// Default wing (刘海两翼长度); the live value rides on the geometry.
+    static let notchWingLength = CGFloat(TopGlowTuning.defaultWing)
     static let notchShoulderRadius: CGFloat = 8
     /// Keeps the top wings just inside the screen edge so they never clip.
     static let notchTopWingInset: CGFloat = 2
@@ -163,11 +230,13 @@ enum TopGlowPath {
     /// running outward along the top screen edge.
     static func notchHalves(_ notch: CGRect, radius: CGFloat = notchCornerRadius,
                             wing: CGFloat = notchWingLength) -> Halves {
+        let wing = max(0, wing)
         let o = notchOutset
         let minX = notch.minX - o, maxX = notch.maxX + o
         let minY = notch.minY - o, topY = notch.maxY - notchTopWingInset
         let r = max(0, min(radius, (maxX - minX) / 2, topY - minY))
-        let sr = max(0, min(notchShoulderRadius, topY - minY - r))
+        // No wing → a pure U: the shoulder flare shrinks away with the wing.
+        let sr = max(0, min(notchShoulderRadius, wing, topY - minY - r))
         let mid = (minX + maxX) / 2
         func half(_ wallX: CGFloat, _ dir: CGFloat) -> CGPath {
             let p = CGMutablePath()
@@ -175,8 +244,10 @@ enum TopGlowPath {
             p.addLine(to: CGPoint(x: wallX - dir * r, y: minY))
             p.addArc(tangent1End: CGPoint(x: wallX, y: minY), tangent2End: CGPoint(x: wallX, y: minY + r), radius: r)
             p.addLine(to: CGPoint(x: wallX, y: topY - sr))
-            p.addArc(tangent1End: CGPoint(x: wallX, y: topY), tangent2End: CGPoint(x: wallX + dir * sr, y: topY), radius: sr)
-            p.addLine(to: CGPoint(x: wallX + dir * (sr + wing), y: topY))
+            if sr > 0 {
+                p.addArc(tangent1End: CGPoint(x: wallX, y: topY), tangent2End: CGPoint(x: wallX + dir * sr, y: topY), radius: sr)
+            }
+            if wing > 0 { p.addLine(to: CGPoint(x: wallX + dir * (sr + wing), y: topY)) }
             return p
         }
         let length = ((maxX - minX) / 2 - r) + .pi * r / 2 + (topY - sr - minY - r) + .pi * sr / 2 + wing
@@ -206,7 +277,7 @@ enum TopGlowPath {
 
     static func halves(for g: TopGlowGeometry) -> Halves? {
         switch g.shape {
-        case .notch: return notchHalves(g.rect, radius: g.cornerRadius)
+        case .notch: return notchHalves(g.rect, radius: g.cornerRadius, wing: g.wingLength)
         case .island: return islandHalves(g.rect)
         case .bar: return nil
         }

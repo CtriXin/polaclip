@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edge = EdgeTriggerController(settings: settings)
         drawer = DrawerController(store: store, sync: sync, settings: settings)
         settingsWindow = SettingsWindowController(edge: edge)
+        settingsWindow.drawer = drawer
         onboarding = OnboardingController()
 
         toast.side = { [weak self] in self?.drawer.model.side ?? .left }
@@ -70,7 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shutter.geometryFor = { [weak self] screen in
             let style = self?.settings.topGlowStyle ?? .auto
             let zoneMidX = self?.edge.topZones.first(where: { $0.screenFrame == screen.frame })?.midX
-            return TopGlowGeometry.resolve(style: style, screen: screen, zoneMidX: zoneMidX)
+            return TopGlowGeometry.resolve(style: style, screen: screen, zoneMidX: zoneMidX,
+                                           tuning: self?.settings.glowTuning ?? .default)
         }
 
         // Any edge-related preference change redraws the real handle at once.

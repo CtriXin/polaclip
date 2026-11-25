@@ -109,6 +109,16 @@ final class DrawerController {
 
     var onClosed: (() -> Void)?
     var onOpened: (() -> Void)?
+    /// Settings → 触发区域 实时联调预览 owns this tray / drawer right now:
+    /// it opens without taking key focus and never folds itself away.
+    private(set) var settingsPreviewMode = false
+    /// The preview opened the drawer, so ending the preview closes it again.
+    private var previewOwnsDrawer = false
+    private var previewScreenFrame: NSRect?
+    private var previewBag = Set<AnyCancellable>()
+    /// After the preview opens or switches between tray and side drawer:
+    /// its final frame and layout, so Settings can step out of the way.
+    var onSettingsPreviewLayout: ((NSRect, DrawerLayout, EdgeSide) -> Void)?
     var onOpenSettings: (() -> Void)?
     var toast: ((String, String, String?) -> Void)?
 
@@ -214,7 +224,7 @@ final class DrawerController {
     }
 
     func openTop(screen: NSScreen, anchorX: CGFloat, reason: Reason) {
-        if isOpen && !closing { panel.makeKey(); return }
+        if isOpen && !closing { if !settingsPreviewMode { panel.makeKey() }; return }
         prepareOpen(layout: .top, reason: reason)
         finalFrame = topTrayFrame(screen: screen, anchorX: anchorX)
         startFrame = topCapsule(for: finalFrame, screen: screen)
@@ -274,6 +284,7 @@ final class DrawerController {
         model.revealedID = nil
         policy = .forDrawer(top: layout == .top, sideHover: settings.sideHoverActive)
         policy.pinned = model.pinned
+        policy.settingsPreview = settingsPreviewMode
         pointerHasEntered = reason == .gesture || reason == .dragPeek
         dragOutActive = false
         store.drawerIsOpen = true
@@ -285,28 +296,106 @@ final class DrawerController {
         hosting.frame = NSRect(origin: .zero, size: finalFrame.size)
         apply(progress: 0, opening: true)
         panel.orderFrontRegardless()
-        panel.makeKey()
+        // The Settings preview never steals key focus from the sliders.
+        if !settingsPreviewMode { panel.makeKey() }
         installMonitors()
         runMorph(duration: duration, opening: true)
         onOpened?()
     }
 
     func open(side: EdgeSide, anchorY: CGFloat, screen: NSScreen, reason: Reason) {
-        if isOpen && !closing { panel.makeKey(); return }
+        if isOpen && !closing { if !settingsPreviewMode { panel.makeKey() }; return }
         prepareOpen(layout: .side, reason: reason)
         model.side = side
+        (finalFrame, startFrame) = sideFrames(side: side, anchorY: anchorY, screen: screen)
+        presentPanel(duration: 0.22)
+    }
 
+    /// The side drawer's open frame and the edge sliver it grows out of.
+    private func sideFrames(side: EdgeSide, anchorY: CGFloat, screen: NSScreen) -> (NSRect, NSRect) {
         let vis = screen.visibleFrame
         let height = min(680, vis.height - 24)
         var y = anchorY - height * 0.45
         y = min(max(y, vis.minY + 12), vis.maxY - 12 - height)
         let x = side == .left ? vis.minX + 10 : vis.maxX - 10 - Self.width
-        finalFrame = NSRect(x: x, y: y, width: Self.width, height: height)
+        let final = NSRect(x: x, y: y, width: Self.width, height: height)
         // Grow out of the handle: a thin 2 pt-radius sliver at the edge, at the pointer's height.
         let edgeX = side == .left ? screen.frame.minX : screen.frame.maxX - 6
-        let sliverY = min(max(anchorY - 28, finalFrame.minY), finalFrame.maxY - 56)
-        startFrame = NSRect(x: edgeX, y: sliverY, width: 6, height: 56)
-        presentPanel(duration: 0.22)
+        let sliverY = min(max(anchorY - 28, final.minY), final.maxY - 56)
+        return (final, NSRect(x: edgeX, y: sliverY, width: 6, height: 56))
+    }
+
+    // MARK: Settings live preview (实时联调预览)
+
+    /// Shows the real tray / drawer on `screen` for Settings → 触发区域 and
+    /// keeps it in step with 暗盒宽度 / 卡片尺寸 / 水平位置 / 垂直位置 /
+    /// 触发位置 until `endSettingsPreview()`. Never takes key focus, so the
+    /// Settings sliders keep theirs; never folds itself away.
+    func beginSettingsPreview(screen: NSScreen) {
+        previewScreenFrame = screen.frame
+        if !settingsPreviewMode {
+            settingsPreviewMode = true
+            previewOwnsDrawer = !(isOpen && !closing)
+            policy.settingsPreview = true
+            previewBag.removeAll()
+            // objectWillChange fires before the store; hop a run loop turn.
+            settings.objectWillChange
+                .receive(on: RunLoop.main)
+                .sink { [weak self] _ in self?.refreshSettingsPreview() }
+                .store(in: &previewBag)
+        }
+        refreshSettingsPreview(announce: true)
+    }
+
+    /// Leaves preview mode: closes the tray if the preview opened it, and
+    /// hands dismissal back to the normal rules.
+    func endSettingsPreview() {
+        guard settingsPreviewMode else { return }
+        settingsPreviewMode = false
+        previewBag.removeAll()
+        policy.settingsPreview = false
+        if previewOwnsDrawer { close() }
+        previewOwnsDrawer = false
+        previewScreenFrame = nil
+    }
+
+    private var previewSide: EdgeSide { settings.side == .right ? .right : .left }
+
+    private func refreshSettingsPreview(announce: Bool = false) {
+        guard settingsPreviewMode else { return }
+        let screens = NSScreen.screens
+        guard let screen = screens.first(where: { $0.frame == previewScreenFrame }) ?? NSScreen.main ?? screens.first else { return }
+        let top = settings.placement == .top
+        let layout: DrawerLayout = top ? .top : .side
+        let side = previewSide
+        let target: (NSRect, NSRect)
+        if top {
+            let span = settings.topConfig.span
+            let anchorX = screen.frame.minX + screen.frame.width * CGFloat((span.left + span.right) / 2)
+            let f = topTrayFrame(screen: screen, anchorX: anchorX)
+            target = (f, topCapsule(for: f, screen: screen))
+        } else {
+            let anchorY = screen.frame.maxY - screen.frame.height * CGFloat(settings.verticalCenter)
+            target = sideFrames(side: side, anchorY: anchorY, screen: screen)
+        }
+        let switching = !isOpen || closing || model.layout != layout || (layout == .side && model.side != side)
+        if switching {
+            // (Re)open in the new form: 顶部暗盒 ⇄ 侧边抽屉, or a fresh open.
+            prepareOpen(layout: layout, reason: .menu)
+            previewOwnsDrawer = true
+            if layout == .side { model.side = side }
+            (finalFrame, startFrame) = target
+            presentPanel(duration: layout == .top ? 0.2 : 0.22)
+        } else if target.0 != finalFrame {
+            (finalFrame, startFrame) = target
+            hosting.rootView = rootView(size: finalFrame.size)
+            hosting.frame = NSRect(origin: .zero, size: finalFrame.size)
+            if morphTimer == nil {
+                apply(progress: 1, opening: true)
+                panel.invalidateShadow()
+            }
+        }
+        if switching || announce { onSettingsPreviewLayout?(finalFrame, layout, side) }
     }
 
     func close() {
@@ -512,7 +601,7 @@ final class DrawerController {
             model.draggingItemID = nil
             model.dropTargetKey = nil
             // Dropped into another app: fold away cleanly.
-            if model.layout == .top, !model.pinned,
+            if model.layout == .top, !model.pinned, !settingsPreviewMode,
                !panel.frame.insetBy(dx: -policy.exitBuffer, dy: -policy.exitBuffer).contains(NSEvent.mouseLocation) {
                 close()
                 return
@@ -560,6 +649,8 @@ final class DrawerController {
 
     private func handleKey(_ e: NSEvent) -> Bool {
         guard isOpen else { return false }
+        // While previewing, keys typed in Settings stay in Settings.
+        if settingsPreviewMode && !panel.isKeyWindow { return false }
         let flags = e.modifierFlags.intersection([.command, .shift, .option, .control])
         // The in-tray prompt owns the keyboard: Esc cancels, Return confirms,
         // everything else (Tab between fields too) goes to its text fields.

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -13,13 +14,93 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let tabState = SettingsTabState(.general)
     private let edge: EdgeTriggerController
+    private let settings: PolaSettings
+    /// The real tray / drawer, shown live beside 触发区域 (实时联调预览).
+    weak var drawer: DrawerController? {
+        didSet {
+            drawer?.onSettingsPreviewLayout = { [weak self] frame, layout, side in
+                self?.stepAside(from: frame, layout: layout, side: side)
+            }
+        }
+    }
+    private var previewActive = false
+    private var bag = Set<AnyCancellable>()
     var onRerunOnboarding: (() -> Void)?
     var onShortcutChanged: (() -> Void)?
     var onEdgeSettingsChanged: (() -> Void)?
     var onTestShutter: (() -> Void)?
 
-    init(edge: EdgeTriggerController) {
+    init(edge: EdgeTriggerController, settings: PolaSettings? = nil) {
         self.edge = edge
+        let settings = settings ?? .shared
+        self.settings = settings
+        super.init()
+        // The tab or the toggle changing turns the live dual preview on / off.
+        tabState.$selected.removeDuplicates().map { _ in () }
+            .merge(with: settings.$livePreview.removeDuplicates().map { _ in () })
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in self?.syncLivePreview() }
+            .store(in: &bag)
+    }
+
+    /// Whether 触发区域's live dual preview (control bar + real tray) should run.
+    static func wantsLivePreview(windowVisible: Bool, tab: SettingsTab, livePreview: Bool) -> Bool {
+        windowVisible && tab == .edge && livePreview
+    }
+
+    private func syncLivePreview() {
+        let visible = window.map { $0.isVisible && !$0.isMiniaturized } ?? false
+        if Self.wantsLivePreview(windowVisible: visible, tab: tabState.selected, livePreview: settings.livePreview) {
+            enterLivePreview()
+        } else {
+            exitLivePreview()
+        }
+    }
+
+    private func enterLivePreview() {
+        guard let w = window, let drawer else { return }
+        let first = !previewActive
+        previewActive = true
+        if first { edge.setAdjusting(true, source: "preview") }
+        guard let screen = w.screen ?? WindowPlacement.screenUnderMouse() else { return }
+        drawer.beginSettingsPreview(screen: screen)
+    }
+
+    private func exitLivePreview() {
+        guard previewActive else { return }
+        previewActive = false
+        drawer?.endSettingsPreview()
+        edge.setAdjusting(false, source: "preview")
+    }
+
+    /// Moves Settings off the preview tray / drawer on the same screen, so
+    /// the glowing bar, the tray and the sliders are all visible at once.
+    private func stepAside(from tray: NSRect, layout: DrawerLayout, side: EdgeSide) {
+        guard previewActive, let w = window,
+              let vf = (w.screen ?? NSScreen.screens.first { $0.frame.intersects(tray) })?.visibleFrame,
+              let origin = Self.nudgedOrigin(window: w.frame, tray: tray, layout: layout, side: side, visibleFrame: vf)
+        else { return }
+        w.setFrame(NSRect(origin: origin, size: w.frame.size), display: true, animate: true)
+    }
+
+    /// Where Settings should move to clear the preview, or nil to stay put.
+    /// Top: its top edge sits 12 pt under the tray (never below
+    /// `visibleFrame.minY + 12`). Side: it slides 12 pt clear of the drawer.
+    static func nudgedOrigin(window wf: NSRect, tray: NSRect, layout: DrawerLayout, side: EdgeSide,
+                             visibleFrame vf: NSRect, gap: CGFloat = 12) -> NSPoint? {
+        var o = wf.origin
+        switch layout {
+        case .top:
+            let limit = tray.minY - gap
+            guard wf.maxY > limit else { return nil }
+            o.y = max(limit - wf.height, vf.minY + gap)
+        case .side:
+            guard wf.intersects(tray.insetBy(dx: -gap, dy: 0)) else { return nil }
+            o.x = side == .left ? tray.maxX + gap : tray.minX - gap - wf.width
+            if wf.width + 2 * gap <= vf.width { o.x = min(max(o.x, vf.minX + gap), vf.maxX - gap - wf.width) }
+        }
+        o = NSPoint(x: o.x.rounded(), y: o.y.rounded())
+        return o == wf.origin ? nil : o
     }
 
     /// Opens (or re-opens) Settings centred on `screen`, by default the
@@ -46,9 +127,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak self] in self?.syncLivePreview() }
     }
 
+    func windowDidMiniaturize(_ notification: Notification) { syncLivePreview() }
+    func windowDidDeminiaturize(_ notification: Notification) { syncLivePreview() }
+
     func windowWillClose(_ notification: Notification) {
+        exitLivePreview()
         edge.setAdjusting(false, source: "tab")
         edge.setAdjusting(false, source: "slider")
         window = nil
@@ -221,7 +307,7 @@ struct EdgeTriggerTab: View {
                     }
                     .controlSize(.regular)
                     .frame(maxWidth: .infinity)
-                    Text("点击迷你屏的顶边 / 左边 / 右边即可切换模式（⇧ 点击另一侧 = 双侧）；直接拖动蓝色触发条与两端把手调整位置和宽窄。此页打开时，真实屏幕边缘同步亮起蓝色光带。")
+                    Text("点击迷你屏的顶边 / 左边 / 右边即可切换模式（⇧ 点击另一侧 = 双侧）；直接拖动蓝色触发条与两端把手调整位置和宽窄。")
                         .font(.caption).foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -233,6 +319,16 @@ struct EdgeTriggerTab: View {
                 .pickerStyle(.segmented)
                 Toggle("启用触发区域", isOn: $settings.edgeEnabled)
                     .onChange(of: settings.edgeEnabled) { _, _ in onChanged() }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("实时联调预览（同时展示控制条与暗盒）", isOn: $settings.livePreview)
+                    Text(settings.livePreview
+                         ? "此页打开时，真实屏幕的顶部 / 侧边控制条持续亮起，并在本窗口所在屏幕展开真实暗盒 / 侧边抽屉；拖动下方滑杆即时生效。切换到其他页、关闭此开关或关闭设置即收起。"
+                         : "已关闭：仅在拖动滑杆时短暂点亮真实屏幕的控制条。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if settings.placement == .top {
                 topSection
@@ -257,19 +353,10 @@ struct EdgeTriggerTab: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { edge.setAdjusting(true, source: "tab") }
-        .onDisappear { edge.setAdjusting(false, source: "tab") }
     }
 
     private var topSection: some View {
         Section("顶部正中触发带") {
-            liveSlider("水平位置", value: $settings.topCenter, range: TopTriggerConfig.centerRange,
-                       text: { let s = settings.topConfig.span; return "\(Int(s.left * 100))% – \(Int(s.right * 100))%" })
-            liveSlider("触发宽度", value: $settings.topWidth, range: TopTriggerConfig.widthRange,
-                       text: { "\(Int(settings.topWidth * 100))% 屏宽" })
-            DwellControl(settings: settings, edge: edge, onChanged: onChanged)
-            Toggle("顶边轻划：沿顶边水平轻划 ≥56pt 也可展开", isOn: $settings.topGlide)
-                .onChange(of: settings.topGlide) { _, _ in onChanged() }
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("顶部发光形态")
@@ -286,6 +373,34 @@ struct EdgeTriggerTab: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            liveSlider("水平位置", value: $settings.topCenter, range: TopTriggerConfig.centerRange,
+                       text: { let s = settings.topConfig.span; return "\(Int(s.left * 100))% – \(Int(s.right * 100))%" })
+            liveSlider("触发宽度", value: $settings.topWidth, range: TopTriggerConfig.widthRange,
+                       text: { "\(Int(settings.topWidth * 100))% 屏宽" })
+            liveSlider("刘海两翼长度", value: $settings.notchWingLength, range: TopGlowTuning.wingRange,
+                       step: TopGlowTuning.wingStep, text: { "\(Int(settings.notchWingLength.rounded()))pt" }) {
+                QuickPills(options: TopGlowTuning.wingPresets.map { ("\($0.title) \(Int($0.value))pt", $0.value) },
+                           isOn: { abs($0 - settings.notchWingLength) < 0.5 },
+                           pick: { v in settings.notchWingLength = v; onChanged() })
+                Text("经典刘海轮廓沿屏幕顶边向两侧延伸的长度：0pt 为纯 U 形，14pt 为细微唇边，最长 80pt。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            liveSlider("外接屏光条长度", value: $settings.externalBarLength, range: TopGlowTuning.barRange,
+                       step: TopGlowTuning.barStep, text: { "\(Int(settings.externalBarLength.rounded()))pt" }) {
+                Text("无刘海的外接显示器（以及「顶部光条」形态）顶边光条的固定宽度。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            liveSlider("光带粗细", value: $settings.glowLineWidth, range: TopGlowTuning.lineWidthRange,
+                       step: TopGlowTuning.lineWidthStep, text: { String(format: "%.1fpt", settings.glowLineWidth) }) {
+                Text("发光轮廓的描边粗细，外圈柔光随之等比缩放。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            DwellControl(settings: settings, edge: edge, onChanged: onChanged)
+            Toggle("顶边轻划：沿顶边水平轻划 ≥56pt 也可展开", isOn: $settings.topGlide)
+                .onChange(of: settings.topGlide) { _, _ in onChanged() }
         }
     }
 
@@ -346,7 +461,7 @@ struct EdgeTriggerTab: View {
         } header: {
             Text("暗盒尺寸")
         } footer: {
-            Text("迷你屏中蓝色触发条下方的半透明轮廓就是展开后的暗盒；拖动宽度或切换卡片尺寸时实时缩放。暗盒展开时修改会立即生效。")
+            Text("迷你屏中蓝色触发条下方的半透明轮廓就是展开后的暗盒；开启实时联调预览时，真实暗盒同步展开，拖动宽度或切换卡片尺寸即时缩放。")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -386,7 +501,13 @@ struct EdgeTriggerTab: View {
 
     private func liveSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double? = nil,
                             text: @escaping () -> String) -> some View {
-        FullWidthSliderRow(title: title, value: text()) {
+        liveSlider(title, value: value, range: range, step: step, text: text) { EmptyView() }
+    }
+
+    private func liveSlider<Below: View>(_ title: String, value: Binding<Double>, range: ClosedRange<Double>,
+                                         step: Double? = nil, text: @escaping () -> String,
+                                         @ViewBuilder below: @escaping () -> Below) -> some View {
+        FullWidthSliderRow(title: title, value: text(), pill: true) {
             Group {
                 if let step {
                     Slider(value: value, in: range, step: step) { editing in edge.setAdjusting(editing, source: "slider") }
@@ -395,6 +516,8 @@ struct EdgeTriggerTab: View {
                 }
             }
             .onChange(of: value.wrappedValue) { _, _ in onChanged() }
+        } below: {
+            below()
         }
     }
 }

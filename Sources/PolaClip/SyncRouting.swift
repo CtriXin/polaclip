@@ -141,6 +141,18 @@ struct DrawerDismissPolicy {
         didSet { if holding { copyDeadline = nil; exitDeadline = nil } }
     }
 
+    /// Settings → 触发区域 实时联调预览 holds the tray open: no outside
+    /// click, pointer leave or copy timer folds it away. Turning it off
+    /// restores the normal rules from a clean slate.
+    var settingsPreview = false {
+        didSet {
+            guard settingsPreview != oldValue else { return }
+            copyDeadline = nil
+            exitDeadline = nil
+            dismissNow = false
+        }
+    }
+
     private(set) var copyDeadline: TimeInterval?
     private(set) var exitDeadline: TimeInterval?
     /// Set by a click outside the drawer: it closes on the very next check.
@@ -160,7 +172,7 @@ struct DrawerDismissPolicy {
 
     /// `keepOpen` (⇧ held) lets several cards be copied in a row.
     mutating func cardCopied(at t: TimeInterval, keepOpen: Bool = false) {
-        guard !pinned, !keepOpen, !holding else { return }
+        guard !pinned, !keepOpen, !holding, !settingsPreview else { return }
         copyDeadline = t + copyDelay
     }
 
@@ -169,7 +181,7 @@ struct DrawerDismissPolicy {
     /// `draggingCard` is a card actually on its way out (a held button
     /// alone does not count, since this click is that button).
     mutating func outsideClick(draggingCard: Bool = false) {
-        guard !pinned, !draggingCard else { return }
+        guard !pinned, !draggingCard, !settingsPreview else { return }
         dismissNow = true
     }
 
@@ -179,13 +191,13 @@ struct DrawerDismissPolicy {
         let inside = safeAreas.contains { $0.insetBy(dx: -exitBuffer, dy: -exitBuffer).contains(p) }
         if inside {
             exitDeadline = nil
-        } else if exitDeadline == nil, !pinned, !draggingOut, !holding {
+        } else if exitDeadline == nil, !pinned, !draggingOut, !holding, !settingsPreview {
             exitDeadline = t + exitDelay
         }
     }
 
     func shouldDismiss(at t: TimeInterval) -> Bool {
-        guard !pinned else { return false }
+        guard !pinned, !settingsPreview else { return false }
         if dismissNow { return true }
         guard !draggingOut, !holding else { return false }
         if let c = copyDeadline, t >= c { return true }

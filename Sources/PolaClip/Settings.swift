@@ -21,6 +21,10 @@ final class PolaSettings: ObservableObject {
         static let sideTrigger = "edge.sideTriggerBehavior"
         static let topGlide = "edge.topGlide"
         static let topGlowStyle = "edge.topGlowStyle"
+        static let notchWingLength = "edge.glow.notchWingLength"
+        static let externalBarLength = "edge.glow.externalBarLength"
+        static let glowLineWidth = "edge.glow.lineWidth"
+        static let livePreview = "settings.livePreview"
         static let trayWidthRatio = "tray.widthRatio"
         static let cardSize = "tray.cardSize"
         static let center = "edge.verticalCenter"
@@ -70,6 +74,33 @@ final class PolaSettings: ObservableObject {
     @Published var topGlide: Bool { didSet { d.set(topGlide, forKey: K.topGlide) } }
     /// 顶部发光形态: 自动 (per screen) / 经典刘海 / 灵动岛 / 顶部光条.
     @Published var topGlowStyle: TopGlowStyle { didSet { d.set(topGlowStyle.rawValue, forKey: K.topGlowStyle) } }
+    /// 刘海两翼长度 (0…80 pt, default 14): 0 = pure U, 14 = subtle lip, 80 = full wings.
+    @Published var notchWingLength: Double {
+        didSet {
+            let c = TopGlowTuning.clamp(notchWingLength, TopGlowTuning.wingRange)
+            if c != notchWingLength { notchWingLength = c }
+            d.set(c, forKey: K.notchWingLength)
+        }
+    }
+    /// 外接屏光条长度 (80…360 pt, default 148): the bar on non-notch screens / 顶部光条.
+    @Published var externalBarLength: Double {
+        didSet {
+            let c = TopGlowTuning.clamp(externalBarLength, TopGlowTuning.barRange)
+            if c != externalBarLength { externalBarLength = c }
+            d.set(c, forKey: K.externalBarLength)
+        }
+    }
+    /// 光带粗细 (1.5…4.5 pt, default 2.2): the contour stroke; bloom = 4.5 × it.
+    @Published var glowLineWidth: Double {
+        didSet {
+            let c = TopGlowTuning.clamp(glowLineWidth, TopGlowTuning.lineWidthRange)
+            if c != glowLineWidth { glowLineWidth = c }
+            d.set(c, forKey: K.glowLineWidth)
+        }
+    }
+    /// 实时联调预览: while 触发区域 is open, light the real control bar and
+    /// open the real tray / drawer beside Settings.
+    @Published var livePreview: Bool { didSet { d.set(livePreview, forKey: K.livePreview) } }
     /// 暗盒宽度: the top tray's width as a share of the active screen (0.45…0.94).
     @Published var trayWidthRatio: Double { didSet { d.set(trayWidthRatio, forKey: K.trayWidthRatio) } }
     /// 卡片尺寸: 小 / 中 / 大 prints in the top tray.
@@ -142,6 +173,10 @@ final class PolaSettings: ObservableObject {
         sideTriggerBehavior = SideTriggerBehavior(rawValue: d.string(forKey: K.sideTrigger) ?? "") ?? .default
         topGlide = bool(K.topGlide, top.glide)
         topGlowStyle = TopGlowStyle.resolve(d.string(forKey: K.topGlowStyle))
+        notchWingLength = double(K.notchWingLength, TopGlowTuning.defaultWing, TopGlowTuning.wingRange)
+        externalBarLength = double(K.externalBarLength, TopGlowTuning.defaultBar, TopGlowTuning.barRange)
+        glowLineWidth = double(K.glowLineWidth, TopGlowTuning.defaultLineWidth, TopGlowTuning.lineWidthRange)
+        livePreview = bool(K.livePreview, true)
         trayWidthRatio = double(K.trayWidthRatio, TrayLayout.defaultWidthRatio, TrayLayout.widthRatioRange)
         cardSize = CardSizePreset(rawValue: d.string(forKey: K.cardSize) ?? "") ?? .default
         verticalCenter = double(K.center, 0.5, EdgeHandleConfig.verticalCenterRange)
@@ -178,6 +213,12 @@ final class PolaSettings: ObservableObject {
                          hitWidth: hitWidth, pullDistance: pullDistance, excludeInnerEdges: excludeInnerEdges)
     }
 
+    /// The live glow dimensions every screen's contour is drawn with.
+    var glowTuning: TopGlowTuning {
+        TopGlowTuning(wingLength: CGFloat(notchWingLength), barLength: CGFloat(externalBarLength),
+                      lineWidth: CGFloat(glowLineWidth))
+    }
+
     var topConfig: TopTriggerConfig {
         TopTriggerConfig(center: topCenter, width: topWidth, dwell: hoverDwellDelay, glide: topGlide)
     }
@@ -198,6 +239,14 @@ final class PolaSettings: ObservableObject {
         hoverDwellDelay = HoverDwell.defaultDelay
         topGlide = def.glide
         topGlowStyle = .default
+        resetGlowDefaults()
+    }
+
+    /// 刘海两翼长度 / 外接屏光条长度 / 光带粗细 back to 14 / 148 / 2.2 pt.
+    func resetGlowDefaults() {
+        notchWingLength = TopGlowTuning.defaultWing
+        externalBarLength = TopGlowTuning.defaultBar
+        glowLineWidth = TopGlowTuning.defaultLineWidth
     }
 
     func resetTrayDefaults() {
@@ -218,6 +267,7 @@ final class PolaSettings: ObservableObject {
         hitWidth = def.hitWidth
         pullDistance = def.pullDistance
         excludeInnerEdges = def.excludeInnerEdges
+        resetGlowDefaults()
     }
 
     // Launch at login, through SMAppService so it shows in Login Items.

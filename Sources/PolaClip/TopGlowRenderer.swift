@@ -18,10 +18,12 @@ enum TopGlowRenderer {
         if let h = TopGlowPath.halves(for: g) {
             let len = TopGlowPath.tracedLength(halfLength: h.halfLength, progress: k)
             for half in [h.left, h.right] {
-                stroke(ctx, half, dash: len, total: h.halfLength, core: traceCore, bloom: traceBloom, alpha: strength)
+                stroke(ctx, half, dash: len, total: h.halfLength, lineWidth: g.lineWidth,
+                       core: traceCore, bloom: traceBloom, alpha: strength)
             }
         } else {
-            fillBar(ctx, TopGlowPath.barPath(g.rect, progress: k), core: traceCore, bloom: traceBloom, alpha: strength)
+            fillBar(ctx, TopGlowPath.barPath(g.rect, progress: k), lineWidth: g.lineWidth,
+                    core: traceCore, bloom: traceBloom, alpha: strength)
         }
     }
 
@@ -31,18 +33,22 @@ enum TopGlowRenderer {
         guard level > 0.01 else { return }
         if let h = TopGlowPath.halves(for: g) {
             for half in [h.left, h.right] {
-                stroke(ctx, half, dash: nil, total: h.halfLength, core: .shutterVermilion, bloom: pulseHalo, alpha: level)
+                stroke(ctx, half, dash: nil, total: h.halfLength, lineWidth: g.lineWidth,
+                       core: .shutterVermilion, bloom: pulseHalo, alpha: level)
             }
         } else {
-            fillBar(ctx, TopGlowPath.barPath(g.rect), core: .shutterVermilion, bloom: pulseHalo, alpha: level)
+            fillBar(ctx, TopGlowPath.barPath(g.rect), lineWidth: g.lineWidth,
+                    core: .shutterVermilion, bloom: pulseHalo, alpha: level)
         }
     }
 
-    /// Settings preview on the real screen: the resolved shape, faint.
+    /// Settings preview on the real screen: the resolved shape at the
+    /// user's live 光带粗细, its bloom scaled to match.
     static func drawOutline(_ ctx: CGContext, _ g: TopGlowGeometry, color: NSColor, alpha: CGFloat) {
         ctx.saveGState()
         ctx.setAlpha(alpha)
-        ctx.setShadow(offset: .zero, blur: 6, color: color.withAlphaComponent(0.8).cgColor)
+        ctx.setShadow(offset: .zero, blur: TopGlowPath.bloomBlur(lineWidth: g.lineWidth) * 0.6,
+                      color: color.withAlphaComponent(0.8).cgColor)
         if g.shape == .bar {
             ctx.addPath(TopGlowPath.barPath(g.rect))
             ctx.setFillColor(color.cgColor)
@@ -50,7 +56,7 @@ enum TopGlowRenderer {
         } else {
             ctx.addPath(TopGlowPath.full(for: g))
             ctx.setStrokeColor(color.cgColor)
-            ctx.setLineWidth(1.4)
+            ctx.setLineWidth(g.lineWidth)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
             ctx.strokePath()
@@ -58,7 +64,7 @@ enum TopGlowRenderer {
         ctx.restoreGState()
     }
 
-    private static func stroke(_ ctx: CGContext, _ path: CGPath, dash: CGFloat?, total: CGFloat,
+    private static func stroke(_ ctx: CGContext, _ path: CGPath, dash: CGFloat?, total: CGFloat, lineWidth: CGFloat,
                                core: NSColor, bloom: NSColor, alpha: CGFloat) {
         if let dash, dash <= 0.01 { return }
         func apply() {
@@ -71,9 +77,9 @@ enum TopGlowRenderer {
         ctx.saveGState()
         ctx.setAlpha(alpha)
         apply()
-        ctx.setShadow(offset: .zero, blur: TopGlowPath.bloomBlur, color: bloom.withAlphaComponent(0.95).cgColor)
+        ctx.setShadow(offset: .zero, blur: TopGlowPath.bloomBlur(lineWidth: lineWidth), color: bloom.withAlphaComponent(0.95).cgColor)
         ctx.setStrokeColor(bloom.withAlphaComponent(0.55).cgColor)
-        ctx.setLineWidth(TopGlowPath.innerLineWidth + 2.6)
+        ctx.setLineWidth(lineWidth + 2.6)
         ctx.strokePath()
         ctx.restoreGState()
         // Crisp bright inner stroke.
@@ -82,16 +88,17 @@ enum TopGlowRenderer {
         apply()
         ctx.setShadow(offset: .zero, blur: 3, color: bloom.cgColor)
         ctx.setStrokeColor(core.cgColor)
-        ctx.setLineWidth(TopGlowPath.innerLineWidth)
+        ctx.setLineWidth(lineWidth)
         ctx.strokePath()
         ctx.restoreGState()
     }
 
-    private static func fillBar(_ ctx: CGContext, _ path: CGPath, core: NSColor, bloom: NSColor, alpha: CGFloat) {
+    private static func fillBar(_ ctx: CGContext, _ path: CGPath, lineWidth: CGFloat,
+                                core: NSColor, bloom: NSColor, alpha: CGFloat) {
         guard !path.boundingBoxOfPath.isEmpty else { return }
         ctx.saveGState()
         ctx.setAlpha(alpha)
-        ctx.setShadow(offset: .zero, blur: TopGlowPath.bloomBlur, color: bloom.withAlphaComponent(0.95).cgColor)
+        ctx.setShadow(offset: .zero, blur: TopGlowPath.bloomBlur(lineWidth: lineWidth), color: bloom.withAlphaComponent(0.95).cgColor)
         ctx.addPath(path)
         ctx.setFillColor(bloom.withAlphaComponent(0.7).cgColor)
         ctx.fillPath()
@@ -109,8 +116,10 @@ enum TopGlowRenderer {
 extension TopGlowGeometry {
     /// Resolves an actual screen.
     @MainActor
-    static func resolve(style: TopGlowStyle, screen: NSScreen, zoneMidX: CGFloat? = nil) -> TopGlowGeometry {
+    static func resolve(style: TopGlowStyle, screen: NSScreen, zoneMidX: CGFloat? = nil,
+                        tuning: TopGlowTuning = .default) -> TopGlowGeometry {
         resolve(style: style, screenFrame: screen.frame, safeAreaTop: screen.safeAreaInsets.top,
-                leftAux: screen.auxiliaryTopLeftArea, rightAux: screen.auxiliaryTopRightArea, zoneMidX: zoneMidX)
+                leftAux: screen.auxiliaryTopLeftArea, rightAux: screen.auxiliaryTopRightArea, zoneMidX: zoneMidX,
+                tuning: tuning)
     }
 }
