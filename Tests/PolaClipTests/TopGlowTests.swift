@@ -89,20 +89,25 @@ final class TopGlowPathTests: XCTestCase {
     func testNotchUContourHugsTheNotch1_5ptOutside() {
         let g = TopGlowGeometry(shape: .notch, rect: notch, cornerRadius: 10, isPhysical: true)
         let box = TopGlowPath.full(for: g).boundingBoxOfPath
-        XCTAssertEqual(box.minX, notch.minX - 1.5, accuracy: 0.01)
-        XCTAssertEqual(box.maxX, notch.maxX + 1.5, accuracy: 0.01)
+        let sr = TopGlowPath.notchShoulderRadius, wing = TopGlowPath.notchWingLength
+        let topY = notch.maxY - TopGlowPath.notchTopWingInset
+        XCTAssertEqual(box.minX, notch.minX - 1.5 - sr - wing, accuracy: 0.01)
+        XCTAssertEqual(box.maxX, notch.maxX + 1.5 + sr + wing, accuracy: 0.01)
         XCTAssertEqual(box.minY, notch.minY - 1.5, accuracy: 0.01)
-        XCTAssertEqual(box.maxY, notch.maxY, accuracy: 0.01)   // open at the bezel
+        XCTAssertEqual(box.maxY, topY, accuracy: 0.01)   // wings 2pt inside the screen edge
         let h = TopGlowPath.notchHalves(notch)
         // Both halves start at the bottom centre and end at the top corners.
         XCTAssertEqual(h.left.boundingBoxOfPath.maxX, notch.midX, accuracy: 0.01)
         XCTAssertEqual(h.right.boundingBoxOfPath.minX, notch.midX, accuracy: 0.01)
-        XCTAssertEqual(h.left.currentPoint, CGPoint(x: notch.minX - 1.5, y: notch.maxY))
-        XCTAssertEqual(h.right.currentPoint, CGPoint(x: notch.maxX + 1.5, y: notch.maxY))
+        XCTAssertEqual(h.left.currentPoint.x, notch.minX - 1.5 - sr - wing, accuracy: 0.01)
+        XCTAssertEqual(h.left.currentPoint.y, topY, accuracy: 0.01)
+        XCTAssertEqual(h.right.currentPoint.x, notch.maxX + 1.5 + sr + wing, accuracy: 0.01)
+        XCTAssertEqual(h.right.currentPoint.y, topY, accuracy: 0.01)
         // Mirror images.
         XCTAssertEqual(h.left.boundingBoxOfPath.width, h.right.boundingBoxOfPath.width, accuracy: 0.01)
-        // (207/2 − 10) + π·10/2 + (39.5 − 10)
-        XCTAssertEqual(h.halfLength, 93.5 + .pi * 5 + 29.5, accuracy: 0.01)
+        // (207/2 − 10) + π·10/2 + (36 − 1... wall) + π·8/2 + wing
+        let wall = (topY - sr) - (notch.minY - 1.5) - 10
+        XCTAssertEqual(h.halfLength, 93.5 + .pi * 5 + wall + .pi * sr / 2 + wing, accuracy: 0.01)
     }
 
     func testIslandOuterRingIsAClosedStadium2ptOutside() {
@@ -145,11 +150,11 @@ final class TopGlowPathTests: XCTestCase {
     /// Renders the U trace and checks it lights from the bottom centre
     /// outward, symmetrically, reaching the bezel only at 100%.
     func testNotchTraceLightsOutwardFromTheBottomCentre() throws {
-        // A 240×70 canvas holding a 160×38 notch flush with its top.
-        let n = CGRect(x: 40, y: 32, width: 160, height: 38)
+        // A 400×70 canvas holding a 160×38 notch flush with its top.
+        let n = CGRect(x: 120, y: 32, width: 160, height: 38)
         let g = TopGlowGeometry(shape: .notch, rect: n, cornerRadius: 10, isPhysical: true)
         func render(_ progress: Double) throws -> (CGPoint) -> UInt8 {
-            let w = 240, h = 70
+            let w = 400, h = 70
             let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -162,8 +167,10 @@ final class TopGlowPathTests: XCTestCase {
             }
         }
         let bottomCentre = CGPoint(x: n.midX, y: n.minY - 1.5)
-        let leftTop = CGPoint(x: n.minX - 1.5, y: n.maxY - 2)
-        let rightTop = CGPoint(x: n.maxX + 1.5, y: n.maxY - 2)
+        let tipOff = TopGlowPath.notchShoulderRadius + TopGlowPath.notchWingLength - 2
+        let topY = n.maxY - TopGlowPath.notchTopWingInset
+        let leftTop = CGPoint(x: n.minX - 1.5 - tipOff, y: topY - 0.5)
+        let rightTop = CGPoint(x: n.maxX + 1.5 + tipOff, y: topY - 0.5)
         let early = try render(0.1)
         XCTAssertGreaterThan(early(bottomCentre), 200)
         XCTAssertLessThan(early(leftTop), 40)

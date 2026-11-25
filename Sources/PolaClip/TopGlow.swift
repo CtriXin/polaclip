@@ -153,23 +153,33 @@ enum TopGlowPath {
         let halfLength: CGFloat
     }
 
-    /// The U contour 1.5 pt outside the notch: up the walls to the bezel,
-    /// round 10 pt corners at the bottom. Open at the top.
-    static func notchHalves(_ notch: CGRect, radius: CGFloat = notchCornerRadius) -> Halves {
+    static let notchWingLength: CGFloat = 68
+    static let notchShoulderRadius: CGFloat = 8
+    /// Keeps the top wings just inside the screen edge so they never clip.
+    static let notchTopWingInset: CGFloat = 2
+
+    /// The winged contour 1.5 pt outside the notch (`──╰───────╯──`): round
+    /// the bottom corners, up the walls, a concave shoulder, then a wing
+    /// running outward along the top screen edge.
+    static func notchHalves(_ notch: CGRect, radius: CGFloat = notchCornerRadius,
+                            wing: CGFloat = notchWingLength) -> Halves {
         let o = notchOutset
         let minX = notch.minX - o, maxX = notch.maxX + o
-        let minY = notch.minY - o, top = notch.maxY
-        let r = max(0, min(radius, (maxX - minX) / 2, top - minY))
+        let minY = notch.minY - o, topY = notch.maxY - notchTopWingInset
+        let r = max(0, min(radius, (maxX - minX) / 2, topY - minY))
+        let sr = max(0, min(notchShoulderRadius, topY - minY - r))
         let mid = (minX + maxX) / 2
         func half(_ wallX: CGFloat, _ dir: CGFloat) -> CGPath {
             let p = CGMutablePath()
             p.move(to: CGPoint(x: mid, y: minY))
             p.addLine(to: CGPoint(x: wallX - dir * r, y: minY))
             p.addArc(tangent1End: CGPoint(x: wallX, y: minY), tangent2End: CGPoint(x: wallX, y: minY + r), radius: r)
-            p.addLine(to: CGPoint(x: wallX, y: top))
+            p.addLine(to: CGPoint(x: wallX, y: topY - sr))
+            p.addArc(tangent1End: CGPoint(x: wallX, y: topY), tangent2End: CGPoint(x: wallX + dir * sr, y: topY), radius: sr)
+            p.addLine(to: CGPoint(x: wallX + dir * (sr + wing), y: topY))
             return p
         }
-        let length = ((maxX - minX) / 2 - r) + .pi * r / 2 + (top - minY - r)
+        let length = ((maxX - minX) / 2 - r) + .pi * r / 2 + (topY - sr - minY - r) + .pi * sr / 2 + wing
         return Halves(left: half(minX, -1), right: half(maxX, 1), halfLength: length)
     }
 
