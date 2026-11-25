@@ -104,7 +104,12 @@ func jq(s string) string { // JSON-escaped rendering used in the spec tables
 
 // ---------- vector registry & checks ----------
 
-type vec struct{ id, val string }
+// vec is one §14 row: val is the exact spec-table cell text; raw is the
+// decoded value when the spec renders it JSON-escaped (AAD / canonical strings).
+type vec struct {
+	id, val, raw string
+	quoted       bool
+}
 
 var (
 	vectors []vec
@@ -112,7 +117,12 @@ var (
 	fails   int
 )
 
-func put(id, val string) { vectors = append(vectors, vec{id, val}) }
+func put(id, val string) { vectors = append(vectors, vec{id: id, val: val, raw: val}) }
+
+// putQ registers a vector the spec renders as a JSON-escaped string.
+func putQ(id, raw string) {
+	vectors = append(vectors, vec{id: id, val: jq(raw), raw: raw, quoted: true})
+}
 
 func check(name string, ok bool) {
 	checks++
@@ -400,6 +410,9 @@ func sas6(th, dh []byte) string {
 
 func main() {
 	checkPath := flag.String("check", "", "path to PROTOCOL_V3.md; compare every §14 vector row against recomputed values")
+	exportPath := flag.String("export-json", "", "write the machine-readable vector file (spec/v3/vectors.json) to this path")
+	verifyPath := flag.String("verify-json", "", "compare an existing vectors.json against the recomputed vectors")
+	quiet := flag.Bool("q", false, "do not print every vector")
 	flag.Parse()
 
 	// RFC 5869 A.1 sanity for the hand-written HKDF.
@@ -438,13 +451,17 @@ func main() {
 	nonceText := seq(0x00, 12)
 	ctText := gcmSeal(k.content, nonceText, textInner, oText.aad())
 	envText := oText.json(b64u(nonceText), b64u(ctText))
-	put("E2", jq(string(oText.aad())))
+	putQ("E2", string(oText.aad()))
 	put("E3", hx(sha(oText.aad())))
 	put("E4", string(textHdr))
 	put("E5", hx(textInner))
 	put("E6", b64u(nonceText))
 	put("E7", b64u(ctText))
 	put("E8", envText)
+	cases.Envelopes = append(cases.Envelopes, envelopeCase{Name: "text",
+		Vectors:       map[string]string{"aad": "E2", "header_json": "E4", "inner": "E5", "nonce": "E6", "ciphertext": "E7", "envelope_json": "E8"},
+		ContentKeyHex: hx(k.content), Outer: outerOf(oText), AAD: string(oText.aad()), InnerKind: "text", RawHex: hx(textRaw),
+		HeaderJSON: string(textHdr), InnerHex: hx(textInner), Nonce: b64u(nonceText), Ciphertext: b64u(ctText), EnvelopeJSON: envText})
 
 	pt, err := gcmOpen(k.content, nonceText, ctText, oText.aad())
 	check("E text decrypt", err == nil && bytes.Equal(pt, textInner))
@@ -509,6 +526,30 @@ func main() {
 	for _, name := range []string{"T1 ephemeral 0->1", "T2 room_id", "T3 meta_kind text->image", "T4 target broadcast->directed", "T5 seq 42->43", "T6 key_epoch label 1->2", "T7 ciphertext bitflip", "T8 old/new epoch key (content_key_2)"} {
 		check("tamper "+name, tamper[name]() != nil)
 	}
+	{
+		mut := func(f func(o *outer)) []byte { o := oText; f(&o); return o.aad() }
+		flip := append([]byte{}, ctText...)
+		flip[0] ^= 1
+		for _, t := range []struct {
+			id, desc string
+			key, ct  []byte
+			aad      []byte
+		}{
+			{"T1", "AAD ephemeral 0->1", k.content, ctText, mut(func(o *outer) { o.ephemeral = true })},
+			{"T2", "AAD room_id -> ffeeddccbbaa99887766554433221100", k.content, ctText, mut(func(o *outer) { o.room = "ffeeddccbbaa99887766554433221100" })},
+			{"T3", "AAD meta_kind text->image", k.content, ctText, mut(func(o *outer) { o.metaKind = "image" })},
+			{"T4", "AAD target_device_id \"\" -> owner (broadcast->directed)", k.content, ctText, mut(func(o *outer) { o.target = ownerDevID })},
+			{"T5", "AAD seq 42->43", k.content, ctText, mut(func(o *outer) { o.seq = 43 })},
+			{"T6", "AAD key_epoch 1->2 (key still K2)", k.content, ctText, mut(func(o *outer) { o.epoch = 2 })},
+			{"T7", "ciphertext first byte bit-flip", k.content, flip, oText.aad()},
+			{"T8", "decrypt epoch-1 ciphertext with content_key_2 (K13)", k.content2, ctText, oText.aad()},
+		} {
+			cases.Negative = append(cases.Negative, negGCM(t.id, "E", t.desc+" on E7", t.key, nonceText, t.ct, t.aad, "auth_fail"))
+		}
+		cases.Negative = append(cases.Negative,
+			negativeCase{ID: "T9", Group: "E", Desc: "E5 zero-padded to 256 bytes", Op: "parse_inner", InnerHex: hx(padded), MetaKind: "text", Ephemeral: boolp(false), RawHex: hx(textRaw), Expect: "accept"},
+			negativeCase{ID: "T10", Group: "E", Desc: "T9 with last pad byte 0x01", Op: "parse_inner", InnerHex: hx(bad), MetaKind: "text", Ephemeral: boolp(false), Expect: "reject"})
+	}
 
 	// E12–E15: OTP = outer meta_kind "text" + ephemeral, inner kind "otp"
 	otpRaw := []byte("482916")
@@ -517,7 +558,7 @@ func main() {
 	oOtp := outer{roomID, 1, deviceID, instance, 43, ts, "text", true, 60, ""}
 	nonceOtp := seq(0x40, 12)
 	ctOtp := gcmSeal(k.content, nonceOtp, otpInner, oOtp.aad())
-	put("E9", jq(string(oOtp.aad())))
+	putQ("E9", string(oOtp.aad()))
 	put("E10", string(otpHdr))
 	put("E11", b64u(nonceOtp))
 	put("E12", b64u(ctOtp))
@@ -528,6 +569,12 @@ func main() {
 	oOtpNE.ephemeral = false
 	_, _, errNE := parseInner(otpInner, oOtpNE)
 	check("E otp without ephemeral rejected by inner rule", errNE != nil)
+	cases.Negative = append(cases.Negative, negativeCase{ID: "T11", Group: "E", Desc: "otp inner (E10) with outer ephemeral=false", Op: "parse_inner",
+		InnerHex: hx(otpInner), MetaKind: "text", Ephemeral: boolp(false), Expect: "reject"})
+	cases.Envelopes = append(cases.Envelopes, envelopeCase{Name: "otp",
+		Vectors:       map[string]string{"aad": "E9", "header_json": "E10", "nonce": "E11", "ciphertext": "E12"},
+		ContentKeyHex: hx(k.content), Outer: outerOf(oOtp), AAD: string(oOtp.aad()), InnerKind: "otp", RawHex: hx(otpRaw),
+		HeaderJSON: string(otpHdr), InnerHex: hx(otpInner), Nonce: b64u(nonceOtp), Ciphertext: b64u(ctOtp), EnvelopeJSON: oOtp.json(b64u(nonceOtp), b64u(ctOtp))})
 
 	// E16–E20: image (binary framing, no inner base64)
 	imgRaw := mustHex("89504e470d0a1a0a0000000d49484452")
@@ -536,7 +583,7 @@ func main() {
 	oImg := outer{roomID, 1, deviceID, instance, 44, ts, "image", false, 0, ownerDevID}
 	nonceImg := seq(0x50, 12)
 	ctImg := gcmSeal(k.content, nonceImg, imgInner, oImg.aad())
-	put("E13", jq(string(oImg.aad())))
+	putQ("E13", string(oImg.aad()))
 	put("E14", string(imgHdr))
 	put("E15", hx(imgInner))
 	put("E16", b64u(nonceImg))
@@ -545,6 +592,10 @@ func main() {
 	hI, rawI, errI2 := parseInner(ptI, oImg)
 	check("E image roundtrip", errI == nil && errI2 == nil && hI.Mime == "image/png" && bytes.Equal(rawI, imgRaw))
 	check("E image ct = inner+16 (no base64 inflation)", len(ctImg) == len(imgInner)+16)
+	cases.Envelopes = append(cases.Envelopes, envelopeCase{Name: "image",
+		Vectors:       map[string]string{"aad": "E13", "header_json": "E14", "inner": "E15", "nonce": "E16", "ciphertext": "E17"},
+		ContentKeyHex: hx(k.content), Outer: outerOf(oImg), AAD: string(oImg.aad()), InnerKind: "image", Mime: "image/png", RawHex: hx(imgRaw),
+		HeaderJSON: string(imgHdr), InnerHex: hx(imgInner), Nonce: b64u(nonceImg), Ciphertext: b64u(ctImg), EnvelopeJSON: oImg.json(b64u(nonceImg), b64u(ctImg))})
 
 	// L: size budget for §4.3 (S5).
 	worst := outer{roomID, 4294967295, deviceID, instance, 9007199254740991, 9999999999, "image", false, 3600, ownerDevID}
@@ -580,20 +631,49 @@ func main() {
 	var qb map[string]any
 	check("L7 valid JSON with exactly error+limit", json.Unmarshal([]byte(quotaBody), &qb) == nil && len(qb) == 2)
 	check("L private -rooms default = token", defaultRooms("private") == "token" && defaultRooms("public") == "open")
+	{
+		prof := func(l map[string]int, rooms string) map[string]any {
+			m := map[string]any{"rooms": rooms, "rooms_per_ip_hour": 5}
+			for k, v := range l {
+				m[k] = v
+			}
+			return m
+		}
+		sc := func(profile, kind string, raw, limit int) sizeCheck {
+			ct := 4 + maxHeader + raw + 16
+			e := "accept"
+			if ct > limit+envelopeOverhead {
+				e = "quota"
+			}
+			return sizeCheck{profile, kind, maxHeader, raw, ct, limit + envelopeOverhead, e}
+		}
+		cases.Limits = limitsDoc{
+			Constants: map[string]int{"MAX_BODY": maxBody, "MAX_HEADER": maxHeader, "MAX_RAW_BYTES": maxRawBytes, "ENVELOPE_OVERHEAD": envelopeOverhead,
+				"COMMIT_QUOTA_PER_MODE": commitQuotaPerMode, "SAS_ATTEMPTS": sasAttempts, "PAIR_WINDOW_SECONDS": 120},
+			Profiles: map[string]map[string]any{"public": prof(publicLimits, defaultRooms("public")), "private": prof(privateLimits, defaultRooms("private"))},
+			Sizes: []sizeCheck{
+				sc("public", "image", publicMaxImage, publicMaxImage), sc("public", "image", publicMaxImage+1, publicMaxImage),
+				sc("public", "text", publicMaxText, publicMaxText), sc("public", "text", publicMaxText+1, publicMaxText),
+				sc("private", "image", maxRawBytes, maxRawBytes),
+			},
+			QuotaBody: quotaBody,
+			Limits:    []string{"max_text_bytes", "max_image_bytes", "max_devices_per_room", "max_clips_per_min", "max_bytes_per_day", "rooms_per_ip_hour"},
+		}
+	}
 
 	// ---------- R: request signatures ----------
 	reqNonce := b64u(seq(0x00, 16))
 	clipPath := "/r/" + roomID + "/api/clip"
 	put("R1", hx(sha([]byte(envText))))
 	canon := canonical("POLA3-REQ", "POST", clipPath, "", deviceID, ts, reqNonce, []byte(envText))
-	put("R2", jq(canon))
+	putQ("R2", canon)
 	sig := b64u(mac(k.relayAuth, []byte(canon)))
 	put("R3", sig)
 	canonOwner := canonical("POLA3-OWNER", "POST", clipPath, "", deviceID, ts, reqNonce, []byte(envText))
 	put("R4", b64u(mac(k.ownerRelay, []byte(canonOwner))))
 	evQuery := "meta=1&since=AAECAwQF:7"
 	canonEv := canonical("POLA3-REQ", "GET", "/r/"+roomID+"/api/events", evQuery, deviceID, ts, reqNonce, nil)
-	put("R5", jq(canonEv))
+	putQ("R5", canonEv)
 	put("R6", b64u(mac(k.relayAuth, []byte(canonEv))))
 	canonLan := canonical("POLA3-REQ", "POST", "/api/clip", "", deviceID, ts, reqNonce, []byte(envText))
 	put("R7", b64u(mac(k.groupMac, []byte(canonLan))))
@@ -615,6 +695,22 @@ func main() {
 	put("R13", b64u(mac(adminToken, []byte(canonical("POLA3-ADMIN", "POST", initPath, "", deviceID, ts, reqNonce, []byte(initBody))))))
 	var im map[string]any
 	check("R10 valid JSON", json.Unmarshal([]byte(initBody), &im) == nil)
+	{
+		rc := func(id, label, method, path, q, body, keyRef string, key []byte) requestCase {
+			c := canonical(label, method, path, q, deviceID, ts, reqNonce, []byte(body))
+			return requestCase{id, label, method, path, q, deviceID, ts, reqNonce, body, hx(sha([]byte(body))), keyRef, hx(key), c, b64u(mac(key, []byte(c)))}
+		}
+		cases.Requests = []requestCase{
+			rc("R3", "POLA3-REQ", "POST", clipPath, "", envText, "K9", k.relayAuth),
+			rc("R4", "POLA3-OWNER", "POST", clipPath, "", envText, "K5", k.ownerRelay),
+			rc("R6", "POLA3-REQ", "GET", "/r/"+roomID+"/api/events", evQuery, "", "K9", k.relayAuth),
+			rc("R7", "POLA3-REQ", "POST", "/api/clip", "", envText, "K3", k.groupMac),
+			rc("R11", "POLA3-REQ", "POST", initPath, "", initBody, "K9", k.relayAuth),
+			rc("R13", "POLA3-ADMIN", "POST", initPath, "", initBody, "R12", adminToken),
+		}
+		unstripped := b64u(mac(k.relayAuth, []byte(canonical("POLA3-REQ", "POST", "/polaclip"+clipPath, "", deviceID, ts, reqNonce, []byte(envText)))))
+		cases.BasePath = basePathCase{relayBaseURL, full, sp, sig, unstripped, unstripped != sig}
+	}
 
 	// ---------- X: mailbox (rekey / roster), LAN ----------
 	nonceRk := seq(0x10, 12)
@@ -622,7 +718,7 @@ func main() {
 	roster2 := fmt.Sprintf(`[{"device_id":"%s","name":"Owner Mac","platform":"macos","role":"owner"},{"device_id":"%s","name":"Test Pixel","platform":"android","role":"member"}]`, ownerDevID, deviceID)
 	rkPT := fmt.Sprintf(`{"v":3,"kind":"rekey","key_epoch":2,"roster_rev":2,"group_secret":"%s","roster":%s,"issued_by":"%s","ts":%d}`, b64u(seq(0x60, 32)), roster2, ownerDevID, ts)
 	rkCT := gcmSeal(k.wrap, nonceRk, []byte(rkPT), rkAAD)
-	put("X1", jq(string(rkAAD)))
+	putQ("X1", string(rkAAD))
 	put("X2", rkPT)
 	put("X3", b64u(rkCT))
 	_, errRk := gcmOpen(k.wrap, nonceRk, rkCT, rkAAD)
@@ -643,12 +739,27 @@ func main() {
 	roster1 := fmt.Sprintf(`[{"device_id":"%s","name":"Owner Mac","platform":"macos","role":"owner"},{"device_id":"%s","name":"Test Pixel","platform":"android","role":"member"},{"device_id":"%s","name":"Office PC","platform":"windows","role":"member"}]`, ownerDevID, deviceID, thirdDevID)
 	roPT := fmt.Sprintf(`{"v":3,"kind":"roster","key_epoch":1,"roster_rev":3,"roster":%s,"issued_by":"%s","ts":%d}`, roster1, ownerDevID, ts)
 	roCT := gcmSeal(k.wrap, nonceRo, []byte(roPT), roAAD)
-	put("X4", jq(string(roAAD)))
+	putQ("X4", string(roAAD))
 	put("X5", roPT)
 	put("X6", b64u(roCT))
 	_, errRo := gcmOpen(k.wrap, nonceRo, roCT, roAAD)
 	check("X roster roundtrip", errRo == nil)
 	check("X5 valid JSON", json.Unmarshal([]byte(roPT), &im) == nil)
+	{
+		mb := func(id, kind string, epoch uint32, rev uint64, nonce []byte, aad []byte, pt string, ct []byte) mailboxCase {
+			msg := fmt.Sprintf(`{"v":3,"kind":"%s","room_id":"%s","device_id":"%s","key_epoch":%d,"roster_rev":%d,"nonce":"%s","ciphertext":"%s"}`,
+				kind, roomID, deviceID, epoch, rev, b64u(nonce), b64u(ct))
+			return mailboxCase{id, kind, deviceID, epoch, rev, hx(k.wrap), b64u(nonce), string(aad), pt, b64u(ct), json.RawMessage(msg)}
+		}
+		cases.Mailbox = []mailboxCase{
+			mb("X3", "rekey", 2, 2, nonceRk, rkAAD, rkPT, rkCT),
+			mb("X6", "roster", 1, 3, nonceRo, roAAD, roPT, roCT),
+		}
+		cases.Negative = append(cases.Negative,
+			negGCM("X-N1", "X", "X3 opened with AAD kind=roster", k.wrap, nonceRk, rkCT, mboxAAD("roster", roomID, deviceID, 2, 2), "auth_fail"),
+			negGCM("X-N2", "X", "X3 opened with AAD roster_rev=1", k.wrap, nonceRk, rkCT, mboxAAD("rekey", roomID, deviceID, 2, 1), "auth_fail"),
+			negGCM("X-N3", "X", "X3 opened with group_mac_key_1 (K3)", k.groupMac, nonceRk, rkCT, rkAAD, "auth_fail"))
+	}
 
 	// ---------- single-owner invariants (N1) ----------
 	for _, mb := range []struct{ name, pt string }{{"X2", rkPT}, {"X5", roPT}} {
@@ -687,6 +798,9 @@ func main() {
 		check("N1 kicked device cannot open remaining member's rekey", eK != nil)
 		_, eK2 := gcmOpen(kickedWrap, nonceRk, rkCT, mboxAAD("rekey", roomID, kickedID, 2, 2))
 		check("N1 kicked device cannot open rekey even with own AAD", eK2 != nil)
+		cases.Negative = append(cases.Negative,
+			negGCM("X-N4", "X", "kicked device (d0..df, device_secret d0..ef) wrap_key opening X3", kickedWrap, nonceRk, rkCT, rkAAD, "auth_fail"),
+			negGCM("X-N5", "X", "kicked device wrap_key opening X3 with its own recipient AAD", kickedWrap, nonceRk, rkCT, mboxAAD("rekey", roomID, kickedID, 2, 2), "auth_fail"))
 		ptRk, _ := gcmOpen(k.wrap, nonceRk, rkCT, rkAAD)
 		var rk struct {
 			GroupSecret string `json:"group_secret"`
@@ -716,6 +830,18 @@ func main() {
 	check("X11 len <= 256", len(lanHint) <= 256)
 	_, errLh := gcmOpen(k.content, nonceLh, lhCT, []byte("POLA3-LANHINT\n"+roomID+"\n1\n"+ownerDevID))
 	check("X lan_hint device tamper fails", errLh != nil)
+	{
+		cases.Negative = append(cases.Negative, negGCM("X-N6", "X", "X11 lan_hint opened with owner device_id in AAD", k.content, nonceLh, lhCT,
+			[]byte("POLA3-LANHINT\n"+roomID+"\n1\n"+ownerDevID), "auth_fail"))
+		l := &cases.LAN
+		l.LanHint.LanURL, l.LanHint.RoomID, l.LanHint.KeyEpoch, l.LanHint.DeviceID = string(lanURL), roomID, 1, deviceID
+		l.LanHint.ContentKeyHex, l.LanHint.Nonce, l.LanHint.AAD, l.LanHint.Value = hx(k.content), b64u(nonceLh), string(lhAAD), lanHint
+		hm := "POLA3-LAN-HELLO\n" + roomID + "\n" + deviceID + "\n" + b64u(helloN)
+		l.Hello.RoomID, l.Hello.DeviceID, l.Hello.N, l.Hello.GroupMacHex = roomID, deviceID, b64u(helloN), hx(k.groupMac)
+		l.Hello.Message, l.Hello.Proof = hm, b64u(mac(k.groupMac, []byte(hm)))
+		mm := "POLA3-MDNS\n" + roomID + "\n" + strconv.FormatInt(day, 10)
+		l.MDNS.RoomID, l.MDNS.Ts, l.MDNS.Day, l.MDNS.GroupMacHex, l.MDNS.Message, l.MDNS.Tag = roomID, ts, day, hx(k.groupMac), mm, b64u(rt)
+	}
 
 	// ---------- P: pairing ----------
 	eJ := sha([]byte("polaclip-v3-test-eJ"))
@@ -786,6 +912,25 @@ func main() {
 	put("P26", b64u(slotToken))
 	put("P27", b64u(sha(slotToken)))
 	check("P SAS 6 digits", len(lan.sas) == 6 && len(inv.sas) == 6)
+	{
+		p := &cases.Pairing
+		p.Name, p.Platform, p.EJPrivHex, p.EHPrivHex = string(name), string(platform), hx(eJ), hx(eH)
+		p.EJ, p.EH, p.ZHex, p.DHHex = b64u(EJ), b64u(EH), hx(zJ), hx(dh)
+		p.NJ, p.NH, p.SessionID, p.Commit = b64u(nJ), b64u(nH), b64u(sid), b64u(commit)
+		pm := func(mode string, s []byte, o pairOut) pairMode {
+			return pairMode{mode, hx(s), hx(o.th), hx(o.kSeal), hx(o.kConf), b64u(o.proofJ), b64u(o.proofH), o.sas}
+		}
+		p.Modes = []pairMode{pm("lan", nil, lan), pm("invite", inviteToken, inv)}
+		p.Grant.Mode, p.Grant.Plaintext, p.Grant.Nonce = "lan", string(grantPT), b64u(nonceGr)
+		p.Grant.AADHex, p.Grant.Ciphertext = hx(append([]byte("POLA3-GRANT"), lan.th...)), b64u(grantCT)
+		p.InviteToken, p.SlotToken, p.SlotTokenHash = b64u(inviteToken), b64u(slotToken), b64u(sha(slotToken))
+		p.WrongInviteToken, p.WrongProofJ = b64u(wrongTok), b64u(wrong.proofJ)
+		cases.Negative = append(cases.Negative,
+			negativeCase{ID: "P-N1", Group: "P", Desc: "proof_J computed with invite_token last byte ^0x01 (P25) MUST NOT equal P22; host rejects", Op: "proof",
+				Got: b64u(wrong.proofJ), MustDiffer: b64u(inv.proofJ), Expect: "mismatch"},
+			negGCM("P-N2", "P", "lan grant (P17) opened with invite k_seal (P20)", inv.kSeal, nonceGr, grantCT, append([]byte("POLA3-GRANT"), lan.th...), "auth_fail"),
+			negGCM("P-N3", "P", "lan grant (P17) opened with AAD bound to invite TH (P19)", lan.kSeal, nonceGr, grantCT, append([]byte("POLA3-GRANT"), inv.th...), "auth_fail"))
+	}
 
 	// ---------- N2: slot token on LAN hub + separate commit quotas ----------
 	{
@@ -802,6 +947,31 @@ func main() {
 		w.commit("invite", slotToken)
 		check("N2 4th invite commit -> 429", w.commit("invite", slotToken) == 429)
 		check("N2 rejected commits consumed no quota", w.commits["lan"] == 3 && w.commits["invite"] == 3)
+	}
+	{
+		w := newWindow(slotToken)
+		sc := pwScenario{Name: "N2 slot token + separate lan/invite commit quotas"}
+		step := func(mode, slot string) {
+			var hdr []byte
+			switch slot {
+			case "valid":
+				hdr = slotToken
+			case "wrong":
+				hdr = mac(wrongTok, []byte("POLA3-SLOT-TOKEN"))
+			}
+			sc.Steps = append(sc.Steps, pwStep{Op: "commit", Mode: mode, SlotToken: slot, Status: w.commit(mode, hdr)})
+		}
+		step("invite", "none")
+		step("invite", "wrong")
+		step("lan", "valid")
+		for i := 0; i < 4; i++ {
+			step("lan", "none")
+		}
+		for i := 0; i < 4; i++ {
+			step("invite", "valid")
+		}
+		sc.Commits = map[string]int{"lan": w.commits["lan"], "invite": w.commits["invite"]}
+		cases.PairWindow = append(cases.PairWindow, sc)
 	}
 	// ---------- N3: 3 SAS attempts; candidate set bounded by one mode's quota ----------
 	{
@@ -833,16 +1003,61 @@ func main() {
 		bound := float64(commitQuotaPerMode*sasAttempts) / sasModulus
 		check("N3 bound = 9e-6 and < 1e-5", bound == 9e-6 && bound < 1e-5)
 	}
+	{
+		rec := func(name string, ss []pairSession, codes []string, extraCommit bool) {
+			w := newWindow(slotToken)
+			w.sessions = ss
+			sc := pwScenario{Name: name}
+			for _, s := range ss {
+				sc.Sessions = append(sc.Sessions, pwSession{s.mode, s.sas, s.ok})
+			}
+			for _, c := range codes {
+				idx, open := w.enterSAS(c)
+				sc.Steps = append(sc.Steps, pwStep{Op: "enter_sas", SAS: c, Match: intp(idx), WindowOpen: boolp(open)})
+			}
+			if extraCommit {
+				sc.Steps = append(sc.Steps, pwStep{Op: "commit", Mode: "lan", SlotToken: "none", Status: w.commit("lan", nil)})
+			}
+			cases.PairWindow = append(cases.PairWindow, sc)
+		}
+		rec("N3 invite candidates only; two misses keep window; third matches and closes",
+			[]pairSession{{"lan", "111111", true}, {"lan", "222222", true}, {"lan", "333333", true}, {"invite", inv.sas, true}},
+			[]string{"111111", "000000", inv.sas}, false)
+		rec("N3 unverified sessions never match; third miss closes; later commit 404",
+			[]pairSession{{"lan", lan.sas, true}, {"lan", "999999", false}}, []string{"123456", "999999", "654321"}, true)
+		rec("N3 >=2 simultaneous matches close the window without enrolling",
+			[]pairSession{{"lan", "424242", true}, {"lan", "424242", true}}, []string{"424242"}, false)
+	}
 
 	// ---------- output ----------
-	for _, v := range vectors {
-		fmt.Printf("%-4s %s\n", v.id, v.val)
+	if !*quiet {
+		for _, v := range vectors {
+			fmt.Printf("%-4s %s\n", v.id, v.val)
+		}
 	}
 	fmt.Printf("\nvectors: %d, self-checks: %d, self-check failures: %d\n", len(vectors), checks, fails)
 
 	if *checkPath != "" {
 		matched, mism := compareSpec(*checkPath)
 		fmt.Printf("spec compare: %d/%d vectors matched, %d mismatched/missing\n", matched, len(vectors), mism)
+		if mism > 0 {
+			fails++
+		}
+	}
+	if *exportPath != "" {
+		if fails > 0 {
+			fmt.Fprintln(os.Stderr, "refusing to export: self-check failures")
+			os.Exit(1)
+		}
+		if err := exportJSON(*exportPath); err != nil {
+			fmt.Fprintln(os.Stderr, "export:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("exported %d vectors + %d negative cases to %s\n", len(vectors), len(cases.Negative), *exportPath)
+	}
+	if *verifyPath != "" {
+		matched, mism := verifyJSON(*verifyPath)
+		fmt.Printf("json compare: %d/%d vectors matched, %d mismatched/missing\n", matched, len(vectors), mism)
 		if mism > 0 {
 			fails++
 		}
