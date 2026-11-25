@@ -216,7 +216,7 @@ public final class SettingsActivity extends Activity {
         if (hosts.isEmpty()) {
             boolean waited = System.currentTimeMillis() - discoveryStartedAt > 8000;
             lanHint.setText(!browsing && waited
-                    ? "未发现局域网主机。请确认同一 Wi-Fi 下电脑已开启「作为主机」，或扫码加入上方的 E2EE 同步组。"
+                    ? "未发现局域网主机。请确认同一 Wi-Fi 下电脑已点击「添加新设备」，或扫码加入上方的 E2EE 同步组。"
                     : "正在搜索同一 Wi-Fi 下的 PolaClip v3 主机…");
             lanHint.setVisibility(View.VISIBLE);
             return;
@@ -550,8 +550,8 @@ public final class SettingsActivity extends Activity {
         pairHead.addView(ui.label("加入或创建同步组", 15f, ui.text(), true));
         pair.addView(pairHead);
 
-        TextView pairSub = ui.label("扫描或粘贴电脑「添加设备」生成的 polaclip://v3/pair 邀请；本机会显示 6 位校验码，在电脑上输入即完成配对。"
-                + "同一 Wi-Fi 下自动 250ms " + V3Sync.LABEL_LAN_DIRECT + "，否则走 " + V3Sync.LABEL_RELAY + "。", 12.5f, ui.muted(), false);
+        TextView pairSub = ui.label("已内置公共 E2EE 中继 " + ClipFormat.host(RelayConfig.DEFAULT_RELAY_URL)
+                + " · 同一 Wi-Fi 下自动走 " + V3Sync.LABEL_LAN_DIRECT + "。\n扫描或粘贴电脑「添加新设备」生成的邀请链接，本机会显示 6 位校验码，回电脑输入即可加密入组。", 12.5f, ui.muted(), false);
         pairSub.setLineSpacing(ui.dp(3), 1f);
         pairSub.setPadding(0, ui.dp(6), 0, ui.dp(12));
         pair.addView(pairSub);
@@ -569,7 +569,7 @@ public final class SettingsActivity extends Activity {
         row1.addView(paste, new LinearLayout.LayoutParams(0, -2, 1f));
         pair.addView(row1, new LinearLayout.LayoutParams(-1, -2));
 
-        createGroupBtn = ui.actionButton(R.drawable.ic_lock, "创建同步组（本机为主机）", 4);
+        createGroupBtn = ui.actionButton(R.drawable.ic_lock, "一键创建 E2EE 同步组（本机为主机）", 4);
         createGroupBtn.setOnClickListener(v -> confirmCreateGroup());
         pair.addView(createGroupBtn, ui.fullWidth(8));
 
@@ -839,7 +839,7 @@ public final class SettingsActivity extends Activity {
 
         deviceInput = styledInput("本机设备名，如 z-fold8", InputType.TYPE_CLASS_TEXT);
         cfgCard.addView(deviceInput);
-        relayInput = styledInput("中继地址，如 " + RelayConfig.EXAMPLE_RELAY_URL, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        relayInput = styledInput("留空默认使用内置中继：" + RelayConfig.DEFAULT_RELAY_URL, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         cfgCard.addView(relayInput, ui.fullWidth(8));
         relayNote = ui.label("", 11.5f, ui.muted(), false);
         relayNote.setPadding(ui.dp(2), ui.dp(6), 0, 0);
@@ -912,25 +912,29 @@ public final class SettingsActivity extends Activity {
             if (relayInput != null) relayInput.requestFocus();
             return;
         }
+        final boolean isBuiltinPublic = RelayConfig.DEFAULT_RELAY_URL.equals(relay);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(ui.dp(22), ui.dp(8), ui.dp(22), 0);
-        TextView msg = ui.label("将在中继（完整地址）：\n" + relay + "\n创建一个只有本机可管理的端到端加密同步组。\n\n"
+        TextView msg = ui.label("将在中继：\n" + relay + "\n创建端到端加密（E2EE）同步组，同一 Wi-Fi 下自动局域网直连。\n\n"
                 + (SyncPrefs.isPaired(this) ? "⚠ 将替换当前配对（原组的密钥会被删除）。\n\n" : "")
-                + "自建的私有中继（默认 -rooms=token）需要输入管理口令；公共中继可留空。", 13f, ui.muted(), false);
+                + (isBuiltinPublic ? "使用内置公共中继无需管理口令，直接点下方按钮即可建组。"
+                        : "自建私有中继（-profile private）需要填写管理口令；公共中继可留空。"), 13f, ui.muted(), false);
         msg.setLineSpacing(ui.dp(3), 1f);
         box.addView(msg);
-        final EditText admin = styledInput("中继管理口令（可选，不会发送或保存）", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        box.addView(admin, ui.fullWidth(12));
+        final EditText admin = isBuiltinPublic ? null
+                : styledInput("私有中继管理口令（可选，不会发送或保存）", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        if (admin != null) box.addView(admin, ui.fullWidth(12));
         new AlertDialog.Builder(this)
                 .setTitle("创建 E2EE 同步组？")
                 .setView(box)
                 .setPositiveButton("创建并启用", (d, w) -> {
                     getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
                     Toast.makeText(this, "正在创建同步组…", Toast.LENGTH_SHORT).show();
-                    SyncEngine.get().createGroup(this, relay, admin.getText().toString(), (ok, m) -> {
+                    String tok = admin == null ? "" : admin.getText().toString();
+                    SyncEngine.get().createGroup(this, relay, tok, (ok, m) -> {
                         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-                        Toast.makeText(this, ok ? "已创建同步组，点「添加设备」邀请电脑加入" : m, Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, ok ? "已创建 E2EE 同步组，点「添加设备」邀请电脑加入" : m, Toast.LENGTH_LONG).show();
                         refreshUi();
                     });
                 })
@@ -1014,7 +1018,7 @@ public final class SettingsActivity extends Activity {
         }
         SyncPrefs.setRelayUrl(this, raw);
         if (SyncPrefs.isEnabled(this)) SyncEngine.get().reconnectNow(this);
-        Toast.makeText(this, raw.isEmpty() ? "已保存（" + RelayConfig.MISSING_RELAY_NOTICE + "）" : "已保存", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, raw.isEmpty() ? "已恢复内置公共中继：" + RelayConfig.DEFAULT_RELAY_URL : "已保存", Toast.LENGTH_SHORT).show();
         refreshUi();
     }
 

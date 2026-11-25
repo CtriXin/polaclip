@@ -53,7 +53,11 @@ struct QRPairingView: View {
 
                         switch tab {
                         case .pairing:
-                            if sync.isPaired { currentGroupCard }
+                            if sync.isPaired {
+                                currentGroupCard
+                            } else {
+                                unpairedIntroCard
+                            }
                             nearbyHostsCard
                             viewfinderCard
                             manualPairingCard
@@ -134,6 +138,39 @@ struct QRPairingView: View {
     }
 
     // MARK: - Tab 1: Pairing
+
+    private var unpairedIntroCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Label("端到端加密同步（Protocol v3）", systemImage: "lock.shield.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(PolaTheme.ink)
+                Spacer()
+                Text("E2EE")
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(PolaTheme.coral.opacity(0.14), in: Capsule())
+                    .foregroundStyle(PolaTheme.coral)
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.caption)
+                    .foregroundStyle(PolaTheme.emerald)
+                Text("已内置公共中继 \(URL(string: RelayConfig.defaultRelayURL)?.host ?? RelayConfig.defaultRelayURL) · 同 Wi-Fi 自动局域网直连")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            Text("① 在主力电脑上点击「添加新设备」 → ② 用下方取景框扫码或点附近主机 → ③ 在电脑输入本机显示的 6 位校验码即可加密入组。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineSpacing(3)
+        }
+        .padding(14)
+        .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.coral.opacity(0.28), lineWidth: 1))
+    }
 
     private var currentGroupCard: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -429,12 +466,25 @@ struct QRPairingView: View {
 
     private var relayCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("默认中继（跨网络同步）", systemImage: "point.3.connected.trianglepath.dotted")
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(PolaTheme.ink)
+            HStack {
+                Label("中继服务器（跨网络同步）", systemImage: "point.3.connected.trianglepath.dotted")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(PolaTheme.ink)
+                Spacer()
+                if !sync.userRelay.isEmpty || !relayDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("恢复默认") {
+                        relayDraft = ""
+                        sync.userRelay = ""
+                        status = "已恢复默认内置公共中继：\(RelayConfig.defaultRelayURL)"
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(PolaTheme.coral)
+                    .buttonStyle(.plain)
+                }
+            }
 
             HStack(spacing: 8) {
-                TextField(RelayConfig.exampleRelayURL, text: $relayDraft)
+                TextField("留空默认：\(RelayConfig.defaultRelayURL)", text: $relayDraft)
                     .font(.footnote.monospaced())
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -452,7 +502,7 @@ struct QRPairingView: View {
                     }
                     sync.userRelay = v
                     relayDraft = sync.userRelay
-                    status = v.isEmpty ? RelayConfig.missingRelayNotice : "默认中继已保存"
+                    status = v.isEmpty ? "已恢复默认内置公共中继：\(RelayConfig.defaultRelayURL)" : "自定义中继已保存"
                 }
                 .font(.subheadline.weight(.bold))
                 .padding(.horizontal, 16)
@@ -462,10 +512,10 @@ struct QRPairingView: View {
                 .buttonStyle(.plain)
             }
 
-            Text(sync.effectiveRelay.isEmpty ? RelayConfig.missingRelayNotice : "生效中继：\(sync.effectiveRelay)")
+            Text(sync.effectiveRelay.isEmpty ? RelayConfig.missingRelayNotice : "当前生效中继：\(sync.effectiveRelay)")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(sync.effectiveRelay.isEmpty ? PolaTheme.coral : .secondary)
-            Text("二维码 / 配对授权中携带的中继地址始终优先；这里只是没有携带时的默认值。没有中继时仍可在同一 Wi-Fi 下同步。")
+                .foregroundStyle(sync.effectiveRelay.isEmpty ? PolaTheme.coral : PolaTheme.emerald)
+            Text("留空即自动使用内置公共 E2EE 中继；扫码入组时优先采用邀请码中的中继地址，同一 Wi-Fi 下自动局域网直连。")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

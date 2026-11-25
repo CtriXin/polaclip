@@ -45,8 +45,8 @@ namespace PolaClip
         TextBlock noticeText;
         WrapPanel devicesPanel;
         TextBlock feedbackLabel;
-        TextBox createRelayBox;
         PasswordBox adminTokenBox;
+        Expander advExpander;
         TextBox pairBox;
         TextBox lanHostBox;
         StackPanel joinSasPanel;
@@ -451,13 +451,17 @@ namespace PolaClip
             syncRoot.Children.Clear();
             lastShape = SyncShape();
 
-            // Card 1: status + enable
+            string effectiveRelay = RelayConfig.EffectiveRelay(null, sync.RelayUrl);
+            string activeRelay = sync.IsPaired && sync.Group != null ? sync.Group.Relay : effectiveRelay;
+            string activeHost = RelayHostLabel(activeRelay);
+
+            // Card 1: status + E2EE / LAN Hub / Relay badges + enable switch
             var c1 = new StackPanel();
             var topHeader = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             topHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             topHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var stLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            stLeft.Children.Add(new TextBlock { Text = "跨设备加密同步", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+            stLeft.Children.Add(new TextBlock { Text = "跨设备 E2EE 同步", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
             statusDot = new Ellipse { Width = 8, Height = 8, Fill = Brushes.Gray, Margin = new Thickness(10, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
             statusLabel = new TextBlock { FontSize = 11.8, Foreground = ModernTheme.B(mt.TextSecondary), VerticalAlignment = VerticalAlignment.Center };
             stLeft.Children.Add(statusDot);
@@ -466,7 +470,7 @@ namespace PolaClip
             syncEnableToggle = mt.ToggleSwitch(sync.Enabled, v =>
             {
                 if (loading) return;
-                if (v && !sync.IsPaired) { SetFeedback("请先新建同步组或加入已有同步组。", true); loading = true; syncEnableToggle.IsChecked = false; loading = false; return; }
+                if (v && !sync.IsPaired) { SetFeedback("请先选择下方绑定方式创建或加入同步组。", true); loading = true; syncEnableToggle.IsChecked = false; loading = false; return; }
                 sync.Enabled = v;
                 RefreshStatus();
             });
@@ -474,58 +478,78 @@ namespace PolaClip
             topHeader.Children.Add(syncEnableToggle);
             c1.Children.Add(topHeader);
 
+            // Capability pills row: E2EE + transport + relay host
+            var pillRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            pillRow.Children.Add(SyncPill("🔒 E2EE 端到端加密", mt.Brand, Color.FromArgb(0x22, 0xFF, 0x5A, 0x36)));
+
             transportBadgeText = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.Success) };
             transportBadge = new Border
             {
                 CornerRadius = new CornerRadius(10),
                 Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x28, 0x2B, 0xB6, 0x73) : Color.FromArgb(0x1E, 0x22, 0xA0, 0x62)),
-                Padding = new Thickness(9, 3, 9, 3), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 6),
+                Padding = new Thickness(9, 3, 9, 3), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 6, 4),
                 Visibility = Visibility.Collapsed, Child = transportBadgeText
             };
-            c1.Children.Add(transportBadge);
+            pillRow.Children.Add(transportBadge);
+            if (!string.IsNullOrEmpty(activeRelay))
+            {
+                pillRow.Children.Add(SyncPill("☁ " + activeHost, mt.TextSecondary, mt.Dark ? Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x12, 0x00, 0x00, 0x00)));
+            }
+            c1.Children.Add(pillRow);
+
             relayStatusText = new TextBlock { FontSize = 11.5, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
             c1.Children.Add(relayStatusText);
             noticeText = new TextBlock { FontSize = 11.8, Foreground = ModernTheme.B(mt.Warning), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6), Visibility = Visibility.Collapsed };
             c1.Children.Add(noticeText);
 
-            if (!sync.IsPaired) BuildUnpairedSection(c1);
+            if (!sync.IsPaired) BuildUnpairedSection(c1, effectiveRelay);
             else BuildGroupSection(c1);
 
             feedbackLabel = new TextBlock { FontSize = 11.8, Foreground = ModernTheme.B(mt.Success), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 4) };
             c1.Children.Add(feedbackLabel);
             syncRoot.Children.Add(mt.CardBox(c1));
 
-            // Card 2: privacy statement (§9.1 / §16)
-            var disc = new StackPanel();
-            disc.Children.Add(new TextBlock { Text = "🔒 端到端加密（Protocol v3）", FontSize = 12.2, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), Margin = new Thickness(0, 0, 0, 4) });
-            disc.Children.Add(new TextBlock
-            {
-                Text = "所有内容在本机用 AES-256-GCM 加密后才发出；中继（内置公共中继或自建）只转发密文，看不到内容、设备名和局域网地址。组密钥仅保存在本机 DPAPI 中。同一 Wi-Fi 的设备自动走局域网直连；中继不可达时只走局域网并显示「跨网络暂不可用」。",
-                FontSize = 11.5, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, LineHeight = 18
-            });
-            syncRoot.Children.Add(mt.CardBox(disc, new Thickness(14, 12, 14, 12)));
-
-            // Card 3: relay + device settings
-            var adv = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-            adv.Children.Add(Caption("默认中继地址（新建组时使用；配对链接 / grant 中的中继优先）"));
-            var relayIn = mt.RoundedInput(out relayDefaultBox, RelayConfig.ExampleRelayUrl, 32, true);
-            relayIn.Margin = new Thickness(0, 0, 0, 8);
+            // Card 2: collapsed Advanced Relay & Device settings (clean by default!)
+            var adv = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+            adv.Children.Add(Caption("自定义中继地址（留空即使用内置公共中继：" + RelayConfig.DefaultRelayUrl + "）"));
+            var relayRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            relayRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            relayRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var relayIn = mt.RoundedInput(out relayDefaultBox, "留空使用默认：" + RelayConfig.DefaultRelayUrl, 32, true);
             relayDefaultBox.Text = sync.RelayUrl;
-            adv.Children.Add(relayIn);
+            relayRow.Children.Add(relayIn);
+            var resetRelayBtn = mt.SecondaryButton("恢复默认", () =>
+            {
+                relayDefaultBox.Text = "";
+                sync.RelayUrl = "";
+                SetFeedback("已恢复使用内置公共中继：" + RelayConfig.DefaultRelayUrl, false);
+                RebuildSyncCards();
+            }, 32);
+            resetRelayBtn.Margin = new Thickness(8, 0, 0, 0);
+            Grid.SetColumn(resetRelayBtn, 1);
+            relayRow.Children.Add(resetRelayBtn);
+            adv.Children.Add(relayRow);
+
+            adv.Children.Add(Caption("私有中继管理口令（仅自建 -profile private 中继建组时填写；使用公共中继请留空）"));
+            var adminIn = mt.RoundedPasswordInput(out adminTokenBox, "使用默认公共中继请留空", 32);
+            adminIn.Margin = new Thickness(0, 0, 0, 8);
+            adv.Children.Add(adminIn);
+
             adv.Children.Add(Caption("本机设备名（配对时显示在主机上）"));
             var devIn = mt.RoundedInput(out deviceBox, Environment.MachineName, 32);
             devIn.Margin = new Thickness(0, 0, 0, 10);
             deviceBox.Text = sync.DeviceName;
             adv.Children.Add(devIn);
+
             var advBtns = new WrapPanel();
-            var saveBtn = mt.SecondaryButton("保存", () =>
+            var saveBtn = mt.SecondaryButton("保存设置", () =>
             {
                 string r = (relayDefaultBox.Text ?? "").Trim();
                 if (r.Length > 0 && V3.NormalizeBase(r) == null) { SetFeedback("中继地址格式不正确，例如 " + RelayConfig.ExampleRelayUrl, true); return; }
                 sync.RelayUrl = r;
                 sync.DeviceName = deviceBox.Text;
-                SetFeedback("已保存。已有同步组的中继以配对时的设置为准。", false);
-                RefreshStatus();
+                SetFeedback(r.Length == 0 ? "已保存（使用内置公共中继 " + RelayConfig.DefaultRelayUrl + "）。" : "已保存自定义中继与设备名。", false);
+                RebuildSyncCards();
             }, 32);
             saveBtn.Margin = new Thickness(0, 0, 8, 6);
             advBtns.Children.Add(saveBtn);
@@ -537,13 +561,97 @@ namespace PolaClip
             diagBtn.Margin = new Thickness(0, 0, 8, 6);
             advBtns.Children.Add(diagBtn);
             adv.Children.Add(advBtns);
-            var exp = new Expander
+
+            advExpander = new Expander
             {
-                Header = new TextBlock { Text = "中继与设备设置", FontSize = 12.5, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextPrimary) },
-                IsExpanded = !sync.IsPaired, Content = adv
+                Header = new TextBlock
+                {
+                    Text = "高级设置 · 中继服务器与自建私有中继（当前：" + (string.IsNullOrEmpty(activeRelay) ? "纯局域网" : activeHost) + "）",
+                    FontSize = 12.2, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextPrimary)
+                },
+                IsExpanded = !string.IsNullOrEmpty(sync.RelayUrl),
+                Content = adv
             };
-            syncRoot.Children.Add(mt.CardBox(exp));
+            syncRoot.Children.Add(mt.CardBox(advExpander));
+
+            // Card 3: privacy statement (§9.1 / §16)
+            var disc = new StackPanel();
+            disc.Children.Add(new TextBlock { Text = "🔒 隐私与中继说明（Protocol v3）", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), Margin = new Thickness(0, 0, 0, 4) });
+            disc.Children.Add(new TextBlock
+            {
+                Text = "所有内容在本机用 AES-256-GCM 加密后才发出；内置公共中继（" + RelayConfig.DefaultRelayUrl + "）或自建中继只转发密文，看不到内容、设备名和局域网地址。组密钥仅保存在本机 DPAPI 中；同一 Wi-Fi 的设备自动走局域网 Hub 直连。",
+                FontSize = 11.3, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, LineHeight = 18
+            });
+            syncRoot.Children.Add(mt.CardBox(disc, new Thickness(14, 11, 14, 11)));
+
             RefreshStatus();
+        }
+
+        string RelayHostLabel(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "未配置";
+            try
+            {
+                var u = new Uri(raw);
+                if (!string.IsNullOrEmpty(u.Host)) return u.Host;
+            }
+            catch (Exception) { }
+            return raw;
+        }
+
+        Border SyncPill(string text, Color fg, Color bg)
+        {
+            return new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Background = ModernTheme.B(bg),
+                Padding = new Thickness(9, 3, 9, 3),
+                Margin = new Thickness(0, 0, 6, 4),
+                Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(fg) }
+            };
+        }
+
+        Border RoleCard(string title, string badge, string detail, bool highlighted, Button actionBtn)
+        {
+            var stack = new DockPanel { LastChildFill = false };
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 5) };
+            head.Children.Add(new TextBlock { Text = title, FontSize = 12.8, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+            if (!string.IsNullOrEmpty(badge))
+            {
+                var b = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = ModernTheme.B(Color.FromArgb(0x28, 0xFF, 0x5A, 0x36)),
+                    Padding = new Thickness(6, 1, 6, 1), Margin = new Thickness(6, 0, 0, 0),
+                    Child = new TextBlock { Text = badge, FontSize = 10, FontWeight = FontWeights.Bold, Foreground = ModernTheme.B(mt.Brand) }
+                };
+                head.Children.Add(b);
+            }
+            DockPanel.SetDock(head, Dock.Top);
+            stack.Children.Add(head);
+
+            var desc = new TextBlock
+            {
+                Text = detail, FontSize = 11.2, Foreground = ModernTheme.B(mt.TextSecondary),
+                TextWrapping = TextWrapping.Wrap, LineHeight = 17, Margin = new Thickness(0, 0, 0, 10)
+            };
+            DockPanel.SetDock(desc, Dock.Top);
+            stack.Children.Add(desc);
+
+            actionBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            DockPanel.SetDock(actionBtn, Dock.Bottom);
+            stack.Children.Add(actionBtn);
+
+            return new Border
+            {
+                Background = ModernTheme.B(highlighted ? (mt.Dark ? Color.FromArgb(0x1C, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x12, 0xFF, 0x5A, 0x36)) : mt.CardSubtle),
+                BorderBrush = ModernTheme.B(highlighted ? Color.FromArgb(0x66, 0xFF, 0x5A, 0x36) : mt.Border),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 11, 12, 11),
+                MinHeight = 148,
+                Child = stack
+            };
         }
 
         TextBlock Caption(string t)
@@ -562,61 +670,74 @@ namespace PolaClip
 
         string SyncShape() { return !sync.IsPaired ? "none" : (sync.IsOwner ? "owner" : "member"); }
 
-        void BuildUnpairedSection(StackPanel c1)
+        void BuildUnpairedSection(StackPanel c1, string effectiveRelay)
         {
-            // —— create (this PC becomes the single owner, §6.2)
-            var create = new StackPanel();
-            create.Children.Add(new TextBlock { Text = "新建同步组（本机作为组主机）", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
-            create.Children.Add(new TextBlock { Text = "留空中继即为纯局域网组；填写自建中继后可跨网络同步。", FontSize = 11.2, Foreground = ModernTheme.B(mt.TextMuted), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
-            var relayIn = mt.RoundedInput(out createRelayBox, RelayConfig.ExampleRelayUrl + "（可留空）", 32, true);
-            relayIn.Margin = new Thickness(0, 0, 0, 6);
-            createRelayBox.Text = RelayConfig.EffectiveRelay(null, sync.RelayUrl);
-            create.Children.Add(relayIn);
-            var adminIn = mt.RoundedPasswordInput(out adminTokenBox, "中继管理口令（仅 private 中继建组时需要）", 32);
-            adminIn.Margin = new Thickness(0, 0, 0, 8);
-            create.Children.Add(adminIn);
-            var createBtn = mt.PrimaryButton("新建同步组", ConfirmCreate, 34);
-            createBtn.HorizontalAlignment = HorizontalAlignment.Left;
-            create.Children.Add(createBtn);
-            c1.Children.Add(Subtle(create));
+            // —— 3-column Role Picker (Cloud E2EE + LAN Hub | Pure LAN Hub | Join existing)
+            c1.Children.Add(Caption("选择绑定方式（全模式默认端到端加密）"));
+            var roleGrid = new Grid { Margin = new Thickness(0, 2, 0, 10) };
+            roleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            roleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            roleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            roleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            roleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            // —— join (§7.3, §8.2)
-            var join = new StackPanel();
-            join.Children.Add(new TextBlock { Text = "加入已有同步组", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
-            join.Children.Add(new TextBlock { Text = "在主机上点「添加设备」，然后粘贴它复制的 polaclip://v3/pair 链接，或输入主机的局域网地址。", FontSize = 11.2, Foreground = ModernTheme.B(mt.TextMuted), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
-            var pasteRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-            pasteRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            pasteRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            pasteRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var pin = mt.RoundedInput(out pairBox, "polaclip://v3/pair?…", 32, true);
-            pin.Margin = new Thickness(0, 0, 8, 0);
-            pasteRow.Children.Add(pin);
-            var clipBtn = mt.SecondaryButton("从剪贴板", () =>
+            var cloudBtn = mt.PrimaryButton("一键创建 E2EE 组", () => ConfirmCreate(effectiveRelay), 32);
+            cloudBtn.IsEnabled = !string.IsNullOrEmpty(effectiveRelay);
+            var card1 = RoleCard("云端 E2EE + 局域网", "推荐",
+                "经内置 " + RelayHostLabel(effectiveRelay) + " 转发密文，同 Wi-Fi 自动走本机局域网 Hub 直连。",
+                true, cloudBtn);
+            Grid.SetColumn(card1, 0);
+            roleGrid.Children.Add(card1);
+
+            var lanOnlyBtn = mt.SecondaryButton("开启本机 Hub", () => ConfirmCreate(""), 32);
+            var card2 = RoleCard("纯局域网 Hub", null,
+                "仅由本机内置局域网 Hub 加密同步，完全不连公网服务器，离线可用。",
+                false, lanOnlyBtn);
+            Grid.SetColumn(card2, 2);
+            roleGrid.Children.Add(card2);
+
+            var clipJoinBtn = mt.SecondaryButton("从剪贴板导入", () =>
             {
                 string clip = "";
                 try { clip = Clipboard.ContainsText() ? Clipboard.GetText() : ""; }
-                catch (Exception) { SetFeedback("读取剪贴板失败，请把链接粘贴到输入框。", true); return; }
+                catch (Exception) { SetFeedback("读取剪贴板失败，请把链接粘贴到下方输入框。", true); return; }
                 ConfirmAndJoin(clip);
             }, 32);
-            clipBtn.Margin = new Thickness(0, 0, 8, 0);
-            Grid.SetColumn(clipBtn, 1);
-            pasteRow.Children.Add(clipBtn);
+            var card3 = RoleCard("加入已有同步组", null,
+                "已有主力设备建组？导入它的配对链接，或在下方输入主机局域网地址。",
+                false, clipJoinBtn);
+            Grid.SetColumn(card3, 4);
+            roleGrid.Children.Add(card3);
+            c1.Children.Add(roleGrid);
+
+            // —— join details (§7.3, §8.2)
+            var join = new StackPanel();
+            join.Children.Add(new TextBlock { Text = "粘贴配对链接或局域网直连加入", FontSize = 12.2, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
+            join.Children.Add(new TextBlock { Text = "在组主机点「添加新设备」，复制 polaclip://v3/pair 链接粘贴到此处；加入后本机会显示 6 位校验码，回主机输入即完成绑定。", FontSize = 11.2, Foreground = ModernTheme.B(mt.TextMuted), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 8) });
+            var pasteRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            pasteRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pasteRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var pin = mt.RoundedInput(out pairBox, "粘贴 polaclip://v3/pair?… 邀请链接", 32, true);
+            pin.Margin = new Thickness(0, 0, 8, 0);
+            pasteRow.Children.Add(pin);
             var joinBtn = mt.PrimaryButton("加入", () => ConfirmAndJoin(pairBox.Text), 32);
-            Grid.SetColumn(joinBtn, 2);
+            Grid.SetColumn(joinBtn, 1);
             pasteRow.Children.Add(joinBtn);
             join.Children.Add(pasteRow);
+
             var lanRow = new Grid();
             lanRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             lanRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var lin = mt.RoundedInput(out lanHostBox, "或主机局域网地址，例如 http://192.168.1.20:8766", 32, true);
+            var lin = mt.RoundedInput(out lanHostBox, "或输入同网主机局域网地址，例如 http://192.168.1.20:8766", 32, true);
             lin.Margin = new Thickness(0, 0, 8, 0);
             lanRow.Children.Add(lin);
             var lanBtn = mt.SecondaryButton("局域网配对", ConfirmLanJoin, 32);
             Grid.SetColumn(lanBtn, 1);
             lanRow.Children.Add(lanBtn);
             join.Children.Add(lanRow);
+
             joinSasPanel = new StackPanel { Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
-            joinSasText = new TextBlock { FontFamily = ModernTheme.MonoFont, FontSize = 30, FontWeight = FontWeights.Bold, Foreground = ModernTheme.B(mt.Brand), HorizontalAlignment = HorizontalAlignment.Left };
+            joinSasText = new TextBlock { FontFamily = ModernTheme.MonoFont, FontSize = 32, FontWeight = FontWeights.Bold, Foreground = ModernTheme.B(mt.Brand), HorizontalAlignment = HorizontalAlignment.Left };
             joinStatusText = new TextBlock { FontSize = 11.8, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) };
             joinSasPanel.Children.Add(joinStatusText);
             joinSasPanel.Children.Add(joinSasText);
@@ -632,50 +753,66 @@ namespace PolaClip
             var g = sync.Group;
             if (sync.IsOwner)
             {
-                // —— 120 s pairing window (§7.1) — no PIN, host types the joiner's 6-digit SAS
+                // —— 120 s pairing window (§7.1) — 2-step guided wizard
                 var pair = new StackPanel();
                 var head = new Grid();
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                head.Children.Add(new TextBlock { Text = "添加设备", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
-                openPairBtn = mt.PrimaryButton("添加设备（开放 2 分钟）", () =>
+                head.Children.Add(new TextBlock { Text = "绑定新设备（2 步完成）", FontSize = 12.8, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+                openPairBtn = mt.PrimaryButton("＋ 添加新设备（2 分钟窗口）", () =>
                 {
                     SetFeedback("正在打开配对窗口…", false);
                     System.Threading.ThreadPool.QueueUserWorkItem(_ =>
                     {
                         bool ok = sync.OpenPairingWindow();
-                        Dispatcher.BeginInvoke(new Action(() => { SetFeedback(ok ? "配对窗口已打开：在新设备上打开链接或选择本机，然后在下方输入新设备显示的 6 位校验码。" : (sync.PairingWindow.Message ?? "无法打开配对窗口"), !ok); RefreshStatus(); }));
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (ok)
+                            {
+                                pairingRevealed = true;
+                                if (revealTimer != null) revealTimer.Stop();
+                                revealTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+                                revealTimer.Tick += delegate { revealTimer.Stop(); pairingRevealed = false; RefreshStatus(); };
+                                revealTimer.Start();
+                            }
+                            SetFeedback(ok ? "配对窗口已开启：第 1 步复制链接给新设备，第 2 步在下方输入新设备显示的 6 位校验码。" : (sync.PairingWindow.Message ?? "无法打开配对窗口"), !ok);
+                            RefreshStatus();
+                        }));
                     });
-                }, 30);
+                }, 32);
                 Grid.SetColumn(openPairBtn, 1);
                 head.Children.Add(openPairBtn);
                 pair.Children.Add(head);
                 pairPanel = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
-                pairCountdown = new TextBlock { FontSize = 11.8, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.Brand) };
+                pairCountdown = new TextBlock { FontSize = 11.8, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.Brand) };
                 pairPanel.Children.Add(pairCountdown);
-                var linkRow = new Grid { Margin = new Thickness(0, 6, 0, 6) };
+
+                pairPanel.Children.Add(Caption("① 将下方配对链接发给新设备（或同网设备直接连本机局域网地址）"));
+                var linkRow = new Grid { Margin = new Thickness(0, 2, 0, 8) };
                 linkRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 linkRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 maskedPairingText = new TextBlock { FontFamily = ModernTheme.MonoFont, FontSize = 11, Foreground = ModernTheme.B(mt.TextPrimary), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
                 linkRow.Children.Add(maskedPairingText);
                 var lb = new StackPanel { Orientation = Orientation.Horizontal };
-                revealPairBtn = mt.SecondaryButton("显示（30秒）", ToggleRevealPairing, 26);
+                revealPairBtn = mt.SecondaryButton("隐藏", ToggleRevealPairing, 26);
                 revealPairBtn.FontSize = 11;
                 revealPairBtn.Margin = new Thickness(6, 0, 6, 0);
                 lb.Children.Add(revealPairBtn);
-                var copyBtn = mt.SecondaryButton("安全复制链接", CopyPairingSecure, 26);
+                var copyBtn = mt.PrimaryButton("复制配对链接（60s 清除）", CopyPairingSecure, 26);
                 copyBtn.FontSize = 11;
                 lb.Children.Add(copyBtn);
                 Grid.SetColumn(lb, 1);
                 linkRow.Children.Add(lb);
                 pairPanel.Children.Add(linkRow);
+
+                pairPanel.Children.Add(Caption("② 输入新设备上显示的 6 位校验码完成加密入组"));
                 pendingText = new TextBlock { FontSize = 11.5, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
                 pairPanel.Children.Add(pendingText);
                 var sasRow = new Grid();
-                sasRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+                sasRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
                 sasRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 sasRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                var sasIn = mt.RoundedInput(out sasBox, "6 位校验码", 34, true);
+                var sasIn = mt.RoundedInput(out sasBox, "如 482 916", 34, true);
                 sasIn.Margin = new Thickness(0, 0, 8, 0);
                 sasRow.Children.Add(sasIn);
                 var okBtn = mt.PrimaryButton("确认加入", SubmitSas, 34);
@@ -701,26 +838,25 @@ namespace PolaClip
             var leaveBtn = mt.DangerButton(sync.IsOwner ? "解散此组" : "退出同步组", ConfirmLeave, 32);
             leaveBtn.Margin = new Thickness(0, 0, 8, 0);
             bottomRow.Children.Add(leaveBtn);
-            bottomRow.Children.Add(mt.SecondaryButton("安装 Tailscale ↗", () => { try { Process.Start("https://tailscale.com/download"); } catch (Exception) { } }, 32));
             c1.Children.Add(bottomRow);
         }
 
-        void ConfirmCreate()
+        void ConfirmCreate(string relayUrl)
         {
-            string relay = (createRelayBox.Text ?? "").Trim();
+            string relay = (relayUrl ?? "").Trim();
             if (relay.Length > 0 && V3.NormalizeBase(relay) == null) { SetFeedback("中继地址格式不正确，例如 " + RelayConfig.ExampleRelayUrl, true); return; }
             string detail = relay.Length == 0
-                ? "未填写中继：将创建纯局域网同步组，仅同一 Wi-Fi / Tailscale 内的设备可同步（" + RelayConfig.MissingRelayNotice + "后才可跨网络）。"
-                : "中继：" + relay + "\n中继只转发端到端加密的密文。";
-            if (!ModernTheme.ShowConfirm(this, "新建同步组", "本机将成为该组唯一的主机", detail + "\n\n组密钥只保存在本机 DPAPI 中；本机丢失后需要重新建组。", "新建", false)) return;
-            string admin = adminTokenBox.Password;
+                ? "将创建纯局域网 Hub 同步组：全链路端到端加密，仅同一 Wi-Fi / Tailscale 内的设备同步，不经过任何公网服务器。"
+                : "将创建云端 E2EE + 局域网同步组：\n中继：" + relay + "\n中继只转发密文，同一 Wi-Fi 下的设备自动走本机局域网 Hub 直连。";
+            if (!ModernTheme.ShowConfirm(this, "创建 E2EE 同步组", "本机将成为组主机（内置局域网 Hub）", detail + "\n\n组密钥只保存在本机 DPAPI 中；创建后点「添加新设备」即可绑定其它设备。", "创建并启用", false)) return;
+            string admin = adminTokenBox != null ? adminTokenBox.Password : "";
             SetFeedback("正在创建同步组…", false);
             System.Threading.ThreadPool.QueueUserWorkItem(_ =>
             {
                 var r = sync.CreateGroup(relay, admin);
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    if (r == CreateResult.Ok && relay.Length > 0) sync.RelayUrl = relay;
+                    if (r == CreateResult.AdminRequired && advExpander != null) advExpander.IsExpanded = true;
                     SetFeedback(sync.LastActionMessage, r != CreateResult.Ok);
                     RebuildSyncCards();
                     SetFeedback(sync.LastActionMessage, r != CreateResult.Ok);
