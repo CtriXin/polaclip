@@ -1,19 +1,48 @@
 import AppKit
 import CoreImage
-import CryptoKit
 import Darwin
 import Foundation
 import Network
 import Security
 
-/// Cross-device clipboard sync (SSE + REST, no dependencies), ported from
-/// Clipline and evolved for PolaClip:
-/// - its own preferences, device id and keychain token (`io.github.ctrixin.polaclip`);
-/// - host mode on port 8766 by default, so it never collides with Clipline's 8765;
-/// - optional `target_device` / `target_device_id` for sending to one device;
-/// - one-time codes (`kind == "otp"` or a `ttl_seconds` field) that go straight
-///   to the clipboard and never into history.
-/// It still talks the same protocol, so it can share a `clip-hub` with Clipline.
+/// Which path the last clip took.
+enum SyncRoute: String, Equatable {
+    case lanDirect, e2eeRelay, lanHub, lanPreferred
+
+    var label: String {
+        switch self {
+        case .lanDirect: return "⚡ 局域网直连"
+        case .e2eeRelay: return "☁️ E2EE 加密中继"
+        case .lanHub: return "⚡ 局域网主机"
+        case .lanPreferred: return "⚡ 局域网优先 · ☁️ 中继兜底"
+        }
+    }
+}
+
+/// Keys the hub's queue needs to validate a direct-inbox clip synchronously.
+final class V3KeySnapshot: @unchecked Sendable {
+    struct Keys: Sendable { let roomID: String; let selfID: String; let epoch: UInt32; let content: Data; let rosterIDs: Set<String> }
+    private let lock = NSLock()
+    private var keys: Keys?
+    func set(_ k: Keys?) { lock.lock(); keys = k; lock.unlock() }
+    func get() -> Keys? { lock.lock(); defer { lock.unlock() }; return keys }
+
+    /// §4.6-1/2/3/7 crypto checks (no state): true when it decrypts and parses.
+    func validates(_ body: Data) -> Bool {
+        guard let k = get(), let e = V3.parseEnvelope(body), e.roomID == k.roomID, e.keyEpoch == k.epoch,
+              k.rosterIDs.contains(e.senderDeviceID), e.senderDeviceID != k.selfID,
+              e.targetDeviceID.isEmpty || e.targetDeviceID == k.selfID,
+              let inner = try? e.open(contentKey: k.content),
+              (try? V3.parseInner(inner, metaKind: e.metaKind, ephemeral: e.ephemeral)) != nil else { return false }
+        return true
+    }
+}
+
+/// Cross-device clipboard sync, PolaClip Sync Protocol v3 (PROTOCOL_V3.md
+/// v3.0-rc3). Single-owner E2EE groups: every clip is an AES-256-GCM
+/// envelope, every request is HMAC-signed, the relay (optional) is blind,
+/// the owner Mac runs the LAN hub, members run a direct LAN inbox, and
+/// pairing is a 120 s window confirmed by a 6-digit SAS typed on the owner.
 @MainActor
 final class CrossSync: ObservableObject {
     static let shared = CrossSync()
@@ -32,98 +61,51 @@ final class CrossSync: ObservableObject {
         }
     }
 
-    struct RemoteDevice: Codable, Equatable, Identifiable, Hashable {
+    struct RemoteDevice: Equatable, Identifiable, Hashable {
         let deviceID: String?
         let name: String
         let platform: String
-        let connected_at: String?
-        /// Relay v2.1: where this device's quiet LAN inbox listens (E2EE mode).
+        var connected_at: String? = nil
+        /// Decrypted, sanitized `lan_hint` (§9.2).
         var lanURL: String? = nil
-        var id: String { (deviceID?.isEmpty == false ? deviceID! : name) }
-
-        enum CodingKeys: String, CodingKey {
-            case deviceID = "id"
-            case name, platform, connected_at
-            case lanURL = "lan_url"
-        }
-
+        var role: String = "member"
+        var online = true
+        var id: String { deviceID ?? name }
         var sourcePlatform: SourcePlatform { SourcePlatform(platform: platform, deviceName: name) }
     }
 
-    struct ClipEvent: Codable {
-        /// Hub / relay sequence number (absent on a direct LAN envelope).
-        let id: Int64?
-        let kind: String
-        let text: String?
-        let mime: String?
-        let data_base64: String?
-        let hash: String?
-        let device: String
-        let device_id: String?
-        let platform: String?
-        let target_device: String?
-        let target_device_id: String?
-        let ttl_seconds: Double?
-        let ephemeral: Bool?
-        // `kind == "e2ee"` envelopes (see RelayCrypto).
-        var nonce: String? = nil
-        var ciphertext: String? = nil
-        var meta_kind: String? = nil
+    struct RelayLimits: Equatable {
+        var profile = "private"
+        var maxText = V3.maxRawBytes
+        var maxImage = V3.maxRawBytes
+        var maxDevices = 0
+        var fetchedAt = Date.distantPast
     }
 
-    private struct ReadyPayload: Codable {
-        let clients: Int?
-        let devices: [RemoteDevice]?
-        let latest_id: Int64?
-        /// A random id per hub process (A10): a new one means the hub
-        /// restarted and its clip ids started over from 1.
-        let instance_id: String?
-    }
-
-    struct PushPayload: Codable {
-        let kind: String
-        let text: String?
-        let mime: String?
-        let data_base64: String?
-        let device: String
-        let device_id: String
-        let platform: String
-        let target_device: String?
-        let target_device_id: String?
-    }
-
-    private struct PairPayload: Codable {
-        let hub: String
-        let token: String
-    }
-
-    struct Outbound {
-        let kind: String
-        let raw: Data
-        let target: RemoteDevice?
+    /// Owner pairing window UI state (§7.1).
+    struct PairingWindowUI: Equatable {
+        var open = false
+        var expiresAt: Date?
+        var inviteURI = ""
+        var pending: [String] = []
+        var remainingAttempts = V3.sasAttempts
+        var message: String?
     }
 
     // MARK: Persisted settings
 
     private enum Keys {
         static let enabled = "sync.enabled"
-        static let hostMode = "sync.hostMode"
-        static let hostPort = "sync.hostPort"
-        static let hubURL = "sync.hubURL"
         static let deviceName = "sync.deviceName"
         static let deviceId = "sync.deviceId"
-        static let lastWorkingHub = "sync.lastWorkingHub"
         static let syncImages = "sync.syncImages"
-        static let e2eeRelay = "sync.e2eeRelay"
-        static let e2eeRoomID = "sync.e2eeRoomID"
+        static let relayURL = "sync.v3.relayURL"
+        static let migrated = "sync.v3.migrated"
     }
 
-    /// The 0600 file (next to the token) holding the end-to-end key.
-    static let e2eeKeyFileName = "e2ee-key"
-
     private let ud: UserDefaults
-    /// Where the 0600 token file lives (tests pass a temp folder).
     let tokenDirectory: URL
+    private let useKeychain: Bool
 
     @Published var isEnabled: Bool {
         didSet {
@@ -133,207 +115,194 @@ final class CrossSync: ObservableObject {
         }
     }
 
-    @Published var hostMode: Bool {
-        didSet {
-            ud.set(hostMode, forKey: Keys.hostMode)
-            if hostMode && token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                token = Self.randomToken()
-            }
-            if isEnabled && !suppressAutoRestart { restart() }
-        }
-    }
-
-    @Published var hostPort: Int {
-        didSet { ud.set(hostPort, forKey: Keys.hostPort) }
-    }
-
-    /// Comma-separated fallbacks, e.g. "http://100.x.y.z:8765,https://example.com/clipsync".
-    @Published var hubURL: String {
-        didSet { ud.set(hubURL, forKey: Keys.hubURL) }
-    }
-
-    @Published var token: String {
-        didSet { TokenStore.save(token, directory: tokenDirectory) }
-    }
-
     @Published var deviceName: String {
-        didSet {
-            ud.set(deviceName, forKey: Keys.deviceName)
-            guard deviceName != oldValue, isEnabled, !suppressAutoRestart else { return }
-            scheduleDeviceNameReconnect()
-        }
+        didSet { ud.set(deviceName, forKey: Keys.deviceName) }
     }
 
     @Published var syncImages: Bool {
         didSet { ud.set(syncImages, forKey: Keys.syncImages) }
     }
 
-    /// E2EE relay mode: the end-to-end key (base64url, 32 bytes). Lives only
-    /// in a 0600 file on this Mac and never travels to the relay.
-    @Published var e2eeKey: String {
-        didSet { TokenStore.save(e2eeKey, directory: tokenDirectory, name: Self.e2eeKeyFileName) }
+    /// The user's relay base (Settings). Empty by default (§16.1).
+    @Published var relayURL: String {
+        didSet { ud.set(relayURL, forKey: Keys.relayURL) }
     }
-    /// The relay base (e.g. `https://polaclip.evilsngx.ccwu.cc`) and room id.
-    @Published var e2eeRelay: String {
-        didSet { ud.set(e2eeRelay, forKey: Keys.e2eeRelay) }
-    }
-    @Published var e2eeRoomID: String {
-        didSet { ud.set(e2eeRoomID, forKey: Keys.e2eeRoomID) }
-    }
-    /// The path the last clip took (E2EE mode).
-    @Published private(set) var lastRoute: SyncRoute = .lanPreferred
-    /// This Mac's quiet LAN inbox, advertised to the relay as `lan_url`.
-    @Published private(set) var lanListenURL: String = ""
 
+    @Published private(set) var group: V3GroupState?
     @Published private(set) var state: ConnectionState = .disabled
     @Published private(set) var onlineDevices: [RemoteDevice] = []
-    @Published private(set) var activeHubURL: String = ""
-    /// Actual bound port when running in host mode (auto-falls back if `hostPort` is occupied).
-    @Published private(set) var activeHostPort: Int = 0
-    var effectiveHostPort: Int { activeHostPort > 0 ? activeHostPort : hostPort }
-    /// Whether the connected hub forwards `target_device_id` itself. Older
-    /// hubs broadcast every clip; receivers still drop what is not for them.
-    @Published private(set) var hubSupportsTargets = false
-    /// The host's 6-digit pairing PIN (host mode only), and when it rotates.
-    @Published private(set) var pairPin: String = ""
-    @Published private(set) var pairPinExpiresAt: Date?
-    /// Short feedback for kick / reset / pairing actions, shown in Settings.
+    @Published private(set) var lastRoute: SyncRoute = .lanPreferred
+    @Published private(set) var lanListenURL: String = ""
+    @Published private(set) var crossNetworkUnavailable = false
+    @Published private(set) var relayLimits: RelayLimits?
+    @Published private(set) var pairingWindow = PairingWindowUI()
+    /// Joining device: the SAS to type on the owner, or a status line.
+    @Published private(set) var joinerSAS: String?
+    @Published private(set) var joinStatus: String?
     @Published var lastActionMessage: String?
-    /// Nearby PolaClip hosts on the LAN (Bonjour `_polaclip._tcp.`).
+    /// Shown once after wiping a v2 pairing (§15.3).
+    @Published var upgradeNotice: String?
+    @Published private(set) var clockSkewNotice: String?
+
     let lanDiscovery = LanDiscovery()
     private var lanAdvertiser: LanAdvertiser?
 
-    /// A remote text or image that passed routing; the app puts it in the drawer.
     var onRemoteText: ((String, ClipSender) -> Void)?
     var onRemoteImage: ((Data, ClipSender) -> Void)?
-    /// A one-time code: clipboard + toast, never history.
     var onOTP: ((String, TimeInterval, ClipSender) -> Void)?
     var blockedDeviceIDs: () -> Set<String> = { [] }
 
-    private var sseTask: Task<Void, Never>?
-    private var localHub: LocalSyncHub?
+    private var suppressAutoRestart = false
+    private var runGeneration = 0
+    private var streamTask: Task<Void, Never>?
+    private var healthTask: Task<Void, Never>?
+    private var hub: LocalSyncHub?
+    private let pairBox = V3PairBox()
+    private var joinTask: Task<Void, Never>?
+    private var pairTimer: Timer?
     private var wakeObserver: Any?
     private var pathMonitor: NWPathMonitor?
-    private var lastPathSignature: String?
-    private var networkDebounceWork: DispatchWorkItem?
-    private var nameChangeDebounceWork: DispatchWorkItem?
-    /// Delay before reconnecting SSE after editing `deviceName` so typing doesn't churn connections.
-    static let deviceNameDebounceSeconds: TimeInterval = 0.8
-    private var suppressAutoRestart = false
-    private let maxBytes = 10 * 1024 * 1024
-    /// Hashes this device just *sent*: a clip bouncing straight back with the
-    /// same content is an echo and is dropped. Inbound clips are NOT recorded
-    /// here, so a legitimate repeat send from another device (A → B → A) lands.
-    private var recentHashes: [String: Date] = [:]
-    /// Identity of inbound events already handled (envelope nonce, or hub
-    /// instance + clip id), so one clip arriving over LAN and relay, or replayed
-    /// over SSE, is applied once without swallowing a genuine repeat.
-    private var seenEventKeys: [String: Date] = [:]
-    /// Outbound echo suppression (A11): only hashes that just *arrived* from
-    /// another device. A local re-copy (A → B → A) is never blocked.
-    private var remoteEchoHashes: [String: Date] = [:]
-    /// The hub's `instance_id` from the last `ready` (A10).
-    private(set) var lastHubInstanceID: String?
-    let deviceID: String
-    private var lastWorkingHub: String = ""
-    private(set) var lastClipID: Int64 = 0
-    private var pendingOutbound: [Outbound] = []
+
+    let clock = V3ClockBox()
+    private let keySnapshot = V3KeySnapshot()
+    private var replay = V3ReplayGuard()
+    private var dedup = V3ContentDedup()
+    private let instanceID = V3.b64u(V3.random(8))
+    private var seq: UInt64 = 0
+    private var lastSentSHA: String?
+    private var lastStreamID: String?
+    private var relayDevices: [LocalSyncHub.DeviceView] = []
+    private var hubDevices: [LocalSyncHub.DeviceView] = []
+    private var probeCache: [String: (url: String, ok: Bool, until: Date)] = [:]
+    private var freshnessFailures: [String: [Date]] = [:]
+    private var authFailures = 0
+    /// Relay pair requests waiting for the owner's decision: session → req_id.
+    private var relayWaits: [String: String] = [:]
     private var diagLogs: [String] = []
+    private var lastQuotaNotice: [String: Date] = [:]
+
+    /// A local id used before any group exists (display / self-filtering only).
+    private let localID: String
+    /// This device's group id when paired, else a local id.
+    var deviceID: String { group?.deviceID ?? localID }
+    var isOwner: Bool { group?.isOwner == true }
+    var isPaired: Bool { group != nil }
 
     private convenience init() {
-        self.init(defaults: AppIdentity.defaults, tokenDirectory: TokenStore.defaultDirectory, observeSystem: true)
+        self.init(defaults: AppIdentity.defaults, tokenDirectory: SecretFile.defaultDirectory, observeSystem: true,
+                  useKeychain: V3SecureStore.keychainAvailable)
     }
 
-    /// Tests build an isolated instance: their own defaults suite, a temp
-    /// token folder, no wake / network observers.
-    init(defaults: UserDefaults, tokenDirectory: URL, observeSystem: Bool) {
+    init(defaults: UserDefaults, tokenDirectory: URL, observeSystem: Bool, useKeychain: Bool = false) {
         ud = defaults
         self.tokenDirectory = tokenDirectory
-        let defaultName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        self.useKeychain = useKeychain
         let savedID = ud.string(forKey: Keys.deviceId) ?? ""
-        if savedID.isEmpty {
-            let newID = UUID().uuidString.lowercased()
-            ud.set(newID, forKey: Keys.deviceId)
-            deviceID = newID
-        } else {
-            deviceID = savedID
+        if V3.isHex32(savedID) { localID = savedID } else {
+            localID = V3.randomHex32()
+            ud.set(localID, forKey: Keys.deviceId)
         }
-        lastWorkingHub = ud.string(forKey: Keys.lastWorkingHub) ?? ""
-        let savedPort = ud.integer(forKey: Keys.hostPort)
-        let savedDevice = ud.string(forKey: Keys.deviceName) ?? ""
-
+        let defaultName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        let savedName = ud.string(forKey: Keys.deviceName) ?? ""
         isEnabled = ud.bool(forKey: Keys.enabled)
-        hostMode = ud.bool(forKey: Keys.hostMode)
-        hostPort = savedPort > 0 ? savedPort : AppIdentity.defaultHostPort
-        hubURL = ud.string(forKey: Keys.hubURL) ?? ""
-        token = TokenStore.load(directory: tokenDirectory, migrateKeychain: observeSystem)
-        deviceName = savedDevice.isEmpty ? defaultName : savedDevice
+        deviceName = savedName.isEmpty ? defaultName : savedName
         syncImages = ud.object(forKey: Keys.syncImages) == nil ? true : ud.bool(forKey: Keys.syncImages)
-        e2eeKey = TokenStore.load(directory: tokenDirectory, name: Self.e2eeKeyFileName)
-        e2eeRelay = ud.string(forKey: Keys.e2eeRelay) ?? ""
-        e2eeRoomID = ud.string(forKey: Keys.e2eeRoomID) ?? ""
-        lanDiscovery.ownDeviceID = deviceID
-
-        guard observeSystem else { return }
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.isEnabled else { return }
-                self.logDiag("system wake -> reconnect")
-                self.restart()
-            }
+        relayURL = ud.string(forKey: Keys.relayURL) ?? ""
+        // §15.3 clean upgrade: any v2 token / pairing → wipe + notice.
+        if V3Migration.wipeLegacy(directory: tokenDirectory, defaults: ud, keychain: observeSystem && useKeychain) {
+            upgradeNotice = V3Migration.notice
+            isEnabled = false
+            ud.set(false, forKey: Keys.enabled)
         }
-
+        group = V3SecureStore.load(directory: tokenDirectory, keychain: useKeychain)
+        refreshKeySnapshot()
+        pairBox.onChange = { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.refreshPairingUI() } }
+        }
+        guard observeSystem else { return }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.isEnabled == true { self?.restart() } }
+        }
         let monitor = NWPathMonitor()
+        var last: String?
         monitor.pathUpdateHandler = { [weak self] path in
-            let sig = "\(path.status)-\(path.availableInterfaces.map { $0.name }.joined(separator: ","))"
+            let sig = "\(path.status)-\(path.availableInterfaces.map(\.name).joined(separator: ","))"
             DispatchQueue.main.async {
-                guard let self else { return }
-                let prev = self.lastPathSignature
-                self.lastPathSignature = sig
-                guard prev != nil, prev != sig, self.isEnabled, path.status == .satisfied else { return }
-                self.networkDebounceWork?.cancel()
-                let work = DispatchWorkItem { [weak self] in
-                    guard let self, self.isEnabled else { return }
-                    self.logDiag("network path changed (\(sig)) -> reconnect")
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    defer { last = sig }
+                    guard last != nil, last != sig, self.isEnabled, path.status == .satisfied else { return }
+                    self.probeCache.removeAll()   // §9.3: network change → re-probe
                     self.restart()
                 }
-                self.networkDebounceWork = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
             }
         }
         monitor.start(queue: DispatchQueue(label: "io.github.ctrixin.polaclip.netmon"))
         pathMonitor = monitor
     }
 
+    // MARK: Diagnostics
+
     func logDiag(_ message: String) {
-        let ts = ISO8601DateFormatter().string(from: Date())
-        diagLogs.append("[\(ts)] \(message)")
-        if diagLogs.count > 40 { diagLogs.removeFirst(diagLogs.count - 40) }
+        diagLogs.append("[\(ISO8601DateFormatter().string(from: Date()))] \(message)")
+        if diagLogs.count > 60 { diagLogs.removeFirst(diagLogs.count - 60) }
     }
 
     func diagnosticReport() -> String {
+        let g = group
         let header = [
-            "PolaClip macOS \(AppIdentity.version)",
-            "device=\(deviceName) id=\(deviceID.prefix(8))",
-            "enabled=\(isEnabled) hostMode=\(hostMode) port=\(hostPort) bound=\(effectiveHostPort) state=\(state.label)",
-            "activeHub=\(activeHubURL.isEmpty ? "-" : activeHubURL) targets=\(hubSupportsTargets)",
-            "candidates=\(candidateURLs().joined(separator: ","))",
-            "online=\(onlineDevices.map { "\($0.name)(\($0.platform))" }.joined(separator: ", "))",
-            "lastClipID=\(lastClipID) pendingOutbound=\(pendingOutbound.count)",
-            "e2ee=\(e2eeActive) room=\(e2eeRoomID.prefix(6))… route=\(lastRoute.rawValue) lan=\(lanListenURL.isEmpty ? "-" : lanListenURL)",
-            "--- recent logs ---"
+            "PolaClip macOS \(AppIdentity.version) · Protocol v3",
+            "device=\(deviceName) id=\(deviceID.prefix(8)) owner=\(isOwner)",
+            "enabled=\(isEnabled) state=\(state.label) route=\(lastRoute.rawValue)",
+            "room=\(g.map { String($0.roomID.prefix(6)) } ?? "-")… epoch=\(g?.epoch ?? 0) roster_rev=\(g?.rosterRev ?? 0) members=\(g?.roster.count ?? 0)",
+            "relay=\(effectiveRelay.isEmpty ? "-" : effectiveRelay) profile=\(relayLimits?.profile ?? "-") crossNetworkUnavailable=\(crossNetworkUnavailable)",
+            "lan=\(lanListenURL.isEmpty ? "-" : lanListenURL) clockOffset=\(clock.offset)s",
+            "--- recent logs ---",
         ]
         return (header + diagLogs).joined(separator: "\n")
     }
 
     /// Devices other than this Mac, for the drawer's ports bar.
-    var otherDevices: [RemoteDevice] {
-        onlineDevices.filter { dev in
-            if let id = dev.deviceID, !id.isEmpty { return id != deviceID }
-            return dev.name != deviceName
-        }
+    var otherDevices: [RemoteDevice] { onlineDevices.filter { $0.deviceID != deviceID && $0.online } }
+
+    /// The relay this group uses (grant / room), else the user's / default (§11.1).
+    var effectiveRelay: String {
+        if let g = group { return g.relay }
+        return RelayConfig.effectiveRelay(grant: nil, user: relayURL)
+    }
+
+    var relayStatusLine: String {
+        if effectiveRelay.isEmpty { return RelayConfig.missingRelayNotice }
+        if group?.relayClosed == true { return "中继已关闭此组，跨网络同步不可用" }
+        return crossNetworkUnavailable ? "跨网络暂不可用" : "☁️ E2EE 加密中继"
+    }
+
+    // MARK: Persistence
+
+    private func persist() {
+        if let g = group { V3SecureStore.save(g, directory: tokenDirectory, keychain: useKeychain) }
+        refreshKeySnapshot()
+    }
+
+    private func refreshKeySnapshot() {
+        guard let g = group, let k = try? g.groupKeys() else { keySnapshot.set(nil); return }
+        keySnapshot.set(.init(roomID: g.roomID, selfID: g.deviceID, epoch: g.epoch, content: k.content,
+                              rosterIDs: Set(g.roster.map(\.deviceID))))
+    }
+
+    /// §6.4: wipe every group secret (kicked / left / dissolved).
+    func wipeGroup(message: String?) {
+        stop()
+        group = nil
+        V3SecureStore.wipe(directory: tokenDirectory, keychain: useKeychain)
+        refreshKeySnapshot()
+        replay = V3ReplayGuard()
+        suppressAutoRestart = true
+        isEnabled = false
+        suppressAutoRestart = false
+        state = .disabled
+        onlineDevices = []
+        if let message { lastActionMessage = message }
     }
 
     // MARK: Lifecycle
@@ -346,491 +315,1025 @@ final class CrossSync: ObservableObject {
     func restart() {
         stop()
         guard isEnabled else { state = .disabled; return }
-
-        var tok = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        if hostMode {
-            if tok.isEmpty {
-                tok = Self.randomToken()
-                token = tok
-            }
-            let dev = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let finalDev = dev.isEmpty ? "mac" : dev
-            let devID = deviceID
-            let finalTok = tok
-            let hub = LocalSyncHub(port: UInt16(clamping: hostPort), token: finalTok)
-            hub.onListenerReady = { [weak self, weak hub] actualPort in
-                DispatchQueue.main.async {
-                    guard let self, let hub, self.localHub === hub else { return }
-                    let bound = Int(actualPort)
-                    self.activeHostPort = bound
-                    if bound != self.hostPort {
-                        self.lastActionMessage = "端口 \(self.hostPort) 已被占用，已自动切换至端口 \(bound)"
-                    }
-                    self.lanAdvertiser?.stop()
-                    let adv = LanAdvertiser(name: dev.isEmpty ? "Mac" : dev, hostID: devID, port: bound)
-                    adv.start()
-                    self.lanAdvertiser = adv
-                    let localCandidates = ["http://127.0.0.1:\(bound)"]
-                    self.logDiag("host ready port=\(bound) candidates=\(localCandidates.joined(separator: ","))")
-                    self.sseTask?.cancel()
-                    self.sseTask = Task { [weak self] in
-                        await self?.runSSELoop(candidates: localCandidates, token: finalTok, device: finalDev, deviceID: devID)
-                    }
-                }
-            }
-            hub.onListenerFailed = { [weak self, weak hub] msg in
-                DispatchQueue.main.async {
-                    guard let self, let hub, self.localHub === hub else { return }
-                    self.logDiag("local hub listener failed: \(msg)")
-                    self.lanAdvertiser?.stop()
-                    self.lanAdvertiser = nil
-                    self.sseTask?.cancel()
-                    self.sseTask = nil
-                    self.pairPin = ""
-                    self.pairPinExpiresAt = nil
-                    self.activeHostPort = 0
-                    self.state = .error("端口 \(self.hostPort) 被占用或启动失败")
-                }
-            }
-            hub.ownerDeviceID = deviceID
-            hub.advertisedHost = Self.detectLANIP() ?? Self.detectTailscaleIP()
-            hub.onPairPinChanged = { [weak self, weak hub] pin, expires in
-                DispatchQueue.main.async {
-                    guard let self, let hub, self.localHub === hub else { return }
-                    self.pairPin = pin
-                    self.pairPinExpiresAt = expires
-                }
-            }
-            if hub.start() {
-                localHub = hub
-                let current = hub.currentPairPin()
-                pairPin = current.pin
-                pairPinExpiresAt = current.expiresAt
-                state = .connecting
-                return
-            } else {
-                state = .error("端口 \(hostPort) 启动失败")
-                return
-            }
-        }
-
-        if e2eeActive {
-            startE2EE()
-            return
-        }
-
-        let candidates = hostMode ? ["http://127.0.0.1:\(effectiveHostPort)"] : orderedCandidates()
-        guard !candidates.isEmpty, !tok.isEmpty else {
-            state = .error("请粘贴配对码或开启主机")
-            return
-        }
-        state = .connecting
-        let dev = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalDev = dev.isEmpty ? "mac" : dev
-        let devID = deviceID
-        logDiag("restart candidates=\(candidates.joined(separator: ","))")
-
-        sseTask = Task { [weak self] in
-            if self?.hostMode == true { try? await Task.sleep(nanoseconds: 250_000_000) }
-            await self?.runSSELoop(candidates: candidates, token: tok, device: finalDev, deviceID: devID)
-        }
-    }
-
-    // MARK: E2EE relay + LAN fast path
-
-    /// E2EE relay mode: an end-to-end key is set and this Mac is not the LAN host.
-    var e2eeActive: Bool {
-        !hostMode && !e2eeKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    /// The full room, when every piece is present and well-formed.
-    var e2eeConfig: RelayCrypto.RoomConfig? {
-        guard e2eeActive, let relay = RelayCrypto.normalizeRelay(e2eeRelay) else { return nil }
-        let cfg = RelayCrypto.RoomConfig(relay: relay, roomID: e2eeRoomID,
-                                         roomAuth: token.trimmingCharacters(in: .whitespacesAndNewlines),
-                                         e2eeKey: e2eeKey.trimmingCharacters(in: .whitespacesAndNewlines))
-        return cfg.isValid ? cfg : nil
-    }
-
-    /// Bumped by every restart, so late listener callbacks from an old run are dropped.
-    private var runGeneration = 0
-
-    /// Starts the quiet LAN inbox (8766…8774, room-auth protected), then the
-    /// relay SSE stream advertising it as `lan_url`.
-    private func startE2EE() {
-        guard let cfg = e2eeConfig else {
-            state = .error("E2EE 配对信息不完整，请重新导入配对码")
-            return
-        }
-        state = .connecting
-        lastRoute = .lanPreferred
+        guard let g = group else { state = .error("尚未加入同步组"); return }
         runGeneration += 1
         let gen = runGeneration
-        let hub = LocalSyncHub(port: UInt16(clamping: AppIdentity.defaultHostPort), token: cfg.roomAuth)
-        hub.directClipHandler = directLanHandler(key: cfg.e2eeKey)
-        hub.onListenerReady = { [weak self, weak hub] port in
-            DispatchQueue.main.async {
-                guard let self, let hub, self.localHub === hub, self.runGeneration == gen else { return }
-                if let ip = Self.detectLANIP() { self.lanListenURL = "http://\(ip):\(port)" }
-                self.logDiag("e2ee LAN inbox ready port=\(port) lan=\(self.lanListenURL.isEmpty ? "-" : self.lanListenURL)")
-                self.beginE2EEStream(cfg, generation: gen)
-            }
+        state = .connecting
+        startHub(g, generation: gen)
+        if !g.relay.isEmpty && !g.relayClosed {
+            startStream(gen)
+        } else if !g.isOwner && !g.hub.isEmpty {
+            startStream(gen)
+        } else if g.isOwner {
+            state = .connected   // LAN-only owner: the hub is the group
         }
-        hub.onListenerFailed = { [weak self, weak hub] msg in
-            DispatchQueue.main.async {
-                guard let self, let hub, self.localHub === hub, self.runGeneration == gen else { return }
-                self.logDiag("e2ee LAN inbox failed: \(msg) (relay only)")
-                self.lanListenURL = ""
-                self.beginE2EEStream(cfg, generation: gen)
-            }
-        }
-        if hub.start() {
-            localHub = hub
-            // Never wait on the LAN inbox for long: the relay is the safety net.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-                guard let self, self.runGeneration == gen, self.isEnabled, self.e2eeActive else { return }
-                self.beginE2EEStream(cfg, generation: gen)
-            }
-        } else {
-            beginE2EEStream(cfg, generation: gen)
-        }
-    }
-
-    private func beginE2EEStream(_ cfg: RelayCrypto.RoomConfig, generation: Int) {
-        guard sseTask == nil, runGeneration == generation, isEnabled else { return }
-        let dev = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalDev = dev.isEmpty ? "mac" : dev
-        let devID = deviceID
-        let lan = lanListenURL
-        hubSupportsTargets = true   // relay v2.1 always routes target_device_id
-        logDiag("e2ee relay \(cfg.relay) room=\(cfg.roomID.prefix(6))…")
-        sseTask = Task { [weak self] in
-            await self?.runSSELoop(candidates: [cfg.roomBaseURL], token: cfg.roomAuth, device: finalDev,
-                                   deviceID: devID, e2ee: true, lanURL: lan.isEmpty ? nil : lan)
-        }
-    }
-
-    /// The LAN inbox handler: authenticated-decrypts on the hub's queue (so
-    /// the sender gets an honest 200 / 400), then routes on the main actor.
-    func directLanHandler(key: String) -> @Sendable (Data) -> Bool {
-        return { [weak self] body in
-            guard let (ev, inner) = CrossSync.decryptEnvelope(body, key: key) else { return false }
-            Task { @MainActor in self?.handleDecryptedClip(ev, inner) }
-            return true
-        }
-    }
-
-    /// Decodes an `e2ee` envelope and opens it with `key`; nil on any failure.
-    nonisolated static func decryptEnvelope(_ body: Data, key: String) -> (ClipEvent, RelayCrypto.InnerPayload)? {
-        guard let ev = try? JSONDecoder().decode(ClipEvent.self, from: body), ev.kind == "e2ee",
-              let nonce = ev.nonce, let ct = ev.ciphertext,
-              let inner = try? RelayCrypto.decryptInner(nonce: nonce, ciphertext: ct, keyB64url: key) else { return nil }
-        return (ev, inner)
-    }
-
-    /// A LAN-delivered envelope (tests call it directly). True when it decrypted.
-    @discardableResult
-    func onDirectLanClip(_ body: Data) -> Bool {
-        let key = e2eeKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty, let (ev, inner) = Self.decryptEnvelope(body, key: key) else {
-            logDiag("LAN direct clip rejected (not decryptable)")
-            return false
-        }
-        handleDecryptedClip(ev, inner)
-        return true
-    }
-
-    /// One decrypted clip, whichever path it came by. Dedup is by envelope
-    /// nonce (the same envelope may arrive over LAN and the relay) and by
-    /// content hash (the regular 15 s window).
-    func handleDecryptedClip(_ ev: ClipEvent, _ inner: RelayCrypto.InnerPayload) {
-        if let nonce = ev.nonce {
-            let key = "nonce:" + nonce
-            guard !seenEvent(key) else { return }
-            markEvent(key)
-        }
-        let isImage = inner.kind == "image"
-        let image = isImage ? inner.contentBytes : nil
-        if isImage && (image?.isEmpty ?? true) { return }
-        let fields = IncomingClipFields(kind: inner.kind, text: inner.text, hasImage: isImage,
-                                        device: ev.device, deviceID: ev.device_id, platform: ev.platform,
-                                        targetDevice: ev.target_device, targetDeviceID: ev.target_device_id,
-                                        ttlSeconds: inner.ttl_seconds ?? ev.ttl_seconds,
-                                        ephemeral: ev.ephemeral == true || inner.kind == "otp")
-        let decision = IncomingRouter.route(fields, localDeviceID: deviceID, localDeviceName: deviceName,
-                                            blockedDeviceIDs: blockedDeviceIDs())
-        let sender = ClipSender(name: ev.device, id: ev.device_id, platform: ev.platform)
-        switch decision {
-        case .otp(let code, let ttl):
-            onOTP?(code, ttl, sender)
-        case .text(let text):
-            let hash = Self.computeHash(kind: "text", raw: Data(text.utf8))
-            guard !seenRecently(hash) else { return }   // echo of our own send
-            markRemoteEcho(hash)
-            onRemoteText?(text, sender)
-        case .image:
-            guard syncImages, let image else { return }
-            let hash = Self.computeHash(kind: "image", raw: image)
-            guard !seenRecently(hash) else { return }   // echo of our own send
-            markRemoteEcho(hash)
-            onRemoteImage?(image, sender)
-        case .ignoreSelf, .ignoreNotForMe, .ignoreBlocked, .ignoreEmpty:
-            break
-        }
-    }
-
-    /// 「一键创建 E2EE 同步房间」 on the public relay.
-    func createE2EERoom(relay: String = RelayCrypto.defaultPublicRelay, connect: Bool = true) {
-        applyE2EE(RelayCrypto.generateRoom(relay: relay), connect: connect)
-    }
-
-    /// Adopts a room (created here or imported from `polaclip://e2ee?…`).
-    func applyE2EE(_ cfg: RelayCrypto.RoomConfig, connect: Bool = true) {
-        suppressAutoRestart = true
-        hostMode = false
-        e2eeRelay = cfg.relay
-        e2eeRoomID = cfg.roomID
-        e2eeKey = cfg.e2eeKey
-        hubURL = cfg.roomBaseURL
-        token = cfg.roomAuth
-        lastWorkingHub = ""
-        ud.removeObject(forKey: Keys.lastWorkingHub)
-        lastClipID = 0
-        lastHubInstanceID = nil
-        lastRoute = .lanPreferred
-        if connect { isEnabled = true }
-        suppressAutoRestart = false
-        if connect { restart() }
-    }
-
-    /// Forgets the end-to-end key (0600 file included), relay and room.
-    func clearE2EE() {
-        e2eeKey = ""
-        TokenStore.save("", directory: tokenDirectory, name: Self.e2eeKeyFileName)
-        e2eeRelay = ""
-        e2eeRoomID = ""
-        lanListenURL = ""
-        lastRoute = .lanPreferred
-    }
-
-    private func scheduleDeviceNameReconnect() {
-        nameChangeDebounceWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.isEnabled, !self.suppressAutoRestart else { return }
-            self.restart()
-        }
-        nameChangeDebounceWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.deviceNameDebounceSeconds, execute: work)
     }
 
     func stop() {
-        nameChangeDebounceWork?.cancel()
-        nameChangeDebounceWork = nil
-        sseTask?.cancel()
-        sseTask = nil
-        localHub?.stop()
-        localHub = nil
-        lanAdvertiser?.stop()
-        lanAdvertiser = nil
-        pairPin = ""
-        pairPinExpiresAt = nil
-        onlineDevices = []
-        activeHubURL = ""
-        activeHostPort = 0
-        hubSupportsTargets = false
+        runGeneration += 1
+        streamTask?.cancel(); streamTask = nil
+        healthTask?.cancel(); healthTask = nil
+        hub?.stop(); hub = nil
+        lanAdvertiser?.stop(); lanAdvertiser = nil
         lanListenURL = ""
+        relayDevices = []
+        hubDevices = []
+        onlineDevices = []
         if !isEnabled { state = .disabled }
     }
 
-    private func candidateURLs() -> [String] {
-        hubURL.split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
-            .filter { !$0.isEmpty }
-    }
-
-    private func orderedCandidates() -> [String] {
-        var list = candidateURLs()
-        if !lastWorkingHub.isEmpty, let idx = list.firstIndex(of: lastWorkingHub), idx > 0 {
-            list.remove(at: idx)
-            list.insert(lastWorkingHub, at: 0)
+    private func hubContext(_ g: V3GroupState) -> LocalSyncHub.Context? {
+        guard let k = try? g.groupKeys() else { return nil }
+        var c = LocalSyncHub.Context(roomID: g.roomID, selfDeviceID: g.deviceID, ownerDeviceID: g.ownerDeviceID, epoch: g.epoch,
+                                     rosterRev: g.rosterRev, groupMac: k.groupMac, rosterIDs: Set(g.roster.map(\.deviceID)))
+        if g.isOwner {
+            for m in g.activeMembers {
+                if let dk = try? V3.deviceKeys(roomID: g.roomID, deviceID: m.deviceID, deviceSecret: m.deviceSecret) { c.lanKeys[m.deviceID] = dk.lanAuth }
+            }
+            c.ownerAuthLan = (try? g.ownerKeys())??.authLan
+            c.revoked = Set(g.revoked)
+            c.rekey = g.hubRekey
+            c.roster = g.hubRoster
         }
-        return list
+        return c
     }
 
-    // MARK: Pairing
-
-    var shareableHubURL: String {
-        if hostMode {
-            let ip = Self.detectTailscaleIP() ?? Self.detectLANIP() ?? "127.0.0.1"
-            return "http://\(ip):\(effectiveHostPort)"
+    private func startHub(_ g: V3GroupState, generation gen: Int) {
+        guard let ctx = hubContext(g) else { return }
+        let h = LocalSyncHub(mode: g.isOwner ? .ownerHub : .inbox, port: UInt16(AppIdentity.defaultHostPort), context: ctx,
+                             pairBox: g.isOwner ? pairBox : nil)
+        let snap = keySnapshot
+        h.onClip = { [weak self] body, _ in
+            let ok = snap.validates(body)
+            if ok { DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(body, via: .lanDirect) } } }
+            return ok
         }
-        if let https = candidateURLs().first(where: { $0.lowercased().hasPrefix("https://") }) { return https }
-        let base = (activeHubURL.isEmpty ? candidateURLs().first : activeHubURL) ?? "http://127.0.0.1:\(effectiveHostPort)"
-        guard var comps = URLComponents(string: base), let host = comps.host?.lowercased(),
-              host == "127.0.0.1" || host == "localhost" else { return base }
-        if let ip = Self.detectTailscaleIP() ?? Self.detectLANIP() {
-            comps.host = ip
-            return comps.string ?? base
+        h.onLeave = { [weak self] dev in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.memberLeft(dev) } }
         }
-        return base
-    }
-
-    /// `polaclip://pair?hub=…&token=…`, what the PolaClip apps scan.
-    var pairingCode: String {
-        if let cfg = e2eeConfig { return cfg.pairingURI }
-        let tok = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        var comps = URLComponents()
-        comps.scheme = AppIdentity.urlScheme
-        comps.host = "pair"
-        comps.queryItems = [URLQueryItem(name: "hub", value: shareableHubURL), URLQueryItem(name: "token", value: tok)]
-        return comps.string ?? ""
-    }
-
-    /// The legacy `clipsync://` code, for Clipline-era clients.
-    var legacyPairingCode: String {
-        let payload = PairPayload(hub: shareableHubURL, token: token.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard let data = try? JSONEncoder().encode(payload) else { return "" }
-        return "clipsync://" + data.base64EncodedString()
-    }
-
-    /// Opens the hub's mini web page with the token in the fragment.
-    var pairingWebURL: String {
-        let tok = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !tok.isEmpty else { return shareableHubURL }
-        let encoded = tok.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? tok
-        return "\(shareableHubURL)/#pair=\(encoded)"
-    }
-
-    private nonisolated static let pairingStripSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'<>`"))
-
-    /// `polaclip://e2ee?…` relay invites: recognised, but never a hub pairing.
-    nonisolated static func isE2EEInvite(_ raw: String) -> Bool {
-        let s = raw.trimmingCharacters(in: pairingStripSet).lowercased()
-        return s.hasPrefix("polaclip://e2ee?") || s.hasPrefix("polaclip://e2ee/?") || s == "polaclip://e2ee"
-    }
-
-    /// Parses a hub pairing in any accepted shape (same contract as the shared
-    /// vectors in `android/tests/pairing_vectors.tsv`). Every hub must be a
-    /// plain `http`/`https` URL with a host and without userinfo
-    /// (`user@host`, `user:pass@host`); `file:`, `javascript:`, `ftp:` and the
-    /// like are rejected, whichever encoding the pairing arrived in. A pairing
-    /// may carry several comma-separated hubs.
-    nonisolated static func parsePairing(_ raw: String) -> (hub: String, token: String)? {
-        let s = raw.trimmingCharacters(in: pairingStripSet)
-        guard !s.isEmpty, s.count <= 4096, !isE2EEInvite(s) else { return nil }
-        let lower = s.lowercased()
-
-        func decodeBase64(_ b64Raw: String) -> Data? {
-            var b64 = b64Raw
-                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "/")))
-                .replacingOccurrences(of: "-", with: "+")
-                .replacingOccurrences(of: "_", with: "/")
-            let rem = b64.count % 4
-            if rem != 0 { b64 += String(repeating: "=", count: 4 - rem) }
-            return Data(base64Encoded: b64, options: .ignoreUnknownCharacters)
+        h.onDevicesChanged = { [weak self] list in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.hubDevices = list; self?.rebuildOnline() } }
         }
-        func decodeJSON(_ data: Data) -> (hub: String, token: String)? {
-            guard let pair = try? JSONDecoder().decode(PairPayload.self, from: data) else { return nil }
-            return make(hub: pair.hub, token: pair.token)
-        }
-
-        if s.hasPrefix("{") { return decodeJSON(Data(s.utf8)) }
-
-        // "http://host:8765 TOKEN" / two lines: a bare hub URL plus its token.
-        let parts = s.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" || $0 == "\r" }).map(String.init)
-        if parts.count == 2, parts[0].lowercased().hasPrefix("http://") || parts[0].lowercased().hasPrefix("https://") {
-            return make(hub: parts[0], token: parts[1])
-        }
-        guard parts.count == 1 else { return nil }
-
-        for scheme in ["\(AppIdentity.urlScheme)://", "clipsync://"] where lower.hasPrefix(scheme) {
-            let rest = String(s.dropFirst(scheme.count))
-            let restLower = rest.lowercased()
-            if restLower.hasPrefix("pair?") || restLower.hasPrefix("pair/?") {
-                let query = String(rest.drop(while: { $0 != "?" }).dropFirst())
-                let items = URLComponents(string: "x://x?\(query)")?.queryItems ?? []
-                if let hub = items.first(where: { $0.name == "hub" })?.value,
-                   let tok = items.first(where: { $0.name == "token" })?.value {
-                    return make(hub: hub, token: tok)
+        h.onListenerReady = { [weak self] port in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.runGeneration == gen else { return }
+                    if let ip = Self.detectLANIP() ?? Self.detectTailscaleIP() { self.lanListenURL = "http://\(ip):\(port)" }
+                    self.logDiag("LAN \(g.isOwner ? "hub" : "inbox") ready on \(port)")
+                    if g.isOwner { self.advertise(port: Int(port)) }
+                    if g.isOwner && g.relay.isEmpty { self.state = .connected }
                 }
-                if let b64 = items.first(where: { $0.name == "data" })?.value, let data = decodeBase64(b64) {
-                    return decodeJSON(data)
-                }
-                return nil
             }
-            guard let data = decodeBase64(rest) else { return nil }
-            return decodeJSON(data)
         }
-
-        if let comps = URLComponents(string: s), let scheme = comps.scheme?.lowercased(),
-           scheme == "http" || scheme == "https", let host = comps.host, !host.isEmpty {
-            var pairToken: String?
-            if let frag = comps.fragment, !frag.isEmpty {
-                pairToken = URLComponents(string: "x://x?\(frag)")?.queryItems?.first(where: { $0.name == "pair" })?.value
-            }
-            if (pairToken ?? "").isEmpty {
-                pairToken = comps.queryItems?.first(where: { $0.name == "pair" })?.value
-            }
-            guard let tok = pairToken else { return nil }
-            let portPart = comps.port.map { ":\($0)" } ?? ""
-            let pathPart = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            let hub = "\(scheme)://\(host)\(portPart)" + (pathPart.isEmpty ? "" : "/\(pathPart)")
-            return make(hub: hub, token: tok)
+        h.onListenerFailed = { [weak self] msg in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.logDiag("LAN listener failed: \(msg)") } }
         }
-        return nil
+        if h.start() { hub = h }
     }
 
-    /// nil unless every hub is acceptable and the token is non-empty without whitespace.
-    nonisolated private static func make(hub: String, token: String) -> (hub: String, token: String)? {
-        let tok = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !tok.isEmpty, tok.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return nil }
-        let pieces = hub.split(separator: ",")
-        let hubs = pieces.compactMap { normalizeHub(String($0)) }
-        guard !hubs.isEmpty, hubs.count == pieces.count else { return nil }
-        return (hubs.joined(separator: ","), tok)
+    private func advertise(port: Int) {
+        guard let g = group, let k = try? g.groupKeys() else { return }
+        let rt = V3.mdnsTag(groupMac: k.groupMac, roomID: g.roomID, unix: Int64(Date().timeIntervalSince1970))
+        lanDiscovery.ownTag = rt
+        lanAdvertiser?.stop()
+        let adv = LanAdvertiser(name: deviceName.isEmpty ? "Mac" : deviceName, rt: rt, pairOpen: pairingWindow.open, port: port)
+        adv.start()
+        lanAdvertiser = adv
     }
 
-    nonisolated static func normalizeHub(_ raw: String) -> String? {
-        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let c = URLComponents(string: s), let scheme = c.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = c.host, !host.isEmpty, c.user == nil, c.password == nil else { return nil }
-        // Belt and braces: no '@' anywhere in the authority.
-        let authority = s.dropFirst(scheme.count + 3).prefix(while: { $0 != "/" && $0 != "?" && $0 != "#" })
-        return authority.contains("@") ? nil : s
+    // MARK: Endpoints
+
+    private func relayEndpoint(_ g: V3GroupState) -> V3Endpoint? {
+        guard !g.relay.isEmpty, let dk = try? g.deviceKeys() else { return nil }
+        return V3Endpoint(base: g.relay, prefix: "/r/\(g.roomID)", deviceID: g.deviceID, devKey: dk.relayAuth,
+                          ownerKey: (try? g.ownerKeys())??.authRelay, clock: clock)
     }
 
+    private func hubEndpoint(_ g: V3GroupState) -> V3Endpoint? {
+        guard !g.hub.isEmpty, let dk = try? g.deviceKeys() else { return nil }
+        return V3Endpoint(base: g.hub, prefix: "", deviceID: g.deviceID, devKey: dk.lanAuth, clock: clock)
+    }
+
+    /// The control endpoint: relay when configured, else the owner hub.
+    private func controlEndpoint(_ g: V3GroupState) -> V3Endpoint? {
+        (!g.relay.isEmpty && !g.relayClosed) ? relayEndpoint(g) : hubEndpoint(g)
+    }
+
+    // MARK: Relay health / limits (§4.7, §10.5)
+
+    /// Fetches `/api/health`; rejects anything but protocol 3 (§15.3).
     @discardableResult
-    func importPairing(_ raw: String) -> Bool {
-        if let room = RelayCrypto.parsePairingURI(raw) {
-            applyE2EE(room)
+    func refreshRelayHealth(base: String) async -> Bool {
+        do {
+            let o = try await V3Endpoint.health(base: base, clock: clock)
+            guard V3.int(o["protocol"]) == 3 else {
+                state = .error("中继版本过旧（需要 Protocol v3），请升级 polaclip-relay")
+                return false
+            }
+            var l = RelayLimits()
+            l.profile = o["profile"] as? String ?? "private"
+            if let lim = o["limits"] as? V3.JSONObject {
+                let t = Int(V3.int(lim["max_text_bytes"]) ?? 0), i = Int(V3.int(lim["max_image_bytes"]) ?? 0)
+                l.maxText = t > 0 ? min(t, V3.maxRawBytes) : V3.maxRawBytes
+                l.maxImage = i > 0 ? min(i, V3.maxRawBytes) : V3.maxRawBytes
+                l.maxDevices = Int(V3.int(lim["max_devices_per_room"]) ?? 0)
+            }
+            l.fetchedAt = Date()
+            relayLimits = l
+            crossNetworkUnavailable = false
             return true
+        } catch {
+            crossNetworkUnavailable = true
+            return false
         }
-        guard let parsed = Self.parsePairing(raw) else { return false }
-        suppressAutoRestart = true
-        clearE2EE()
-        hostMode = false
-        hubURL = parsed.hub
-        token = parsed.token
-        lastClipID = 0
-        lastHubInstanceID = nil
-        isEnabled = true
-        suppressAutoRestart = false
-        restart()
+    }
+
+    // MARK: Event stream (relay or owner hub)
+
+    private func startStream(_ gen: Int) {
+        streamTask?.cancel()
+        streamTask = Task { [weak self] in await self?.runStream(gen) }
+    }
+
+    private func runStream(_ gen: Int) async {
+        var backoff: Double = 5
+        while !Task.isCancelled, runGeneration == gen, let g = group {
+            let useRelay = !g.relay.isEmpty && !g.relayClosed
+            guard let ep = useRelay ? relayEndpoint(g) : hubEndpoint(g), let keys = try? g.groupKeys() else { return }
+            if useRelay, relayLimits == nil || Date().timeIntervalSince(relayLimits!.fetchedAt) > 3600 {
+                let ok = await refreshRelayHealth(base: g.relay)
+                if !ok, case .error = state, !crossNetworkUnavailable { return }   // protocol mismatch: stop
+            }
+            var hint = ""
+            if !lanListenURL.isEmpty {
+                hint = (try? V3.sealLanHint(contentKey: keys.content, roomID: g.roomID, epoch: g.epoch, deviceID: g.deviceID, lanURL: lanListenURL)) ?? ""
+            }
+            var query = ""
+            if let since = lastStreamID { query = "since=" + (since.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_"))) ?? since) }
+            guard var req = ep.makeRequest("GET", "events", query: query, timeout: 45,
+                                           extraHeaders: hint.isEmpty ? [:] : ["X-Pola-Lan-Hint": hint]) else { return }
+            req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+            do {
+                let (bytes, resp) = try await V3HTTP.session(for: ep.base, sse: true).bytes(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if code != 200 {
+                    var body = Data()
+                    for try await b in bytes { body.append(b); if body.count > 4096 { break } }
+                    let err = V3.parseObject(body)?["error"] as? String
+                    if code == 403 && err == "revoked" {
+                        wipeGroup(message: "已被移出该组，需要重新配对")
+                        return
+                    }
+                    if code == 401 && err == "stale_ts", let st = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Pola-Server-Ts").flatMap({ Int64($0) }) {
+                        clock.update(serverTs: st, sent: Date(), received: Date())
+                        authFailures += 1
+                        if authFailures <= 1 { continue }
+                        clockSkewNotice = "本机时间与同步服务器相差约 \(abs(clock.offset) / 60) 分钟，同步已暂停；请开启自动对时"
+                    }
+                    if code == 401 {
+                        authFailures += 1
+                        if authFailures >= 5 { state = .error("凭据无效"); lastActionMessage = "凭据无效，请重新配对"; return }
+                        state = .error("凭据无效")
+                        try? await Task.sleep(nanoseconds: UInt64(min(30 * pow(2, Double(authFailures - 1)), 1800) * 1e9))
+                        continue
+                    }
+                    logDiag("stream HTTP \(code) \(err ?? "")")
+                    if useRelay { crossNetworkUnavailable = true }
+                    state = useRelay && !lanListenURL.isEmpty ? .connected : .error("HTTP \(code)")
+                    try? await Task.sleep(nanoseconds: UInt64(backoff * 1e9))
+                    backoff = min(backoff * 2, 300)
+                    continue
+                }
+                authFailures = 0
+                backoff = 5
+                if useRelay { crossNetworkUnavailable = false }
+                state = .connected
+                logDiag("stream connected \(useRelay ? "relay" : "hub")")
+                try await V3HTTP.readEvents(bytes) { [weak self] ev in
+                    guard let self, self.runGeneration == gen else { return false }
+                    return await self.handleStreamEvent(ev, endpoint: ep, viaRelay: useRelay)
+                }
+            } catch {
+                if Task.isCancelled || runGeneration != gen { return }
+                logDiag("stream error: \(error.localizedDescription)")
+                if useRelay {
+                    crossNetworkUnavailable = true   // §11.1: keep LAN-direct going
+                    state = .connected
+                } else { state = .connecting }
+            }
+            if Task.isCancelled || runGeneration != gen { return }
+            try? await Task.sleep(nanoseconds: UInt64(backoff * 1e9))
+            backoff = min(backoff * 2, 300)
+        }
+    }
+
+    /// Returns false to end this stream (reconnect / stop decided by caller).
+    private func handleStreamEvent(_ ev: V3SSEEvent, endpoint ep: V3Endpoint, viaRelay: Bool) async -> Bool {
+        guard let g = group else { return false }
+        let o = V3.parseObject(ev.data)
+        switch ev.type {
+        case "ready":
+            if let ts = V3.int(o?["server_ts"]) { clock.update(serverTs: ts, sent: Date(), received: Date()) }
+            updateDevices(o?["devices"], viaRelay: viaRelay)
+            let ep2 = V3.int(o?["epoch"]) ?? Int64(g.epoch), rev = V3.int(o?["roster_rev"]) ?? Int64(g.rosterRev)
+            // §4.6-2: mailbox before any clip / history.
+            if !g.isOwner && (ep2 > Int64(g.epoch) || rev > Int64(g.rosterRev)) {
+                let before = g.epoch
+                await fetchMailbox(ep)
+                if group?.epoch != before { return false }   // reconnect with the new epoch's lan_hint
+            }
+        case "clip":
+            if let id = o?["id"] as? String { lastStreamID = id }
+            await receiveAsync(ev.data, via: viaRelay ? .e2eeRelay : .lanHub)
+            if g.isOwner, viaRelay, let e = V3.parseEnvelope(ev.data) { hub?.publish(envelope: e, from: e.senderDeviceID) }
+        case "devices":
+            updateDevices(o?["devices"], viaRelay: viaRelay)
+            if g.isOwner, let left = o?["left"] as? String { memberLeft(left) }
+        case "mailbox":
+            if !g.isOwner {
+                let before = g.epoch
+                await fetchMailbox(ep)
+                if group?.epoch != before { return false }
+            }
+        case "revoked":
+            let reason = o?["reason"] as? String
+            if reason == "closed" {
+                group?.relayClosed = true
+                persist()
+                lastActionMessage = "中继已关闭此组，跨网络同步不可用"
+                crossNetworkUnavailable = true
+                return false
+            }
+            wipeGroup(message: reason == "left" ? "已退出同步组" : "已被移出该组，需要重新配对")
+            return false
+        case "pair":
+            if g.isOwner, let o { await handleRelayPair(o, endpoint: ep) }
+        default: break
+        }
         return true
     }
 
-    // MARK: Copying pairing secrets (A3)
+    private func updateDevices(_ raw: Any?, viaRelay: Bool) {
+        guard let arr = raw as? [Any] else { return }
+        let list: [LocalSyncHub.DeviceView] = arr.compactMap {
+            guard let d = $0 as? V3.JSONObject, let id = d["device_id"] as? String else { return nil }
+            return LocalSyncHub.DeviceView(deviceID: id, role: d["role"] as? String ?? "member", online: V3.bool(d["online"]) ?? false,
+                                           connectedAt: d["connected_at"] as? String ?? "", lanHint: d["lan_hint"] as? String ?? "")
+        }
+        if viaRelay { relayDevices = list } else { hubDevices = list }
+        rebuildOnline()
+    }
 
-    /// How long a copied pairing code / PIN may sit on the clipboard.
+    /// Names come only from the owner-signed roster (S4); `role` from the relay is untrusted.
+    private func rebuildOnline() {
+        guard let g = group, let k = try? g.groupKeys() else { onlineDevices = []; return }
+        var online: [String: LocalSyncHub.DeviceView] = [:]
+        for d in hubDevices + relayDevices where d.online { if online[d.deviceID]?.lanHint.isEmpty != false { online[d.deviceID] = d } }
+        if g.isOwner, hub != nil { online[g.deviceID] = .init(deviceID: g.deviceID, role: "owner", online: true, connectedAt: "", lanHint: "") }
+        if !g.isOwner, !g.hub.isEmpty, hub != nil, hubDevices.isEmpty == false { online[g.ownerDeviceID] = online[g.ownerDeviceID] ?? .init(deviceID: g.ownerDeviceID, role: "owner", online: true, connectedAt: "", lanHint: "") }
+        onlineDevices = g.roster.compactMap { r in
+            guard let d = online[r.deviceID] else { return nil }
+            var url: String?
+            if !d.lanHint.isEmpty, let u = try? V3.openLanHint(contentKey: k.content, roomID: g.roomID, epoch: g.epoch, deviceID: r.deviceID, hint: d.lanHint) {
+                url = V3.sanitizeLanURL(u)
+            }
+            if r.deviceID == g.ownerDeviceID && url == nil && !g.hub.isEmpty { url = g.hub }
+            return RemoteDevice(deviceID: r.deviceID, name: r.name, platform: r.platform, connected_at: d.connectedAt,
+                                lanURL: url, role: r.role, online: true)
+        }
+    }
+
+    // MARK: Mailbox (§6.5)
+
+    func fetchMailbox(_ ep: V3Endpoint? = nil) async {
+        guard let g = group, !g.isOwner, let ep = ep ?? controlEndpoint(g), let wrap = try? g.deviceKeys().wrap else { return }
+        do {
+            let r = try await ep.call("GET", "mailbox")
+            if r.status == 410 { lastActionMessage = "离线过久，需要重新配对"; state = .error("离线过久，需要重新配对"); return }
+            if r.status == 403 && r.error == "revoked" { wipeGroup(message: "已被移出该组，需要重新配对"); return }
+            guard r.status == 200, let arr = r.json?["messages"] as? [Any] else { return }
+            applyMailbox(arr.compactMap(V3.MailboxMsg.from), wrapKey: wrap)
+        } catch { logDiag("mailbox fetch failed: \(error.localizedDescription)") }
+    }
+
+    /// Applies the newest rekey, then a newer roster for the resulting epoch.
+    func applyMailbox(_ msgs: [V3.MailboxMsg], wrapKey: Data) {
+        guard var g = group else { return }
+        let opened: [V3.MailboxPlain] = msgs.compactMap { m in
+            guard m.roomID == g.roomID, m.deviceID == g.deviceID, let pt = try? m.open(wrapKey: wrapKey) else { return nil }
+            return V3.checkMailboxPlain(m, plaintext: pt, ownerID: g.ownerDeviceID, selfID: g.deviceID)
+        }
+        if let rk = opened.filter({ $0.kind == "rekey" && $0.keyEpoch > g.epoch }).max(by: { $0.keyEpoch < $1.keyEpoch }),
+           let gs = rk.groupSecret {
+            g.groupSecret = gs          // the previous epoch's secret is dropped here (§3.3)
+            g.epoch = rk.keyEpoch
+            g.rosterRev = rk.rosterRev
+            g.roster = rk.roster
+            logDiag("rekey applied → epoch \(g.epoch)")
+        }
+        if let rs = opened.filter({ $0.kind == "roster" && $0.keyEpoch == g.epoch && $0.rosterRev > g.rosterRev }).max(by: { $0.rosterRev < $1.rosterRev }) {
+            g.rosterRev = rs.rosterRev
+            g.roster = rs.roster
+        }
+        if g != group {
+            group = g
+            persist()
+            hub?.update(context: hubContext(g)!)
+            probeCache.removeAll()
+            rebuildOnline()
+        }
+    }
+
+    // MARK: Receive (§4.6)
+
+    private func receiveAsync(_ body: Data, via: SyncRoute) async {
+        guard let g = group, let e = V3.parseEnvelope(body), e.roomID == g.roomID else { return }
+        if e.keyEpoch > g.epoch && !g.isOwner {
+            await fetchMailbox()
+        }
+        receive(body, via: via)
+    }
+
+    func receive(_ body: Data, via: SyncRoute) {
+        guard let g = group, let keys = try? g.groupKeys(), let e = V3.parseEnvelope(body), e.roomID == g.roomID else { return }
+        guard e.keyEpoch == g.epoch else { return }                                     // only the current epoch (S3)
+        guard e.senderDeviceID != g.deviceID else { return }                            // §4.6-6
+        guard g.roster.contains(where: { $0.deviceID == e.senderDeviceID }) else { return }
+        guard e.targetDeviceID.isEmpty || e.targetDeviceID == g.deviceID else { return }
+        let now = clock.now()
+        if abs(e.ts - now) > 300 {                                                     // §4.6-5
+            noteFreshnessFailure(sender: e.senderDeviceID, skew: e.ts - now)
+            return
+        }
+        guard let inner = try? e.open(contentKey: keys.content),
+              let (h, raw) = try? V3.parseInner(inner, metaKind: e.metaKind, ephemeral: e.ephemeral) else { return }
+        guard replay.accept(sender: e.senderDeviceID, instance: e.instanceID, seq: e.seq) else { return }  // §4.6-4
+        if blockedDeviceIDs().contains(e.senderDeviceID) { return }
+        guard !dedup.seen(kind: h.kind, sha256: h.sha256) else { return }               // §4.4
+        let r = g.roster.first { $0.deviceID == e.senderDeviceID }
+        let sender = ClipSender(name: r?.name ?? "设备", id: e.senderDeviceID, platform: r?.platform)
+        if via == .lanDirect { lastRoute = .lanDirect } else if lastRoute != .lanDirect { lastRoute = via }
+        switch h.kind {
+        case "otp":
+            if let code = String(data: raw, encoding: .utf8) { onOTP?(code, TimeInterval(max(1, e.ttlSeconds)), sender) }
+        case "text":
+            guard let text = String(data: raw, encoding: .utf8), !text.isEmpty else { return }
+            if e.ephemeral { onOTP?(text, TimeInterval(e.ttlSeconds), sender) } else { onRemoteText?(text, sender) }
+        case "image":
+            if syncImages, !raw.isEmpty { onRemoteImage?(raw, sender) }
+        default: break
+        }
+    }
+
+    private func noteFreshnessFailure(sender: String, skew: Int64) {
+        let now = Date()
+        var list = (freshnessFailures[sender] ?? []).filter { now.timeIntervalSince($0) < 600 }
+        list.append(now)
+        freshnessFailures[sender] = list
+        logDiag("freshness failure from \(sender.prefix(6)) skew=\(skew)s")
+        if list.count >= 2 {
+            let name = group?.name(of: sender) ?? "设备"
+            clockSkewNotice = "“\(name)”的时间与本机相差约 \(max(1, abs(skew) / 60)) 分钟，部分内容未同步；请开启两台设备的自动对时"
+        }
+    }
+
+    // MARK: Send (§4, §9.4)
+
+    enum SendResult: Equatable { case sent(SyncRoute), quota(String), tooLarge(String), stale, failed }
+
+    @discardableResult
+    func pushText(_ text: String, target: RemoteDevice? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
+        guard isEnabled, group != nil, !text.isEmpty else { return false }
+        let raw = Data(text.utf8)
+        Task { let r = await send(kind: "text", mime: nil, raw: raw, target: target?.deviceID); completion?(Self.ok(r)) }
+        return true
+    }
+
+    @discardableResult
+    func pushImage(_ pngData: Data, target: RemoteDevice? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
+        guard isEnabled, group != nil, syncImages, !pngData.isEmpty else { return false }
+        Task { let r = await send(kind: "image", mime: "image/png", raw: pngData, target: target?.deviceID); completion?(Self.ok(r)) }
+        return true
+    }
+
+    private static func ok(_ r: SendResult) -> Bool { if case .sent = r { return true }; return false }
+
+    /// §11.1 human sizes.
+    nonisolated static func formatSize(_ n: Int) -> String {
+        n >= 1 << 20 ? String(format: "%.1f MB", Double(n) / 1_048_576) : String(format: "%.0f KB", Double(n) / 1024)
+    }
+
+    func makeEnvelope(kind: String, mime: String?, raw: Data, target: String?, ttl: Int = 0) throws -> V3.Envelope {
+        guard let g = group else { throw V3.Failure.format }
+        let k = try g.groupKeys()
+        seq += 1
+        let ephemeral = kind == "otp" || ttl > 0
+        var e = V3.Envelope(roomID: g.roomID, keyEpoch: g.epoch, senderDeviceID: g.deviceID, instanceID: instanceID, seq: seq,
+                            ts: clock.now(), metaKind: kind == "image" ? "image" : "text", ephemeral: ephemeral,
+                            ttlSeconds: ephemeral ? (ttl > 0 ? ttl : 60) : 0, targetDeviceID: target ?? "")
+        var inner = try V3.buildInner(kind: kind, mime: mime, raw: raw)
+        if kind != "image" {
+            let cap = g.relay.isEmpty ? nil : relayLimits?.maxText
+            inner = try V3.buildInner(kind: kind, mime: mime, raw: raw, padTo: V3.paddedLength(for: inner.count, relayTextCap: cap))
+        }
+        try e.seal(contentKey: k.content, nonce: V3.random(12), inner: inner)
+        return e
+    }
+
+    /// One clip to every device (or one target): LAN-direct in parallel,
+    /// then relay / owner hub. Never retried on `429 quota` (§11).
+    func send(kind: String, mime: String?, raw: Data, target: String?, ttl: Int = 0) async -> SendResult {
+        guard let g = group else { return .failed }
+        guard raw.count <= V3.maxRawBytes else {
+            lastActionMessage = (kind == "image" ? "图片" : "文本") + " \(Self.formatSize(raw.count))，超过同步上限 12 MB，未发送到其他设备"
+            return .tooLarge("max_raw")
+        }
+        let sha = V3.b64u(V3.sha256(raw))
+        if target == nil, sha == lastSentSHA { return .sent(lastRoute) }   // §4.4 SHOULD
+        var relayAllowed = !g.relay.isEmpty && !g.relayClosed
+        if relayAllowed, let l = relayLimits {
+            let cap = kind == "image" ? l.maxImage : l.maxText
+            if raw.count > cap {                                              // §4.7 pre-check, no network
+                notifyQuota("precheck_" + kind, "\(kind == "image" ? "图片" : "文本") \(Self.formatSize(raw.count))，超过中继上限 \(Self.formatSize(cap))，未发送到其他设备。请在同一 Wi-Fi 下发送或自建中继")
+                relayAllowed = false
+                if lanPeers(target: target).isEmpty && g.isOwner == false && g.hub.isEmpty { return .tooLarge(kind) }
+            }
+        }
+        guard let env = try? makeEnvelope(kind: kind, mime: mime, raw: raw, target: target, ttl: ttl) else { return .failed }
+        lastSentSHA = target == nil ? sha : lastSentSHA
+        let body = env.marshal()
+        // 1) LAN direct (grp)
+        let peers = await probedPeers(target: target)
+        var lanOK = 0
+        if !peers.isEmpty {
+            lanOK = await withTaskGroup(of: Bool.self) { grp in
+                for p in peers { grp.addTask { await Self.postDirect(body: body, to: p.url, endpoint: p.ep) } }
+                var n = 0
+                for await ok in grp where ok { n += 1 }
+                return n
+            }
+        }
+        // 2) owner hub fan-out to LAN subscribers
+        if g.isOwner { hub?.publish(envelope: env, from: g.deviceID) }
+        if target != nil && lanOK > 0 { lastRoute = .lanDirect; return .sent(.lanDirect) }
+        // 3) relay (always for broadcasts: off-LAN devices + history)
+        if relayAllowed, let ep = relayEndpoint(g) {
+            var r = await postClip(env, ep)
+            if r == .stale {   // §11 409: fetch the mailbox, re-encrypt with the new epoch, resend once
+                await fetchMailbox(ep)
+                if let g2 = group, g2.epoch != env.keyEpoch, let ep2 = relayEndpoint(g2),
+                   let env2 = try? makeEnvelope(kind: kind, mime: mime, raw: raw, target: target, ttl: ttl) {
+                    r = await postClip(env2, ep2)
+                }
+            }
+            switch r {
+            case .sent(let route):
+                lastRoute = lanOK > 0 ? .lanDirect : route
+                return .sent(lastRoute)
+            case .quota(let limit):
+                return lanOK > 0 ? .sent(.lanDirect) : .quota(limit)
+            default:
+                crossNetworkUnavailable = true
+            }
+        } else if !g.isOwner, let ep = hubEndpoint(g), !(target != nil && lanOK > 0) {
+            if case .sent = await postClip(env, ep) { lastRoute = .lanHub; return .sent(.lanHub) }
+        }
+        if lanOK > 0 || g.isOwner { lastRoute = .lanDirect; return .sent(.lanDirect) }
+        return .failed
+    }
+
+    private func postClip(_ env: V3.Envelope, _ ep: V3Endpoint) async -> SendResult {
+        do {
+            let r = try await ep.call("POST", "clip", body: env.marshal(), timeout: 60)
+            switch r.status {
+            case 200: return .sent(ep.prefix.isEmpty ? .lanHub : .e2eeRelay)
+            case 429 where r.isQuota:
+                let limit = r.quotaLimit ?? "unknown"
+                notifyQuota(limit, Self.quotaMessage(limit, limits: relayLimits))
+                if let g = group, !g.relay.isEmpty { Task { await refreshRelayHealth(base: g.relay) } }
+                return .quota(limit)
+            case 409 where r.error == "stale_epoch":
+                return .stale
+            case 403 where r.error == "revoked":
+                wipeGroup(message: "已被移出该组，需要重新配对")
+                return .failed
+            default:
+                logDiag("POST clip → \(r.status) \(r.error ?? "")")
+                return .failed
+            }
+        } catch {
+            logDiag("POST clip failed: \(error.localizedDescription)")
+            return .failed
+        }
+    }
+
+    /// §11.1 user copy per `limit`.
+    nonisolated static func quotaMessage(_ limit: String, limits: RelayLimits?) -> String {
+        switch limit {
+        case "max_image_bytes": return "图片超过中继大小上限，请在同一 Wi-Fi 下发送或自建中继"
+        case "max_text_bytes": return "文本超过中继大小上限，请在同一 Wi-Fi 下发送或自建中继"
+        case "max_devices_per_room": return "该中继每个组最多 \(limits?.maxDevices ?? 0) 台设备，无法再添加"
+        case "max_clips_per_min": return "发送过于频繁，已暂停同步，请稍后再试"
+        case "max_bytes_per_day": return "今天的中继流量已用完，请在同一 Wi-Fi 下发送或自建中继；明天自动恢复"
+        case "rooms_per_ip_hour": return "此网络创建组过于频繁，请稍后再试"
+        default: return "中继拒绝了本次发送（超出使用限制）"
+        }
+    }
+
+    private func notifyQuota(_ key: String, _ message: String) {
+        let now = Date()
+        if let last = lastQuotaNotice[key], now.timeIntervalSince(last) < 60 { return }
+        lastQuotaNotice[key] = now
+        lastActionMessage = message
+    }
+
+    // MARK: LAN probing (§9.3)
+
+    struct LanPeer: Sendable { let deviceID: String; let url: String; let ep: V3Endpoint }
+
+    private func lanPeers(target: String?) -> [RemoteDevice] {
+        otherDevices.filter { $0.lanURL != nil && (target == nil || $0.deviceID == target) }
+    }
+
+    /// LAN fast path switch (tests turn it off to isolate the relay path).
+    var lanDirectEnabled = true
+
+    private func probedPeers(target: String?) async -> [LanPeer] {
+        guard lanDirectEnabled, let g = group, let k = try? g.groupKeys() else { return [] }
+        let candidates = lanPeers(target: target)
+        var out: [LanPeer] = []
+        for d in candidates {
+            guard let id = d.deviceID, let url = d.lanURL else { continue }
+            let ep = V3Endpoint(base: url, prefix: "", deviceID: g.deviceID, devKey: k.groupMac, grp: true, clock: clock)
+            if let c = probeCache[id], c.url == url, c.until > Date() {
+                if c.ok { out.append(LanPeer(deviceID: id, url: url, ep: ep)) }
+                continue
+            }
+            let ok = await Self.hello(url: url, groupMac: k.groupMac, roomID: g.roomID, peerID: id)
+            probeCache[id] = (url, ok, Date().addingTimeInterval(ok ? 30 : 60))
+            if ok { out.append(LanPeer(deviceID: id, url: url, ep: ep)) }
+        }
+        return out
+    }
+
+    /// `GET {lan_url}/api/lan/hello?n=` with a 250 ms timeout; verifies the proof.
+    nonisolated static func hello(url: String, groupMac: Data, roomID: String, peerID: String) async -> Bool {
+        let n = V3.b64u(V3.random(16))
+        guard let u = URL(string: url + "/api/lan/hello?n=" + n) else { return false }
+        var r = URLRequest(url: u)
+        r.timeoutInterval = 0.25
+        guard let (d, resp) = try? await V3HTTP.probe.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let proof = V3.parseObject(d)?["proof"] as? String else { return false }
+        return V3.equal(Data(proof.utf8), Data(V3.lanHelloProof(groupMac: groupMac, roomID: roomID, deviceID: peerID, n: n).utf8))
+    }
+
+    nonisolated static func postDirect(body: Data, to url: String, endpoint: V3Endpoint) async -> Bool {
+        guard let r = try? await endpoint.call("POST", "clip", body: body, timeout: 5) else { return false }
+        return r.status == 200
+    }
+
+    // MARK: Owner: create group (§6.2, §10.1)
+
+    enum CreateResult: Equatable { case ok, needsRelay, adminRequired, quota(String), protocolMismatch, failed(String) }
+
+    /// Creates a single-owner group. `relay` "" = LAN-only.
+    func createGroup(relay: String, adminToken: String? = nil) async -> CreateResult {
+        let base: String
+        if relay.isEmpty { base = "" } else {
+            guard let n = V3.normalizeBase(relay) else { return .needsRelay }
+            base = n
+        }
+        let roomID = V3.randomHex32(), devID = V3.randomHex32()
+        var g = V3GroupState(roomID: roomID, deviceID: devID, deviceSecret: V3.random(32), groupSecret: V3.random(32), epoch: 1,
+                             rosterRev: 1, roster: [V3.RosterEntry(deviceID: devID, name: Self.clean(deviceName), platform: "macos", role: "owner")],
+                             ownerDeviceID: devID, relay: base, hub: "", ownerSecret: V3.random(32))
+        if !base.isEmpty {
+            guard await refreshRelayHealth(base: base) else { return crossNetworkUnavailable ? .failed("无法连接中继") : .protocolMismatch }
+            guard let dk = try? g.deviceKeys(), let ok = try? g.ownerKeys() else { return .failed("keys") }
+            var admin: Data?
+            if let t = adminToken?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
+                guard let a = V3.b64uDecode(t, length: 32) else { return .adminRequired }
+                admin = a
+            }
+            let ep = V3Endpoint(base: base, prefix: "/r/\(roomID)", deviceID: devID, devKey: dk.relayAuth, adminKey: admin, clock: clock)
+            let body = Data("{\"owner_auth\":\"\(V3.b64u(ok.authRelay))\",\"device\":{\"device_id\":\"\(devID)\",\"relay_auth_key\":\"\(V3.b64u(dk.relayAuth))\"},\"epoch\":1}".utf8)
+            do {
+                let r = try await ep.call("POST", "room/init", body: body, admin: admin != nil)
+                switch r.status {
+                case 201: break
+                case 403 where r.error == "admin_required": return .adminRequired
+                case 429:
+                    lastActionMessage = Self.quotaMessage(r.quotaLimit ?? "", limits: relayLimits)
+                    return .quota(r.quotaLimit ?? "")
+                default: return .failed("HTTP \(r.status) \(r.error ?? "")")
+                }
+            } catch { return .failed(error.localizedDescription) }
+        }
+        g.relayClosed = false
+        replaceGroup(g)
+        lastActionMessage = base.isEmpty ? "已创建局域网同步组" : "已创建同步组（E2EE 中继 + 局域网）"
+        return .ok
+    }
+
+    private func replaceGroup(_ g: V3GroupState) {
+        stop()
+        V3SecureStore.wipe(directory: tokenDirectory, keychain: useKeychain)
+        group = g
+        persist()
+        replay = V3ReplayGuard()
+        lastStreamID = nil
+        suppressAutoRestart = true
+        isEnabled = true
+        suppressAutoRestart = false
+        restart()
+    }
+
+    nonisolated static func clean(_ name: String) -> String {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var out = ""
+        for ch in t where out.utf8.count + String(ch).utf8.count <= 64 { out.append(ch) }
+        return out.isEmpty ? "Mac" : out
+    }
+
+    // MARK: Owner: pairing window (§7.1, §8)
+
+    func openPairingWindow() async {
+        guard let g = group, g.isOwner else { return }
+        if let l = relayLimits, l.maxDevices > 0, !g.relay.isEmpty, g.activeMembers.count + 1 >= l.maxDevices {
+            pairingWindow.message = Self.quotaMessage("max_devices_per_room", limits: l)
+            return
+        }
+        let invite = V3.random(32), sid = V3.random(16)
+        let w = V3PairWindow(inviteToken: invite)
+        let exp = Int64(w.expiresAt.timeIntervalSince1970)
+        var uri = ""
+        if !g.relay.isEmpty && !g.relayClosed, let ep = relayEndpoint(g) {
+            let body = Data("{\"sid\":\"\(V3.b64u(sid))\",\"slot_token_hash\":\"\(V3.slotTokenHash(V3.slotToken(inviteToken: invite)))\",\"expires_in\":\(V3.pairWindowSeconds)}".utf8)
+            let r = try? await ep.call("POST", "pair/slots", body: body, owner: true)
+            if r?.status == 201 {
+                uri = V3.PairURI(via: .relay, relay: g.relay, room: g.roomID, sid: sid, inviteToken: invite, exp: exp, name: Self.clean(deviceName)).string
+            } else if r?.isQuota == true {
+                pairingWindow.message = Self.quotaMessage(r?.quotaLimit ?? "", limits: relayLimits)
+                return
+            } else {
+                logDiag("pair/slots → \(r?.status ?? 0)")
+            }
+        }
+        if uri.isEmpty, !lanListenURL.isEmpty {
+            uri = V3.PairURI(via: .lan, hub: lanListenURL, sid: sid, inviteToken: invite, exp: exp, name: Self.clean(deviceName)).string
+        }
+        relayWaits.removeAll()
+        pairBox.open(w, sid: V3.b64u(sid))
+        pairingWindow = PairingWindowUI(open: true, expiresAt: w.expiresAt, inviteURI: uri, pending: [], remainingAttempts: V3.sasAttempts,
+                                        message: nil)
+        lanAdvertiser?.update(rt: lanDiscovery.ownTag, pairOpen: true)
+        pairTimer?.invalidate()
+        pairTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pairBox.with { $0?.tick(now: Date()) }
+                if self.pairBox.read({ $0?.isOpen != true }) { self.finishPairingWindow() }
+            }
+        }
+    }
+
+    func closePairingWindow() {
+        pairBox.close()
+        finishPairingWindow()
+    }
+
+    private func finishPairingWindow() {
+        pairTimer?.invalidate()
+        pairTimer = nil
+        pairingWindow.open = false
+        pairingWindow.inviteURI = ""
+        lanAdvertiser?.update(rt: lanDiscovery.ownTag, pairOpen: false)
+        if let g = group, !g.relay.isEmpty, let ep = relayEndpoint(g) {
+            let sid = pairBox.inviteSID
+            // answer any parked relay waits, then close the slot
+            Task { [weak self] in
+                await self?.flushRelayWaits(ep)
+                if !sid.isEmpty { _ = try? await ep.call("DELETE", "pair/slots/\(sid)", owner: true) }
+            }
+        }
+    }
+
+    private func refreshPairingUI() {
+        let (pending, remaining, open) = pairBox.read { w in (w?.pendingNames ?? [], w?.remainingSASAttempts ?? 0, w?.isOpen ?? false) }
+        pairingWindow.pending = pending
+        pairingWindow.remainingAttempts = remaining
+        if !open && pairingWindow.open { pairingWindow.open = false }
+    }
+
+    /// The host types the joiner's 6 digits (§7.3).
+    @discardableResult
+    func enterSAS(_ input: String) async -> Bool {
+        guard V3.normalizeSAS(input) != nil else { pairingWindow.message = "请输入 6 位数字校验码"; return false }
+        let r = pairBox.with { w -> V3PairWindow.SASResult in
+            guard w != nil else { return .init(matched: nil, closed: true, remaining: 0) }
+            return w!.enterSAS(input, now: Date())
+        }
+        guard let sid = r.matched else {
+            if r.closed {
+                pairingWindow.message = r.remaining == 0 ? "校验码连续 3 次不一致，已关闭配对；如非本人操作请检查网络" : "配对窗口已关闭"
+                finishPairingWindow()
+            } else {
+                pairingWindow.message = "校验码不一致，还可再试 \(r.remaining) 次"
+            }
+            return false
+        }
+        let ok = await enroll(sessionID: sid)
+        finishPairingWindow()
+        return ok
+    }
+
+    private func enroll(sessionID: String) async -> Bool {
+        guard var g = group, g.isOwner else { return false }
+        guard let s = pairBox.read({ $0?.sessions[sessionID] }) else { return false }
+        let id = V3.randomHex32(), secret = V3.random(32)
+        let created = ISO8601DateFormatter().string(from: Date())
+        if !g.relay.isEmpty && !g.relayClosed, let ep = relayEndpoint(g),
+           let dk = try? V3.deviceKeys(roomID: g.roomID, deviceID: id, deviceSecret: secret) {
+            let body = Data("{\"device_id\":\"\(id)\",\"relay_auth_key\":\"\(V3.b64u(dk.relayAuth))\",\"created_at\":\"\(created)\"}".utf8)
+            let r = try? await ep.call("POST", "devices/enroll", body: body, owner: true)
+            guard r?.status == 201 else {
+                pairBox.with { $0?.deny(sessionID: sessionID) }
+                pairingWindow.message = r?.isQuota == true ? Self.quotaMessage("max_devices_per_room", limits: relayLimits)
+                    : "添加设备失败（中继 HTTP \(r?.status ?? 0)）"
+                return false
+            }
+        }
+        g.members.append(V3MemberRecord(deviceID: id, name: s.name, platform: s.platform, deviceSecret: secret, createdAt: created))
+        g.roster.append(V3.RosterEntry(deviceID: id, name: s.name, platform: s.platform, role: "member"))
+        g.rosterRev += 1
+        // §6.3-4 roster to every other member (relay requires full coverage).
+        let msgs = mailboxBatch(g, kind: "roster", groupSecret: nil, includeOwner: false)
+        group = g
+        persist()
+        storeHubMailbox(msgs)
+        if !g.relay.isEmpty && !g.relayClosed, let ep = relayEndpoint(g), !msgs.isEmpty {
+            let body = Data("{\"messages\":[\(msgs.map(\.json).joined(separator: ","))]}".utf8)
+            let r = try? await ep.call("POST", "mailbox", body: body, owner: true)
+            if r?.status != 200 { logDiag("roster mailbox → \(r?.status ?? 0) \(r?.error ?? "")") }
+        }
+        hub?.update(context: hubContext(group!)!)
+        hub?.notifyMailbox(deviceIDs: msgs.map(\.deviceID), epoch: g.epoch, rosterRev: g.rosterRev)
+        let grant = V3.Grant(roomID: g.roomID, relay: g.relay, hub: lanListenURL, deviceID: id, deviceSecret: secret, keyEpoch: g.epoch,
+                             rosterRev: g.rosterRev, groupSecret: g.groupSecret, roster: g.roster, ownerDeviceID: g.deviceID,
+                             issuedAt: clock.now())
+        let attached = pairBox.with { w -> Bool in
+            guard w != nil else { return false }
+            return (try? w!.attachGrant(sessionID: sessionID, grant: grant)) != nil
+        }
+        guard attached else { return false }
+        if let ep = relayEndpoint(g) { await flushRelayWaits(ep) }
+        lastActionMessage = "已添加 \(s.name)"
+        rebuildOnline()
+        return true
+    }
+
+    /// Mailbox messages for every non-revoked member (+ optionally the owner itself).
+    private func mailboxBatch(_ g: V3GroupState, kind: String, groupSecret: Data?, includeOwner: Bool, excluding: String? = nil) -> [V3.MailboxMsg] {
+        var targets: [(String, Data)] = g.activeMembers.filter { $0.deviceID != excluding }.map { ($0.deviceID, $0.deviceSecret) }
+        if includeOwner { targets.append((g.deviceID, g.deviceSecret)) }
+        let pt = V3.mailboxPlaintext(kind: kind, epoch: g.epoch, rev: g.rosterRev, groupSecret: groupSecret, roster: g.roster,
+                                     issuedBy: g.deviceID, ts: clock.now())
+        return targets.compactMap { id, secret in
+            guard let wrap = try? V3.deviceKeys(roomID: g.roomID, deviceID: id, deviceSecret: secret).wrap else { return nil }
+            var m = V3.MailboxMsg(kind: kind, roomID: g.roomID, deviceID: id, keyEpoch: g.epoch, rosterRev: g.rosterRev)
+            try? m.seal(wrapKey: wrap, plaintext: pt)
+            return m
+        }
+    }
+
+    private func storeHubMailbox(_ msgs: [V3.MailboxMsg]) {
+        guard var g = group else { return }
+        for m in msgs where m.deviceID != g.deviceID {
+            if m.kind == "rekey" { g.hubRekey[m.deviceID] = m.json; g.hubRoster[m.deviceID] = nil } else { g.hubRoster[m.deviceID] = m.json }
+        }
+        group = g
+        persist()
+    }
+
+    /// Relay pairing: `event: pair {sid, step, req_id, body}` → `/respond`.
+    private func handleRelayPair(_ o: V3.JSONObject, endpoint ep: V3Endpoint) async {
+        guard let sid = o["sid"] as? String, sid == pairBox.inviteSID, let step = o["step"] as? String,
+              let reqID = o["req_id"] as? String, let bodyObj = o["body"] else { return }
+        let body = (try? JSONSerialization.data(withJSONObject: bodyObj)) ?? Data()
+        let now = Date()
+        var answer: (Int, Data)?
+        switch step {
+        case "commit":
+            answer = pairBox.with { w -> (Int, Data) in
+                guard w != nil else { return (404, V3PairWindow.err("not_found")) }
+                // the relay already verified the slot token (it only stores its hash)
+                return w!.commit(body: body, routeMode: "invite", slotToken: w!.slotToken, now: now)
+            }
+        case "reveal":
+            answer = pairBox.with { w -> (Int, Data) in
+                guard w != nil else { return (404, V3PairWindow.err("not_found")) }
+                return w!.reveal(body: body, routeMode: "invite", now: now)
+            }
+        case "wait":
+            guard let session = (bodyObj as? V3.JSONObject)?["session_id"] as? String else { return }
+            answer = pairBox.read { $0?.waitAnswer(sessionID: session, now: now) ?? (404, V3PairWindow.err("not_found")) }
+            if answer == nil { relayWaits[session] = reqID; return }   // park until the SAS decision
+        default: return
+        }
+        if let (st, b) = answer { await respond(ep, sid: sid, reqID: reqID, status: st, body: b) }
+    }
+
+    private func flushRelayWaits(_ ep: V3Endpoint) async {
+        let sid = pairBox.inviteSID
+        for (session, reqID) in relayWaits {
+            if let (st, b) = pairBox.read({ $0?.waitAnswer(sessionID: session, now: Date()) }) {
+                relayWaits[session] = nil
+                await respond(ep, sid: sid, reqID: reqID, status: st, body: b)
+            }
+        }
+    }
+
+    private func respond(_ ep: V3Endpoint, sid: String, reqID: String, status: Int, body: Data) async {
+        let b = Data("{\"req_id\":\(V3.jsonString(reqID)),\"status\":\(status),\"body\":".utf8) + body + Data("}".utf8)
+        let r = try? await ep.call("POST", "pair/\(sid)/respond", body: b, owner: true)
+        if r?.status != 200 { logDiag("pair respond \(status) → \(r?.status ?? 0)") }
+    }
+
+    // MARK: Owner: kick / epoch rotation (§6.4, §6.6)
+
+    /// Atomic single-owner kick: revoke + `next_epoch = epoch + 1` + rekey mailbox.
+    @discardableResult
+    func kickDevice(_ device: RemoteDevice) async -> Bool {
+        guard let id = device.deviceID else { return false }
+        return await kick(deviceID: id)
+    }
+
+    func kickDevice(_ device: RemoteDevice, completion: ((Bool) -> Void)?) {
+        Task { completion?(await kickDevice(device)) }
+    }
+
+    @discardableResult
+    func kick(deviceID id: String) async -> Bool {
+        guard let g0 = group, g0.isOwner else { lastActionMessage = "只有组主机可以断开设备"; return false }
+        guard id != g0.ownerDeviceID else { lastActionMessage = "不能断开组主机"; return false }
+        guard g0.activeMembers.contains(where: { $0.deviceID == id }) else { return false }
+        return await rotate(kicking: id)
+    }
+
+    private func memberLeft(_ id: String) {
+        guard let g = group, g.isOwner, g.activeMembers.contains(where: { $0.deviceID == id }) else { return }
+        Task { await rotate(kicking: id, left: true) }
+    }
+
+    @discardableResult
+    private func rotate(kicking id: String?, left: Bool = false) async -> Bool {
+        guard var g = group, g.isOwner, g.epoch < UInt32.max else { return false }
+        let name = id.flatMap { g.name(of: $0) } ?? "设备"
+        let now = ISO8601DateFormatter().string(from: Date())
+        if let id {
+            if let i = g.members.firstIndex(where: { $0.deviceID == id }) { g.members[i].revokedAt = now }
+            if !g.revoked.contains(id) { g.revoked.append(id) }
+            g.roster.removeAll { $0.deviceID == id }
+            g.hubRekey[id] = nil
+            g.hubRoster[id] = nil
+        }
+        let newSecret = V3.random(32)
+        g.epoch += 1
+        g.rosterRev += 1
+        g.groupSecret = newSecret
+        // owner included so the batch is never empty (relay requires ≥ 1)
+        let msgs = mailboxBatch(g, kind: "rekey", groupSecret: newSecret, includeOwner: true)
+        if !g.relay.isEmpty && !g.relayClosed, let ep = relayEndpoint(group!) {
+            let batch = msgs.map(\.json).joined(separator: ",")
+            let r: V3Response?
+            if let id, !left {
+                r = try? await ep.call("POST", "devices/kick", body: Data("{\"device_id\":\"\(id)\",\"next_epoch\":\(g.epoch),\"mailbox\":[\(batch)]}".utf8), owner: true)
+            } else {
+                r = try? await ep.call("POST", "epoch", body: Data("{\"next_epoch\":\(g.epoch),\"mailbox\":[\(batch)]}".utf8), owner: true)
+            }
+            guard r?.status == 200 else {
+                lastActionMessage = "断开 \(name) 失败（中继 HTTP \(r?.status ?? 0) \(r?.error ?? "")）"
+                logDiag("rotate → \(r?.status ?? 0) \(r?.error ?? "")")
+                return false
+            }
+        }
+        group = g
+        storeHubMailbox(msgs)
+        persist()
+        if let ctx = hubContext(group!) { hub?.update(context: ctx) }
+        if let id { hub?.revoke(deviceID: id, reason: left ? "left" : "kicked") }
+        hub?.notifyMailbox(deviceIDs: msgs.map(\.deviceID), epoch: g.epoch, rosterRev: g.rosterRev)
+        probeCache.removeAll()
+        lastActionMessage = left ? "\(name) 已退出，组密钥已轮换" : "已断开 \(name)，组密钥已轮换（epoch \(g.epoch)）"
+        if !g.relay.isEmpty { startStream(runGeneration) }   // reconnect with the new epoch's lan_hint
+        rebuildOnline()
+        return true
+    }
+
+    // MARK: Member: join (§7.3, §8.2)
+
+    enum JoinTarget: Equatable { case uri(V3.PairURI), lanHost(base: String, name: String) }
+
+    /// Starts pairing; the SAS appears in `joinerSAS`. The caller MUST have
+    /// shown `PairingConfirmation` first (§8.2).
+    func join(_ target: JoinTarget, completion: ((Bool, String) -> Void)? = nil) {
+        joinTask?.cancel()
+        joinerSAS = nil
+        joinStatus = "正在连接…"
+        let name = Self.clean(deviceName)
+        joinTask = Task { [weak self] in
+            guard let self else { return }
+            let joiner: V3Joiner
+            let transport: V3Joiner.Transport
+            switch target {
+            case .uri(let u):
+                joiner = V3Joiner(name: name, mode: "invite", inviteToken: u.inviteToken)
+                let slot = V3.slotToken(inviteToken: u.inviteToken)
+                if u.via == .relay {
+                    let health = await self.refreshRelayHealth(base: u.relay)
+                    guard health else { self.finishJoin(false, "无法连接中继或中继版本不是 v3", completion); return }
+                    transport = .init(pairBase: "\(u.relay)/r/\(u.room)/api/pair/\(V3.b64u(u.sid))", slotToken: slot,
+                                      session: V3HTTP.session(for: u.relay, sse: false))
+                } else {
+                    transport = .init(pairBase: "\(u.hub)/api/pair/\(V3.b64u(u.sid))", slotToken: slot, session: V3HTTP.session(for: u.hub, sse: false))
+                }
+            case .lanHost(let base, _):
+                joiner = V3Joiner(name: name, mode: "lan", inviteToken: nil)
+                transport = .init(pairBase: "\(base)/api/pair", slotToken: nil, session: V3HTTP.session(for: base, sse: false))
+            }
+            switch await joiner.start(transport) {
+            case .failure(let o): self.finishJoin(false, Self.joinMessage(o), completion)
+            case .success(let (sas, wait)):
+                self.joinerSAS = sas
+                self.joinStatus = "请在主机上输入校验码 \(V3.formatSAS(sas))"
+                let outcome = await wait()
+                guard !Task.isCancelled else { return }
+                if case .granted(let g) = outcome {
+                    self.adopt(grant: g)
+                    self.finishJoin(true, "已加入同步组", completion)
+                } else {
+                    self.finishJoin(false, Self.joinMessage(outcome), completion)
+                }
+            }
+        }
+    }
+
+    private func finishJoin(_ ok: Bool, _ msg: String, _ completion: ((Bool, String) -> Void)?) {
+        joinerSAS = nil
+        joinStatus = ok ? nil : msg
+        lastActionMessage = msg
+        completion?(ok, msg)
+    }
+
+    func cancelJoin() { joinTask?.cancel(); joinTask = nil; joinerSAS = nil; joinStatus = nil }
+
+    nonisolated static func joinMessage(_ o: V3Joiner.Outcome) -> String {
+        switch o {
+        case .granted: return "已加入同步组"
+        case .denied: return "配对被拒绝，或校验码连续 3 次不一致"
+        case .expired: return "配对已超时，请在主机上重新打开「添加设备」"
+        case .quota: return "尝试次数已用完，请在电脑上重新打开添加窗口（局域网配对也可改用扫码）"
+        case .notFound: return "配对窗口未打开或已关闭"
+        case .failed(let s): return "配对失败：\(s)"
+        }
+    }
+
+    /// Writes the grant to secure storage and connects (§7.4: grant relay wins).
+    func adopt(grant: V3.Grant) {
+        let g = V3GroupState(roomID: grant.roomID, deviceID: grant.deviceID, deviceSecret: grant.deviceSecret, groupSecret: grant.groupSecret,
+                             epoch: grant.keyEpoch, rosterRev: grant.rosterRev, roster: grant.roster, ownerDeviceID: grant.ownerDeviceID,
+                             relay: grant.relay, hub: grant.hub)
+        replaceGroup(g)
+    }
+
+    /// Parses an incoming link: v3 invite, or a legacy one (rejected with copy).
+    enum ImportCheck: Equatable { case v3(V3.PairURI), legacy, invalid }
+
+    nonisolated static func checkPairingLink(_ raw: String) -> ImportCheck {
+        if let u = V3.PairURI.parse(raw) { return .v3(u) }
+        return V3.PairURI.isLegacy(raw) ? .legacy : .invalid
+    }
+
+    // MARK: Member leave / owner dissolve (§6.2, §6.6)
+
+    func leaveSyncGroup() {
+        Task { await leaveGroup() }
+    }
+
+    func leaveGroup() async {
+        guard let g = group else { return }
+        if g.isOwner {
+            wipeGroup(message: "已解散此组，本机组数据已删除")
+            return
+        }
+        if let ep = controlEndpoint(g) { _ = try? await ep.call("POST", "devices/leave", body: Data("{}".utf8)) }
+        wipeGroup(message: "已退出同步并清除配对")
+    }
+
+    // MARK: Copy helpers (§8.3)
+
     nonisolated static let sensitiveClipboardLifetime: TimeInterval = 60
 
-    /// The one way Settings copies a pairing code, invite link or PIN:
-    /// - marked Concealed + Transient, so other clipboard managers skip it;
-    /// - `ownChangeCount` set, so PolaClip itself never files it into the
-    ///   drawer nor broadcasts it (with the token inside) to every peer;
-    /// - wiped after `wipeAfter` seconds, but only if nothing else was copied since.
-    /// Returns the pasteboard change count it wrote.
     @discardableResult
     static func copySensitivePairing(_ text: String, pasteboard pb: NSPasteboard = .general,
                                      wipeAfter: TimeInterval = sensitiveClipboardLifetime) -> Int {
@@ -851,709 +1354,19 @@ final class CrossSync: ObservableObject {
         return count
     }
 
-    /// "482916" → "482 916", easier to read aloud and type.
-    nonisolated static func formatPin(_ pin: String) -> String {
-        guard pin.count == 6 else { return pin }
-        return "\(pin.prefix(3)) \(pin.suffix(3))"
-    }
-
-    /// Shows a fresh PIN on the host (the old one stops working).
-    func rotatePairPin() {
-        guard let hub = localHub else { return }
-        hub.rotatePairPin()
-        let current = hub.currentPairPin()
-        pairPin = current.pin
-        pairPinExpiresAt = current.expiresAt
-    }
-
-    /// Card 1: this Mac becomes the host and starts syncing.
-    func becomeHost() {
-        suppressAutoRestart = true
-        hostMode = true
-        isEnabled = true
-        suppressAutoRestart = false
-        restart()
-    }
-
-    // MARK: Host controls: kick, token reset, leave
-
-    /// Disconnects one device. In host mode it goes straight to the local
-    /// hub; otherwise through `POST /api/devices/kick` on the active hub.
-    func kickDevice(_ device: RemoteDevice, completion: ((Bool) -> Void)? = nil) {
-        let label = device.name
-        if hostMode, let hub = localHub {
-            let n = hub.kick(deviceID: device.deviceID, name: device.deviceID == nil ? device.name : nil)
-            lastActionMessage = n > 0 ? "已断开 \(label)" : "\(label) 已不在线或不能断开"
-            logDiag("kick \(label) (host) -> \(n)")
-            completion?(n > 0)
-            return
-        }
-        let base = activeHubURL.isEmpty ? (orderedCandidates().first ?? "") : activeHubURL
-        let tok = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !base.isEmpty, !tok.isEmpty, let url = URL(string: "\(base)/api/devices/kick") else {
-            lastActionMessage = "未连接到 Hub，无法断开"
-            completion?(false)
-            return
-        }
-        var body: [String: String] = [:]
-        if let id = device.deviceID, !id.isEmpty { body["device_id"] = id } else { body["device"] = device.name }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.assumesHTTP3Capable = false
-        req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        lastActionMessage = "正在断开 \(label)…"
-        Task { [weak self] in
-            var ok = false
-            var msg = "断开 \(label) 失败"
-            do {
-                let (data, resp) = try await Self.makeSession(for: base, sse: false).data(for: req)
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                if code == 200 {
-                    let n = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["kicked"] as? Int ?? 0
-                    ok = n > 0
-                    msg = ok ? "已断开 \(label)" : "\(label) 已不在线或不能断开"
-                } else if code == 404 {
-                    msg = "该 Hub 版本不支持断开设备"
-                } else if code == 401 {
-                    msg = "Token 无效，无法断开"
-                } else {
-                    msg = "断开失败（HTTP \(code)）"
-                }
-            } catch {
-                self?.logDiag("kick \(label) failed: \(error.localizedDescription)")
-            }
-            self?.lastActionMessage = msg
-            completion?(ok)
-        }
-    }
-
-    /// Host mode: a new random token; every remote client is revoked and must
-    /// pair again. The local hub restarts with the new token.
-    func resetHostToken() {
-        guard hostMode else { return }
-        let newToken = Self.randomToken()
-        localHub?.revokeAllAndRotateToken(newToken)
-        token = newToken
-        lastActionMessage = "Token 已重置，所有其它设备已下线，需重新配对"
-        logDiag("host token reset")
-        guard isEnabled else { return }
-        stop()
-        state = .connecting
-        // Let the revoked frames flush and the old port close before rebinding.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            guard let self, self.isEnabled, self.hostMode else { return }
-            self.restart()
-        }
-    }
-
-    /// Client mode: stop syncing and forget the hub, token (0600 file
-    /// included), last working hub and online devices.
-    func leaveSyncGroup() {
-        suppressAutoRestart = true
-        isEnabled = false
-        suppressAutoRestart = false
-        stop()
-        hubURL = ""
-        token = ""
-        TokenStore.save("", directory: tokenDirectory)
-        lastWorkingHub = ""
-        ud.removeObject(forKey: Keys.lastWorkingHub)
-        lastClipID = 0
-        lastHubInstanceID = nil
-        pendingOutbound.removeAll()
-        clearE2EE()
-        onlineDevices = []
-        state = .disabled
-        lastActionMessage = "已退出同步并清除配对"
-        logDiag("left sync group")
-    }
-
-    /// Every hub answered 401 (A12): the token is wrong or was reset while
-    /// offline. Stop like `revoked` instead of retrying every few seconds.
-    func handleUnauthorized() {
-        logDiag("SSE 401 from every hub -> stop (token invalid)")
-        sseTask?.cancel()
-        suppressAutoRestart = true
-        isEnabled = false
-        suppressAutoRestart = false
-        stop()
-        state = .error("Token 无效，请重新配对")
-        lastActionMessage = "Token 无效，已停止同步：请重新导入配对码或输入 6 位配对码"
-    }
-
-    /// The hub said this device was kicked or the token was reset: stop for
-    /// good (no auto-reconnect) and say why.
-    func handleRevoked(reason: String) {
-        logDiag("revoked by hub: \(reason)")
-        sseTask?.cancel()
-        suppressAutoRestart = true
-        isEnabled = false
-        suppressAutoRestart = false
-        stop()
-        state = .error(reason == "token_reset" ? "已被主机断开连接（Token 已重置，请重新配对）" : "已被主机断开连接")
-    }
-
-    // MARK: LAN pairing (Bonjour + 6-digit PIN)
-
-    enum PinExchangeResult: Equatable {
-        case success(hub: String, token: String, via: String)
-        case invalidPin, rateLimited, unreachable
-    }
-
-    /// Tries `POST /api/pair/exchange` on each base until one answers.
-    nonisolated static func exchangePin(_ pin: String, bases: [String]) async -> PinExchangeResult {
-        let digits = LocalSyncHub.normalizePin(pin)
-        guard digits.count == 6 else { return .invalidPin }
-        var sawInvalid = false
-        var sawLimited = false
-        for base in bases {
-            guard let url = URL(string: "\(base)\(LocalSyncHub.pairExchangePath)") else { continue }
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.assumesHTTP3Capable = false
-            req.timeoutInterval = 6
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try? JSONSerialization.data(withJSONObject: ["pin": digits])
-            do {
-                let (data, resp) = try await makeSession(for: base, sse: false).data(for: req)
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                if code == 200, let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                   let hub = obj["hub"] as? String, let tok = obj["token"] as? String, !hub.isEmpty, !tok.isEmpty {
-                    return .success(hub: hub.trimmingCharacters(in: CharacterSet(charactersIn: "/")), token: tok, via: base)
-                }
-                if code == 401 || code == 403 { sawInvalid = true; break }
-                if code == 429 { sawLimited = true; break }
-            } catch {
-                continue
-            }
-        }
-        if sawLimited { return .rateLimited }
-        if sawInvalid { return .invalidPin }
-        return .unreachable
-    }
-
-    /// 1-click 「连接」 on a nearby host: PIN → token, then connect, with
-    /// the host's `.local` name kept as a fallback for when its IP changes.
-    func pairWithLanHost(_ host: LanHost, pin: String, completion: @escaping (Bool, String) -> Void) {
-        let bases = host.baseURLs
-        guard !bases.isEmpty else { completion(false, "该主机地址尚未解析，请稍后再试"); return }
-        Task { [weak self] in
-            let result = await Self.exchangePin(pin, bases: bases)
-            guard let self else { return }
-            switch result {
-            case .success(let hub, let tok, let via):
-                var list = [hub]
-                for b in [via] + bases where !list.contains(b) { list.append(b) }
-                self.suppressAutoRestart = true
-                self.clearE2EE()
-                self.hostMode = false
-                self.hubURL = list.joined(separator: ",")
-                self.token = tok
-                self.lastClipID = 0
-                self.lastHubInstanceID = nil
-                self.isEnabled = true
-                self.suppressAutoRestart = false
-                self.restart()
-                self.lastActionMessage = "已连接 \(host.name)"
-                completion(true, "已连接 \(host.name)")
-            case .invalidPin:
-                completion(false, "配对码不正确，请核对主机上显示的 6 位数字")
-            case .rateLimited:
-                completion(false, "尝试过于频繁，请 1 分钟后再试")
-            case .unreachable:
-                completion(false, "无法连接到 \(host.name)，请确认两台设备在同一局域网")
-            }
-        }
-    }
-
-    /// True when the configured hub list points at something other than a
-    /// LAN / Tailscale address, i.e. a self-hosted server.
-    var hasCustomServerURL: Bool {
-        !hostMode && !e2eeActive && candidateURLs().contains { !Self.isDirectLANOrTailscale($0) }
-    }
-
     static func makeQRCode(for string: String, size: CGFloat = 180) -> NSImage? {
         guard let data = string.data(using: .utf8), let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
         filter.setValue(data, forKey: "inputMessage")
         filter.setValue("M", forKey: "inputCorrectionLevel")
         guard let ci = filter.outputImage else { return nil }
         let scale = size / max(ci.extent.width, 1)
-        let scaled = ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let rep = NSCIImageRep(ciImage: scaled)
+        let rep = NSCIImageRep(ciImage: ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale)))
         let img = NSImage(size: rep.size)
         img.addRepresentation(rep)
         return img
     }
 
-    static func randomToken() -> String {
-        var bytes = [UInt8](repeating: 0, count: 16)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        return bytes.map { String(format: "%02x", $0) }.joined()
-    }
-
-    // MARK: Outbound
-
-    /// Sends a text to every device, or only to `target`.
-    @discardableResult
-    func pushText(_ text: String, target: RemoteDevice? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
-        guard isEnabled, !text.isEmpty else { return false }
-        let data = Data(text.utf8)
-        guard data.count <= maxBytes else { return false }
-        let hash = Self.computeHash(kind: "text", raw: data)
-        if target == nil {
-            guard !isRemoteEcho(hash) else { return false }
-            markHash(hash)
-        }
-        sendAsync(Outbound(kind: "text", raw: data, target: target), completion: completion)
-        return true
-    }
-
-    @discardableResult
-    func pushImage(_ pngData: Data, target: RemoteDevice? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
-        guard isEnabled, syncImages, !pngData.isEmpty, pngData.count <= maxBytes else { return false }
-        let hash = Self.computeHash(kind: "image", raw: pngData)
-        if target == nil {
-            guard !isRemoteEcho(hash) else { return false }
-            markHash(hash)
-        }
-        sendAsync(Outbound(kind: "image", raw: pngData, target: target), completion: completion)
-        return true
-    }
-
-    nonisolated static func makePayload(_ item: Outbound, device: String, deviceID: String) -> PushPayload {
-        PushPayload(
-            kind: item.kind,
-            text: item.kind == "text" ? String(data: item.raw, encoding: .utf8) : nil,
-            mime: item.kind == "image" ? "image/png" : nil,
-            data_base64: item.kind == "image" ? item.raw.base64EncodedString() : nil,
-            device: device, device_id: deviceID, platform: "macos",
-            target_device: item.target?.name,
-            target_device_id: item.target?.deviceID)
-    }
-
-    private func sendAsync(_ item: Outbound, enqueueOnFail: Bool = true, completion: ((Bool) -> Void)? = nil) {
-        if e2eeActive {
-            sendE2EE(item, enqueueOnFail: enqueueOnFail, completion: completion)
-            return
-        }
-        let targets = outboundBases
-        let tok = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        let dev = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !targets.isEmpty, !tok.isEmpty else { completion?(false); return }
-        let payload = Self.makePayload(item, device: dev.isEmpty ? "mac" : dev, deviceID: deviceID)
-        guard let body = try? JSONEncoder().encode(payload) else { completion?(false); return }
-        let devID = deviceID
-
-        Task { [weak self] in
-            var ok = false
-            for base in targets {
-                guard let url = URL(string: "\(base)/api/clip") else { continue }
-                var req = URLRequest(url: url)
-                req.httpMethod = "POST"
-                req.assumesHTTP3Capable = false
-                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                req.setValue(payload.device, forHTTPHeaderField: "X-Device")
-                req.setValue(devID, forHTTPHeaderField: "X-Device-Id")
-                req.setValue("macos", forHTTPHeaderField: "X-Platform")
-                if let tid = item.target?.deviceID { req.setValue(tid, forHTTPHeaderField: "X-Target-Device-Id") }
-                req.httpBody = body
-                do {
-                    let (_, resp) = try await Self.makeSession(for: base, sse: false).data(for: req)
-                    if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-                        ok = true
-                        self?.rememberWorkingHub(base)
-                        break
-                    }
-                } catch {
-                    self?.logDiag("push \(item.kind) to \(base) failed: \(error.localizedDescription)")
-                }
-            }
-            if !ok && enqueueOnFail, let self {
-                self.pendingOutbound.append(item)
-                if self.pendingOutbound.count > 3 { self.pendingOutbound.removeFirst(self.pendingOutbound.count - 3) }
-                self.logDiag("queued outbound \(item.kind) (\(item.raw.count)B) for retry")
-            }
-            completion?(ok)
-        }
-    }
-
-    /// Where `POST /api/clip` goes. In host mode that is the port the local
-    /// hub actually bound (`effectiveHostPort`): when 8766 is taken by another
-    /// service the hub falls back to 8767…, and posting to `hostPort` would
-    /// hand the clip (and the Bearer token) to whatever owns 8766.
-    var outboundBases: [String] {
-        Self.outboundBases(hostMode: hostMode, effectivePort: effectiveHostPort,
-                           activeHub: activeHubURL, candidates: orderedCandidates())
-    }
-
-    nonisolated static func outboundBases(hostMode: Bool, effectivePort: Int, activeHub: String,
-                                          candidates: [String]) -> [String] {
-        if hostMode { return ["http://127.0.0.1:\(effectivePort)"] }
-        var list: [String] = []
-        if !activeHub.isEmpty { list.append(activeHub) }
-        for c in candidates where !list.contains(c) { list.append(c) }
-        return list
-    }
-
-    /// Encrypts once, then LAN first (250 ms per peer), relay as the fallback.
-    private func sendE2EE(_ item: Outbound, enqueueOnFail: Bool, completion: ((Bool) -> Void)?) {
-        guard let cfg = e2eeConfig else { completion?(false); return }
-        let inner: RelayCrypto.InnerPayload
-        switch item.kind {
-        case "image": inner = .image(item.raw)
-        default:
-            guard let text = String(data: item.raw, encoding: .utf8) else { completion?(false); return }
-            inner = .text(text)
-        }
-        let dev = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalDev = dev.isEmpty ? "mac" : dev
-        let target = item.target.map { (name: Optional($0.name), id: $0.deviceID) }
-        guard let env = try? RelayCrypto.makeEnvelope(inner, roomID: cfg.roomID, keyB64url: cfg.e2eeKey,
-                                                      device: finalDev, deviceID: deviceID, target: target),
-              let body = try? RelayCrypto.encodeEnvelope(env) else { completion?(false); return }
-        let plan = LanFastPath.plan(target: item.target, peers: otherDevices, ownLanURL: lanListenURL)
-        let base = cfg.roomBaseURL
-        let auth = cfg.roomAuth
-        let devID = deviceID
-        let targetID = item.target?.deviceID
-        Task { [weak self] in
-            let result = await LanFastPath.deliver(body: body, plan: plan, auth: auth, deviceName: finalDev,
-                                                   deviceID: devID) {
-                await Self.postRelay(base: base, body: body, auth: auth, device: finalDev, deviceID: devID,
-                                     targetID: targetID)
-            }
-            guard let self else { completion?(result.ok); return }
-            if result.ok {
-                self.lastRoute = result.route
-                if result.route == .e2eeRelay { self.rememberWorkingHub(base) }
-            } else {
-                self.logDiag("e2ee push \(item.kind) failed (LAN + relay)")
-                if enqueueOnFail {
-                    self.pendingOutbound.append(item)
-                    if self.pendingOutbound.count > 3 { self.pendingOutbound.removeFirst(self.pendingOutbound.count - 3) }
-                }
-            }
-            completion?(result.ok)
-        }
-    }
-
-    nonisolated static func postRelay(base: String, body: Data, auth: String, device: String, deviceID: String,
-                                      targetID: String?) async -> Bool {
-        guard let url = URL(string: "\(base)/api/clip") else { return false }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.assumesHTTP3Capable = false
-        req.setValue("Bearer \(auth)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(device, forHTTPHeaderField: "X-Device")
-        req.setValue(deviceID, forHTTPHeaderField: "X-Device-Id")
-        req.setValue("macos", forHTTPHeaderField: "X-Platform")
-        if let targetID { req.setValue(targetID, forHTTPHeaderField: "X-Target-Device-Id") }
-        req.httpBody = body
-        do {
-            let (_, resp) = try await makeSession(for: base, sse: false).data(for: req)
-            return (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-        } catch {
-            return false
-        }
-    }
-
-    private func flushPendingOutbound() {
-        guard !pendingOutbound.isEmpty else { return }
-        let items = pendingOutbound
-        pendingOutbound.removeAll()
-        for item in items { sendAsync(item, enqueueOnFail: false) }
-    }
-
-    private func rememberWorkingHub(_ base: String) {
-        guard !hostMode, !base.isEmpty, lastWorkingHub != base else { return }
-        lastWorkingHub = base
-        ud.set(base, forKey: Keys.lastWorkingHub)
-    }
-
-    private func probeFeatures(base: String, token: String) {
-        guard let url = URL(string: "\(base)/api/health") else { return }
-        Task { [weak self] in
-            do {
-                let (data, _) = try await Self.makeSession(for: base, sse: false).data(from: url)
-                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                let features = obj?["features"] as? [String] ?? []
-                self?.hubSupportsTargets = features.contains("target_device")
-            } catch {
-                self?.hubSupportsTargets = false
-            }
-        }
-    }
-
-    // MARK: Inbound SSE
-
-    private func runSSELoop(candidates: [String], token: String, device: String, deviceID: String,
-                            e2ee: Bool = false, lanURL: String? = nil) async {
-        var idx = 0
-        var backoffSec: Double = 1.0
-        /// Candidates that answered 401 in the current round; when every one
-        /// does, the token is simply wrong and retrying forever helps nobody.
-        var unauthorized = Set<String>()
-        while !Task.isCancelled {
-            let base = candidates[idx % candidates.count]
-            idx += 1
-            var comps = URLComponents(string: "\(base)/api/events")
-            var items = [
-                URLQueryItem(name: "device", value: device),
-                URLQueryItem(name: "device_id", value: deviceID),
-                URLQueryItem(name: "platform", value: "macos"),
-            ]
-            // E2EE needs the ciphertext inline (the relay's meta form drops it);
-            // otherwise images come as metadata and are fetched on demand.
-            if !e2ee { items.append(URLQueryItem(name: "meta", value: "1")) }
-            if let lanURL { items.append(URLQueryItem(name: "lan_url", value: lanURL)) }
-            if lastClipID > 0 { items.append(URLQueryItem(name: "since", value: String(lastClipID))) }
-            comps?.queryItems = items
-            guard let url = comps?.url else {
-                state = .error("地址格式有误")
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                continue
-            }
-            do {
-                var req = URLRequest(url: url)
-                req.assumesHTTP3Capable = false
-                req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-                let (bytes, resp) = try await Self.makeSession(for: base, sse: true).bytes(for: req)
-                if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
-                    logDiag("SSE \(base) HTTP \(http.statusCode)")
-                    if http.statusCode == 401 {
-                        unauthorized.insert(base)
-                        if Set(candidates).isSubset(of: unauthorized) {
-                            handleUnauthorized()
-                            return
-                        }
-                        state = .error("Token 无效")
-                        continue
-                    }
-                    state = .error("HTTP \(http.statusCode)")
-                    try? await Task.sleep(nanoseconds: 4_000_000_000)
-                    continue
-                }
-                unauthorized.removeAll()
-                backoffSec = 1.0
-                activeHubURL = base
-                rememberWorkingHub(base)
-                state = .connected
-                logDiag("SSE connected to \(base)")
-                if !e2ee { probeFeatures(base: base, token: token) }
-                flushPendingOutbound()
-                var eventType = ""
-                for try await line in bytes.lines {
-                    if Task.isCancelled { break }
-                    if line.hasPrefix("event:") {
-                        eventType = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
-                    } else if line.hasPrefix("data:") {
-                        let json = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                        handleSSEEvent(type: eventType, jsonString: json, localDevice: device, localDeviceID: deviceID,
-                                       activeBase: base, authToken: token)
-                    } else if line.isEmpty {
-                        eventType = ""
-                    }
-                }
-                logDiag("SSE stream ended from \(base)")
-            } catch {
-                if !Task.isCancelled {
-                    logDiag("SSE error (\(base)): \(error.localizedDescription)")
-                    state = .connecting
-                }
-            }
-            if !Task.isCancelled {
-                let wait = candidates.count > 1 && idx % candidates.count != 0 ? 0.5 : backoffSec
-                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                if idx % candidates.count == 0 { backoffSec = min(backoffSec * 2.0, 15.0) }
-            }
-        }
-    }
-
-    func handleSSEEvent(type: String, jsonString: String, localDevice: String, localDeviceID: String,
-                                activeBase: String, authToken: String) {
-        guard let data = jsonString.data(using: .utf8) else { return }
-        switch type {
-        case "ready":
-            if let ready = try? JSONDecoder().decode(ReadyPayload.self, from: data) {
-                if let devs = ready.devices { onlineDevices = devs }
-                if let inst = ready.instance_id, !inst.isEmpty {
-                    if let prev = lastHubInstanceID, prev != inst {
-                        // The hub restarted: its ids began again at 1, so an old
-                        // high-water mark would hide every new clip.
-                        logDiag("hub instance changed -> reset lastClipID (was \(lastClipID))")
-                        lastClipID = 0
-                    }
-                    lastHubInstanceID = inst
-                }
-                if let lid = ready.latest_id, lid > lastClipID { lastClipID = lid }
-            }
-        case "devices":
-            if let devs = try? JSONDecoder().decode([RemoteDevice].self, from: data) { onlineDevices = devs }
-        case "revoked":
-            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            if let target = obj?["device_id"] as? String, !target.isEmpty, target != localDeviceID { return }
-            handleRevoked(reason: obj?["reason"] as? String ?? "kicked_by_host")
-        case "clip":
-            guard let ev = try? JSONDecoder().decode(ClipEvent.self, from: data) else { return }
-            if let id = ev.id {
-                // Plaintext hub replays (SSE reconnect) repeat a clip id; a
-                // genuine repeat send gets a new id.
-                if ev.kind != "e2ee" {
-                    let key = "id:\(lastHubInstanceID ?? ""):\(id)"
-                    guard !seenEvent(key) else { return }
-                    markEvent(key)
-                }
-                if id > lastClipID { lastClipID = id }
-            }
-            if ev.kind == "e2ee" {
-                let key = e2eeKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !key.isEmpty, let nonce = ev.nonce, let ct = ev.ciphertext,
-                      let inner = try? RelayCrypto.decryptInner(nonce: nonce, ciphertext: ct, keyB64url: key) else {
-                    logDiag("e2ee clip #\(ev.id ?? 0) ignored (no key / cannot decrypt)")
-                    return
-                }
-                handleDecryptedClip(ev, inner)
-                return
-            }
-            // A blind relay could forge clear-text clips: E2EE mode takes envelopes only.
-            if e2eeActive {
-                logDiag("plaintext clip #\(ev.id ?? 0) ignored in E2EE mode")
-                return
-            }
-            let evHash = ev.hash ?? Self.computeHash(kind: ev.kind, raw: Data((ev.text ?? ev.data_base64 ?? "").utf8))
-            let fields = IncomingClipFields(kind: ev.kind, text: ev.text, hasImage: ev.kind == "image",
-                                            device: ev.device, deviceID: ev.device_id, platform: ev.platform,
-                                            targetDevice: ev.target_device, targetDeviceID: ev.target_device_id,
-                                            ttlSeconds: ev.ttl_seconds, ephemeral: ev.ephemeral == true)
-            let decision = IncomingRouter.route(fields, localDeviceID: localDeviceID, localDeviceName: localDevice,
-                                                blockedDeviceIDs: blockedDeviceIDs())
-            let sender = ClipSender(name: ev.device, id: ev.device_id, platform: ev.platform)
-            switch decision {
-            case .otp(let code, let ttl):
-                // Codes repeat legitimately, so they skip the hash dedup.
-                onOTP?(code, ttl, sender)
-            case .text(let text):
-                guard !seenRecently(evHash) else { return }   // echo of our own send
-                // The hub's hash and ours agree (same kind\0raw SHA-256); mark
-                // ours too in case an older hub hashed differently.
-                markRemoteEcho(evHash)
-                markRemoteEcho(Self.computeHash(kind: "text", raw: Data(text.utf8)))
-                onRemoteText?(text, sender)
-            case .image:
-                guard syncImages, !seenRecently(evHash) else { return }   // echo of our own send
-                markRemoteEcho(evHash)
-                if let b64 = ev.data_base64, let img = Data(base64Encoded: b64), !img.isEmpty {
-                    onRemoteImage?(img, sender)
-                } else if let id = ev.id {
-                    fetchRemoteImage(clipID: id, base: activeBase, token: authToken, sender: sender)
-                }
-            case .ignoreSelf, .ignoreNotForMe, .ignoreBlocked, .ignoreEmpty:
-                break
-            }
-        default:
-            break
-        }
-    }
-
-    private func fetchRemoteImage(clipID: Int64, base: String, token: String, sender: ClipSender) {
-        guard let url = URL(string: "\(base)/api/history/\(clipID)/raw") else { return }
-        Task { [weak self] in
-            var req = URLRequest(url: url)
-            req.assumesHTTP3Capable = false
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            do {
-                let (data, resp) = try await Self.makeSession(for: base, sse: false).data(for: req)
-                if let http = resp as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty {
-                    self?.onRemoteImage?(data, sender)
-                }
-            } catch {
-                self?.logDiag("fetch image #\(clipID) failed: \(error.localizedDescription)")
-            }
-        }
-    }
-
-    // MARK: Dedup & network helpers
-
-    private func markHash(_ hash: String) {
-        let now = Date()
-        recentHashes[hash] = now
-        recentHashes = recentHashes.filter { now.timeIntervalSince($0.value) <= 20.0 }
-    }
-
-    private func markEvent(_ key: String) {
-        let now = Date()
-        seenEventKeys[key] = now
-        seenEventKeys = seenEventKeys.filter { now.timeIntervalSince($0.value) <= 20.0 }
-    }
-
-    private func seenEvent(_ key: String) -> Bool {
-        guard let ts = seenEventKeys[key] else { return false }
-        return Date().timeIntervalSince(ts) <= 15.0
-    }
-
-    private func seenRecently(_ hash: String) -> Bool {
-        guard let ts = recentHashes[hash] else { return false }
-        return Date().timeIntervalSince(ts) <= 15.0
-    }
-
-    private func markRemoteEcho(_ hash: String) {
-        let now = Date()
-        remoteEchoHashes[hash] = now
-        remoteEchoHashes = remoteEchoHashes.filter { now.timeIntervalSince($0.value) <= 20.0 }
-    }
-
-    /// True only when `hash` just arrived from another device, i.e. pushing
-    /// it now would bounce it straight back (echo), not a fresh local copy.
-    func isRemoteEcho(_ hash: String) -> Bool {
-        guard let ts = remoteEchoHashes[hash] else { return false }
-        return Date().timeIntervalSince(ts) <= 15.0
-    }
-
-    nonisolated static func computeHash(kind: String, raw: Data) -> String {
-        var hasher = SHA256()
-        hasher.update(data: Data(kind.utf8))
-        hasher.update(data: Data([0]))
-        hasher.update(data: raw)
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    nonisolated static func isDirectLANOrTailscale(_ urlStr: String) -> Bool {
-        guard let host = URL(string: urlStr)?.host?.lowercased() else { return false }
-        if host == "localhost" || host == "127.0.0.1" || host == "::1" || host.hasSuffix(".local") || host.hasSuffix(".ts.net") {
-            return true
-        }
-        let parts = host.split(separator: ".").compactMap { Int($0) }
-        if parts.count == 4 {
-            if parts[0] == 10 || parts[0] == 127 { return true }
-            if parts[0] == 192 && parts[1] == 168 { return true }
-            if parts[0] == 172 && parts[1] >= 16 && parts[1] <= 31 { return true }
-            if parts[0] == 100 && parts[1] >= 64 && parts[1] <= 127 { return true }
-        }
-        return false
-    }
-
-    private nonisolated static func session(proxy: Bool, sse: Bool) -> URLSession {
-        let cfg = URLSessionConfiguration.default
-        if !proxy { cfg.connectionProxyDictionary = [:] }
-        cfg.timeoutIntervalForRequest = sse ? 45 : 15
-        if sse { cfg.timeoutIntervalForResource = 0 }
-        return URLSession(configuration: cfg)
-    }
-
-    private nonisolated static let directSSESession = session(proxy: false, sse: true)
-    private nonisolated static let proxySSESession = session(proxy: true, sse: true)
-    private nonisolated static let directRestSession = session(proxy: false, sse: false)
-    private nonisolated static let proxyRestSession = session(proxy: true, sse: false)
-
-    nonisolated private static func makeSession(for hubURL: String, sse: Bool) -> URLSession {
-        let direct = isDirectLANOrTailscale(hubURL)
-        if sse { return direct ? directSSESession : proxySSESession }
-        return direct ? directRestSession : proxyRestSession
-    }
+    // MARK: Network helpers
 
     static func detectTailscaleIP() -> String? {
         localIPv4Addresses().first { ip in
@@ -1563,7 +1376,7 @@ final class CrossSync: ObservableObject {
     }
 
     static func detectLANIP() -> String? {
-        localIPv4Addresses().first { $0.hasPrefix("192.168.") || $0.hasPrefix("10.") || $0.hasPrefix("172.") }
+        localIPv4Addresses().first { V3.lanHostOK($0) && !$0.hasPrefix("100.") && !$0.hasPrefix("169.254.") }
     }
 
     private static func localIPv4Addresses() -> [String] {
@@ -1584,123 +1397,12 @@ final class CrossSync: ObservableObject {
         }
         return result
     }
-}
 
-// MARK: - Token storage
+    // MARK: Test hooks
 
-/// The sync token lives in `~/Library/Application Support/PolaClip/token`
-/// with POSIX 0600 permissions (folder 0700), never in preferences, so
-/// `defaults read` and plist exports cannot leak it. It deliberately avoids
-/// the keychain: every rebuild / re-sign changes the code signature, and the
-/// keychain then answers with a `SecurityAgent` password dialog.
-/// A token saved by older builds (keychain item, or the `sync-token`
-/// fallback file) is migrated once into the new file and removed.
-enum TokenStore {
-    private static let account = "sync-token"
-
-    static var defaultDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("PolaClip", isDirectory: true)
-    }
-
-    static func tokenURL(in dir: URL) -> URL { dir.appendingPathComponent("token") }
-    static func fileURL(in dir: URL, name: String) -> URL { dir.appendingPathComponent(name) }
-
-    /// Another 0600 secret next to the token (e.g. the E2EE key). No migration.
-    static func load(directory dir: URL = defaultDirectory, name: String) -> String {
-        let file = fileURL(in: dir, name: name)
-        guard let t = readTrimmed(file) else { return "" }
-        ensurePermissions(file: file, dir: dir)
-        return t
-    }
-
-    static func save(_ value: String, directory dir: URL = defaultDirectory, name: String) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        let file = fileURL(in: dir, name: name)
-        guard !trimmed.isEmpty else {
-            try? FileManager.default.removeItem(at: file)
-            return
-        }
-        if readTrimmed(file) == trimmed { return }
-        _ = write(trimmed, directory: dir, file: file)
-    }
-    private static func legacyFileURL(in dir: URL) -> URL { dir.appendingPathComponent("sync-token") }
-
-    private static var keychainQuery: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: AppIdentity.keychainService,
-         kSecAttrAccount as String: account]
-    }
-
-    private static func readTrimmed(_ url: URL) -> String? {
-        guard let s = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? nil : t
-    }
-
-    /// - `migrateKeychain`: tests pass false so they never touch the real keychain.
-    static func load(directory dir: URL = defaultDirectory, migrateKeychain: Bool = true) -> String {
-        let file = tokenURL(in: dir)
-        if let t = readTrimmed(file) {
-            ensurePermissions(file: file, dir: dir)
-            return t
-        }
-        // One-time migration from older builds.
-        if let t = readTrimmed(legacyFileURL(in: dir)) {
-            if write(t, directory: dir) { try? FileManager.default.removeItem(at: legacyFileURL(in: dir)) }
-            return t
-        }
-        guard migrateKeychain else { return "" }
-        var q = keychainQuery
-        q[kSecReturnData as String] = true
-        q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var out: CFTypeRef?
-        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data,
-           let s = String(data: data, encoding: .utf8) {
-            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !t.isEmpty, write(t, directory: dir) { SecItemDelete(keychainQuery as CFDictionary) }
-            return t
-        }
-        return ""
-    }
-
-    static func save(_ value: String, directory dir: URL = defaultDirectory) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            try? FileManager.default.removeItem(at: tokenURL(in: dir))
-            return
-        }
-        if readTrimmed(tokenURL(in: dir)) == trimmed { return }
-        _ = write(trimmed, directory: dir)
-    }
-
-    /// Writes through a 0600 temp file and an atomic rename, so the token is
-    /// never readable by others, not even for a moment.
-    @discardableResult
-    private static func write(_ token: String, directory dir: URL, file target: URL? = nil) -> Bool {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        chmod(dir.path, 0o700)
-        let file = target ?? tokenURL(in: dir)
-        let tmp = dir.appendingPathComponent(".token.\(UUID().uuidString.prefix(8))")
-        let fd = open(tmp.path, O_WRONLY | O_CREAT | O_EXCL | O_TRUNC, 0o600)
-        guard fd >= 0 else { return false }
-        let bytes = Array(token.utf8)
-        let written = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
-        fchmod(fd, 0o600)
-        fsync(fd)
-        close(fd)
-        guard written == bytes.count, rename(tmp.path, file.path) == 0 else {
-            unlink(tmp.path)
-            return false
-        }
-        return true
-    }
-
-    private static func ensurePermissions(file: URL, dir: URL) {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: file.path)
-        if let perms = attrs?[.posixPermissions] as? Int, perms & 0o077 != 0 { chmod(file.path, 0o600) }
-        chmod(dir.path, 0o700)
-    }
+    /// Tests: override the LAN URL advertised in grants / lan_hint (loopback).
+    func testSetLanListenURL(_ url: String) { lanListenURL = url }
+    var testHubPort: UInt16 { hub?.port ?? 0 }
+    /// Tests: forget the cached `/api/health` limits (simulates an expired cache, §4.7).
+    func testClearRelayLimits() { relayLimits = nil }
 }

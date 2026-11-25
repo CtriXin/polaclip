@@ -1,52 +1,45 @@
 import AppKit
 
-/// What an incoming pairing link (`polaclip://pair?…`, `polaclip://e2ee?…`,
-/// `polaclip://<base64>`, `clipsync://…`) would do, spelled out for the
-/// confirmation dialog (A1). A link is never applied silently: whoever made
-/// it would otherwise receive everything this Mac copies from then on.
-/// Pure and testable; the secrets (token, room auth, end-to-end key) are
-/// never part of the text shown.
+/// What an incoming `polaclip://v3/pair?…` link would do, spelled out for
+/// the mandatory confirmation dialog (§8.2). A link is never applied
+/// silently. The invite token is never part of the text shown. v1 / v2 /
+/// v2.1 links (`polaclip://pair`, `polaclip://e2ee`, base64, `clipsync://`)
+/// are not accepted at all (§8.1).
 struct PairingConfirmationSummary: Equatable {
-    /// The hub, or the relay plus room, the clips would go to.
+    static let legacyNotice = "该配对码来自旧版本，请在主机上用新版 PolaClip 重新打开「添加设备」"
+    static let replaceNotice = "将替换当前配对（原组的密钥会被删除）"
+
+    let uri: V3.PairURI
+    /// The hub or relay address the pairing would talk to.
     let target: String
-    let isE2EE: Bool
-    /// The transport is plain `http://` (unencrypted on the wire).
     let isPlaintextHTTP: Bool
-    /// This Mac already has a pairing that would be replaced.
     let replacesExisting: Bool
+    let secondsLeft: Int64
 
-    static let replaceNotice = "确认后将替换本机现有的同步配对并开启同步"
-
-    init?(raw: String, alreadyConfigured: Bool) {
-        if let room = RelayCrypto.parsePairingURI(raw) {
-            target = "\(room.relay)（房间 \(room.roomID)）"
-            isE2EE = true
-            isPlaintextHTTP = room.relay.lowercased().hasPrefix("http://")
-        } else if let parsed = CrossSync.parsePairing(raw) {
-            target = parsed.hub
-            isE2EE = false
-            isPlaintextHTTP = !parsed.hub.lowercased().hasPrefix("https://")
-        } else {
-            return nil
-        }
+    init?(raw: String, alreadyConfigured: Bool, now: Date = Date()) {
+        guard case .v3(let u) = CrossSync.checkPairingLink(raw) else { return nil }
+        uri = u
+        target = u.via == .relay ? "\(u.relay)（房间 \(u.room.prefix(8))…）" : u.hub
+        isPlaintextHTTP = (u.via == .relay ? u.relay : u.hub).lowercased().hasPrefix("http://")
         replacesExisting = alreadyConfigured
+        secondsLeft = max(0, u.exp - Int64(now.timeIntervalSince1970))
     }
 
-    var title: String { isE2EE ? "加入 E2EE 同步房间？" : "连接到这个同步 Hub？" }
+    var title: String { "加入「\(uri.name.isEmpty ? "未命名主机" : uri.name)」的同步组？" }
 
-    var badge: String { isE2EE ? "🔒 端到端加密（E2EE）" : "⚠️ 明文同步（无端到端加密）" }
-
-    /// The dialog body, one point per line.
     var lines: [String] {
-        var out = ["目标地址：\(target)", badge]
+        var out = [
+            "方式：\(uri.via == .relay ? "☁️ E2EE 加密中继" : "⚡ 局域网直连")",
+            "主机名：\(uri.name)（由链接提供，未验证）",
+            "地址：\(target)",
+            "🔒 端到端加密：内容只有组内设备能解密",
+        ]
         if isPlaintextHTTP {
-            out.append(isE2EE
-                ? "⚠️ 连接使用 http://（传输未加密）：内容仍是密文，但连接元数据可被同网络的人看到。"
-                : "⚠️ 使用 http:// 未加密传输：同一网络中的他人可能看到同步内容与 Token。")
+            out.append("⚠️ 使用 http://：内容仍是密文，但请确认这是你自己的网络。")
         }
-        out.append(replacesExisting ? Self.replaceNotice
-                   : "确认后将开启同步，之后本机复制的内容会发送到上述地址。")
-        out.append("只有在你自己生成了这个链接、或确认来源可信时才继续。")
+        out.append(secondsLeft > 0 ? "剩余有效时间：约 \(secondsLeft) 秒" : "⚠️ 该配对链接已过期")
+        if replacesExisting { out.append(Self.replaceNotice) }
+        out.append("确认后本机会显示 6 位校验码，请在主机上输入它完成配对。")
         return out
     }
 
@@ -62,7 +55,7 @@ enum PairingConfirmation {
         alert.alertStyle = summary.isPlaintextHTTP || summary.replacesExisting ? .critical : .warning
         alert.messageText = summary.title
         alert.informativeText = summary.informativeText
-        let ok = alert.addButton(withTitle: summary.replacesExisting ? "确认替换并开启" : "确认并开启同步")
+        let ok = alert.addButton(withTitle: summary.replacesExisting ? "确认替换并配对" : "确认并配对")
         let cancel = alert.addButton(withTitle: "取消")
         ok.keyEquivalent = ""
         cancel.keyEquivalent = "\r"

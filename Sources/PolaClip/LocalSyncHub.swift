@@ -1,891 +1,708 @@
 import Foundation
 import Network
-import Security
 
-/// Embedded HTTP + SSE hub for host mode (LAN / Tailscale), ported from
-/// Clipline's and speaking the same protocol, with PolaClip's additions:
-/// - `target_device_id` / `target_device` (body or `X-Target-Device-Id`):
-///   the clip is relayed live to that device only and never stored, so
-///   neither `/api/history` nor `/api/history/{id}/raw` can ever serve it;
-/// - `kind: "otp"`, `ephemeral: true` or `ttl_seconds`: relayed live, never
-///   kept in history (nor reachable through `/api/history/{id}/raw`).
-/// Authorization is checked before any body byte is buffered, and
-/// `Content-Length` must be `0…16 MiB` (400 when invalid, 413 when larger).
-/// `GET /api/health` advertises these as `features`.
-///
-/// Host controls:
-/// - `POST /api/devices/kick` (authenticated) sends `event: revoked` to the
-///   matching subscribers and closes their streams; the owner never gets kicked;
-/// - `revokeAllAndRotateToken(_:)` swaps the token and revokes every remote client;
-/// - `POST /api/pair/exchange` (unauthenticated, rate limited, JSON only,
-///   `Host` must be an IP literal / `localhost` / `.local`) trades the
-///   6-digit pairing PIN shown on the host for `{hub, token}`.
-///
-/// Hardening: image `mime` is whitelisted (raster only), at most
-/// `maxConnections` sockets, a request must arrive within
-/// `requestReadTimeout`, and an SSE client that stops reading is dropped
-/// once `maxPendingBytesPerSubscriber` is queued for it. `event: ready`
-/// carries a per-process `instance_id` so clients notice a restart.
+/// Thread-safe holder of the current §7 pairing window, shared by the LAN
+/// hub (its own queue) and the relay `pair` event handler (main actor).
+final class V3PairBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var window: V3PairWindow?
+    /// `sid` of the invite slot (relay or `via=lan`), b64u.
+    private(set) var inviteSID: String = ""
+    var onChange: (@Sendable () -> Void)?
+
+    func open(_ w: V3PairWindow, sid: String) {
+        lock.lock(); window = w; inviteSID = sid; lock.unlock()
+        onChange?()
+    }
+
+    func close() {
+        lock.lock(); window?.close(); lock.unlock()
+        onChange?()
+    }
+
+    func clear() { lock.lock(); window = nil; inviteSID = ""; lock.unlock(); onChange?() }
+
+    func with<T>(_ f: (inout V3PairWindow?) -> T) -> T {
+        lock.lock()
+        let r = f(&window)
+        lock.unlock()
+        onChange?()
+        return r
+    }
+
+    func read<T>(_ f: (V3PairWindow?) -> T) -> T { lock.lock(); defer { lock.unlock() }; return f(window) }
+}
+
+/// PolaClip Protocol v3 LAN server (§9.5, §10.3), Network.framework only.
+/// - `.ownerHub`: the single owner's LAN hub — per-device `lan_auth_key`
+///   HMAC auth, owner-sig verification, SSE, in-memory history, mailbox,
+///   windowed pairing (`lan` + `invite` with slot token), plus the
+///   `grp`-signed direct inbox for the owner itself.
+/// - `.inbox`: a member's direct LAN inbox — only `/api/health`,
+///   `/api/lan/hello` and a `grp`-signed `POST /api/clip`.
+/// There is no web page, no `?token=`, no Bearer, no plaintext clip path,
+/// no PIN and no v2 `/api/pair/exchange`.
 final class LocalSyncHub: @unchecked Sendable {
+    enum Mode: Sendable { case ownerHub, inbox }
+
+    /// Everything the hub needs to authenticate, refreshed by CrossSync on
+    /// every epoch / roster change.
+    struct Context: Sendable {
+        var roomID: String
+        var selfDeviceID: String
+        var ownerDeviceID: String
+        var epoch: UInt32
+        var rosterRev: UInt64
+        var groupMac: Data
+        var rosterIDs: Set<String>
+        /// owner hub: device_id → lan_auth_key of every non-revoked member.
+        var lanKeys: [String: Data] = [:]
+        var ownerAuthLan: Data? = nil
+        var revoked: Set<String> = []
+        var rekey: [String: String] = [:]
+        var roster: [String: String] = [:]
+    }
+
+    let mode: Mode
+    private let queue = DispatchQueue(label: "io.github.ctrixin.polaclip.v3-hub")
+    private var listener: NWListener?
     private let preferredPort: UInt16
-    /// Actual bound TCP port (may differ from `preferredPort` if the preferred port was in use).
-    private(set) var port: UInt16
     private var bindAttempt = 0
     private var hasBound = false
     static let maxPortFallbackAttempts = 8
-    /// Only read or written on `queue`.
-    private var token: String
-    /// Largest body accepted on `POST /api/clip` (PROTOCOL.md §1).
-    static let maxBodyBytes = 16 * 1024 * 1024
-    private let queue = DispatchQueue(label: "io.github.ctrixin.polaclip.sync-hub")
-    private var listener: NWListener?
+    private(set) var port: UInt16 = 0
+    private var ctx: Context
     private var pingTimer: DispatchSourceTimer?
+    private let bootID = V3.b64u(V3.random(6))
+    private let instanceID = V3.b64u(V3.random(8))
+    private var nextN: Int64 = 0
+    private var history: [(id: String, n: Int64, at: Date, sender: String, full: Data)] = []
+    private var nonces: [String: [String: Date]] = [:]
 
-    struct StoredClip: Codable {
-        let id: Int64
-        let kind: String
-        let text: String?
-        let mime: String?
-        let data_base64: String?
-        let size_bytes: Int
-        let hash: String
-        let device: String
-        let device_id: String?
-        let platform: String?
-        let created_at: String
-        let target_device: String?
-        let target_device_id: String?
-        let ttl_seconds: Double?
-        var ephemeral: Bool? = nil
+    let pairBox: V3PairBox?
 
-        var isTargeted: Bool { (target_device_id?.isEmpty == false) || (target_device?.isEmpty == false) }
+    static let maxConnections = 64
+    static let maxHistory = 24
+    static let historyWindow: TimeInterval = 600
+    static let requestReadTimeout: TimeInterval = 10
+    static let bodyReadTimeout: TimeInterval = 60
+    static let maxPendingBytesPerSubscriber = 48 << 20
 
-        func with(base64: String?) -> StoredClip {
-            StoredClip(id: id, kind: kind, text: text, mime: mime, data_base64: base64, size_bytes: size_bytes,
-                       hash: hash, device: device, device_id: device_id, platform: platform, created_at: created_at,
-                       target_device: target_device, target_device_id: target_device_id, ttl_seconds: ttl_seconds,
-                       ephemeral: ephemeral)
+    // —— callbacks (called on the hub queue) ——
+    var onListenerReady: (@Sendable (UInt16) -> Void)?
+    var onListenerFailed: (@Sendable (String) -> Void)?
+    /// A clip for this device. `grp`: arrived via the direct inbox. Return
+    /// true when it decrypted and passed §4.6 (inbox answers 200 / 400).
+    var onClip: (@Sendable (Data, Bool) -> Bool)?
+    /// owner hub: a member left (§6.6) → the owner rotates the epoch.
+    var onLeave: (@Sendable (String) -> Void)?
+    /// online devices changed (owner hub).
+    var onDevicesChanged: (@Sendable ([LocalSyncHub.DeviceView]) -> Void)?
+
+    struct DeviceView: Sendable, Equatable {
+        let deviceID: String
+        let role: String
+        let online: Bool
+        let connectedAt: String
+        let lanHint: String
+        var json: String {
+            "{\"device_id\":\"\(deviceID)\",\"role\":\"\(role)\",\"online\":\(online),\"connected_at\":\(V3.jsonString(connectedAt)),\"lan_hint\":\(V3.jsonString(lanHint))}"
         }
     }
 
-    struct DeviceRecord: Codable {
-        let id: String?
-        let name: String
-        let platform: String
-        let connected_at: String
-    }
-
-    private final class Subscriber {
-        let conn: NWConnection
-        let device: DeviceRecord
-        let metaOnly: Bool
-        var isOwner = false
-        /// Bytes handed to `conn.send` whose completion has not fired yet.
-        var pendingBytes = 0
-        init(conn: NWConnection, device: DeviceRecord, metaOnly: Bool) {
-            self.conn = conn
-            self.device = device
-            self.metaOnly = metaOnly
-        }
-
-        func accepts(_ clip: StoredClip) -> Bool {
-            if let tid = clip.target_device_id, !tid.isEmpty { return device.id == tid }
-            if let tname = clip.target_device, !tname.isEmpty { return device.name == tname }
-            return true
-        }
-    }
-
-    var onListenerReady: ((UInt16) -> Void)?
-    var onListenerFailed: ((String) -> Void)?
-    /// E2EE LAN fast path ("direct mode"): when set before `start()`, the hub
-    /// is a quiet peer inbox authenticated with the room auth. `POST /api/clip`
-    /// hands the raw body to this handler (on the hub's queue) and answers
-    /// 200 when it returns true, 400 otherwise. Nothing is stored or
-    /// broadcast, and every other route except `/api/health` is 404 (no PIN
-    /// exchange, no mini web page, no history).
-    var directClipHandler: (@Sendable (Data) -> Bool)?
-    private var nextID: Int64 = 0
-    private let maxHistoryBytes = 48 * 1024 * 1024
-    private var totalHistoryBytes = 0
-    private var history: [(clip: StoredClip, raw: Data, createdAt: Date)] = []
-    private var subscribers: [ObjectIdentifier: Subscriber] = [:]
-
-    /// Random per process: a different one in `ready` means ids restarted.
-    let instanceID = UUID().uuidString.lowercased()
-
-    // MARK: Connection limits (all on `queue`)
-
-    /// Open sockets allowed at once; the next one gets 503 and is closed.
-    var maxConnections = 64
-    /// Seconds a client gets to send the full request head, and then the body.
-    var requestReadTimeout: TimeInterval = 10
-    var bodyReadTimeout: TimeInterval = 60
-    /// Unsent SSE bytes allowed per subscriber before it is dropped as stalled.
-    var maxPendingBytesPerSubscriber = 32 * 1024 * 1024
-    private final class ConnInfo {
+    private final class Conn {
         let conn: NWConnection
         var deadline: DispatchWorkItem?
-        init(conn: NWConnection) { self.conn = conn }
+        init(_ c: NWConnection) { conn = c }
     }
-    private var connections: [ObjectIdentifier: ConnInfo] = [:]
-    /// Open sockets right now (tests).
+    private var connections: [ObjectIdentifier: Conn] = [:]
+
+    private final class Sub {
+        let conn: NWConnection
+        let deviceID: String
+        let lanHint: String
+        let connectedAt: String
+        var pending = 0
+        init(conn: NWConnection, deviceID: String, lanHint: String) {
+            self.conn = conn
+            self.deviceID = deviceID
+            self.lanHint = lanHint
+            connectedAt = ISO8601DateFormatter().string(from: Date())
+        }
+    }
+    private var subs: [ObjectIdentifier: Sub] = [:]
+
+    init(mode: Mode, port: UInt16, context: Context, pairBox: V3PairBox? = nil) {
+        self.mode = mode
+        preferredPort = port
+        ctx = context
+        self.pairBox = mode == .ownerHub ? pairBox : nil
+    }
+
     var openConnectionCount: Int { queue.sync { connections.count } }
 
-    /// Raster formats a client may label an image with. Anything else
-    /// (`image/svg+xml`, `text/html`, header-injection attempts) is refused,
-    /// because the hub echoes `mime` back as `Content-Type`.
-    static let allowedImageMimes: Set<String> = [
-        "image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", "image/heif", "image/tiff",
-    ]
-
-    /// The canonical whitelisted mime, or nil when not allowed.
-    static func sanitizedImageMime(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let base = (raw.split(separator: ";", maxSplits: 1).first.map(String.init) ?? "")
-            .trimmingCharacters(in: .whitespaces).lowercased()
-        let canonical = base == "image/jpg" ? "image/jpeg" : base
-        return allowedImageMimes.contains(canonical) ? canonical : nil
-    }
-
-    /// DNS-rebinding guard for the unauthenticated pairing route: the `Host`
-    /// header must name this machine the way a LAN client would, i.e. an IP
-    /// literal, `localhost`, a Bonjour `.local` name or a Tailscale `.ts.net`
-    /// name. A browser tricked into calling us carries the attacker's domain.
-    static func isAllowedPairingHost(_ header: String?) -> Bool {
-        guard var h = header?.trimmingCharacters(in: .whitespaces).lowercased(), !h.isEmpty else { return false }
-        if h.hasPrefix("[") {
-            // [v6]:port
-            guard let end = h.firstIndex(of: "]") else { return false }
-            let inner = String(h[h.index(after: h.startIndex)..<end])
-            return IPv6Address(inner.split(separator: "%").first.map(String.init) ?? inner) != nil
-        }
-        if let colon = h.lastIndex(of: ":") {
-            let port = h[h.index(after: colon)...]
-            guard !port.isEmpty, port.allSatisfy(\.isNumber) else { return false }
-            h = String(h[..<colon])
-        }
-        if h.hasSuffix(".") { h.removeLast() }
-        if h == "localhost" || h.hasSuffix(".local") || h.hasSuffix(".ts.net") { return true }
-        if h.split(separator: ".").count == 4, IPv4Address(h) != nil { return true }
-        return false
-    }
-
-    // MARK: Pairing PIN state (all on `queue`)
-
-    /// How long a fresh PIN stays valid, and how long it survives once used
-    /// (long enough to pair a second device in the same sitting).
-    static let pinLifetime: TimeInterval = 10 * 60
-    static let pinGraceAfterUse: TimeInterval = 5 * 60
-    /// `/api/pair/exchange` attempts allowed per client address per minute,
-    /// and across all addresses per minute.
-    static let pairAttemptsPerMinute = 5
-    static let pairAttemptsGlobalPerMinute = 30
-    private var pairPin = ""
-    private var pairPinExpiresAt = Date.distantPast
-    private var pairAttempts: [String: [Date]] = [:]
-    private var pairAttemptsGlobal: [Date] = []
-    /// Called on the hub's queue whenever the PIN changes.
-    var onPairPinChanged: ((String, Date) -> Void)?
-    /// The host's own device id: never kicked nor revoked by token resets.
-    var ownerDeviceID: String? {
-        get { queue.sync { _ownerDeviceID } }
-        set { queue.sync { _ownerDeviceID = newValue } }
-    }
-    private var _ownerDeviceID: String?
-    /// Host advertised in `/api/pair/exchange` when the request did not arrive on IPv4.
-    var advertisedHost: String? {
-        get { queue.sync { _advertisedHost } }
-        set { queue.sync { _advertisedHost = newValue } }
-    }
-    private var _advertisedHost: String?
-
-    init(port: UInt16, token: String) {
-        self.preferredPort = port
-        self.port = port
-        self.token = token
-        queue.sync { rotatePinLocked() }
-    }
+    // MARK: Lifecycle
 
     func start() -> Bool {
         queue.sync {
             bindAttempt = 0
             hasBound = false
-            return startListenerLocked(on: preferredPort)
+            return startListener(on: preferredPort)
         }
     }
 
-    private func startListenerLocked(on candidate: UInt16) -> Bool {
+    private func startListener(on candidate: UInt16) -> Bool {
         do {
             let l: NWListener
-            if candidate == 0 {
-                l = try NWListener(using: .tcp)
-            } else {
-                guard let nwPort = NWEndpoint.Port(rawValue: candidate) else { return false }
-                l = try NWListener(using: .tcp, on: nwPort)
+            if candidate == 0 { l = try NWListener(using: .tcp) } else {
+                guard let p = NWEndpoint.Port(rawValue: candidate) else { return false }
+                l = try NWListener(using: .tcp, on: p)
             }
             l.stateUpdateHandler = { [weak self, weak l] state in
                 guard let self, let l, self.listener === l else { return }
                 switch state {
                 case .ready:
                     self.hasBound = true
-                    let actual = l.port?.rawValue ?? candidate
-                    self.port = actual
+                    self.port = l.port?.rawValue ?? candidate
                     if self.pingTimer == nil {
                         let t = DispatchSource.makeTimerSource(queue: self.queue)
                         t.schedule(deadline: .now() + 20, repeating: 20)
-                        t.setEventHandler { [weak self] in
-                            self?.sendPingAll()
-                            self?.rotatePinIfExpiredLocked()
-                        }
+                        t.setEventHandler { [weak self] in self?.broadcastRaw(Data(": ping\n\n".utf8)) }
                         t.resume()
                         self.pingTimer = t
                     }
-                    self.onListenerReady?(actual)
+                    self.onListenerReady?(self.port)
                 case .failed(let err):
                     l.cancel()
                     if self.listener === l { self.listener = nil }
-                    if !self.hasBound && self.preferredPort > 0 && self.bindAttempt < Self.maxPortFallbackAttempts {
+                    if !self.hasBound, self.preferredPort > 0, self.bindAttempt < Self.maxPortFallbackAttempts {
                         let next = UInt32(self.preferredPort) + UInt32(self.bindAttempt + 1)
                         if next <= UInt32(UInt16.max) {
                             self.bindAttempt += 1
-                            if self.startListenerLocked(on: UInt16(next)) { return }
+                            if self.startListener(on: UInt16(next)) { return }
                         }
                     }
                     self.onListenerFailed?(err.localizedDescription)
-                default:
-                    break
+                default: break
                 }
             }
-            l.newConnectionHandler = { [weak self] conn in self?.accept(conn) }
+            l.newConnectionHandler = { [weak self] c in self?.accept(c) }
             l.start(queue: queue)
             listener = l
             return true
-        } catch {
-            return false
-        }
+        } catch { return false }
     }
 
     func stop() {
         queue.async { [weak self] in
-            self?.pingTimer?.cancel()
-            self?.pingTimer = nil
-            self?.listener?.cancel()
-            self?.listener = nil
-            for (_, sub) in self?.subscribers ?? [:] { sub.conn.cancel() }
-            self?.subscribers.removeAll()
-            for (_, info) in self?.connections ?? [:] {
-                info.deadline?.cancel()
-                info.conn.cancel()
-            }
-            self?.connections.removeAll()
+            guard let self else { return }
+            self.pingTimer?.cancel(); self.pingTimer = nil
+            self.listener?.cancel(); self.listener = nil
+            for (_, s) in self.subs { s.conn.cancel() }
+            self.subs.removeAll()
+            for (_, c) in self.connections { c.deadline?.cancel(); c.conn.cancel() }
+            self.connections.removeAll()
         }
     }
 
-    private func accept(_ conn: NWConnection) {
-        let key = ObjectIdentifier(conn)
-        guard connections.count < maxConnections else {
-            conn.start(queue: queue)
-            writeResponse(conn, status: "503 Service Unavailable", contentType: "text/plain", body: Data("busy".utf8))
+    /// New keys / roster / epoch. Clears history from older epochs.
+    func update(context: Context) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            if context.epoch != self.ctx.epoch { self.history.removeAll() }
+            self.ctx = context
+            // drop streams of devices no longer allowed
+            for (k, s) in self.subs where context.lanKeys[s.deviceID] == nil {
+                s.conn.cancel()
+                self.subs.removeValue(forKey: k)
+            }
+        }
+    }
+
+    /// owner: kick / leave → `event: revoked` to that device's streams (§6.4-6).
+    func revoke(deviceID: String, reason: String) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let frame = Self.frame("revoked", "{\"reason\":\"\(reason)\",\"device_id\":\"\(deviceID)\"}")
+            for (k, s) in self.subs where s.deviceID == deviceID {
+                s.conn.send(content: frame, completion: .contentProcessed { _ in s.conn.cancel() })
+                self.subs.removeValue(forKey: k)
+            }
+            self.broadcastDevices(left: deviceID)
+        }
+    }
+
+    /// owner: an envelope this Mac sent (or received from the relay) to the
+    /// hub's LAN subscribers, plus history when shared.
+    func publish(envelope e: V3.Envelope, from sender: String) {
+        queue.async { [weak self] in self?.store(e, sender: sender) }
+    }
+
+    /// owner: tells subscribed members to fetch `/api/mailbox`.
+    func notifyMailbox(deviceIDs: [String], epoch: UInt32, rosterRev: UInt64) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let f = Self.frame("mailbox", "{\"key_epoch\":\(epoch),\"roster_rev\":\(rosterRev)}")
+            for s in self.subs.values where deviceIDs.contains(s.deviceID) { self.send(f, to: s) }
+        }
+    }
+
+    func devices() -> [DeviceView] { queue.sync { deviceList() } }
+
+    // MARK: Connections
+
+    private func accept(_ c: NWConnection) {
+        let key = ObjectIdentifier(c)
+        guard connections.count < Self.maxConnections else {
+            c.start(queue: queue)
+            reply(c, 503, "{\"error\":\"busy\"}")
             return
         }
-        connections[key] = ConnInfo(conn: conn)
-        conn.stateUpdateHandler = { [weak self] state in
-            switch state {
-            case .cancelled, .failed: self?.connectionClosed(key)
+        connections[key] = Conn(c)
+        c.stateUpdateHandler = { [weak self] st in
+            switch st {
+            case .cancelled, .failed:
+                self?.connections.removeValue(forKey: key)?.deadline?.cancel()
+                if self?.subs.removeValue(forKey: key) != nil { self?.broadcastDevices(left: nil) }
             default: break
             }
         }
-        conn.start(queue: queue)
-        armDeadline(key, after: requestReadTimeout)
-        receiveRequest(conn: conn, buffer: Data())
+        c.start(queue: queue)
+        arm(key, Self.requestReadTimeout)
+        receive(c, Data())
     }
 
-    /// (Re)arms the read deadline: a client that has not finished sending
-    /// its request by then is disconnected (slowloris).
-    private func armDeadline(_ key: ObjectIdentifier, after seconds: TimeInterval) {
+    private func arm(_ key: ObjectIdentifier, _ secs: TimeInterval) {
         guard let info = connections[key] else { return }
         info.deadline?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, let info = self.connections[key] else { return }
-            info.deadline = nil
-            info.conn.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.connections[key]?.conn.cancel() }
+        info.deadline = w
+        queue.asyncAfter(deadline: .now() + secs, execute: w)
+    }
+
+    private func disarm(_ key: ObjectIdentifier) { connections[key]?.deadline?.cancel(); connections[key]?.deadline = nil }
+
+    struct Request {
+        let method: String
+        let path: String
+        let rawQuery: String
+        let headers: [String: String]
+        var body = Data()
+        func h(_ k: String) -> String? { headers[k.lowercased()] }
+        var query: [String: String] {
+            var q: [String: String] = [:]
+            for i in URLComponents(string: "x://x?" + rawQuery)?.queryItems ?? [] { q[i.name] = i.value ?? "" }
+            return q
         }
-        info.deadline = work
-        queue.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
-    private func disarmDeadline(_ key: ObjectIdentifier) {
-        connections[key]?.deadline?.cancel()
-        connections[key]?.deadline = nil
-    }
-
-    private func connectionClosed(_ key: ObjectIdentifier) {
-        if let info = connections.removeValue(forKey: key) { info.deadline?.cancel() }
-        removeSubscriber(key)
-    }
-
-    private func receiveRequest(conn: NWConnection, buffer: Data) {
-        let maxBodyBytes = Self.maxBodyBytes
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, isComplete, error in
+    private func receive(_ c: NWConnection, _ buffer: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, done, err in
             guard let self else { return }
-            if error != nil { conn.cancel(); return }
+            if err != nil { c.cancel(); return }
             var buf = buffer
             if let data { buf.append(data) }
-            if let headerRange = buf.range(of: Data("\r\n\r\n".utf8)) {
-                // The head is in; the body gets its own, longer allowance.
-                if buffer.range(of: Data("\r\n\r\n".utf8)) == nil {
-                    self.armDeadline(ObjectIdentifier(conn), after: self.bodyReadTimeout)
-                }
-                let headerData = buf.subdata(in: 0..<headerRange.lowerBound)
-                let bodyStart = headerRange.upperBound
-                guard let headerText = String(data: headerData, encoding: .utf8) else { conn.cancel(); return }
-                let lines = headerText.components(separatedBy: "\r\n")
-                guard let reqLine = lines.first else { conn.cancel(); return }
-                let parts = reqLine.split(separator: " ")
-                guard parts.count >= 2 else { conn.cancel(); return }
-                let method = String(parts[0])
-                let target = String(parts[1])
-                var headers: [String: String] = [:]
-                for line in lines.dropFirst() {
-                    if let idx = line.firstIndex(of: ":") {
-                        let k = line[..<idx].trimmingCharacters(in: .whitespaces).lowercased()
-                        headers[k] = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
-                    }
-                }
-                // Authorize before reading any body on protected routes.
-                let comps = URLComponents(string: "http://local" + target)
-                let path = comps?.path ?? target
-                var query: [String: String] = [:]
-                for item in comps?.queryItems ?? [] { query[item.name] = item.value ?? "" }
-                let isPublic = path == "/api/health" || path == "/" || path == Self.pairExchangePath
-                if !isPublic && !self.isAuthorized(headers: headers, query: query) {
-                    self.writeResponse(conn, status: "401 Unauthorized", contentType: "text/plain", body: Data("unauthorized".utf8))
-                    return
-                }
-                var contentLength = 0
-                if let clRaw = headers["content-length"] {
-                    guard let parsed = Self.parseContentLength(clRaw) else {
-                        self.writeResponse(conn, status: "400 Bad Request", contentType: "text/plain", body: Data("bad content-length".utf8))
-                        return
-                    }
-                    // The unauthenticated pairing route only ever takes a tiny JSON body.
-                    if path == Self.pairExchangePath && parsed > 1024 {
-                        self.writeResponse(conn, status: "413 Payload Too Large", contentType: "text/plain", body: Data("too large".utf8))
-                        return
-                    }
-                    guard parsed <= maxBodyBytes else {
-                        self.writeResponse(conn, status: "413 Payload Too Large", contentType: "text/plain", body: Data("too large".utf8))
-                        return
-                    }
-                    contentLength = parsed
-                }
-                if buf.count - bodyStart > maxBodyBytes {
-                    self.writeResponse(conn, status: "413 Payload Too Large", contentType: "text/plain", body: Data("too large".utf8))
-                    return
-                }
-                if buf.count - bodyStart >= contentLength {
-                    let body = contentLength == 0 ? Data() : buf.subdata(in: bodyStart..<(bodyStart + contentLength))
-                    self.disarmDeadline(ObjectIdentifier(conn))
-                    self.handle(conn: conn, method: method, path: path, query: query, headers: headers, body: body)
-                    return
-                }
-            } else if buf.count > 64 * 1024 {
-                self.writeResponse(conn, status: "431 Request Header Fields Too Large", contentType: "text/plain", body: Data("headers too large".utf8))
+            guard let hr = buf.range(of: Data("\r\n\r\n".utf8)) else {
+                if buf.count > 64 * 1024 { self.reply(c, 431, "{\"error\":\"headers\"}"); return }
+                if done { c.cancel(); return }
+                self.receive(c, buf)
                 return
             }
-            if isComplete { conn.cancel(); return }
-            self.receiveRequest(conn: conn, buffer: buf)
+            if buffer.range(of: Data("\r\n\r\n".utf8)) == nil { self.arm(ObjectIdentifier(c), Self.bodyReadTimeout) }
+            guard let head = String(data: buf.subdata(in: 0..<hr.lowerBound), encoding: .utf8) else { c.cancel(); return }
+            let lines = head.components(separatedBy: "\r\n")
+            let parts = lines.first?.split(separator: " ") ?? []
+            guard parts.count >= 2 else { c.cancel(); return }
+            var headers: [String: String] = [:]
+            for line in lines.dropFirst() {
+                if let i = line.firstIndex(of: ":") {
+                    headers[line[..<i].trimmingCharacters(in: .whitespaces).lowercased()] = line[line.index(after: i)...].trimmingCharacters(in: .whitespaces)
+                }
+            }
+            let target = String(parts[1])
+            let qi = target.firstIndex(of: "?")
+            var req = Request(method: String(parts[0]), path: qi.map { String(target[..<$0]) } ?? target,
+                              rawQuery: qi.map { String(target[target.index(after: $0)...]) } ?? "", headers: headers)
+            var cl = 0
+            if let raw = headers["content-length"] {
+                guard let n = Self.parseContentLength(raw) else { self.reply(c, 400, "{\"error\":\"bad_request\"}"); return }
+                guard n <= V3.maxBody else { self.reply(c, 413, "{\"error\":\"too_large\"}"); return }
+                cl = n
+            }
+            // §5.2 steps 1–4 and DNS-rebinding checks before any body byte.
+            if let early = self.preflight(req) { self.reply(c, early.0, early.1); return }
+            let start = hr.upperBound
+            if buf.count - start >= cl {
+                req.body = cl == 0 ? Data() : buf.subdata(in: start..<(start + cl))
+                self.disarm(ObjectIdentifier(c))
+                self.route(c, req)
+                return
+            }
+            if done { c.cancel(); return }
+            self.receiveMore(c, req, buf, start, cl)
         }
     }
 
-    /// A strict decimal `Content-Length`: digits only, no sign, no spaces,
-    /// no overflow. Nil means 400. The 16 MiB cap is checked by the caller.
+    private func receiveMore(_ c: NWConnection, _ req: Request, _ buffer: Data, _ start: Int, _ cl: Int) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, err in
+            guard let self else { return }
+            if err != nil { c.cancel(); return }
+            var buf = buffer
+            if let data { buf.append(data) }
+            if buf.count - start >= cl {
+                var r = req
+                r.body = buf.subdata(in: start..<(start + cl))
+                self.disarm(ObjectIdentifier(c))
+                self.route(c, r)
+                return
+            }
+            if done { c.cancel(); return }
+            self.receiveMore(c, req, buf, start, cl)
+        }
+    }
+
     static func parseContentLength(_ raw: String) -> Int? {
         let t = raw.trimmingCharacters(in: .whitespaces)
-        guard !t.isEmpty, t.count <= 19, t.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }), let n = Int(t), n >= 0 else { return nil }
+        guard !t.isEmpty, t.count <= 19, t.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }), let n = Int(t) else { return nil }
         return n
     }
 
-    private func isAuthorized(headers: [String: String], query: [String: String]) -> Bool {
-        var got = ""
-        if let auth = headers["authorization"], auth.hasPrefix("Bearer ") {
-            got = String(auth.dropFirst(7)).trimmingCharacters(in: .whitespaces)
-        } else if let x = headers["x-token"] {
-            got = x.trimmingCharacters(in: .whitespaces)
-        } else if let q = query["token"] {
-            got = q.trimmingCharacters(in: .whitespaces)
+    /// §7.1 anti-DNS-rebinding: Host must be an IP literal / localhost / `.local`.
+    static func isAllowedHost(_ header: String?) -> Bool {
+        guard var h = header?.lowercased(), !h.isEmpty else { return false }
+        if h.hasPrefix("[") {
+            guard let end = h.firstIndex(of: "]") else { return false }
+            return IPv6Address(String(h[h.index(after: h.startIndex)..<end])) != nil
         }
-        return Self.constantTimeEquals(got, token)
+        if let colon = h.lastIndex(of: ":") { h = String(h[..<colon]) }
+        if h == "localhost" || h.hasSuffix(".local") { return true }
+        return IPv4Address(h) != nil && h.split(separator: ".").count == 4
     }
 
-    static func constantTimeEquals(_ a: String, _ b: String) -> Bool {
-        guard !a.isEmpty, a.utf8.count == b.utf8.count else { return false }
-        return zip(a.utf8, b.utf8).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
+    // MARK: Routing
+
+    private func preflight(_ r: Request) -> (Int, String)? {
+        if !Self.isAllowedHost(r.h("host")) { return (421, "{\"error\":\"misdirected\"}") }
+        if r.h("origin") != nil { return (403, "{\"error\":\"origin\"}") }
+        if r.method == "POST" {
+            let ct = (r.h("content-type") ?? "").split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+            if ct != "application/json" {
+                if r.path == "/api/clip" && (ct == "text/plain" || ct.hasPrefix("image/")) { return (422, "{\"error\":\"e2ee_required\"}") }
+                return (415, "{\"error\":\"unsupported_media_type\"}")
+            }
+        }
+        return nil
     }
 
-    private var sharedHistory: [(clip: StoredClip, raw: Data, createdAt: Date)] {
-        history.filter { !$0.clip.isTargeted }
-    }
-
-    private func handle(conn: NWConnection, method: String, path: String, query: [String: String],
-                        headers: [String: String], body: Data) {
-        if let direct = directClipHandler {
-            if path == "/api/health" {
-                writeResponse(conn, status: "200 OK", contentType: "application/json",
-                              body: Data(#"{"ok":true,"app":"PolaClip","mode":"e2ee-lan","features":["e2ee","lan_direct"]}"#.utf8))
-            } else if method == "POST", path == "/api/clip" {
-                if direct(body) {
-                    writeResponse(conn, status: "200 OK", contentType: "application/json", body: Data(#"{"ok":true}"#.utf8))
-                } else {
-                    writeResponse(conn, status: "400 Bad Request", contentType: "application/json", body: Data(#"{"error":"rejected"}"#.utf8))
-                }
-            } else {
-                writeResponse(conn, status: "404 Not Found", contentType: "text/plain", body: Data("not found".utf8))
-            }
-            return
-        }
-        if path == "/api/health" {
-            let health = #"{"ok":true,"app":"PolaClip","protocol":3,"features":["target_device","otp","meta","ephemeral","kick","pair_pin"]}"#
-            writeResponse(conn, status: "200 OK", contentType: "application/json", body: Data(health.utf8))
-            return
-        }
-        if path == "/" {
-            writeResponse(conn, status: "200 OK", contentType: "text/html; charset=utf-8", body: Data(Self.miniWebHTML.utf8))
-            return
-        }
-        switch (method, path) {
-        case ("GET", "/api/devices"):
-            writeResponse(conn, status: "200 OK", contentType: "application/json",
-                          body: (try? JSONEncoder().encode(currentDevices())) ?? Data("[]".utf8))
-        case ("GET", "/api/history"):
-            writeResponse(conn, status: "200 OK", contentType: "application/json",
-                          body: (try? JSONEncoder().encode(sharedHistory.map { $0.clip })) ?? Data("[]".utf8))
-        case ("GET", "/api/clip"):
-            guard let first = sharedHistory.first else {
-                writeResponse(conn, status: "204 No Content", contentType: "text/plain", body: Data())
-                return
-            }
-            if query["raw"] == "1" {
-                writeResponse(conn, status: "200 OK", contentType: Self.responseContentType(first.clip), body: first.raw)
-            } else {
-                let full = inline(first.clip, raw: first.raw, metaOnly: false)
-                writeResponse(conn, status: "200 OK", contentType: "application/json",
-                              body: (try? JSONEncoder().encode(full)) ?? Data("{}".utf8))
-            }
+    private func route(_ c: NWConnection, _ r: Request) {
+        switch (r.method, r.path) {
+        case ("GET", "/api/health"):
+            let body = "{\"ok\":true,\"service\":\"polaclip-hub\",\"protocol\":3,\"ts\":\(Int64(Date().timeIntervalSince1970)),"
+                + "\"role\":\"\(mode == .ownerHub ? "hub" : "inbox")\",\"limits\":{\"max_text_bytes\":\(V3.maxRawBytes),\"max_image_bytes\":\(V3.maxRawBytes),"
+                + "\"max_devices_per_room\":0,\"max_clips_per_min\":0,\"max_bytes_per_day\":0,\"history_ttl_seconds\":600}}"
+            return reply(c, 200, body)
+        case ("GET", "/api/lan/hello"):
+            guard let n = r.query["n"], V3.b64uDecode(n, length: 16) != nil else { return reply(c, 400, "{\"error\":\"bad_request\"}") }
+            return reply(c, 200, "{\"proof\":\"\(V3.lanHelloProof(groupMac: ctx.groupMac, roomID: ctx.roomID, deviceID: ctx.selfDeviceID, n: n))\"}")
         case ("POST", "/api/clip"):
-            handlePostClip(conn: conn, headers: headers, body: body)
+            return handleClip(c, r)
+        default: break
+        }
+        guard mode == .ownerHub else { return reply(c, 404, "{\"error\":\"not_found\"}") }
+        if r.path.hasPrefix("/api/pair/") { return handlePair(c, r) }
+        switch (r.method, r.path) {
+        case ("GET", "/api/devices"):
+            guard auth(c, r) != nil else { return }
+            reply(c, 200, "[" + deviceList().map(\.json).joined(separator: ",") + "]")
         case ("GET", "/api/events"):
-            handleSSE(conn: conn, headers: headers, query: query)
-        case ("POST", "/api/devices/kick"):
-            handleKick(conn: conn, body: body)
-        case ("POST", Self.pairExchangePath):
-            guard (headers["content-type"] ?? "").lowercased().hasPrefix("application/json") else {
-                writeResponse(conn, status: "415 Unsupported Media Type", contentType: "application/json",
-                              body: Data(#"{"error":"json_required"}"#.utf8))
-                return
-            }
-            guard Self.isAllowedPairingHost(headers["host"]) else {
-                writeResponse(conn, status: "403 Forbidden", contentType: "application/json",
-                              body: Data(#"{"error":"bad_host"}"#.utf8))
-                return
-            }
-            handlePairExchange(conn: conn, body: body)
+            guard let dev = auth(c, r) else { return }
+            openSSE(c, r, dev)
+        case ("GET", "/api/mailbox"):
+            guard let dev = auth(c, r) else { return }
+            let msgs = [ctx.rekey[dev], ctx.roster[dev]].compactMap { $0 }
+            reply(c, 200, "{\"messages\":[\(msgs.joined(separator: ","))],\"epoch\":\(ctx.epoch),\"roster_rev\":\(ctx.rosterRev)}")
+        case ("POST", "/api/devices/leave"):
+            guard let dev = auth(c, r) else { return }
+            if dev == ctx.ownerDeviceID { return reply(c, 409, "{\"error\":\"owner_cannot_leave\"}") }
+            ctx.lanKeys[dev] = nil
+            ctx.revoked.insert(dev)
+            reply(c, 200, "{\"left\":true}")
+            revoke(deviceID: dev, reason: "left")
+            onLeave?(dev)
+        case ("POST", "/api/devices/kick"), ("POST", "/api/epoch"), ("POST", "/api/mailbox"):
+            // The single owner is this Mac: owner operations run in-process (§6.2).
+            guard auth(c, r, owner: true) != nil else { return }
+            reply(c, 409, "{\"error\":\"conflict\"}")
+        case ("GET", "/api/clip"):
+            guard auth(c, r) != nil else { return }
+            pruneHistory()
+            if let last = history.last { reply(c, 200, data: last.full) } else { reply(c, 204, "") }
+        case ("GET", "/api/history"):
+            guard auth(c, r) != nil else { return }
+            pruneHistory()
+            reply(c, 200, "{\"items\":[" + history.reversed().map { String(data: $0.full, encoding: .utf8) ?? "" }.joined(separator: ",") + "],\"epoch\":\(ctx.epoch)}")
         default:
-            if method == "GET", path.hasPrefix("/api/history/"), path.hasSuffix("/raw") {
-                let idStr = path.replacingOccurrences(of: "/api/history/", with: "").replacingOccurrences(of: "/raw", with: "")
-                // Targeted and one-time clips are never stored; filter anyway.
-                if let id = Int64(idStr), let found = sharedHistory.first(where: { $0.clip.id == id }) {
-                    writeResponse(conn, status: "200 OK", contentType: Self.responseContentType(found.clip), body: found.raw,
-                                  extraHeaders: ["X-Clip-Kind": found.clip.kind, "X-Clip-Hash": found.clip.hash])
-                    return
-                }
+            let p = r.path.split(separator: "/")
+            if r.method == "GET", p.count == 4, p[0] == "api", p[1] == "history", p[3] == "raw" {
+                guard auth(c, r) != nil else { return }
+                pruneHistory()
+                if let h = history.first(where: { $0.id == p[2] }) { return reply(c, 200, data: h.full) }
             }
-            writeResponse(conn, status: "404 Not Found", contentType: "text/plain", body: Data("not found".utf8))
+            reply(c, 404, "{\"error\":\"not_found\"}")
         }
     }
 
-    /// Only ever a whitelisted image type or plain text: never the raw label.
-    static func responseContentType(_ clip: StoredClip) -> String {
-        if clip.kind == "image" { return sanitizedImageMime(clip.mime) ?? "application/octet-stream" }
-        return "text/plain; charset=utf-8"
+    // MARK: §5.2 verification
+
+    /// Returns the authenticated device id or writes the error.
+    private func auth(_ c: NWConnection, _ r: Request, owner: Bool = false, allowGrp: Bool = false) -> String? {
+        guard r.h("X-Pola-Ver") == "3", let dev = r.h("X-Pola-Device"), V3.isHex32(dev),
+              let tsS = r.h("X-Pola-Ts"), let ts = Int64(tsS), tsS == String(ts),
+              let nonce = r.h("X-Pola-Nonce"), V3.b64uDecode(nonce, length: 16) != nil,
+              let sig = r.h("X-Pola-Sig").flatMap({ V3.b64uDecode($0, length: 32) }) else {
+            reply(c, 401, "{\"error\":\"auth\"}"); return nil
+        }
+        let now = Int64(Date().timeIntervalSince1970)
+        guard V3.skewOK(ts, now: now) else {
+            reply(c, 401, "{\"error\":\"stale_ts\"}", extra: ["X-Pola-Server-Ts": String(now)]); return nil
+        }
+        let grp = r.h("X-Pola-Auth") == "grp"
+        if ctx.revoked.contains(dev) { reply(c, 403, "{\"error\":\"revoked\"}"); return nil }
+        let key: Data?
+        if grp {
+            key = allowGrp && ctx.rosterIDs.contains(dev) ? ctx.groupMac : nil
+        } else {
+            key = mode == .ownerHub ? ctx.lanKeys[dev] : nil
+        }
+        guard let key else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
+        let scope = (grp ? "g:" : "d:") + dev
+        var seen = nonces[scope] ?? [:]
+        let nowD = Date()
+        seen = seen.filter { $0.value > nowD }
+        guard seen[nonce] == nil else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
+        guard seen.count < 4096 else { reply(c, 429, "{\"error\":\"rate_limited\"}"); return nil }
+        let canon = V3.canonical(.req, method: r.method, path: r.path, rawQuery: r.rawQuery, deviceID: dev, ts: ts, nonce: nonce, body: r.body)
+        guard V3.equal(V3.hmac(key, canon), sig) else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
+        if owner {
+            guard dev == ctx.ownerDeviceID, let ok = ctx.ownerAuthLan,
+                  let os = r.h("X-Pola-Owner-Sig").flatMap({ V3.b64uDecode($0, length: 32) }),
+                  V3.equal(V3.hmac(ok, V3.canonical(.owner, method: r.method, path: r.path, rawQuery: r.rawQuery, deviceID: dev, ts: ts, nonce: nonce, body: r.body)), os) else {
+                reply(c, 403, "{\"error\":\"owner_required\"}"); return nil
+            }
+        }
+        seen[nonce] = nowD.addingTimeInterval(120)
+        nonces[scope] = seen
+        return dev
     }
 
-    private func inline(_ clip: StoredClip, raw: Data, metaOnly: Bool) -> StoredClip {
-        if metaOnly || clip.kind != "image" { return clip }
-        return clip.with(base64: raw.base64EncodedString())
+    // MARK: Clips (§4.5, §9.5)
+
+    private func handleClip(_ c: NWConnection, _ r: Request) {
+        let grp = r.h("X-Pola-Auth") == "grp"
+        if mode == .inbox && !grp { return reply(c, 401, "{\"error\":\"auth\"}") }
+        guard let dev = auth(c, r, allowGrp: true) else { return }
+        let rejected = "{\"error\":\"rejected\"}"
+        switch V3.parseEnvelopeStrict(r.body) {
+        case .e2eeRequired: return reply(c, grp ? 400 : 422, grp ? rejected : "{\"error\":\"e2ee_required\"}")
+        case .unknownField: return reply(c, 400, grp ? rejected : "{\"error\":\"unknown_field\"}")
+        case .badRequest: return reply(c, 400, grp ? rejected : "{\"error\":\"bad_request\"}")
+        case .ok(let e):
+            guard e.roomID == ctx.roomID else { return reply(c, 400, grp ? rejected : "{\"error\":\"bad_request\"}") }
+            guard e.senderDeviceID == dev else { return reply(c, grp ? 400 : 403, grp ? rejected : "{\"error\":\"sender_mismatch\"}") }
+            guard e.keyEpoch == ctx.epoch else {
+                return reply(c, grp ? 400 : 409, grp ? rejected : "{\"error\":\"stale_epoch\",\"epoch\":\(ctx.epoch)}")
+            }
+            if grp {
+                // direct inbox: local delivery only, never stored or re-broadcast
+                let ok = onClip?(r.body, true) ?? false
+                return reply(c, ok ? 200 : 400, ok ? "{\"ok\":true}" : rejected)
+            }
+            nextN += 1
+            let id = "\(bootID):\(nextN)"
+            let delivered = store(e, sender: dev, id: id)
+            if e.targetDeviceID.isEmpty || e.targetDeviceID == ctx.selfDeviceID { _ = onClip?(e.marshal(), false) }
+            reply(c, 200, "{\"id\":\"\(id)\",\"delivered\":\(delivered)}")
+        }
     }
 
-    private func handlePostClip(conn: NWConnection, headers: [String: String], body: Data) {
-        let ct = (headers["content-type"] ?? "").lowercased()
-        var device = headers["x-device"] ?? "unknown"
-        var deviceID = headers["x-device-id"]
-        var platform = headers["x-platform"] ?? "other"
-        var targetID = headers["x-target-device-id"].flatMap { $0.isEmpty ? nil : $0 }
-        var targetName = headers["x-target-device"].flatMap { $0.isEmpty ? nil : $0 }
-        var ttl: Double?
-        var ephemeral = false
-        var kind = "text"
-        var mime = "text/plain; charset=utf-8"
-        var raw = body
-
-        if ct.hasPrefix("application/json"), let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
-            if let d = obj["device"] as? String, !d.isEmpty { device = d }
-            if let did = obj["device_id"] as? String, !did.isEmpty { deviceID = did }
-            if let p = obj["platform"] as? String, !p.isEmpty { platform = p }
-            if let t = obj["target_device_id"] as? String, !t.isEmpty { targetID = t }
-            if let t = obj["target_device"] as? String, !t.isEmpty { targetName = t }
-            if let s = obj["ttl_seconds"] as? Double { ttl = s } else if let s = obj["ttl_seconds"] as? Int { ttl = Double(s) }
-            if let e = obj["ephemeral"] as? Bool { ephemeral = e }
-            kind = (obj["kind"] as? String) ?? ((obj["data_base64"] as? String) != nil ? "image" : "text")
-            if kind == "image", let b64 = obj["data_base64"] as? String, let d = Data(base64Encoded: b64) {
-                raw = d
-                guard let safe = Self.sanitizedImageMime((obj["mime"] as? String) ?? "image/png") else {
-                    writeResponse(conn, status: "415 Unsupported Media Type", contentType: "text/plain", body: Data("unsupported mime".utf8))
-                    return
-                }
-                mime = safe
-            } else {
-                if kind != "otp" { kind = "text" }
-                raw = Data(((obj["text"] as? String) ?? "").utf8)
-            }
-        } else if ct.hasPrefix("image/") {
-            kind = "image"
-            guard let safe = Self.sanitizedImageMime(ct) else {
-                writeResponse(conn, status: "415 Unsupported Media Type", contentType: "text/plain", body: Data("unsupported mime".utf8))
-                return
-            }
-            mime = safe
-        }
-        guard !raw.isEmpty else {
-            writeResponse(conn, status: "400 Bad Request", contentType: "text/plain", body: Data("empty".utf8))
-            return
-        }
-        let isOTP = IncomingRouter.isOTP(kind: kind, ttlSeconds: ttl, ephemeral: ephemeral)
-        let hash = CrossSync.computeHash(kind: kind, raw: raw)
-        if !isOTP, let latest = history.first, latest.clip.hash == hash, !latest.clip.isTargeted, targetID == nil, targetName == nil {
-            writeResponse(conn, status: "200 OK", contentType: "application/json", body: Data("{\"duplicate\":true}".utf8))
-            return
-        }
-        nextID += 1
-        let now = Date()
-        let clip = StoredClip(
-            id: nextID, kind: kind,
-            text: kind == "image" ? nil : String(data: raw, encoding: .utf8),
-            mime: mime, data_base64: nil, size_bytes: raw.count, hash: hash,
-            device: device, device_id: deviceID, platform: platform,
-            created_at: ISO8601DateFormatter().string(from: now),
-            target_device: targetName, target_device_id: targetID, ttl_seconds: isOTP ? (ttl ?? 60) : nil,
-            ephemeral: isOTP ? true : nil)
-
-        // One-time codes and targeted clips are relayed live only: never
-        // history, never replay, never `/api/history/{id}/raw`.
-        if !isOTP && !clip.isTargeted {
-            history.insert((clip, raw, now), at: 0)
-            totalHistoryBytes += raw.count
-            while history.count > 30 || (history.count > 1 && totalHistoryBytes > maxHistoryBytes) {
-                totalHistoryBytes -= history.removeLast().raw.count
-            }
-        }
-        broadcastClip(clip: clip, raw: raw)
-        writeResponse(conn, status: "200 OK", contentType: "application/json", body: Data("{\"duplicate\":false}".utf8))
-    }
-
-    private func handleSSE(conn: NWConnection, headers: [String: String], query: [String: String]) {
-        let devName = query["device"] ?? headers["x-device"] ?? "client"
-        let devID = query["device_id"] ?? headers["x-device-id"]
-        let plat = query["platform"] ?? headers["x-platform"] ?? "other"
-        let metaOnly = query["meta"] == "1"
-        let since = Int64(query["since"] ?? "") ?? 0
-        let sub = Subscriber(conn: conn,
-                             device: DeviceRecord(id: devID, name: devName, platform: plat,
-                                                  connected_at: ISO8601DateFormatter().string(from: Date())),
-                             metaOnly: metaOnly)
-        if let did = devID, !did.isEmpty, did == _ownerDeviceID { sub.isOwner = true }
-        let key = ObjectIdentifier(conn)
-        subscribers[key] = sub
-        // Closing is noticed by the handler `accept` installed (connectionClosed).
-        let devs = currentDevices()
-        let devsJSON = (try? JSONEncoder().encode(devs)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        var head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: ready\ndata: {\"clients\":\(devs.count),\"devices\":\(devsJSON),\"latest_id\":\(nextID),\"instance_id\":\"\(instanceID)\"}\n\n"
-        if since > 0, let latest = history.first(where: { sub.accepts($0.clip) }), latest.clip.id > since,
-           Date().timeIntervalSince(latest.createdAt) <= 600 {
-            let isSelf: Bool
-            if let did = devID, !did.isEmpty, let ldid = latest.clip.device_id, !ldid.isEmpty {
-                isSelf = did == ldid
-            } else {
-                isSelf = latest.clip.device == devName
-            }
-            if !isSelf, let json = (try? JSONEncoder().encode(inline(latest.clip, raw: latest.raw, metaOnly: metaOnly)))
-                .flatMap({ String(data: $0, encoding: .utf8) }) {
-                head += "event: clip\ndata: \(json)\n\n"
-            }
-        }
-        send(Data(head.utf8), to: key)
-        if let data = try? JSONEncoder().encode(devs) { broadcast(event: "devices", data: data) }
-    }
-
-    // MARK: Kick & token reset
-
-    /// Kicks every subscriber whose device id (or, failing that, name)
-    /// matches. The owner is never kicked. Returns the number kicked.
     @discardableResult
-    func kick(deviceID: String?, name: String?) -> Int {
-        queue.sync { kickLocked(deviceID: deviceID, name: name) }
-    }
-
-    private func kickLocked(deviceID: String?, name: String?) -> Int {
-        let id = deviceID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let nm = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !id.isEmpty || !nm.isEmpty else { return 0 }
-        let matched = subscribers.filter { _, sub in
-            guard !sub.isOwner else { return false }
-            if !id.isEmpty { return sub.device.id == id || (sub.device.id?.isEmpty != false && sub.device.name == id) }
-            return sub.device.name == nm || sub.device.id == nm
+    private func store(_ e: V3.Envelope, sender: String, id: String? = nil) -> Int {
+        let theID: String
+        if let id { theID = id } else { nextN += 1; theID = "\(bootID):\(nextN)" }
+        var full = e.marshal()
+        full.removeLast()
+        full.append(Data(",\"id\":\"\(theID)\",\"created_at\":\"\(ISO8601DateFormatter().string(from: Date()))\"}".utf8))
+        let f = Self.frame("clip", data: full)
+        var n = 0
+        for s in subs.values where s.deviceID != sender && (e.targetDeviceID.isEmpty || e.targetDeviceID == s.deviceID) {
+            send(f, to: s)
+            n += 1
         }
-        for (key, sub) in matched {
-            revoke(key: key, sub: sub, reason: "kicked_by_host")
+        if !e.ephemeral && e.targetDeviceID.isEmpty {
+            history.append((theID, nextN, Date(), sender, full))
+            pruneHistory()
         }
-        if !matched.isEmpty, let data = try? JSONEncoder().encode(currentDevices()) { broadcast(event: "devices", data: data) }
-        return matched.count
+        return n
     }
 
-    private func handleKick(conn: NWConnection, body: Data) {
-        let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
-        let id = obj["device_id"] as? String
-        let name = obj["device"] as? String
-        guard (id?.isEmpty == false) || (name?.isEmpty == false) else {
-            writeResponse(conn, status: "400 Bad Request", contentType: "application/json", body: Data(#"{"error":"device_id or device required"}"#.utf8))
-            return
-        }
-        let n = kickLocked(deviceID: id, name: name)
-        writeResponse(conn, status: "200 OK", contentType: "application/json", body: Data("{\"kicked\":\(n)}".utf8))
+    private func pruneHistory() {
+        let now = Date()
+        history.removeAll { now.timeIntervalSince($0.at) > Self.historyWindow }
+        if history.count > Self.maxHistory { history.removeFirst(history.count - Self.maxHistory) }
     }
 
-    /// Swaps the token, then revokes and disconnects every subscriber except
-    /// the owner. Requests carrying the old token are refused from now on.
-    func revokeAllAndRotateToken(_ newToken: String) {
-        queue.sync {
-            let trimmed = newToken.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { token = trimmed }
-            let remote = subscribers.filter { !$0.value.isOwner }
-            for (key, sub) in remote { revoke(key: key, sub: sub, reason: "token_reset") }
-            rotatePinLocked()
-            if let data = try? JSONEncoder().encode(currentDevices()) { broadcast(event: "devices", data: data) }
-        }
-    }
+    // MARK: SSE (§10.4)
 
-    /// Removes the subscriber first (so no `devices` storm), sends the
-    /// `revoked` frame, then closes the stream once it is flushed.
-    private func revoke(key: ObjectIdentifier, sub: Subscriber, reason: String) {
-        subscribers.removeValue(forKey: key)
-        var payload: [String: String] = ["reason": reason]
-        if let id = sub.device.id, !id.isEmpty { payload["device_id"] = id }
-        let json = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]))
-            .flatMap { String(data: $0, encoding: .utf8) } ?? "{\"reason\":\"\(reason)\"}"
-        let conn = sub.conn
-        conn.send(content: Data("event: revoked\ndata: \(json)\n\n".utf8), completion: .contentProcessed { _ in
-            conn.cancel()
-        })
-    }
-
-    // MARK: Pairing PIN
-
-    static let pairExchangePath = "/api/pair/exchange"
-
-    /// The PIN shown on the host, and when it expires.
-    func currentPairPin() -> (pin: String, expiresAt: Date) {
-        queue.sync {
-            rotatePinIfExpiredLocked()
-            return (pairPin, pairPinExpiresAt)
-        }
-    }
-
-    /// A fresh PIN on demand (the 「换一个」 button).
-    func rotatePairPin() {
-        queue.sync { rotatePinLocked() }
-    }
-
-    private func rotatePinLocked() {
-        pairPin = Self.randomPin()
-        pairPinExpiresAt = Date().addingTimeInterval(Self.pinLifetime)
-        onPairPinChanged?(pairPin, pairPinExpiresAt)
-    }
-
-    private func rotatePinIfExpiredLocked() {
-        if Date() >= pairPinExpiresAt { rotatePinLocked() }
-    }
-
-    /// Six uniformly random digits (rejection sampling over a secure source).
-    static func randomPin() -> String {
-        while true {
-            var raw: UInt32 = 0
-            _ = withUnsafeMutableBytes(of: &raw) { SecRandomCopyBytes(kSecRandomDefault, 4, $0.baseAddress!) }
-            let limit = UInt32.max - (UInt32.max % 1_000_000)
-            if raw < limit { return String(format: "%06u", raw % 1_000_000) }
-        }
-    }
-
-    /// Digits only: "482 916" and "482-916" both read as "482916".
-    static func normalizePin(_ raw: String) -> String {
-        String(raw.unicodeScalars.filter { CharacterSet.decimalDigits.contains($0) && $0.isASCII }.map(Character.init))
-    }
-
-    /// True when the attempt is allowed; records it either way.
-    private func allowPairAttempt(from client: String, now: Date = Date()) -> Bool {
-        let window = now.addingTimeInterval(-60)
-        pairAttemptsGlobal = pairAttemptsGlobal.filter { $0 > window }
-        var mine = (pairAttempts[client] ?? []).filter { $0 > window }
-        pairAttempts = pairAttempts.filter { !$0.value.allSatisfy { $0 <= window } }
-        let allowed = mine.count < Self.pairAttemptsPerMinute && pairAttemptsGlobal.count < Self.pairAttemptsGlobalPerMinute
-        mine.append(now)
-        pairAttempts[client] = mine
-        pairAttemptsGlobal.append(now)
-        return allowed
-    }
-
-    private func handlePairExchange(conn: NWConnection, body: Data) {
-        let client = Self.remoteHost(of: conn) ?? "unknown"
-        guard allowPairAttempt(from: client) else {
-            writeResponse(conn, status: "429 Too Many Requests", contentType: "application/json",
-                          body: Data(#"{"error":"too_many_attempts"}"#.utf8), extraHeaders: ["Retry-After": "60"])
-            return
-        }
-        rotatePinIfExpiredLocked()
-        let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
-        let rawPin = (obj["pin"] as? String) ?? (obj["pin"] as? Int).map { String(format: "%06d", $0) } ?? ""
-        let pin = Self.normalizePin(rawPin)
-        guard pin.count == 6, Self.constantTimeEquals(pin, pairPin) else {
-            writeResponse(conn, status: "401 Unauthorized", contentType: "application/json", body: Data(#"{"error":"invalid_pin"}"#.utf8))
-            return
-        }
-        // Still valid for a few minutes so a second device can pair too.
-        let grace = Date().addingTimeInterval(Self.pinGraceAfterUse)
-        if grace < pairPinExpiresAt {
-            pairPinExpiresAt = grace
-            onPairPinChanged?(pairPin, pairPinExpiresAt)
-        }
-        let host = Self.localIPv4(of: conn) ?? _advertisedHost ?? "127.0.0.1"
-        let payload: [String: String] = ["hub": "http://\(host):\(port)", "token": token]
-        let data = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])) ?? Data("{}".utf8)
-        writeResponse(conn, status: "200 OK", contentType: "application/json", body: data)
-    }
-
-    private static func ipv4String(_ host: NWEndpoint.Host) -> String? {
-        switch host {
-        case .ipv4(let a):
-            return a.rawValue.map(String.init).joined(separator: ".")
-        case .ipv6(let a):
-            return a.asIPv4.map { $0.rawValue.map(String.init).joined(separator: ".") }
-        default:
-            return nil
-        }
-    }
-
-    /// The IPv4 address the client reached us on: by definition reachable for it.
-    private static func localIPv4(of conn: NWConnection) -> String? {
-        guard case .hostPort(let host, _)? = conn.currentPath?.localEndpoint else { return nil }
-        return ipv4String(host)
-    }
-
-    private static func remoteHost(of conn: NWConnection) -> String? {
-        guard case .hostPort(let host, _) = conn.endpoint else { return nil }
-        if let v4 = ipv4String(host) { return v4 }
-        return "\(host)"
-    }
-
-    private func removeSubscriber(_ key: ObjectIdentifier) {
-        guard subscribers.removeValue(forKey: key) != nil else { return }
-        if let data = try? JSONEncoder().encode(currentDevices()) { broadcast(event: "devices", data: data) }
-    }
-
-    private func currentDevices() -> [DeviceRecord] {
-        var map: [String: DeviceRecord] = [:]
-        for sub in subscribers.values {
-            map[sub.device.id?.isEmpty == false ? sub.device.id! : sub.device.name] = sub.device
-        }
-        return map.values.sorted { $0.name < $1.name }
-    }
-
-    /// Sends one SSE frame with backpressure: a subscriber that has more
-    /// than `maxPendingBytesPerSubscriber` unsent is stalled and dropped, so
-    /// it can neither grow the hub's memory nor hold up the others.
-    private func send(_ frame: Data, to key: ObjectIdentifier) {
-        guard let sub = subscribers[key] else { return }
-        if sub.pendingBytes + frame.count > maxPendingBytesPerSubscriber {
-            removeSubscriber(key)
-            sub.conn.cancel()
-            return
-        }
-        sub.pendingBytes += frame.count
-        let n = frame.count
-        sub.conn.send(content: frame, completion: .contentProcessed { [weak self, weak sub] err in
-            sub?.pendingBytes -= n
-            if err != nil { self?.removeSubscriber(key) }
-        })
-    }
-
-    private func broadcastClip(clip: StoredClip, raw: Data) {
-        var metaFrame: Data?
-        var fullFrame: Data?
-        for (key, sub) in subscribers where sub.accepts(clip) {
-            let frame: Data?
-            // A targeted image is never stored, so it cannot be fetched later:
-            // it always travels inline, even to `meta=1` subscribers.
-            if (sub.metaOnly && !clip.isTargeted) || clip.kind != "image" {
-                if metaFrame == nil, let d = try? JSONEncoder().encode(clip), let s = String(data: d, encoding: .utf8) {
-                    metaFrame = Data("event: clip\ndata: \(s)\n\n".utf8)
-                }
-                frame = metaFrame
-            } else {
-                if fullFrame == nil, let d = try? JSONEncoder().encode(inline(clip, raw: raw, metaOnly: false)),
-                   let s = String(data: d, encoding: .utf8) {
-                    fullFrame = Data("event: clip\ndata: \(s)\n\n".utf8)
-                }
-                frame = fullFrame
+    private func deviceList() -> [DeviceView] {
+        var online: [String: Sub] = [:]
+        for s in subs.values { online[s.deviceID] = s }
+        var ids = Array(ctx.lanKeys.keys)
+        if !ids.contains(ctx.ownerDeviceID) { ids.append(ctx.ownerDeviceID) }
+        return ids.sorted().map { id in
+            if id == ctx.ownerDeviceID {
+                return DeviceView(deviceID: id, role: "owner", online: true, connectedAt: "", lanHint: "")
             }
-            guard let out = frame else { continue }
-            send(out, to: key)
+            let s = online[id]
+            return DeviceView(deviceID: id, role: "member", online: s != nil, connectedAt: s?.connectedAt ?? "", lanHint: s?.lanHint ?? "")
         }
     }
 
-    private func broadcast(event: String, data: Data) {
-        guard let str = String(data: data, encoding: .utf8) else { return }
-        let frame = Data("event: \(event)\ndata: \(str)\n\n".utf8)
-        for key in Array(subscribers.keys) { send(frame, to: key) }
+    private func broadcastDevices(left: String?) {
+        let list = deviceList()
+        var body = "{\"devices\":[" + list.map(\.json).joined(separator: ",") + "]"
+        if let left { body += ",\"left\":\"\(left)\"" }
+        body += "}"
+        let f = Self.frame("devices", body)
+        for s in subs.values { send(f, to: s) }
+        onDevicesChanged?(list)
     }
 
-    private func sendPingAll() {
-        let ping = Data(": ping\n\n".utf8)
-        for key in Array(subscribers.keys) { send(ping, to: key) }
+    private func openSSE(_ c: NWConnection, _ r: Request, _ dev: String) {
+        let q = r.query
+        if q.keys.contains(where: { $0 != "meta" && $0 != "since" }) { return reply(c, 400, "{\"error\":\"bad_request\"}") }
+        let hint = r.h("X-Pola-Lan-Hint") ?? ""
+        if hint.count > V3.maxLanHint { return reply(c, 400, "{\"error\":\"bad_request\"}") }
+        for (k, s) in subs where s.deviceID == dev { s.conn.cancel(); subs.removeValue(forKey: k) }
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+            + "Date: \(Self.httpDate())\r\nConnection: keep-alive\r\n\r\n"
+        let sub = Sub(conn: c, deviceID: dev, lanHint: hint)
+        subs[ObjectIdentifier(c)] = sub
+        c.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+        pruneHistory()
+        let ready = "{\"devices\":[" + deviceList().map(\.json).joined(separator: ",") + "],\"latest_id\":\(V3.jsonString(history.last?.id ?? "")),"
+            + "\"epoch\":\(ctx.epoch),\"roster_rev\":\(ctx.rosterRev),\"server_ts\":\(Int64(Date().timeIntervalSince1970)),\"instance_id\":\"\(instanceID)\"}"
+        send(Self.frame("ready", ready), to: sub)
+        if let since = q["since"], !since.isEmpty {
+            let parts = since.split(separator: ":")
+            let after: Int64 = parts.count == 2 && String(parts[0]) == bootID ? Int64(parts[1]) ?? -1 : -1
+            for h in history where h.sender != dev && h.n > after { send(Self.frame("clip", data: h.full), to: sub) }
+        }
+        broadcastDevices(left: nil)
     }
 
-    private func writeResponse(_ conn: NWConnection, status: String, contentType: String, body: Data,
-                               extraHeaders: [String: String] = [:]) {
-        let extra = extraHeaders.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)\r\n" }.joined()
-        let head = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\n\(extra)Connection: close\r\n\r\n"
+    private func send(_ frame: Data, to s: Sub) {
+        guard s.pending + frame.count <= Self.maxPendingBytesPerSubscriber else { s.conn.cancel(); return }
+        s.pending += frame.count
+        s.conn.send(content: frame, completion: .contentProcessed { [weak self, weak s] err in
+            self?.queue.async { s?.pending -= frame.count }
+            if err != nil { s?.conn.cancel() }
+        })
+    }
+
+    private func broadcastRaw(_ d: Data) { for s in subs.values { send(d, to: s) } }
+
+    static func frame(_ event: String, _ json: String) -> Data { frame(event, data: Data(json.utf8)) }
+    static func frame(_ event: String, data: Data) -> Data {
+        var d = Data("event: \(event)\ndata: ".utf8)
+        d.append(data)
+        d.append(Data("\n\n".utf8))
+        return d
+    }
+
+    // MARK: Pairing (§7, §10.3)
+
+    private func handlePair(_ c: NWConnection, _ r: Request) {
+        guard let box = pairBox else { return reply(c, 404, "{\"error\":\"not_found\"}") }
+        let comps = r.path.split(separator: "/").map(String.init) // ["api","pair",...]
+        var mode = "lan"
+        var step = ""
+        var slot: Data? = nil
+        let rawSlot = r.h("X-Pola-Slot-Token")
+        if comps.count == 3 {
+            step = comps[2]
+            if rawSlot != nil { return reply(c, box.read({ $0?.isOpen == true }) ? 400 : 404, "{\"error\":\"bad_request\"}") }
+        } else if comps.count == 4 {
+            mode = "invite"
+            step = comps[3]
+            // missing / wrong slot token or unknown sid → 404, no quota (N2)
+            guard comps[2] == box.inviteSID, !box.inviteSID.isEmpty,
+                  let s = rawSlot.flatMap({ V3.b64uDecode($0, length: 32) }),
+                  box.read({ w in w?.slotToken.map { V3.equal($0, s) } ?? false }) else {
+                return reply(c, 404, "{\"error\":\"not_found\"}")
+            }
+            slot = s
+        } else { return reply(c, 404, "{\"error\":\"not_found\"}") }
+        let open = box.read { $0?.isOpen == true }
+        let now = Date()
+        switch (r.method, step) {
+        case ("POST", "commit"):
+            guard open else { return reply(c, 404, "{\"error\":\"not_found\"}") }
+            let (st, body) = box.with { w -> (Int, Data) in
+                guard w != nil else { return (404, V3PairWindow.err("not_found")) }
+                return w!.commit(body: r.body, routeMode: mode, slotToken: slot, now: now)
+            }
+            reply(c, st, data: body)
+        case ("POST", "reveal"):
+            let (st, body) = box.with { w -> (Int, Data) in
+                guard w != nil else { return (404, V3PairWindow.err("not_found")) }
+                return w!.reveal(body: r.body, routeMode: mode, now: now)
+            }
+            reply(c, st, data: body)
+        case ("GET", "wait"):
+            guard let sid = r.query["session_id"], V3.b64uDecode(sid, length: 16) != nil else { return reply(c, 400, "{\"error\":\"bad_request\"}") }
+            pollWait(c, box, sid, until: now.addingTimeInterval(25))
+        default:
+            reply(c, 404, "{\"error\":\"not_found\"}")
+        }
+    }
+
+    private func pollWait(_ c: NWConnection, _ box: V3PairBox, _ sid: String, until: Date) {
+        let ans = box.read { w -> (Int, Data)? in
+            guard let w else { return (404, V3PairWindow.err("not_found")) }
+            return w.waitAnswer(sessionID: sid, now: Date())
+        }
+        if let (st, body) = ans { return reply(c, st, data: body) }
+        if Date() >= until { return reply(c, 504, "{\"error\":\"timeout\"}") }
+        queue.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.pollWait(c, box, sid, until: until) }
+    }
+
+    // MARK: Responses
+
+    static func httpDate() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "GMT")
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return f.string(from: Date())
+    }
+
+    private static let reasons: [Int: String] = [200: "OK", 201: "Created", 202: "Accepted", 204: "No Content", 400: "Bad Request",
+        401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 409: "Conflict", 410: "Gone", 413: "Payload Too Large",
+        415: "Unsupported Media Type", 421: "Misdirected Request", 422: "Unprocessable Entity", 429: "Too Many Requests",
+        431: "Request Header Fields Too Large", 503: "Service Unavailable", 504: "Gateway Timeout"]
+
+    private func reply(_ c: NWConnection, _ status: Int, _ body: String, extra: [String: String] = [:]) {
+        reply(c, status, data: Data(body.utf8), extra: extra)
+    }
+
+    private func reply(_ c: NWConnection, _ status: Int, data: Data, extra: [String: String] = [:]) {
+        var head = "HTTP/1.1 \(status) \(Self.reasons[status] ?? "Status")\r\n"
+        if status != 204 { head += "Content-Type: application/json\r\nContent-Length: \(data.count)\r\n" }
+        head += "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nDate: \(Self.httpDate())\r\n"
+        for (k, v) in extra { head += "\(k): \(v)\r\n" }
+        head += "Connection: close\r\n\r\n"
         var out = Data(head.utf8)
-        out.append(body)
-        conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
+        if status != 204 { out.append(data) }
+        c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
     }
-
-    private static let miniWebHTML = """
-    <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>PolaClip Sync</title><style>body{font-family:-apple-system,sans-serif;max-width:680px;margin:0 auto;padding:16px;background:#1b1a18;color:#eee}
-    textarea{width:100%;padding:10px;border-radius:10px;border:1px solid #333;background:#26241f;color:#fff;box-sizing:border-box}
-    button{padding:10px 14px;border-radius:10px;border:0;background:#4c8dff;color:#fff;font-weight:600;margin:6px 6px 6px 0}
-    .card{background:#f7f4ee;color:#222;border-radius:4px;padding:10px 10px 22px;margin:12px 0;white-space:pre-wrap;word-break:break-word;box-shadow:0 2px 8px #0006}
-    small{color:#888}</style></head>
-    <body><h3>PolaClip 拍立贴 · 跨设备剪贴板</h3><textarea id="t" rows="3" placeholder="输入或粘贴文字发送..."></textarea>
-    <div><button onclick="send()">发送到电脑</button><button onclick="pull()">复制最新</button></div><div id="h"></div>
-    <script>const hp=new URLSearchParams(location.hash.replace(/^#/,'')),sp=new URLSearchParams(location.search),pt=hp.get('pair')||sp.get('pair');if(pt){localStorage.pc_tok=pt;history.replaceState(null,'',location.pathname);}
-    const tok=localStorage.pc_tok||prompt('Token')||'';localStorage.pc_tok=tok;
-    const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    const hdr={'Authorization':'Bearer '+tok,'X-Device':'mobile-web','X-Platform':'web'};
-    async function load(){const r=await fetch('api/history',{headers:hdr});if(!r.ok)return;const a=await r.json();
-    document.getElementById('h').innerHTML=a.map(x=>'<div class="card">'+(x.kind==='text'?esc(x.text):'[图片]')+'<br><small>'+esc(x.device)+'</small></div>').join('');}
-    async function send(){const v=document.getElementById('t').value;if(!v)return;await fetch('api/clip',{method:'POST',headers:hdr,body:v});document.getElementById('t').value='';load();}
-    async function pull(){const r=await fetch('api/clip?raw=1',{headers:hdr});if(r.ok){const s=await r.text();navigator.clipboard&&navigator.clipboard.writeText(s);alert('已获取: '+s.slice(0,60));}}
-    load();new EventSource('api/events?token='+encodeURIComponent(tok)+'&device=mobile-web&platform=web').addEventListener('clip',load);
-    </script></body></html>
-    """
 }

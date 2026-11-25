@@ -509,7 +509,7 @@ struct PairingStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("3 · 跨设备扫码配对").font(.system(size: 15, weight: .semibold))
-            Text("让这台 Mac 作为主机（端口 \(String(sync.hostPort))，与 Clipline 的 8765 并存），或在设置中连接已有 clip-hub。手机扫码即可加入。")
+            Text("让这台 Mac 创建一个端到端加密的同步组（局域网或自建中继），再在设置中「添加设备」：新设备显示 6 位校验码，在这台 Mac 上输入即可加入。")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
             PairingCard(sync: sync)
             Spacer()

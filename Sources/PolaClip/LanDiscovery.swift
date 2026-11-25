@@ -6,18 +6,20 @@ enum LanBonjour {
     static let serviceType = "_polaclip._tcp."
     static let domain = "local."
 
-    /// TXT record for a host: display name, host device id and protocol.
-    /// The sync token is never in here; pairing goes through the 6-digit PIN.
-    static func txtRecord(name: String, hostID: String) -> [String: Data] {
-        ["name": Data(name.utf8), "id": Data(hostID.utf8), "v": Data("1".utf8), "proto": Data("3".utf8)]
+    /// §9.6 TXT: `v=3`, `rt` (daily group tag, unlinkable for outsiders);
+    /// while the pairing window is open also `pair=1` and `n=<host name>`.
+    /// The name is display-only; security comes from the §7 SAS.
+    static func txtRecord(rt: String, pairOpen: Bool, name: String) -> [String: Data] {
+        var d: [String: Data] = ["v": Data("3".utf8), "rt": Data(rt.utf8)]
+        if pairOpen { d["pair"] = Data("1".utf8); d["n"] = Data(String(name.prefix(64)).utf8) }
+        return d
     }
 
-    static func parseTXT(_ data: Data?) -> (name: String?, hostID: String?) {
-        guard let data else { return (nil, nil) }
+    static func parseTXT(_ data: Data?) -> (name: String?, rt: String?, pairOpen: Bool, v3: Bool) {
+        guard let data else { return (nil, nil, false, false) }
         let dict = NetService.dictionary(fromTXTRecord: data)
-        let name = dict["name"].flatMap { String(data: $0, encoding: .utf8) }
-        let id = dict["id"].flatMap { String(data: $0, encoding: .utf8) }
-        return (name, id)
+        let str = { (k: String) in dict[k].flatMap { String(data: $0, encoding: .utf8) } }
+        return (str("n"), str("rt"), str("pair") == "1", str("v") == "3")
     }
 }
 
@@ -25,7 +27,8 @@ enum LanBonjour {
 struct LanHost: Identifiable, Equatable, Hashable {
     let id: String          // Bonjour service name, unique on the network
     var name: String
-    var hostID: String?
+    var rt: String?
+    var pairOpen = false
     var hostName: String?   // e.g. "Xins-MacBook-Pro.local."
     var port: Int
     var ipv4: [String]
@@ -47,11 +50,18 @@ struct LanHost: Identifiable, Equatable, Hashable {
 final class LanAdvertiser: NSObject, NetServiceDelegate {
     private let service: NetService
 
-    init(name: String, hostID: String, port: Int) {
+    private let name: String
+
+    init(name: String, rt: String, pairOpen: Bool, port: Int) {
+        self.name = name
         service = NetService(domain: LanBonjour.domain, type: LanBonjour.serviceType, name: name, port: Int32(clamping: port))
         super.init()
-        service.setTXTRecord(NetService.data(fromTXTRecord: LanBonjour.txtRecord(name: name, hostID: hostID)))
+        service.setTXTRecord(NetService.data(fromTXTRecord: LanBonjour.txtRecord(rt: rt, pairOpen: pairOpen, name: name)))
         service.delegate = self
+    }
+
+    func update(rt: String, pairOpen: Bool) {
+        service.setTXTRecord(NetService.data(fromTXTRecord: LanBonjour.txtRecord(rt: rt, pairOpen: pairOpen, name: name)))
     }
 
     func start() {
@@ -74,8 +84,8 @@ final class LanAdvertiser: NSObject, NetServiceDelegate {
 final class LanDiscovery: NSObject, ObservableObject, NetServiceBrowserDelegate, NetServiceDelegate {
     @Published private(set) var hosts: [LanHost] = []
     @Published private(set) var isBrowsing = false
-    /// This Mac's device id, so it never lists itself.
-    var ownDeviceID: String = ""
+    /// This Mac's own mDNS tag, so it never lists itself.
+    var ownTag: String = ""
 
     private var browser: NetServiceBrowser?
     private var pending: [String: NetService] = [:]
@@ -103,7 +113,7 @@ final class LanDiscovery: NSObject, ObservableObject, NetServiceBrowserDelegate,
 
     private func publish() {
         hosts = found.values
-            .filter { $0.hostID == nil || $0.hostID != ownDeviceID }
+            .filter { ownTag.isEmpty || $0.rt != ownTag }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -135,7 +145,8 @@ final class LanDiscovery: NSObject, ObservableObject, NetServiceBrowserDelegate,
 
     func netServiceDidResolveAddress(_ sender: NetService) {
         let txt = LanBonjour.parseTXT(sender.txtRecordData())
-        let host = LanHost(id: sender.name, name: txt.name ?? sender.name, hostID: txt.hostID,
+        guard txt.v3 else { return }   // v1/v2 hosts are not shown (§15)
+        let host = LanHost(id: sender.name, name: txt.name ?? sender.name, rt: txt.rt, pairOpen: txt.pairOpen,
                            hostName: sender.hostName, port: sender.port,
                            ipv4: Self.ipv4Strings(sender.addresses ?? []))
         found[sender.name] = host
@@ -150,7 +161,8 @@ final class LanDiscovery: NSObject, ObservableObject, NetServiceBrowserDelegate,
         guard var host = found[sender.name] else { return }
         let txt = LanBonjour.parseTXT(data)
         if let n = txt.name { host.name = n }
-        host.hostID = txt.hostID ?? host.hostID
+        host.rt = txt.rt
+        host.pairOpen = txt.pairOpen
         found[sender.name] = host
         publish()
     }

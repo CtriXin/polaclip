@@ -353,6 +353,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.announce(.otp(code: code, ttl: ttl, device: self.displayName(sender)))
         }
         sync.startIfEnabled()
+        if let notice = sync.upgradeNotice {
+            toast.show(symbol: "lock.shield", title: notice, detail: "旧的明文 / v2 配对已清除")
+        }
     }
 
     /// Puts a remote text clip on the clipboard. Secrets are marked
@@ -400,22 +403,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Whether this Mac already has a pairing a link would replace.
-    private var hasExistingPairing: Bool {
-        sync.hostMode || sync.e2eeActive
-            || !sync.hubURL.trimmingCharacters(in: .whitespaces).isEmpty
-            || !sync.token.trimmingCharacters(in: .whitespaces).isEmpty
-    }
+    /// Whether this Mac already has a group a link would replace.
+    private var hasExistingPairing: Bool { sync.isPaired }
 
-    private func confirmAndImportPairing(_ raw: String) {
-        guard let summary = PairingConfirmationSummary(raw: raw, alreadyConfigured: hasExistingPairing) else { return }
-        guard PairingConfirmation.confirm(summary) else {
-            toast.show(symbol: "xmark.circle", title: "已取消导入配对", detail: nil)
+    /// §8.2: every link (URL scheme, paste, scan) is confirmed first; v1/v2
+    /// links are refused with a notice.
+    func confirmAndImportPairing(_ raw: String) {
+        switch CrossSync.checkPairingLink(raw) {
+        case .legacy:
+            toast.show(symbol: "exclamationmark.triangle", title: "旧版配对码", detail: PairingConfirmationSummary.legacyNotice)
             return
-        }
-        if sync.importPairing(raw) {
-            toast.show(symbol: sync.e2eeActive ? "lock.icloud" : "link", title: "已导入配对码",
-                       detail: sync.e2eeActive ? "云端 E2EE 同步 · 局域网优先" : CrossSync.parsePairing(raw)?.hub)
+        case .invalid:
+            return
+        case .v3(let uri):
+            guard let summary = PairingConfirmationSummary(raw: raw, alreadyConfigured: hasExistingPairing) else { return }
+            guard PairingConfirmation.confirm(summary) else {
+                toast.show(symbol: "xmark.circle", title: "已取消配对", detail: nil)
+                return
+            }
+            sync.join(.uri(uri))
             settingsWindow.show(tab: .sync)
         }
     }
