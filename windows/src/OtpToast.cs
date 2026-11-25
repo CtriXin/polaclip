@@ -10,11 +10,10 @@ using System.Windows.Threading;
 
 namespace PolaClip
 {
-    /// The light side toast for a verification code pushed from a phone: shows the code, says it was copied,
-    /// and counts the 60 seconds down. It never takes focus, and the code is never written to history.
+    /// Modern non-activating toast for an ephemeral OTP verification code (auto-burns after <=60s, never in history).
     sealed class OtpToast : ScreenWindow
     {
-        const double WidthDip = 308, HeightDip = 92, PadDip = 14;
+        const double WidthDip = 316, HeightDip = 88, PadDip = 14;
         readonly Border card = new Border();
         readonly Border bar = new Border { Height = 3, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(2) };
         readonly TextBlock codeText = new TextBlock();
@@ -24,9 +23,7 @@ namespace PolaClip
         DateTime until;
         int totalSeconds = 60;
 
-        /// Raised once when the toast ends, by timeout (burned=true) or by a click (burned=true: the user burned it early).
         public event Action Burned;
-        /// Raised on a click while the code has not been copied yet (auto-copy off): the controller then copies it.
         public event Action CopyRequested;
 
         public OtpToast()
@@ -40,38 +37,34 @@ namespace PolaClip
             Topmost = true;
             Focusable = false;
 
-            var theme = Theme.Current();
-            card.Background = new SolidColorBrush(theme.Paper);
-            card.BorderBrush = new SolidColorBrush(theme.PaperEdge);
+            var mt = ModernTheme.Current();
+            card.Background = ModernTheme.B(mt.Card);
+            card.BorderBrush = ModernTheme.B(mt.Border);
             card.BorderThickness = new Thickness(1);
-            card.CornerRadius = new CornerRadius(4);
+            card.CornerRadius = new CornerRadius(12);
             card.Margin = new Thickness(PadDip);
-            card.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = theme.Dark ? 0.7 : 0.35, Color = Colors.Black };
+            card.Effect = new DropShadowEffect { BlurRadius = 20, ShadowDepth = 4, Opacity = mt.Dark ? 0.65 : 0.22, Color = Colors.Black };
             card.Cursor = Cursors.Hand;
 
-            var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.Children.Add(new SprocketStrip(DeviceStyle.Strip("android", ""), theme.Table));
-
-            var body = new StackPanel { Margin = new Thickness(10, 8, 12, 8) };
-            Grid.SetColumn(body, 1);
-            codeText.FontFamily = new FontFamily("Consolas");
-            codeText.FontSize = 26;
+            var body = new StackPanel { Margin = new Thickness(14, 10, 14, 10) };
+            codeText.FontFamily = ModernTheme.MonoFont;
+            codeText.FontSize = 24;
             codeText.FontWeight = FontWeights.Bold;
-            codeText.Foreground = new SolidColorBrush(theme.Ink);
+            codeText.Foreground = ModernTheme.B(mt.TextPrimary);
+            sub.FontFamily = ModernTheme.UiFont;
             sub.FontSize = 11.5;
-            sub.Foreground = new SolidColorBrush(theme.Muted);
-            sub.Margin = new Thickness(0, 2, 0, 0);
+            sub.Foreground = ModernTheme.B(mt.TextSecondary);
+            sub.Margin = new Thickness(0, 3, 0, 0);
             sub.TextTrimming = TextTrimming.CharacterEllipsis;
-            bar.Background = new SolidColorBrush(Color.FromRgb(0xC0, 0x39, 0x2B));
-            barHost.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(0x30, 0x80, 0x80, 0x80)), CornerRadius = new CornerRadius(2) });
+
+            bar.Background = ModernTheme.B(mt.Brand);
+            barHost.Children.Add(new Border { Background = ModernTheme.B(mt.SwitchOff), CornerRadius = new CornerRadius(2) });
             barHost.Children.Add(bar);
+
             body.Children.Add(codeText);
             body.Children.Add(sub);
             body.Children.Add(barHost);
-            g.Children.Add(body);
-            card.Child = g;
+            card.Child = body;
             Content = new Grid { Children = { card } };
 
             MouseLeftButtonUp += delegate
@@ -97,15 +90,12 @@ namespace PolaClip
         string device = "", code = "";
         bool showPlain, copied;
 
-        /// The headline is a fixed sentence ("验证码已就绪 · N秒后自动清除"); the digits are shown only when the
-        /// user opted in. The second line says whom it came from and how to paste.
         void Render(int secondsLeft)
         {
             codeText.Text = Feedback.OtpTitle(code, showPlain, secondsLeft);
             sub.Text = Feedback.OtpSub(device, showPlain, copied, secondsLeft);
         }
 
-        /// The code reached the clipboard after the toast was shown (click on a not-yet-copied toast).
         public void MarkCopied()
         {
             copied = true;
@@ -117,6 +107,7 @@ namespace PolaClip
             base.OnSourceInitialized(e);
             var hwnd = new WindowInteropHelper(this).Handle;
             Native.SetExStyle(hwnd, Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW, true);
+            Native.ExcludeFromCapture(hwnd);
             HwndSource.FromHwnd(hwnd).AddHook(delegate (IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
             {
                 if (msg == Native.WM_MOUSEACTIVATE) { handled = true; return new IntPtr(Native.MA_NOACTIVATE); }
@@ -124,31 +115,47 @@ namespace PolaClip
             });
         }
 
-        /// Show (or replace) the toast beside the edge zone.
         public void Present(EdgeZone zone, string code, string fromDevice, int ttlSeconds, bool copied, bool showPlaintext)
         {
+            var mt = ModernTheme.Current();
+            card.Background = ModernTheme.B(mt.Card);
+            card.BorderBrush = ModernTheme.B(mt.Border);
+            codeText.Foreground = ModernTheme.B(mt.TextPrimary);
+            sub.Foreground = ModernTheme.B(mt.TextSecondary);
+
             totalSeconds = Math.Max(5, ttlSeconds);
             device = fromDevice ?? "";
             this.code = code ?? "";
             this.copied = copied;
             showPlain = showPlaintext;
-            // big mono digits only for the opt-in plaintext mode; otherwise a quiet sentence
-            codeText.FontFamily = showPlaintext ? new FontFamily("Consolas") : new FontFamily("Segoe UI");
-            codeText.FontSize = showPlaintext ? 26 : 14;
+            codeText.FontFamily = showPlaintext ? ModernTheme.MonoFont : ModernTheme.UiFont;
+            codeText.FontSize = showPlaintext ? 24 : 13.5;
             Render(totalSeconds);
 
             double scale = zone.Scale;
             var wa = zone.Screen.WorkingArea;
+            var bd = zone.Screen.Bounds;
             int wPx = (int)Math.Round((WidthDip + 2 * PadDip) * scale);
             int hPx = (int)Math.Round((HeightDip + 2 * PadDip) * scale);
-            int m = (int)Math.Round(4 * scale);
-            int x = zone.Side == EdgeSide.Left ? wa.Left + m : wa.Right - wPx - m;
-            int y = Math.Max(wa.Top, Math.Min(wa.Bottom - hPx, zone.Hit.Top + zone.Hit.Height / 2 - hPx / 2 - (int)(160 * scale)));
+
+            int x, y;
+            if (zone.Side == EdgeSide.Top)
+            {
+                x = bd.Left + (bd.Width - wPx) / 2;
+                y = bd.Top + (int)Math.Round(10 * scale);
+            }
+            else
+            {
+                int m = (int)Math.Round(6 * scale);
+                x = zone.Side == EdgeSide.Left ? wa.Left + m : wa.Right - wPx - m;
+                y = Math.Max(wa.Top, Math.Min(wa.Bottom - hPx, zone.Hit.Top + zone.Hit.Height / 2 - hPx / 2 - (int)(150 * scale)));
+            }
             Place(new System.Drawing.Rectangle(x, y, wPx, hPx));
             until = DateTime.UtcNow.AddSeconds(totalSeconds);
             bar.Width = barHost.ActualWidth;
             if (!IsVisible) Show();
-            Native.SetWindowPos(new WindowInteropHelper(this).Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            Native.SetWindowPos(new WindowInteropHelper(this).Handle, Native.HWND_TOPMOST, 0, 0, 0, 0,
+                Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
             card.Opacity = 0;
             card.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
             life.Start();

@@ -95,6 +95,7 @@ static class ZipperTest
         }
         failures += PrivacyTests.Run();
         failures += SyncProtocolTests.Run();
+        failures += FeatureTests.Run();
         Console.WriteLine(failures == 0 ? "ALL PASS" : failures + " FAILED");
         Environment.Exit(failures == 0 ? 0 : 1);
     }

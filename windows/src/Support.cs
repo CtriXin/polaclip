@@ -3,12 +3,13 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Media;
+using System.Windows;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace PolaClip
 {
-    /// Tiny three-language helper. The app has a handful of strings, so a
-    /// resource file setup would be more ceremony than content.
     static class Loc
     {
         static readonly string lang = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
@@ -21,7 +22,6 @@ namespace PolaClip
         }
     }
 
-    /// Set POLACLIP_TRACE=1, or create trace.on in %APPDATA%\PolaClip, to log gestures to trace.log there.
     static class Trace
     {
         static readonly bool on = Environment.GetEnvironmentVariable("POLACLIP_TRACE") == "1"
@@ -40,7 +40,8 @@ namespace PolaClip
         }
     }
 
-    /// Settings live in a plain key=value file under %APPDATA%\PolaClip (never shared with Clipline).
+    /// Settings live in %APPDATA%\PolaClip\settings.ini.
+    /// Falbe audit #6: if reading an existing settings file fails, never overwrite the original file on disk.
     static class Settings
     {
         public static readonly string Dir = Path.Combine(
@@ -48,6 +49,7 @@ namespace PolaClip
         static readonly string file = Path.Combine(Dir, "settings.ini");
         static readonly object ioLock = new object();
         static Dictionary<string, string> values;
+        static bool loadFailed;
 
         static Dictionary<string, string> ValuesLocked
         {
@@ -64,7 +66,8 @@ namespace PolaClip
                             if (i > 0) values[line.Substring(0, i)] = line.Substring(i + 1);
                         }
                 }
-                catch (IOException) { }
+                catch (IOException) { loadFailed = true; }
+                catch (UnauthorizedAccessException) { loadFailed = true; }
                 return values;
             }
         }
@@ -78,7 +81,6 @@ namespace PolaClip
             }
         }
 
-        /// A boolean that defaults to <paramref name="def"/> until it is ever set.
         public static bool Get(string key, bool def)
         {
             string v = GetString(key);
@@ -89,7 +91,7 @@ namespace PolaClip
         {
             double d;
             string v = GetString(key);
-            return v != null && double.TryParse(v, System.Globalization.NumberStyles.Float,
+            return v != null && double.TryParse(v, NumberStyles.Float,
                 CultureInfo.InvariantCulture, out d) ? d : def;
         }
 
@@ -103,7 +105,6 @@ namespace PolaClip
             SetString(key, on ? "1" : "0");
         }
 
-        /// A text setting, or null when it was never set.
         public static string GetString(string key)
         {
             lock (ioLock)
@@ -115,17 +116,16 @@ namespace PolaClip
 
         public static void SetString(string key, string value)
         {
-            // One value per line: a stray line break would corrupt the file (and could smuggle in other keys).
             value = (value ?? "").Replace("\r", " ").Replace("\n", " ");
             lock (ioLock)
             {
                 ValuesLocked[key] = value;
+                if (loadFailed) return; // preserve unreadable file on disk rather than clobbering it
                 try
                 {
                     Directory.CreateDirectory(Dir);
                     var lines = new List<string>();
                     foreach (var kv in ValuesLocked) lines.Add(kv.Key + "=" + kv.Value);
-                    // Write-then-swap under the lock: a crash never leaves a half-written settings file.
                     string tmp = file + ".tmp";
                     File.WriteAllLines(tmp, lines);
                     if (File.Exists(file)) File.Replace(tmp, file, null);
@@ -156,7 +156,7 @@ namespace PolaClip
         }
     }
 
-    /// Discreet-feedback privacy settings (DESIGN_SPEC §5): three tiers + whether OTP digits may appear in the toast.
+    /// Privacy, restrained top-glow triggers, and copy preferences.
     static class Privacy
     {
         public static SyncFeedbackMode Mode
@@ -165,16 +165,176 @@ namespace PolaClip
             set { Settings.SetString("privacy.feedbackMode", Feedback.ModeKey(value)); }
         }
 
-        /// 提示胶囊中显示明文验证码 — off unless the user turns it on.
+        /// 提示胶囊中显示明文验证码 — off by default.
         public static bool ShowPlaintextOtpInToast
         {
             get { return Settings.Get("privacy.showPlaintextOtpInToast", false); }
             set { Settings.Set("privacy.showPlaintextOtpInToast", value); }
         }
+
+        /// 三项独立轻闪开关
+        public static bool GlowOnLocalText
+        {
+            get { return Settings.Get("glow.onLocalText", false); }
+            set { Settings.Set("glow.onLocalText", value); }
+        }
+
+        public static bool GlowOnLocalImage
+        {
+            get { return Settings.Get("glow.onLocalImage", true); }
+            set { Settings.Set("glow.onLocalImage", value); }
+        }
+
+        public static bool GlowOnRemoteArrival
+        {
+            get { return Settings.Get("glow.onRemoteArrival", true); }
+            set { Settings.Set("glow.onRemoteArrival", value); }
+        }
+
+        public static GlowScreenScope GlowScreens
+        {
+            get
+            {
+                string s = (Settings.GetString("glow.screens") ?? "pointer").Trim().ToLowerInvariant();
+                return s == "all" ? GlowScreenScope.All : GlowScreenScope.Pointer;
+            }
+            set { Settings.SetString("glow.screens", value == GlowScreenScope.All ? "all" : "pointer"); }
+        }
+
+        /// Falbe audit #4: secrets are NOT synced across devices by default.
+        public static bool SyncSecrets
+        {
+            get { return Settings.Get("sync.syncSecrets", false); }
+            set { Settings.Set("sync.syncSecrets", value); }
+        }
+
+        /// Falbe audit #6: local screenshots stay in local drawer only by default.
+        public static bool SyncScreenshots
+        {
+            get { return Settings.Get("sync.syncScreenshots", false); }
+            set { Settings.Set("sync.syncScreenshots", value); }
+        }
+
+        /// Falbe audit #6: loadFavicons default off.
+        public static bool LoadFavicons
+        {
+            get { return Settings.Get("ui.loadFavicons", false); }
+            set { Settings.Set("ui.loadFavicons", value); }
+        }
+
+        /// Strip Markdown formatting by default when clicking a Markdown card.
+        public static bool StripMarkdownByDefault
+        {
+            get { return Settings.Get("copy.stripMarkdownDefault", false); }
+            set { Settings.Set("copy.stripMarkdownDefault", value); }
+        }
     }
 
-    /// Remote / dragged images that must exist as real files (outbound drag as FileDrop). Lives under the
-    /// machine-local app data (never roaming), bounded to 24 files / 96 MiB, wiped on startup and exit.
+    /// Falbe audit #2 & #3: privacy-hardened clipboard writes that exclude Win+V history,
+    /// Microsoft Cloud Clipboard, and third-party clipboard monitors, with optional auto-burn.
+    static class SecureClipboard
+    {
+        static DispatcherTimer burnTimer;
+        static string pendingBurnText;
+
+        static void AttachPrivacyFlags(DataObject data)
+        {
+            data.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[] { 1, 0, 0, 0 }));
+            data.SetData("CanIncludeInClipboardHistory", new MemoryStream(new byte[] { 0, 0, 0, 0 }));
+            data.SetData("CanUploadToCloudClipboard", new MemoryStream(new byte[] { 0, 0, 0, 0 }));
+        }
+
+        /// Writes text to clipboard. If concealed=true, attaches all three Windows exclusion formats.
+        /// If burnSeconds > 0, clears the clipboard after burnSeconds if unchanged.
+        public static bool WriteText(string text, bool concealed, int burnSeconds)
+        {
+            ClipboardWatcher.IgnoreNext();
+            try
+            {
+                if (concealed)
+                {
+                    var data = new DataObject();
+                    data.SetText(text ?? "", TextDataFormat.UnicodeText);
+                    AttachPrivacyFlags(data);
+                    Clipboard.SetDataObject(data, true);
+                }
+                else
+                {
+                    Clipboard.SetText(text ?? "");
+                }
+                if (burnSeconds > 0 && !string.IsNullOrEmpty(text))
+                    ScheduleBurn(text, burnSeconds);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Trace.Write("clipboard text write failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        public static bool WriteImage(byte[] png, bool concealed)
+        {
+            if (png == null || png.Length == 0) return false;
+            ClipboardWatcher.IgnoreNext();
+            try
+            {
+                var bi = new BitmapImage();
+                bi.BeginInit();
+                bi.CacheOption = BitmapCacheOption.OnLoad;
+                bi.StreamSource = new MemoryStream(png);
+                bi.EndInit();
+                bi.Freeze();
+                if (concealed)
+                {
+                    var data = new DataObject();
+                    data.SetImage(bi);
+                    AttachPrivacyFlags(data);
+                    Clipboard.SetDataObject(data, true);
+                }
+                else
+                {
+                    Clipboard.SetImage(bi);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Trace.Write("clipboard image write failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        static void ScheduleBurn(string secretText, int seconds)
+        {
+            var app = Application.Current;
+            if (app == null) return;
+            app.Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (burnTimer != null) burnTimer.Stop();
+                pendingBurnText = secretText;
+                burnTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
+                burnTimer.Tick += delegate
+                {
+                    burnTimer.Stop();
+                    string expected = pendingBurnText;
+                    pendingBurnText = null;
+                    if (string.IsNullOrEmpty(expected)) return;
+                    try
+                    {
+                        if (Clipboard.ContainsText() && Clipboard.GetText() == expected)
+                        {
+                            ClipboardWatcher.IgnoreNext();
+                            Clipboard.Clear();
+                        }
+                    }
+                    catch (Exception) { }
+                };
+                burnTimer.Start();
+            }));
+        }
+    }
+
     static class SyncTemp
     {
         public static readonly TempStore Store = new TempStore(
@@ -182,8 +342,6 @@ namespace PolaClip
             24, 96L * 1024 * 1024);
     }
 
-    /// The three small sounds, synthesized once in memory: a light tink when
-    /// a print develops, a soft pop when the drawer opens, and a paper rustle. No files to ship, no volume surprises.
     static class Sounds
     {
         static byte[] tink, pop, rustle;
@@ -197,6 +355,7 @@ namespace PolaClip
             try
             {
                 if (!Settings.Get("sound", true)) return;
+                if (Privacy.Mode == SyncFeedbackMode.Silent) return;
                 if (cache == null) cache = Make(kind);
                 new SoundPlayer(new MemoryStream(cache)).Play();
             }
@@ -246,14 +405,11 @@ namespace PolaClip
         }
     }
 
-    /// A damped spring, integrated by hand every frame. The Mac version gets
-    /// these from SwiftUI; here each value that moves owns one.
     class Spring
     {
         public double Value, Velocity, Target;
         double k, c;
 
-        /// SwiftUI's spring(response:dampingFraction:).
         public Spring(double response, double damping, double value)
         {
             SetResponse(response, damping);
@@ -266,7 +422,6 @@ namespace PolaClip
             c = 4 * Math.PI * damping / response;
         }
 
-        /// SwiftUI's interpolatingSpring(stiffness:damping:), unit mass.
         public void SetStiffness(double stiffness, double damping)
         {
             k = stiffness;
@@ -275,7 +430,6 @@ namespace PolaClip
 
         public void Step(double dt)
         {
-            // Small sub-steps keep stiff springs stable at any frame rate.
             int steps = Math.Max(1, (int)Math.Ceiling(dt / (1.0 / 240)));
             double h = dt / steps;
             for (int i = 0; i < steps; i++)

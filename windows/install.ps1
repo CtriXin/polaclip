@@ -27,8 +27,12 @@ $runKey     = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 function Stop-PolaClip {
   Get-Process -Name PolaClip -ErrorAction SilentlyContinue | ForEach-Object {
     try { $_.CloseMainWindow() | Out-Null } catch {}
-    if (-not $_.WaitForExit(1500)) { $_ | Stop-Process -Force }
+    if (-not $_.WaitForExit(1500)) {
+      try { $_ | Stop-Process -Force -ErrorAction SilentlyContinue } catch {}
+      try { $_.WaitForExit(3000) | Out-Null } catch {}
+    }
   }
+  Start-Sleep -Milliseconds 350
 }
 
 function Retire-OldClipline {
@@ -87,10 +91,21 @@ if (-not (Test-Path $built) -or (Get-Item $built).LastWriteTime -lt $newest) {
   & (Join-Path $PSScriptRoot "build.ps1")
 }
 
-# 2. Copy into the per-user install dir (stopping a running copy first).
+# 2. Copy into the per-user install dir (stopping a running copy first, with brief retry for Windows file lock release).
 Stop-PolaClip
 New-Item -ItemType Directory -Force $installDir | Out-Null
-Copy-Item $built $exe -Force
+$copied = $false
+for ($i = 0; $i -lt 6; $i++) {
+  try {
+    Copy-Item $built $exe -Force
+    $copied = $true
+    break
+  } catch {
+    Stop-PolaClip
+    Start-Sleep -Milliseconds 300
+  }
+}
+if (-not $copied) { Copy-Item $built $exe -Force }
 Copy-Item (Join-Path $PSScriptRoot "assets\PolaClip.ico") (Join-Path $installDir "PolaClip.ico") -Force
 
 # 3. Start Menu shortcut (per user).
@@ -109,5 +124,5 @@ if ($AutoStart) {
 }
 
 Write-Host "Installed to $installDir"
-Write-Host "Settings:  $configDir   |  Mutex: Global\PolaClipSingleInstance"
+Write-Host "Settings:  $configDir   |  Mutex: Local\PolaClipSingleInstance"
 if (-not $NoLaunch) { Start-Process $exe }

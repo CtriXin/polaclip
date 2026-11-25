@@ -4,7 +4,7 @@ using System.Text;
 
 namespace PolaClip
 {
-    /// Win32 calls the line needs that WPF and WinForms do not expose.
+    /// Win32 and DWM interop that WPF and WinForms do not expose directly.
     static class Native
     {
         public const int GWL_EXSTYLE = -20;
@@ -28,12 +28,23 @@ namespace PolaClip
 
         public const int VK_LBUTTON = 0x01;
         public const int VK_RBUTTON = 0x02, VK_MBUTTON = 0x04;
+        public const int VK_ESCAPE = 0x1B;
 
         public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
         public static readonly IntPtr HWND_MESSAGE = new IntPtr(-3);
         public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
         public static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
         public const uint MONITOR_DEFAULTTONEAREST = 2;
+
+        // DWM attributes (Win10 2004+ / Win11)
+        public const int DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19;
+        public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+        public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        public const int DWMWCP_ROUND = 2;
+
+        // Screen-capture exclusion (Win10 2004+ / Win11)
+        public const uint WDA_MONITOR = 0x00000001;
+        public const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct POINT { public int X, Y; }
@@ -60,6 +71,10 @@ namespace PolaClip
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern int GetClassName(IntPtr hwnd, StringBuilder name, int max);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+        [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint dwAffinity);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
         [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
         [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
@@ -72,28 +87,39 @@ namespace PolaClip
         public static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags,
                                                       IntPtr token, out IntPtr path);
 
-        // Low level mouse hook: notices clicks in the top band of any screen,
-        // the way the Mac version watches clicks in the menu bar.
-        public const int WH_MOUSE_LL = 14;
-        public const int WM_LBUTTONDOWN = 0x0201, WM_RBUTTONDOWN = 0x0204;
-        public delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct MSLLHOOKSTRUCT { public POINT pt; public uint mouseData, flags, time; public IntPtr extra; }
-
-        [DllImport("user32.dll")]
-        public static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);
-        [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hook);
-        [DllImport("user32.dll")]
-        public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-        public static extern IntPtr GetModuleHandle(string name);
-
         public static void SetExStyle(IntPtr hwnd, int flags, bool on)
         {
+            if (hwnd == IntPtr.Zero) return;
             int style = GetWindowLong(hwnd, GWL_EXSTYLE);
             int next = on ? (style | flags) : (style & ~flags);
             if (next != style) SetWindowLong(hwnd, GWL_EXSTYLE, next);
+        }
+
+        /// Excludes a window from screen recording / screen sharing (WDA_EXCLUDEFROMCAPTURE).
+        public static void ExcludeFromCapture(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try
+            {
+                if (!SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE))
+                    SetWindowDisplayAffinity(hwnd, WDA_MONITOR);
+            }
+            catch (Exception) { }
+        }
+
+        /// Enables Win11 rounded corners (DWMWCP_ROUND) and dark titlebar attribute.
+        public static void ApplyWin11Chrome(IntPtr hwnd, bool dark)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try
+            {
+                int useDark = dark ? 1 : 0;
+                if (DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref useDark, 4) != 0)
+                    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, ref useDark, 4);
+                int corner = DWMWCP_ROUND;
+                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, 4);
+            }
+            catch (Exception) { }
         }
 
         public static string ClassName(IntPtr hwnd)
@@ -103,8 +129,21 @@ namespace PolaClip
             return sb.ToString();
         }
 
-        /// The folder Win+PrtScn and the Snipping Tool save to. It can be moved
-        /// in the folder's properties, so it is asked for, not guessed.
+        public static string ForegroundProcessName()
+        {
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg == IntPtr.Zero) return "";
+                uint pid;
+                GetWindowThreadProcessId(fg, out pid);
+                if (pid == 0) return "";
+                using (var p = System.Diagnostics.Process.GetProcessById((int)pid))
+                    return p.ProcessName ?? "";
+            }
+            catch (Exception) { return ""; }
+        }
+
         public static string ScreenshotsFolder()
         {
             var id = new Guid("b7bede81-df94-4682-a7d8-57a52620b86f");

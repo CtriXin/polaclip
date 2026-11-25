@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -20,7 +22,6 @@ namespace PolaClip
         Error
     }
 
-    /// A clip that arrived from another device (text, image, or an ephemeral one-time code).
     sealed class RemoteClip
     {
         public string Kind;       // "text" | "image" | "otp"
@@ -34,19 +35,26 @@ namespace PolaClip
     }
 
     /// Cross-device clipboard sync engine (SSE + REST, zero external deps).
-    /// Speaks the CrossSync protocol of clip-hub (kinds text / image / otp, target_device(_id), ttl_seconds).
+    /// Supports:
+    /// 1) Sydney public E2EE blind relay (AES-256-GCM) + CrossDesk LAN-first 250ms direct delivery
+    /// 2) Embedded local host mode (LAN / Tailscale) with 6-digit PIN exchange
+    /// 3) Direct client mode to any PolaClip Hub
     sealed class CrossSync
     {
         public static readonly CrossSync Instance = new CrossSync();
 
         const int MaxBytes = 10 * 1024 * 1024;
+        const int LanDirectTimeoutMs = 250;
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 24 * 1024 * 1024 };
         readonly object dedupLock = new object();
         readonly Dictionary<string, DateTime> recentHashes = new Dictionary<string, DateTime>();
         readonly object stateLock = new object();
+        readonly object lifecycleLock = new object();
 
         CancellationTokenSource cts;
-        LocalWindowsHub localHub;
+        LocalWindowsHub localHub;       // Host mode hub (port HostPort)
+        LocalWindowsHub lanReceiver;    // Silent LAN-direct E2EE receiver (ports 8766..8774)
+        int lanReceiverPort;
         string activeHubURL = "";
         long lastClipId = 0;
         readonly List<PendingClip> pendingOutbound = new List<PendingClip>();
@@ -65,17 +73,12 @@ namespace PolaClip
         public SyncState State { get; private set; }
         public string ErrorText { get; private set; }
         public List<RemoteDevice> OnlineDevices { get; private set; }
-
-        /// A persistent status line that survives "sync is off": "已被主机断开连接" after a kick, "已退出同步并清除配对" after leaving.
-        /// Cleared the next time sync is switched on or a pairing code is imported.
+        public SyncTransportMode LastTransport { get; private set; }
         public string Notice { get; private set; }
-        /// Does the connected hub understand targeted sends? (`/api/health` -> features contains "target_device"; v1 hubs: false.)
         public bool HubSupportsTargets { get; private set; }
-        /// Raised on a worker thread when the hub revoked this device (kicked it / reset the token). Argument: the status text.
-        public Action<string> OnRevoked;
 
+        public Action<string> OnRevoked;
         public event Action Changed;
-        /// Raised on a worker thread for every clip another device sent to us.
         public Action<RemoteClip> OnRemote;
 
         CrossSync()
@@ -86,6 +89,7 @@ namespace PolaClip
             ServicePointManager.Expect100Continue = false;
             OnlineDevices = new List<RemoteDevice>();
             State = SyncState.Disabled;
+            LastTransport = SyncTransportMode.None;
             ErrorText = "";
             Notice = "";
             BootstrapDefaults();
@@ -113,6 +117,13 @@ namespace PolaClip
                 networkDebounceTimer = new Timer(_ =>
                 {
                     if (!Enabled) return;
+                    // Falbe audit #6: do NOT tear down / rebuild a running local Host Hub on transient network jitter.
+                    if (HostMode && localHub != null && localHub.IsRunning)
+                    {
+                        LogDiag(reason + " -> host hub stays up");
+                        Notify();
+                        return;
+                    }
                     LogDiag(reason + " -> reconnect");
                     Restart();
                 }, null, 900, Timeout.Infinite);
@@ -155,7 +166,6 @@ namespace PolaClip
             Settings.Set("sync.syncImages", true);
             if (string.IsNullOrEmpty(Settings.GetString("sync.deviceName")))
                 Settings.SetString("sync.deviceName", Environment.MachineName.ToLowerInvariant());
-
         }
 
         public bool Enabled
@@ -170,9 +180,32 @@ namespace PolaClip
             set
             {
                 Settings.Set("sync.hostMode", value);
+                if (value) Settings.Set("sync.e2eeMode", false);
                 if (value && string.IsNullOrWhiteSpace(Token)) Token = GenerateToken();
                 if (Enabled) Restart(); else Notify();
             }
+        }
+
+        public bool IsE2eeMode
+        {
+            get { return Settings.Get("sync.e2eeMode") && !HostMode; }
+            set { Settings.Set("sync.e2eeMode", value); }
+        }
+
+        public string E2eeRelayBase
+        {
+            get
+            {
+                string r = Settings.GetString("sync.e2eeRelay");
+                return string.IsNullOrWhiteSpace(r) ? E2eeRoomConfig.DefaultRelayBase : r.Trim().TrimEnd('/');
+            }
+            set { Settings.SetString("sync.e2eeRelay", (value ?? "").Trim().TrimEnd('/')); }
+        }
+
+        public string E2eeRoomId
+        {
+            get { return (Settings.GetString("sync.e2eeRoom") ?? "").Trim(); }
+            set { Settings.SetString("sync.e2eeRoom", (value ?? "").Trim()); }
         }
 
         public int HostPort
@@ -180,9 +213,9 @@ namespace PolaClip
             get
             {
                 int p;
-                return int.TryParse(Settings.GetString("sync.hostPort"), out p) && p > 0 ? p : 8765;
+                return int.TryParse(Settings.GetString("sync.hostPort"), out p) && p > 0 ? p : 8766;
             }
-            set { Settings.SetString("sync.hostPort", value.ToString()); }
+            set { Settings.SetString("sync.hostPort", value.ToString(CultureInfo.InvariantCulture)); }
         }
 
         public string HubURL
@@ -191,12 +224,27 @@ namespace PolaClip
             set { Settings.SetString("sync.hubURL", (value ?? "").Trim()); }
         }
 
-        readonly object tokenLock = new object();
-        string tokenCacheRaw = "", tokenCachePlain = "";
-        string memoryOnlyToken = "";
+        public string PairPin
+        {
+            get
+            {
+                var h = localHub;
+                return HostMode && h != null ? h.CurrentPairPin : "";
+            }
+        }
 
-        /// Wraps a legacy plaintext token in DPAPI (CurrentUser). Only ever runs once, at startup, on the UI
-        /// thread (Controller ctor) — never lazily from a worker thread or a getter.
+        public void RotatePairPin()
+        {
+            var h = localHub;
+            if (HostMode && h != null) { h.RotatePairPin(); Notify(); }
+        }
+
+        // ------------------------------------------------------------------ DPAPI protected secrets (Token + E2EE key)
+
+        readonly object tokenLock = new object();
+        string tokenCacheRaw = "", tokenCachePlain = "", memoryOnlyToken = "";
+        string e2eeKeyCacheRaw = "", e2eeKeyCachePlain = "", memoryOnlyE2eeKey = "";
+
         public void MigrateTokenOnStartup()
         {
             var app = System.Windows.Application.Current;
@@ -205,61 +253,71 @@ namespace PolaClip
             {
                 string raw = Settings.GetString("sync.token") ?? "";
                 if (!string.IsNullOrEmpty(raw) && !raw.StartsWith("dpapi:", StringComparison.Ordinal))
-                    StoreTokenLocked(raw);
+                    StoreSecretLocked("sync.token", raw, ref tokenCacheRaw, ref tokenCachePlain, ref memoryOnlyToken);
+
+                string rawKey = Settings.GetString("sync.e2eeKey") ?? "";
+                if (!string.IsNullOrEmpty(rawKey) && !rawKey.StartsWith("dpapi:", StringComparison.Ordinal))
+                    StoreSecretLocked("sync.e2eeKey", rawKey, ref e2eeKeyCacheRaw, ref e2eeKeyCachePlain, ref memoryOnlyE2eeKey);
             }
         }
 
         public string Token
         {
-            get
-            {
-                lock (tokenLock)
-                {
-                    string raw = Settings.GetString("sync.token") ?? "";
-                    if (string.IsNullOrEmpty(raw)) return memoryOnlyToken;
-                    if (!raw.StartsWith("dpapi:", StringComparison.Ordinal)) return raw;   // legacy, migrated at startup
-                    if (raw == tokenCacheRaw) return tokenCachePlain;
-                    try
-                    {
-                        byte[] enc = Convert.FromBase64String(raw.Substring(6));
-                        byte[] plain = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);
-                        tokenCacheRaw = raw;
-                        tokenCachePlain = Encoding.UTF8.GetString(plain);
-                        return tokenCachePlain;
-                    }
-                    catch (Exception) { return ""; }
-                }
-            }
-            set
-            {
-                lock (tokenLock) { StoreTokenLocked((value ?? "").Trim()); }
-            }
+            get { lock (tokenLock) { return LoadSecretLocked("sync.token", ref tokenCacheRaw, ref tokenCachePlain, ref memoryOnlyToken); } }
+            set { lock (tokenLock) { StoreSecretLocked("sync.token", (value ?? "").Trim(), ref tokenCacheRaw, ref tokenCachePlain, ref memoryOnlyToken); } }
         }
 
-        void StoreTokenLocked(string v)
+        public string E2eeKeyBase64Url
         {
-            memoryOnlyToken = "";
+            get { lock (tokenLock) { return LoadSecretLocked("sync.e2eeKey", ref e2eeKeyCacheRaw, ref e2eeKeyCachePlain, ref memoryOnlyE2eeKey); } }
+            set { lock (tokenLock) { StoreSecretLocked("sync.e2eeKey", (value ?? "").Trim(), ref e2eeKeyCacheRaw, ref e2eeKeyCachePlain, ref memoryOnlyE2eeKey); } }
+        }
+
+        byte[] CurrentE2eeKeyBytes()
+        {
+            return RelayCrypto.DecodeBase64Url(E2eeKeyBase64Url);
+        }
+
+        string LoadSecretLocked(string key, ref string cacheRaw, ref string cachePlain, ref string memOnly)
+        {
+            string raw = Settings.GetString(key) ?? "";
+            if (string.IsNullOrEmpty(raw)) return memOnly;
+            if (!raw.StartsWith("dpapi:", StringComparison.Ordinal)) return raw;
+            if (raw == cacheRaw) return cachePlain;
+            try
+            {
+                byte[] enc = Convert.FromBase64String(raw.Substring(6));
+                byte[] plain = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);
+                cacheRaw = raw;
+                cachePlain = Encoding.UTF8.GetString(plain);
+                return cachePlain;
+            }
+            catch (Exception) { return ""; }
+        }
+
+        void StoreSecretLocked(string key, string v, ref string cacheRaw, ref string cachePlain, ref string memOnly)
+        {
+            memOnly = "";
             if (string.IsNullOrEmpty(v))
             {
-                tokenCacheRaw = tokenCachePlain = "";
-                Settings.SetString("sync.token", "");
+                cacheRaw = cachePlain = "";
+                Settings.SetString(key, "");
                 return;
             }
             try
             {
                 byte[] enc = ProtectedData.Protect(Encoding.UTF8.GetBytes(v), null, DataProtectionScope.CurrentUser);
                 string stored = "dpapi:" + Convert.ToBase64String(enc);
-                Settings.SetString("sync.token", stored);
-                tokenCacheRaw = stored;
-                tokenCachePlain = v;
+                Settings.SetString(key, stored);
+                cacheRaw = stored;
+                cachePlain = v;
             }
             catch (Exception)
             {
-                // DPAPI unavailable: keep the token for this session only — never write it to disk in the clear.
-                memoryOnlyToken = v;
-                tokenCacheRaw = tokenCachePlain = "";
-                Settings.SetString("sync.token", "");
-                LogDiag("DPAPI unavailable: token kept in memory only");
+                memOnly = v;
+                cacheRaw = cachePlain = "";
+                Settings.SetString(key, "");
+                LogDiag("DPAPI unavailable: secret kept in memory only");
             }
         }
 
@@ -281,6 +339,21 @@ namespace PolaClip
 
         public bool HasTailscale { get { return DetectTailscaleIP() != null; } }
 
+        public string TransportLabel
+        {
+            get
+            {
+                if (!Enabled || State != SyncState.Connected) return "";
+                if (HostMode) return "本地主机";
+                if (IsE2eeMode)
+                {
+                    if (LastTransport == SyncTransportMode.LanDirect) return "⚡ 局域网直连";
+                    return "☁️ E2EE 加密中继";
+                }
+                return "局域网同步";
+            }
+        }
+
         public string StatusSummary
         {
             get
@@ -290,7 +363,10 @@ namespace PolaClip
                 {
                     case SyncState.Connected:
                         int n = Math.Max(1, OnlineDevices.Count);
-                        return string.Format(Loc.L("Connected ({0} online)", "Conectado ({0})", "已连接（{0} 台在线）"), n);
+                        string tr = TransportLabel;
+                        if (!string.IsNullOrEmpty(tr))
+                            return string.Format("{0} · {1} 台在线", tr, n);
+                        return string.Format("已连接（{0} 台在线）", n);
                     case SyncState.Connecting:
                         return Loc.L("Connecting...", "Conectando...", "连接中…");
                     case SyncState.Error:
@@ -305,6 +381,11 @@ namespace PolaClip
         {
             get
             {
+                if (IsE2eeMode)
+                {
+                    var cfg = CurrentE2eeRoom();
+                    return cfg != null ? cfg.RoomApiBase : E2eeRelayBase;
+                }
                 if (HostMode)
                 {
                     string ip = DetectTailscaleIP() ?? DetectLANIP() ?? "127.0.0.1";
@@ -332,17 +413,30 @@ namespace PolaClip
             }
         }
 
+        public E2eeRoomConfig CurrentE2eeRoom()
+        {
+            if (!IsE2eeMode) return null;
+            var cfg = new E2eeRoomConfig
+            {
+                RelayBase = E2eeRelayBase,
+                RoomId = E2eeRoomId,
+                RoomAuth = Token,
+                KeyBase64Url = E2eeKeyBase64Url
+            };
+            return cfg.IsValid ? cfg : null;
+        }
+
         public string PairingCode
         {
             get
             {
-                if (string.IsNullOrEmpty(Token)) return "";
-                string payload = json.Serialize(new Dictionary<string, string>
+                if (IsE2eeMode)
                 {
-                    { "hub", ShareableHubURL },
-                    { "token", Token }
-                });
-                return "polaclip://" + Convert.ToBase64String(Encoding.UTF8.GetBytes(payload));
+                    var room = CurrentE2eeRoom();
+                    return room == null ? "" : room.ToPairingUri();
+                }
+                if (string.IsNullOrEmpty(Token)) return "";
+                return "polaclip://pair?hub=" + Uri.EscapeDataString(ShareableHubURL) + "&token=" + Uri.EscapeDataString(Token);
             }
         }
 
@@ -350,18 +444,48 @@ namespace PolaClip
         {
             get
             {
+                if (IsE2eeMode) return E2eeRelayBase;
                 if (string.IsNullOrEmpty(Token)) return ShareableHubURL;
                 return ShareableHubURL.TrimEnd('/') + "/#pair=" + Uri.EscapeDataString(Token);
             }
         }
 
-        /// Imports a pairing code (polaclip://, clipsync://, JSON, or a hub link with /#pair=<token>) and connects.
-        /// Returns false — changing nothing — when the text is not a valid code.
-        public bool ImportPairing(string raw)
+        /// One-click creation of a fresh Sydney public E2EE room (zero plaintext ever touches relay).
+        public E2eeRoomConfig CreateE2eeRoom(string relayBase)
         {
-            var info = SyncProtocol.ParsePairing(raw);
-            if (info == null) return false;
+            var room = RelayCrypto.CreateNewRoom(relayBase);
+            ApplyE2eeRoom(room);
+            return room;
+        }
+
+        void ApplyE2eeRoom(E2eeRoomConfig room)
+        {
             Settings.Set("sync.hostMode", false);
+            Settings.Set("sync.e2eeMode", true);
+            E2eeRelayBase = room.RelayBase;
+            E2eeRoomId = room.RoomId;
+            HubURL = room.RoomApiBase;
+            Token = room.RoomAuth;
+            E2eeKeyBase64Url = room.KeyBase64Url;
+            LastWorkingHub = "";
+            Notice = "";
+            Settings.Set("sync.enabled", true);
+            Restart();
+        }
+
+        /// Applies an already-parsed and user-confirmed PairingInfo.
+        public bool ApplyPairing(PairingInfo info)
+        {
+            if (info == null) return false;
+            if (info.IsE2ee && info.E2eeRoom != null && info.E2eeRoom.IsValid)
+            {
+                ApplyE2eeRoom(info.E2eeRoom);
+                return true;
+            }
+            Settings.Set("sync.hostMode", false);
+            Settings.Set("sync.e2eeMode", false);
+            E2eeRoomId = "";
+            E2eeKeyBase64Url = "";
             HubURL = info.Hub;
             Token = info.Token;
             LastWorkingHub = "";
@@ -369,6 +493,12 @@ namespace PolaClip
             Settings.Set("sync.enabled", true);
             Restart();
             return true;
+        }
+
+        public bool ImportPairing(string raw)
+        {
+            var info = SyncProtocol.ParsePairing(raw);
+            return info != null && ApplyPairing(info);
         }
 
         public void StartIfEnabled()
@@ -379,64 +509,114 @@ namespace PolaClip
 
         public void Restart()
         {
-            StopInternal(false);
-            if (!Enabled)
+            lock (lifecycleLock)
             {
-                State = SyncState.Disabled;
-                Notify();
-                return;
-            }
-
-            if (HostMode)
-            {
-                if (string.IsNullOrWhiteSpace(Token)) Token = GenerateToken();
-                localHub = new LocalWindowsHub(HostPort, Token) { OwnerDeviceId = DeviceId };
-                if (!localHub.Start())
+                StopInternalLocked(false);
+                if (!Enabled)
                 {
-                    State = SyncState.Error;
-                    ErrorText = Loc.L("Port busy", "Puerto ocupado", "端口 " + HostPort + " 启动失败");
+                    State = SyncState.Disabled;
+                    LastTransport = SyncTransportMode.None;
                     Notify();
                     return;
                 }
-            }
 
-            var cands = HostMode ? new List<string> { "http://127.0.0.1:" + HostPort } : OrderedCandidates();
-            if (cands.Count == 0 || string.IsNullOrWhiteSpace(Token))
-            {
-                State = SyncState.Error;
-                ErrorText = Loc.L("Paste pair code", "Pega el código", "请粘贴配对码或开启主机");
+                if (HostMode)
+                {
+                    if (string.IsNullOrWhiteSpace(Token)) Token = GenerateToken();
+                    localHub = new LocalWindowsHub(HostPort, Token) { OwnerDeviceId = DeviceId };
+                    if (!localHub.Start())
+                    {
+                        State = SyncState.Error;
+                        ErrorText = "端口 " + HostPort + " 启动失败";
+                        Notify();
+                        return;
+                    }
+                    LastTransport = SyncTransportMode.LocalHost;
+                }
+
+                bool e2ee = IsE2eeMode;
+                string advertisedLanUrl = "";
+                if (e2ee)
+                {
+                    var room = CurrentE2eeRoom();
+                    if (room == null)
+                    {
+                        State = SyncState.Error;
+                        ErrorText = "E2EE 房间配置不完整，请重新创建或导入";
+                        Notify();
+                        return;
+                    }
+                    advertisedLanUrl = StartSilentLanReceiverLocked(room.RoomAuth, room.RoomId);
+                    LastTransport = SyncTransportMode.CloudRelay;
+                }
+
+                var cands = HostMode
+                    ? new List<string> { "http://127.0.0.1:" + HostPort }
+                    : (e2ee ? new List<string> { CurrentE2eeRoom().RoomApiBase } : OrderedCandidates());
+
+                if (cands.Count == 0 || string.IsNullOrWhiteSpace(Token))
+                {
+                    State = SyncState.Error;
+                    ErrorText = "请创建 E2EE 房间、粘贴配对码或开启本机主机";
+                    Notify();
+                    return;
+                }
+
+                State = SyncState.Connecting;
+                ErrorText = "";
+                Notice = "";
                 Notify();
-                return;
+
+                cts = new CancellationTokenSource();
+                var token = cts.Token;
+                string authToken = Token;
+                string dev = DeviceName;
+                string devId = DeviceId;
+                bool isHost = HostMode;
+
+                var thread = new Thread(() => SSELoop(cands, authToken, dev, devId, isHost, e2ee, advertisedLanUrl, token))
+                {
+                    IsBackground = true,
+                    Name = "CrossSyncSSE"
+                };
+                thread.Start();
             }
+        }
 
-            State = SyncState.Connecting;
-            ErrorText = "";
-            Notice = "";
-            Notify();
-
-            cts = new CancellationTokenSource();
-            var token = cts.Token;
-            string authToken = Token;
-            string dev = DeviceName;
-            string devId = DeviceId;
-            bool isHost = HostMode;
-
-            var thread = new Thread(() => SSELoop(cands, authToken, dev, devId, isHost, token))
+        /// CrossDesk LAN-first receiver: silently binds first free port in 8766..8774 in E2EE mode.
+        string StartSilentLanReceiverLocked(string roomAuth, string roomId)
+        {
+            lanReceiverPort = 0;
+            for (int p = 8766; p <= 8774; p++)
             {
-                IsBackground = true,
-                Name = "CrossSyncSSE"
-            };
-            thread.Start();
+                var h = new LocalWindowsHub(p, roomAuth)
+                {
+                    OwnerDeviceId = DeviceId,
+                    OnE2eeEnvelope = env => HandleIncomingE2eeEnvelope(env, roomId, true)
+                };
+                if (h.Start())
+                {
+                    lanReceiver = h;
+                    lanReceiverPort = p;
+                    string ip = DetectLANIP() ?? DetectTailscaleIP();
+                    if (!string.IsNullOrEmpty(ip))
+                    {
+                        LogDiag("LAN direct receiver ready on http://" + ip + ":" + p);
+                        return "http://" + ip + ":" + p;
+                    }
+                    return "";
+                }
+            }
+            return "";
         }
 
         public void Stop()
         {
-            StopInternal(true);
+            lock (lifecycleLock) { StopInternalLocked(true); }
         }
 
         // ------------------------------------------------------------------ Protocol v2.1: revoked / kick / leave
 
-        /// Adapts the engine's settings to the pure rules in SyncProtocol (writes settings only, never restarts/stops).
         sealed class GroupStore : ISyncGroupStore
         {
             readonly CrossSync o;
@@ -451,41 +631,40 @@ namespace PolaClip
             public void ClearOnlineDevices() { lock (o.stateLock) { o.OnlineDevices = new List<RemoteDevice>(); } }
         }
 
-        /// The hub sent `event: revoked` (we were kicked, or the token was reset): stop at once, never auto-reconnect,
-        /// keep hub + token for a deliberate re-pair, and tell the user.
         void HandleRevoked(string reason)
         {
-            LogDiag("revoked by hub: " + reason);
+            LogDiag("revoked/auth-stop: " + reason);
             string status = SyncProtocol.ApplyRevoked(new GroupStore(this), reason);
             lock (pendingOutbound) { pendingOutbound.Clear(); }
-            StopInternal(false);
-            lock (stateLock) { State = SyncState.Error; ErrorText = status; }
+            lock (lifecycleLock) { StopInternalLocked(false); }
+            lock (stateLock) { State = SyncState.Error; ErrorText = status; LastTransport = SyncTransportMode.None; }
             Notify();
             var cb = OnRevoked;
             if (cb != null) { try { cb(status); } catch (Exception) { } }
         }
 
-        /// 退出同步并清除配对: stops sync, forgets hub, token (DPAPI setting), sticky target and the device list.
         public void LeaveSyncGroup()
         {
             SyncProtocol.ApplyLeave(new GroupStore(this));
+            Settings.Set("sync.e2eeMode", false);
+            Settings.Set("sync.hostMode", false);
+            E2eeRoomId = "";
+            E2eeKeyBase64Url = "";
             Interlocked.Exchange(ref lastClipId, 0);
             lock (pendingOutbound) { pendingOutbound.Clear(); }
-            StopInternal(false);
-            lock (stateLock) { State = SyncState.Disabled; ErrorText = ""; }
+            lock (lifecycleLock) { StopInternalLocked(false); }
+            lock (stateLock) { State = SyncState.Disabled; ErrorText = ""; LastTransport = SyncTransportMode.None; }
             HubSupportsTargets = false;
             LogDiag("left sync group");
             Notify();
         }
 
-        /// Disconnects one remote device (POST /api/devices/kick, Bearer auth; a host kicks on its own embedded hub).
-        /// <paramref name="done"/> (may be null) runs on a worker thread with true when the hub kicked at least one device.
         public void KickDevice(string deviceId, Action<bool> done)
         {
             string id = (deviceId ?? "").Trim();
             if (id.Length == 0 || string.Equals(id, DeviceId, StringComparison.OrdinalIgnoreCase))
             {
-                if (done != null) done(false);   // never kick ourselves
+                if (done != null) done(false);
                 return;
             }
             ThreadPool.QueueUserWorkItem(_ =>
@@ -528,16 +707,15 @@ namespace PolaClip
                 {
                     LogDiag("kick (" + baseUrl + ") " + ex.Message);
                     var r = ex.Response as HttpWebResponse;
-                    // 404 = an older hub without kick support; 401/403 = we are not allowed to. Neither gets better on another URL.
                     if (r != null && (int)r.StatusCode >= 400 && (int)r.StatusCode < 500) return false;
                 }
             }
             return false;
         }
 
-        /// Reads `/api/health` once per connection: does the hub advertise `target_device` (Protocol v2.1 targeted sends)?
-        void ProbeFeatures(string baseUrl, string tok)
+        void ProbeFeatures(string baseUrl, string tok, bool e2eeMode)
         {
+            if (e2eeMode) { HubSupportsTargets = true; Notify(); return; }
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 bool ok = false;
@@ -546,14 +724,17 @@ namespace PolaClip
                     var req = CreateRequest(baseUrl + "/api/health", "GET", tok, 5000);
                     using (var resp = (HttpWebResponse)req.GetResponse())
                     using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                        ok = SyncProtocol.HealthSupportsTargets(rd.ReadToEnd());
+                    {
+                        string body = rd.ReadToEnd();
+                        ok = SyncProtocol.HealthSupportsTargets(body) || SyncProtocol.HealthHasFeature(body, "target_device_id");
+                    }
                 }
                 catch (Exception) { }
                 if (ok != HubSupportsTargets) { HubSupportsTargets = ok; Notify(); }
             });
         }
 
-        void StopInternal(bool notify)
+        void StopInternalLocked(bool notify)
         {
             if (cts != null)
             {
@@ -565,11 +746,17 @@ namespace PolaClip
                 localHub.Stop();
                 localHub = null;
             }
+            if (lanReceiver != null)
+            {
+                lanReceiver.Stop();
+                lanReceiver = null;
+                lanReceiverPort = 0;
+            }
             lock (stateLock)
             {
                 OnlineDevices = new List<RemoteDevice>();
                 activeHubURL = "";
-                if (!Enabled) State = SyncState.Disabled;
+                if (!Enabled) { State = SyncState.Disabled; LastTransport = SyncTransportMode.None; }
             }
             if (notify) Notify();
         }
@@ -599,13 +786,8 @@ namespace PolaClip
             return list;
         }
 
-        /// A fresh local copy: goes to the sticky target if one is set, and is de-duplicated against echoes.
-        public void PushText(string text)
-        {
-            PushTextCore(text, StickyTargetId, StickyTargetName, true);
-        }
+        // ------------------------------------------------------------------ Sticky target + offline fallback
 
-        /// Sticky targeted send chosen in the drawer ("right-click a device port"). Empty = everyone.
         public string StickyTargetId
         {
             get { return Settings.GetString("sync.targetId") ?? ""; }
@@ -618,7 +800,50 @@ namespace PolaClip
             set { Settings.SetString("sync.targetName", value ?? ""); }
         }
 
-        /// An explicit send ("send to this device", drop on a device port): never swallowed by de-duplication.
+        public bool HasStickyTarget
+        {
+            get { return !string.IsNullOrEmpty(StickyTargetId) || !string.IsNullOrEmpty(StickyTargetName); }
+        }
+
+        public void ClearStickyTarget()
+        {
+            StickyTargetId = "";
+            StickyTargetName = "";
+            Notify();
+        }
+
+        /// Falbe audit #6: if sticky target is currently offline, fall back to broadcast and notify.
+        void ResolveStickyTarget(out string tid, out string tname)
+        {
+            tid = StickyTargetId;
+            tname = StickyTargetName;
+            if (string.IsNullOrEmpty(tid) && string.IsNullOrEmpty(tname)) return;
+            List<RemoteDevice> snap;
+            lock (stateLock) { snap = new List<RemoteDevice>(OnlineDevices); }
+            bool online = false;
+            for (int i = 0; i < snap.Count; i++)
+            {
+                var d = snap[i];
+                if (!string.IsNullOrEmpty(tid) && string.Equals(d.Id, tid, StringComparison.OrdinalIgnoreCase)) { online = true; break; }
+                if (string.IsNullOrEmpty(tid) && string.Equals(d.Name, tname, StringComparison.OrdinalIgnoreCase)) { online = true; break; }
+            }
+            if (!online)
+            {
+                LogDiag("sticky target offline (" + tname + "), fallback to broadcast");
+                Notice = "定向目标「" + (string.IsNullOrEmpty(tname) ? tid : tname) + "」已离线，已回退广播发送";
+                tid = "";
+                tname = "";
+                Notify();
+            }
+        }
+
+        public void PushText(string text)
+        {
+            string tid, tname;
+            ResolveStickyTarget(out tid, out tname);
+            PushTextCore(text, tid, tname, true);
+        }
+
         public void PushText(string text, string targetId, string targetName)
         {
             PushTextCore(text, targetId, targetName, false);
@@ -637,7 +862,9 @@ namespace PolaClip
 
         public void PushImage(byte[] png)
         {
-            PushImageCore(png, StickyTargetId, StickyTargetName, true);
+            string tid, tname;
+            ResolveStickyTarget(out tid, out tname);
+            PushImageCore(png, tid, tname, true);
         }
 
         public void PushImage(byte[] png, string targetId, string targetName)
@@ -669,23 +896,28 @@ namespace PolaClip
 
         void SendClip(string kind, string text, byte[] png, string targetId, string targetName, bool enqueueOnFail)
         {
+            string tok = Token;
+            string dev = DeviceName;
+            string devId = DeviceId;
+            if (string.IsNullOrEmpty(tok)) return;
+
+            if (IsE2eeMode)
+            {
+                SendE2eeClip(kind, text, png, targetId, targetName, tok, dev, devId, enqueueOnFail);
+                return;
+            }
+
             var targets = new List<string>();
             if (HostMode) targets.Add("http://127.0.0.1:" + HostPort);
             else
             {
-                lock (stateLock)
-                {
-                    if (!string.IsNullOrEmpty(activeHubURL)) targets.Add(activeHubURL);
-                }
+                lock (stateLock) { if (!string.IsNullOrEmpty(activeHubURL)) targets.Add(activeHubURL); }
                 foreach (var c in OrderedCandidates())
                     if (!targets.Contains(c)) targets.Add(c);
             }
-            string tok = Token;
-            string dev = DeviceName;
-            string devId = DeviceId;
-            if (targets.Count == 0 || string.IsNullOrEmpty(tok)) return;
+            if (targets.Count == 0) return;
 
-            var dict = new Dictionary<string, string>
+            var dict = new Dictionary<string, object>
             {
                 { "kind", kind },
                 { "device", dev },
@@ -725,17 +957,154 @@ namespace PolaClip
                 }
                 catch (Exception ex) { LogDiag("push " + kind + " fail: " + ex.Message); }
             }
-            if (enqueueOnFail)
+            if (enqueueOnFail) EnqueuePending(kind, text, png, targetId, targetName);
+        }
+
+        /// E2EE send with CrossDesk LAN-first 250ms direct delivery, falling back automatically to Sydney blind relay.
+        void SendE2eeClip(string kind, string text, byte[] png, string targetId, string targetName,
+            string tok, string dev, string devId, bool enqueueOnFail)
+        {
+            var room = CurrentE2eeRoom();
+            byte[] key = CurrentE2eeKeyBytes();
+            if (room == null || key == null || key.Length != RelayCrypto.KeyBytes) return;
+
+            var inner = new E2eeInnerPayload { Kind = kind };
+            if (kind == "image")
             {
-                lock (pendingOutbound)
+                inner.Mime = "image/png";
+                inner.DataBase64 = Convert.ToBase64String(png);
+            }
+            else
+            {
+                inner.Text = text ?? "";
+            }
+
+            E2eeEnvelope env;
+            try { env = RelayCrypto.SealPayload(room.RoomId, key, inner); }
+            catch (Exception ex) { LogDiag("e2ee seal fail: " + ex.Message); return; }
+
+            MarkHash(env.Hash);
+
+            var outer = new Dictionary<string, object>
+            {
+                { "kind", "e2ee" },
+                { "alg", "aes-256-gcm" },
+                { "nonce", env.NonceBase64 },
+                { "ciphertext", env.CiphertextBase64 },
+                { "meta_kind", env.MetaKind },
+                { "size_bytes", env.SizeBytes },
+                { "hash", env.Hash },
+                { "device", dev },
+                { "device_id", devId },
+                { "platform", "windows" }
+            };
+            if (!string.IsNullOrEmpty(targetId)) outer["target_device_id"] = targetId;
+            if (!string.IsNullOrEmpty(targetName)) outer["target_device"] = targetName;
+            byte[] body = Encoding.UTF8.GetBytes(json.Serialize(outer));
+
+            // 1) CrossDesk LAN-first direct delivery (250ms probe/deliver to peers with lan_url)
+            if (TryLanDirectDelivery(body, tok, dev, devId, targetId, targetName))
+            {
+                if (LastTransport != SyncTransportMode.LanDirect)
                 {
-                    pendingOutbound.Add(new PendingClip { Kind = kind, Text = text, Png = png, TargetId = targetId, TargetName = targetName });
-                    if (pendingOutbound.Count > 3) pendingOutbound.RemoveAt(0);
+                    LastTransport = SyncTransportMode.LanDirect;
+                    Notify();
                 }
+                return;
+            }
+
+            // 2) Fallback: Sydney E2EE blind relay (ciphertext only; server never sees plaintext or key)
+            try
+            {
+                var req = CreateRequest(room.RoomApiBase + "/api/clip", "POST", tok, 10000);
+                req.ContentType = "application/json";
+                req.Headers["X-Device"] = dev;
+                req.Headers["X-Device-Id"] = devId;
+                req.Headers["X-Platform"] = "windows";
+                req.ContentLength = body.Length;
+                using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                {
+                    if ((int)resp.StatusCode < 300)
+                    {
+                        if (LastTransport != SyncTransportMode.CloudRelay)
+                        {
+                            LastTransport = SyncTransportMode.CloudRelay;
+                            Notify();
+                        }
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex) { LogDiag("e2ee relay push fail: " + ex.Message); }
+
+            if (enqueueOnFail) EnqueuePending(kind, text, png, targetId, targetName);
+        }
+
+        bool TryLanDirectDelivery(byte[] body, string tok, string dev, string devId, string targetId, string targetName)
+        {
+            List<RemoteDevice> peers;
+            lock (stateLock)
+            {
+                peers = OnlineDevices.Where(d => SyncProtocol.CanKick(d, devId, dev)).ToList();
+            }
+            if (peers.Count == 0) return false;
+
+            if (!string.IsNullOrEmpty(targetId))
+                peers = peers.Where(d => string.Equals(d.Id, targetId, StringComparison.OrdinalIgnoreCase)).ToList();
+            else if (!string.IsNullOrEmpty(targetName))
+                peers = peers.Where(d => string.Equals(d.Name, targetName, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            if (peers.Count == 0) return false;
+            // Every intended peer must have a valid LAN URL for zero-relay delivery
+            for (int i = 0; i < peers.Count; i++)
+                if (string.IsNullOrEmpty(peers[i].LanUrl)) return false;
+
+            int delivered = 0;
+            for (int i = 0; i < peers.Count; i++)
+            {
+                string url = peers[i].LanUrl.TrimEnd('/') + "/api/clip";
+                try
+                {
+                    var req = CreateRequest(url, "POST", tok, LanDirectTimeoutMs);
+                    req.ReadWriteTimeout = LanDirectTimeoutMs;
+                    req.ContentType = "application/json";
+                    req.Headers["X-Device"] = dev;
+                    req.Headers["X-Device-Id"] = devId;
+                    req.Headers["X-Platform"] = "windows";
+                    req.ContentLength = body.Length;
+                    using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    {
+                        if ((int)resp.StatusCode >= 200 && (int)resp.StatusCode < 300) delivered++;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogDiag("LAN direct miss (" + peers[i].Name + "): " + ex.Message);
+                    return false;
+                }
+            }
+            if (delivered == peers.Count)
+            {
+                LogDiag("LAN direct delivered to " + delivered + " peer(s)");
+                return true;
+            }
+            return false;
+        }
+
+        void EnqueuePending(string kind, string text, byte[] png, string targetId, string targetName)
+        {
+            lock (pendingOutbound)
+            {
+                pendingOutbound.Add(new PendingClip { Kind = kind, Text = text, Png = png, TargetId = targetId, TargetName = targetName });
+                if (pendingOutbound.Count > 3) pendingOutbound.RemoveAt(0);
             }
         }
 
-        void SSELoop(List<string> candidates, string tok, string dev, string devId, bool isHost, CancellationToken ct)
+        // ------------------------------------------------------------------ SSE Loop
+
+        void SSELoop(List<string> candidates, string tok, string dev, string devId, bool isHost, bool e2eeMode, string lanUrl, CancellationToken ct)
         {
             if (isHost) Thread.Sleep(250);
             int idx = 0;
@@ -749,17 +1118,28 @@ namespace PolaClip
                 {
                     string sseUrl = baseUrl + "/api/events?device=" + Uri.EscapeDataString(dev)
                         + "&device_id=" + Uri.EscapeDataString(devId)
-                        + "&platform=windows&meta=1";
+                        + "&platform=windows";
+                    // In E2EE mode omit meta=1 so ciphertext arrives inline (required for ephemeral OTP envelopes).
+                    if (!e2eeMode) sseUrl += "&meta=1";
+                    if (e2eeMode && !string.IsNullOrEmpty(lanUrl))
+                        sseUrl += "&lan_url=" + Uri.EscapeDataString(lanUrl);
                     long since = Interlocked.Read(ref lastClipId);
                     if (since > 0) sseUrl += "&since=" + since;
+
                     req = CreateRequest(sseUrl, "GET", tok, 8000);
                     req.ReadWriteTimeout = 35000;
                     using (ct.Register(() => { try { req.Abort(); } catch (Exception) { } }))
                     using (var resp = (HttpWebResponse)req.GetResponse())
                     {
+                        if (resp.StatusCode == HttpStatusCode.Unauthorized)
+                        {
+                            // Falbe audit #6: 401 stops auto-reconnect and prompts re-pairing
+                            HandleRevoked("unauthorized");
+                            return;
+                        }
                         if (resp.StatusCode != HttpStatusCode.OK)
                         {
-                            SetError(resp.StatusCode == HttpStatusCode.Unauthorized ? "Token 无效" : "HTTP " + (int)resp.StatusCode);
+                            SetError("HTTP " + (int)resp.StatusCode);
                             WaitCancel(ct, 4000);
                             continue;
                         }
@@ -773,7 +1153,7 @@ namespace PolaClip
                         if (!isHost) LastWorkingHub = baseUrl;
                         LogDiag("SSE connected " + baseUrl);
                         Notify();
-                        ProbeFeatures(baseUrl, tok);
+                        ProbeFeatures(baseUrl, tok, e2eeMode);
                         FlushPendingOutbound();
 
                         using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
@@ -786,11 +1166,10 @@ namespace PolaClip
                                 if (frame == null) continue;
                                 if (frame.Type == "revoked")
                                 {
-                                    // The host disconnected us: stop for good — no reconnect, no backoff loop.
                                     HandleRevoked(SyncProtocol.ParseRevokedReason(frame.Data));
                                     return;
                                 }
-                                HandleEvent(frame.Type, frame.Data, dev, devId, baseUrl, tok);
+                                HandleEvent(frame.Type, frame.Data, dev, devId, baseUrl, tok, e2eeMode);
                             }
                         }
                     }
@@ -801,9 +1180,8 @@ namespace PolaClip
                     var httpResp = ex.Response as HttpWebResponse;
                     if (httpResp != null && httpResp.StatusCode == HttpStatusCode.Unauthorized)
                     {
-                        SetError("Token 无效");
-                        WaitCancel(ct, 5000);
-                        continue;
+                        HandleRevoked("unauthorized");
+                        return;
                     }
                     LogDiag("SSE err (" + baseUrl + "): " + ex.Message);
                     lock (stateLock) { if (State == SyncState.Connected) State = SyncState.Connecting; }
@@ -822,7 +1200,7 @@ namespace PolaClip
             }
         }
 
-        void HandleEvent(string type, string data, string localDev, string localDevId, string baseUrl, string authToken)
+        void HandleEvent(string type, string data, string localDev, string localDevId, string baseUrl, string authToken, bool e2eeMode)
         {
             try
             {
@@ -833,8 +1211,6 @@ namespace PolaClip
                     {
                         if (obj.ContainsKey("devices"))
                             UpdateDevices(obj["devices"] as object[]);
-                        // The hub's own counter wins (a restarted hub counts from 1 again); a replayed catch-up clip,
-                        // if any, follows this event and moves it forward.
                         Interlocked.Exchange(ref lastClipId, GetLong(obj, "latest_id"));
                     }
                 }
@@ -849,17 +1225,30 @@ namespace PolaClip
                     if (obj == null) return;
                     long cid = GetLong(obj, "id");
                     if (cid > Interlocked.Read(ref lastClipId)) Interlocked.Exchange(ref lastClipId, cid);
+                    string kind = GetStr(obj, "kind");
+                    if (kind == "e2ee")
+                    {
+                        if (!e2eeMode) return;
+                        string ct = GetStr(obj, "ciphertext");
+                        if (!string.IsNullOrEmpty(ct))
+                        {
+                            HandleIncomingE2eeEnvelope(obj, E2eeRoomId, false);
+                        }
+                        else if (cid > 0)
+                        {
+                            ThreadPool.QueueUserWorkItem(_ => FetchRemoteE2ee(baseUrl, authToken, cid));
+                        }
+                        return;
+                    }
+
                     string dev = GetStr(obj, "device");
                     string devId = GetStr(obj, "device_id");
                     string hash = GetStr(obj, "hash");
-                    string kind = GetStr(obj, "kind");
-                    // An ephemeral clip (one-time code) behaves like "otp": concealed copy, burns, never in history.
                     if (kind == "text" && GetBool(obj, "ephemeral")) kind = "otp";
                     bool isSelf = !string.IsNullOrEmpty(devId)
                         ? string.Equals(devId, localDevId, StringComparison.OrdinalIgnoreCase)
                         : string.Equals(dev, localDev, StringComparison.OrdinalIgnoreCase);
-                    if (isSelf || SeenRecently(hash))
-                        return;
+                    if (isSelf || SeenRecently(hash)) return;
                     MarkHash(hash);
 
                     var rc = new RemoteClip
@@ -879,7 +1268,7 @@ namespace PolaClip
                         string b64 = GetStr(obj, "data_base64");
                         if (!string.IsNullOrEmpty(b64))
                         {
-                            if (b64.Length > MaxBytes / 3 * 4 + 8) return;   // v1 hub inlined something over budget
+                            if (b64.Length > MaxBytes / 3 * 4 + 8) return;
                             rc.Png = Convert.FromBase64String(b64);
                             if (rc.Png.Length > 0) cb(rc);
                         }
@@ -891,6 +1280,94 @@ namespace PolaClip
                 }
             }
             catch (Exception) { }
+        }
+
+        void HandleIncomingE2eeEnvelope(Dictionary<string, object> obj, string roomId, bool fromLanDirect)
+        {
+            if (obj == null) return;
+            string dev = GetStr(obj, "device");
+            string devId = GetStr(obj, "device_id");
+            bool isSelf = !string.IsNullOrEmpty(devId)
+                ? string.Equals(devId, DeviceId, StringComparison.OrdinalIgnoreCase)
+                : string.Equals(dev, DeviceName, StringComparison.OrdinalIgnoreCase);
+            if (isSelf) return;
+
+            string wireHash = GetStr(obj, "hash");
+            if (!string.IsNullOrEmpty(wireHash) && SeenRecently(wireHash)) return;
+
+            byte[] key = CurrentE2eeKeyBytes();
+            if (key == null || key.Length != RelayCrypto.KeyBytes) return;
+
+            string nonceB64 = GetStr(obj, "nonce");
+            string ctB64 = GetStr(obj, "ciphertext");
+            string ptHash;
+            E2eeInnerPayload inner;
+            try
+            {
+                inner = RelayCrypto.OpenPayload(roomId, key, nonceB64, ctB64, out ptHash);
+            }
+            catch (Exception ex)
+            {
+                LogDiag("e2ee open fail: " + ex.Message);
+                return;
+            }
+
+            if (SeenRecently(ptHash)) return;
+            if (!string.IsNullOrEmpty(wireHash)) MarkHash(wireHash);
+            MarkHash(ptHash);
+
+            var nextTr = fromLanDirect ? SyncTransportMode.LanDirect : SyncTransportMode.CloudRelay;
+            if (LastTransport != nextTr) { LastTransport = nextTr; Notify(); }
+
+            string kind = inner.Kind;
+            if (GetBool(obj, "ephemeral") || GetStr(obj, "meta_kind") == "otp") kind = "otp";
+
+            var rc = new RemoteClip
+            {
+                Kind = kind,
+                Device = dev,
+                DeviceId = devId,
+                Platform = GetStr(obj, "platform"),
+                Id = GetLong(obj, "id"),
+                TtlSeconds = inner.TtlSeconds > 0 ? inner.TtlSeconds : (int)GetLong(obj, "ttl_seconds")
+            };
+
+            var cb = OnRemote;
+            if (cb == null) return;
+            if (kind == "text" || kind == "otp")
+            {
+                rc.Text = inner.Text ?? "";
+                if (!string.IsNullOrEmpty(rc.Text)) cb(rc);
+            }
+            else if (kind == "image" && SyncImages && !string.IsNullOrEmpty(inner.DataBase64))
+            {
+                try
+                {
+                    if (inner.DataBase64.Length > MaxBytes / 3 * 4 + 8) return;
+                    rc.Png = Convert.FromBase64String(inner.DataBase64);
+                    if (rc.Png.Length > 0) cb(rc);
+                }
+                catch (FormatException) { }
+            }
+        }
+
+        void FetchRemoteE2ee(string baseUrl, string authToken, long clipId)
+        {
+            try
+            {
+                var req = CreateRequest(baseUrl + "/api/history/" + clipId + "/raw", "GET", authToken, 15000);
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                {
+                    if (resp.StatusCode != HttpStatusCode.OK) return;
+                    if (resp.ContentLength > MaxBytes * 2) return;
+                    using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        var obj = json.Deserialize<Dictionary<string, object>>(rd.ReadToEnd());
+                        HandleIncomingE2eeEnvelope(obj, E2eeRoomId, false);
+                    }
+                }
+            }
+            catch (Exception ex) { LogDiag("fetch e2ee #" + clipId + " fail: " + ex.Message); }
         }
 
         void FetchRemoteImage(string baseUrl, string authToken, RemoteClip rc)
@@ -905,7 +1382,6 @@ namespace PolaClip
                     if (resp.ContentLength > MaxBytes) return;
                     using (var ms = new MemoryStream())
                     {
-                        // Bounded read: a hub that lies about (or omits) Content-Length cannot make us buffer more than MaxBytes.
                         var buf = new byte[16 * 1024];
                         int n;
                         var src = resp.GetResponseStream();
@@ -951,7 +1427,13 @@ namespace PolaClip
             {
                 var d = item as Dictionary<string, object>;
                 if (d == null) continue;
-                list.Add(new RemoteDevice { Id = GetStr(d, "id"), Name = GetStr(d, "name"), Platform = GetStr(d, "platform") });
+                list.Add(new RemoteDevice
+                {
+                    Id = GetStr(d, "id"),
+                    Name = GetStr(d, "name"),
+                    Platform = GetStr(d, "platform"),
+                    LanUrl = GetStr(d, "lan_url")
+                });
             }
             lock (stateLock) { OnlineDevices = list; }
             Notify();
@@ -1047,11 +1529,7 @@ namespace PolaClip
 
         public static string GenerateToken()
         {
-            byte[] b = new byte[16];
-            using (var rng = new RNGCryptoServiceProvider()) rng.GetBytes(b);
-            var sb = new StringBuilder(32);
-            foreach (byte x in b) sb.Append(x.ToString("x2"));
-            return sb.ToString();
+            return RelayCrypto.RandomHex(16);
         }
 
         public static string DetectTailscaleIP()
@@ -1069,7 +1547,7 @@ namespace PolaClip
             foreach (var ip in LocalIPv4s())
             {
                 var b = ip.GetAddressBytes();
-                if ((b[0] == 192 && b[1] == 168) || b[0] == 10) return ip.ToString();
+                if ((b[0] == 192 && b[1] == 168) || b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)) return ip.ToString();
             }
             return null;
         }
@@ -1094,7 +1572,12 @@ namespace PolaClip
         }
     }
 
-    /// Lightweight zero-admin TcpListener HTTP+SSE hub for Windows Host Mode.
+    /// Hardened zero-admin TcpListener HTTP+SSE hub for Windows Host Mode and E2EE LAN-direct reception.
+    /// Falbe audit #6:
+    /// - Targeted clips NEVER enter /api/history
+    /// - Image MIME strictly whitelisted
+    /// - /api/pair/exchange enforces Content-Type: application/json + per-IP rate limit
+    /// - Connection cap (64) + 5s total header read timeout
     sealed class LocalWindowsHub
     {
         readonly int port;
@@ -1103,12 +1586,27 @@ namespace PolaClip
         readonly object syncLock = new object();
         readonly List<StoredEntry> history = new List<StoredEntry>();
         readonly List<Sub> subs = new List<Sub>();
+        readonly Dictionary<string, List<DateTime>> pinFailures = new Dictionary<string, List<DateTime>>();
+
         const long MaxHistoryBytes = 48L * 1024 * 1024;
         const long MaxBodyBytes = 16L * 1024 * 1024;
+        const int MaxConnections = 64;
+        const int HeaderReadTimeoutMs = 5000;
+
         long totalHistoryBytes;
+        int activeConnections;
         TcpListener listener;
         volatile bool running;
         long nextId;
+        string pairPin = "";
+        DateTime pairPinExpires = DateTime.MinValue;
+
+        public bool IsRunning { get { return running; } }
+        public string OwnerDeviceId = "";
+        /// Optional callback for E2EE LAN-direct receiver mode.
+        public Action<Dictionary<string, object>> OnE2eeEnvelope;
+
+        public const string HealthJson = "{\"ok\":true,\"app\":\"PolaClip\",\"protocol\":3,\"features\":[\"target_device\",\"otp\",\"meta\",\"ephemeral\",\"kick\",\"pair_pin\",\"e2ee\"]}";
 
         sealed class StoredEntry
         {
@@ -1134,11 +1632,42 @@ namespace PolaClip
             public string Platform;
             public string ConnectedAt;
             public bool MetaOnly;
-            /// Outbox drained by this subscriber's own writer thread (no head-of-line blocking).
             public readonly FrameQueue Queue = new FrameQueue(256, 64L * 1024 * 1024);
         }
 
-        /// Same rule as clip-hub: a target id wins, then a (case-insensitive) target name, else everyone.
+        public LocalWindowsHub(int port, string token)
+        {
+            this.port = port;
+            this.token = token;
+            RotatePairPin();
+        }
+
+        public string CurrentPairPin
+        {
+            get
+            {
+                lock (syncLock)
+                {
+                    if (DateTime.UtcNow > pairPinExpires || pairPin.Length != 6)
+                        RotatePairPinLocked();
+                    return pairPin;
+                }
+            }
+        }
+
+        public void RotatePairPin()
+        {
+            lock (syncLock) { RotatePairPinLocked(); }
+        }
+
+        void RotatePairPinLocked()
+        {
+            byte[] b = RelayCrypto.RandomBytes(4);
+            uint v = BitConverter.ToUInt32(b, 0) % 1000000u;
+            pairPin = v.ToString("D6", CultureInfo.InvariantCulture);
+            pairPinExpires = DateTime.UtcNow.AddMinutes(5);
+        }
+
         static bool MatchesTarget(string targetId, string targetName, Sub s)
         {
             if (!string.IsNullOrEmpty(targetId))
@@ -1146,17 +1675,6 @@ namespace PolaClip
             if (!string.IsNullOrEmpty(targetName))
                 return string.Equals(s.Device, targetName, StringComparison.OrdinalIgnoreCase);
             return true;
-        }
-
-        public const string HealthJson = "{\"ok\":true,\"app\":\"PolaClip\",\"protocol\":3,\"features\":[\"target_device\",\"otp\",\"meta\",\"ephemeral\",\"kick\"]}";
-
-        /// This machine's own device id: it is never kicked from its own hub.
-        public string OwnerDeviceId = "";
-
-        public LocalWindowsHub(int port, string token)
-        {
-            this.port = port;
-            this.token = token;
         }
 
         public bool Start()
@@ -1191,6 +1709,12 @@ namespace PolaClip
                 try
                 {
                     var client = listener.AcceptTcpClient();
+                    if (Interlocked.Increment(ref activeConnections) > MaxConnections)
+                    {
+                        Interlocked.Decrement(ref activeConnections);
+                        try { client.Close(); } catch (Exception) { }
+                        continue;
+                    }
                     ThreadPool.QueueUserWorkItem(_ => HandleClient(client));
                 }
                 catch (Exception) { if (!running) break; }
@@ -1212,12 +1736,12 @@ namespace PolaClip
             bool keepOpen = false;
             try
             {
-                client.ReceiveTimeout = 10000;
-                client.SendTimeout = 5000;   // a stalled peer can never pin a worker (or a subscriber writer) forever
+                client.ReceiveTimeout = HeaderReadTimeoutMs;
+                client.SendTimeout = 5000;
                 var stream = client.GetStream();
                 byte[] headerBytes;
                 byte[] extra;
-                if (!ReadHeaders(stream, out headerBytes, out extra)) return;
+                if (!ReadHeaders(stream, HeaderReadTimeoutMs, out headerBytes, out extra)) return;
 
                 string headerText = Encoding.UTF8.GetString(headerBytes);
                 string[] lines = headerText.Split(new[] { "\r\n" }, StringSplitOptions.None);
@@ -1257,58 +1781,22 @@ namespace PolaClip
                     WriteResp(stream, "200 OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(MiniHTML));
                     return;
                 }
+
+                // Unauthenticated PIN exchange (only when acting as Host Hub, not E2EE LAN receiver)
+                if (method == "POST" && path == "/api/pair/exchange" && OnE2eeEnvelope == null)
+                {
+                    HandlePairExchange(client, stream, headers, extra);
+                    return;
+                }
+
                 if (!Authorized(headers, query))
                 {
                     WriteResp(stream, "401 Unauthorized", "text/plain", Encoding.UTF8.GetBytes("unauthorized"));
                     return;
                 }
 
-                // Authorization has passed. Only now is the request body even looked at.
-                long declared = 0;
-                string clStr;
-                if (headers.TryGetValue("Content-Length", out clStr))
-                {
-                    if (!long.TryParse(clStr, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out declared) || declared < 0)
-                    {
-                        WriteResp(stream, "400 Bad Request", "text/plain", Encoding.UTF8.GetBytes("bad content-length"));
-                        return;
-                    }
-                }
-                if (declared > MaxBodyBytes) { WriteResp(stream, "413 Payload Too Large", "text/plain", Encoding.UTF8.GetBytes("too large")); return; }
-                string te;
-                if (headers.TryGetValue("Transfer-Encoding", out te) && te.Length > 0 && !string.Equals(te, "identity", StringComparison.OrdinalIgnoreCase))
-                {
-                    WriteResp(stream, "411 Length Required", "text/plain", Encoding.UTF8.GetBytes("chunked bodies are not supported"));
-                    return;
-                }
-
-                int contentLen = (int)declared;
-                byte[] body = new byte[0];
-                if (method == "POST" && contentLen > 0)
-                {
-                    string expect;
-                    if (headers.TryGetValue("Expect", out expect) && expect.IndexOf("100-continue", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        byte[] cont = Encoding.ASCII.GetBytes("HTTP/1.1 100 Continue\r\n\r\n");
-                        stream.Write(cont, 0, cont.Length);
-                        stream.Flush();
-                    }
-                    body = new byte[contentLen];
-                    int copied = Math.Min(extra.Length, contentLen);
-                    if (copied > 0) Buffer.BlockCopy(extra, 0, body, 0, copied);
-                    int off = copied;
-                    while (off < contentLen)
-                    {
-                        int r = stream.Read(body, off, contentLen - off);
-                        if (r <= 0) break;
-                        off += r;
-                    }
-                    if (off < contentLen)
-                    {
-                        WriteResp(stream, "400 Bad Request", "text/plain", Encoding.UTF8.GetBytes("truncated body"));
-                        return;
-                    }
-                }
+                byte[] body;
+                if (!ReadRequestBody(stream, method, headers, extra, MaxBodyBytes, out body)) return;
 
                 if (method == "GET" && path == "/api/devices")
                 {
@@ -1366,8 +1854,122 @@ namespace PolaClip
             catch (Exception) { }
             finally
             {
-                if (!keepOpen) { try { client.Close(); } catch (Exception) { } }
+                if (!keepOpen)
+                {
+                    try { client.Close(); } catch (Exception) { }
+                    Interlocked.Decrement(ref activeConnections);
+                }
             }
+        }
+
+        void HandlePairExchange(TcpClient client, Stream stream, Dictionary<string, string> headers, byte[] extra)
+        {
+            string ct = headers.ContainsKey("Content-Type") ? headers["Content-Type"].ToLowerInvariant() : "";
+            if (!ct.StartsWith("application/json", StringComparison.Ordinal))
+            {
+                WriteResp(stream, "415 Unsupported Media Type", "text/plain", Encoding.UTF8.GetBytes("application/json required"));
+                return;
+            }
+            string ip = "unknown";
+            try
+            {
+                var ep = client.Client.RemoteEndPoint as IPEndPoint;
+                if (ep != null) ip = ep.Address.ToString();
+            }
+            catch (Exception) { }
+
+            lock (syncLock)
+            {
+                List<DateTime> fails;
+                if (pinFailures.TryGetValue(ip, out fails))
+                {
+                    DateTime cut = DateTime.UtcNow.AddMinutes(-1);
+                    fails.RemoveAll(t => t < cut);
+                    if (fails.Count >= 5)
+                    {
+                        WriteResp(stream, "429 Too Many Requests", "text/plain", Encoding.UTF8.GetBytes("rate limited"));
+                        return;
+                    }
+                }
+            }
+
+            byte[] body;
+            if (!ReadRequestBody(stream, "POST", headers, extra, 4096, out body)) return;
+            var map = SyncProtocol.ParseFlatJson(Encoding.UTF8.GetString(body));
+            string gotPin = "";
+            if (map != null) map.TryGetValue("pin", out gotPin);
+            gotPin = (gotPin ?? "").Replace(" ", "").Trim();
+
+            string expected = CurrentPairPin;
+            if (gotPin.Length != 6 || !FixedTimeEquals(gotPin, expected))
+            {
+                lock (syncLock)
+                {
+                    List<DateTime> fails;
+                    if (!pinFailures.TryGetValue(ip, out fails)) { fails = new List<DateTime>(); pinFailures[ip] = fails; }
+                    fails.Add(DateTime.UtcNow);
+                }
+                WriteResp(stream, "401 Unauthorized", "text/plain", Encoding.UTF8.GetBytes("invalid pin"));
+                return;
+            }
+
+            string hostIp = CrossSync.DetectLANIP() ?? CrossSync.DetectTailscaleIP() ?? "127.0.0.1";
+            string hub = "http://" + hostIp + ":" + port;
+            string resp = "{\"hub\":" + SyncProtocol.JsonString(hub) + ",\"token\":" + SyncProtocol.JsonString(token) + "}";
+            WriteResp(stream, "200 OK", "application/json", Encoding.UTF8.GetBytes(resp));
+        }
+
+        bool ReadRequestBody(Stream stream, string method, Dictionary<string, string> headers, byte[] extra, long maxBytes, out byte[] body)
+        {
+            body = new byte[0];
+            long declared = 0;
+            string clStr;
+            if (headers.TryGetValue("Content-Length", out clStr))
+            {
+                if (!long.TryParse(clStr, NumberStyles.None, CultureInfo.InvariantCulture, out declared) || declared < 0)
+                {
+                    WriteResp(stream, "400 Bad Request", "text/plain", Encoding.UTF8.GetBytes("bad content-length"));
+                    return false;
+                }
+            }
+            if (declared > maxBytes)
+            {
+                WriteResp(stream, "413 Payload Too Large", "text/plain", Encoding.UTF8.GetBytes("too large"));
+                return false;
+            }
+            string te;
+            if (headers.TryGetValue("Transfer-Encoding", out te) && te.Length > 0 && !string.Equals(te, "identity", StringComparison.OrdinalIgnoreCase))
+            {
+                WriteResp(stream, "411 Length Required", "text/plain", Encoding.UTF8.GetBytes("chunked bodies are not supported"));
+                return false;
+            }
+            int contentLen = (int)declared;
+            if (method == "POST" && contentLen > 0)
+            {
+                string expect;
+                if (headers.TryGetValue("Expect", out expect) && expect.IndexOf("100-continue", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    byte[] cont = Encoding.ASCII.GetBytes("HTTP/1.1 100 Continue\r\n\r\n");
+                    stream.Write(cont, 0, cont.Length);
+                    stream.Flush();
+                }
+                body = new byte[contentLen];
+                int copied = Math.Min(extra.Length, contentLen);
+                if (copied > 0) Buffer.BlockCopy(extra, 0, body, 0, copied);
+                int off = copied;
+                while (off < contentLen)
+                {
+                    int r = stream.Read(body, off, contentLen - off);
+                    if (r <= 0) break;
+                    off += r;
+                }
+                if (off < contentLen)
+                {
+                    WriteResp(stream, "400 Bad Request", "text/plain", Encoding.UTF8.GetBytes("truncated body"));
+                    return false;
+                }
+            }
+            return true;
         }
 
         string SerializeEntry(StoredEntry entry, bool metaOnly)
@@ -1400,15 +2002,29 @@ namespace PolaClip
                 catch (Exception) { WriteResp(stream, "400 Bad Request", "text/plain", Encoding.UTF8.GetBytes("bad json")); return; }
                 if (obj != null)
                 {
+                    string objKind = obj.ContainsKey("kind") && obj["kind"] != null ? Convert.ToString(obj["kind"]) : "";
+                    if (objKind == "e2ee")
+                    {
+                        var cb = OnE2eeEnvelope;
+                        if (cb != null)
+                        {
+                            try { cb(obj); } catch (Exception) { }
+                            WriteResp(stream, "200 OK", "application/json", Encoding.UTF8.GetBytes("{\"ok\":true,\"direct\":true}"));
+                            return;
+                        }
+                        WriteResp(stream, "400 Bad Request", "text/plain", Encoding.UTF8.GetBytes("e2ee receiver inactive"));
+                        return;
+                    }
+
                     if (obj.ContainsKey("device") && obj["device"] != null) dev = Convert.ToString(obj["device"]);
                     if (obj.ContainsKey("device_id") && obj["device_id"] != null) devId = Convert.ToString(obj["device_id"]);
                     if (obj.ContainsKey("platform") && obj["platform"] != null) plat = Convert.ToString(obj["platform"]);
-                    kind = obj.ContainsKey("kind") && obj["kind"] != null ? Convert.ToString(obj["kind"]) : (obj.ContainsKey("data_base64") ? "image" : "text");
+                    kind = !string.IsNullOrEmpty(objKind) ? objKind : (obj.ContainsKey("data_base64") ? "image" : "text");
                     if (kind == "image" && obj.ContainsKey("data_base64"))
                     {
                         try { raw = Convert.FromBase64String(Convert.ToString(obj["data_base64"])); }
                         catch (FormatException) { WriteResp(stream, "400 Bad Request", "text/plain", Encoding.UTF8.GetBytes("bad base64")); return; }
-                        mime = obj.ContainsKey("mime") && obj["mime"] != null ? Convert.ToString(obj["mime"]) : "image/png";
+                        mime = SyncProtocol.SanitizeImageMime(obj.ContainsKey("mime") && obj["mime"] != null ? Convert.ToString(obj["mime"]) : "image/png");
                     }
                     else
                     {
@@ -1428,12 +2044,11 @@ namespace PolaClip
             else if (ct.StartsWith("image/"))
             {
                 kind = "image";
-                mime = ct.Split(';')[0];
+                mime = SyncProtocol.SanitizeImageMime(ct);
             }
 
             if (raw.Length == 0) { WriteResp(stream, "400 Bad Request", "text/plain", Encoding.UTF8.GetBytes("empty")); return; }
             string hash = CrossSync.ComputeHash(kind, raw);
-            // kind "otp" or an explicit ephemeral flag: lives only in flight — never in history, never replayed.
             bool ephemeral = kind == "otp" || wantEphemeral;
             bool targeted = targetId.Length > 0 || targetName.Length > 0;
             if (ephemeral && ttl <= 0) ttl = 60;
@@ -1441,7 +2056,7 @@ namespace PolaClip
             StoredEntry entry;
             lock (syncLock)
             {
-                if (!ephemeral && !targeted && history.Count > 0 && history[0].Hash == hash && history[0].TargetId.Length == 0 && history[0].TargetName.Length == 0)
+                if (!ephemeral && !targeted && history.Count > 0 && history[0].Hash == hash)
                 {
                     WriteResp(stream, "200 OK", "application/json", Encoding.UTF8.GetBytes("{\"duplicate\":true}"));
                     return;
@@ -1467,20 +2082,11 @@ namespace PolaClip
 
                 entry = new StoredEntry
                 {
-                    Id = nextId,
-                    Item = item,
-                    Raw = raw,
-                    Kind = kind,
-                    Mime = mime,
-                    Hash = hash,
-                    Device = dev,
-                    DeviceId = devId,
-                    TargetId = targetId,
-                    TargetName = targetName,
-                    CreatedAt = now
+                    Id = nextId, Item = item, Raw = raw, Kind = kind, Mime = mime, Hash = hash,
+                    Device = dev, DeviceId = devId, TargetId = targetId, TargetName = targetName, CreatedAt = now
                 };
-                // One-time codes live only in flight: never stored, never replayed on reconnect.
-                if (!ephemeral)
+                // Falbe audit #6: NEITHER ephemeral NOR targeted items are stored in shared /api/history!
+                if (!ephemeral && !targeted)
                 {
                     history.Insert(0, entry);
                     totalHistoryBytes += raw.Length;
@@ -1515,8 +2121,6 @@ namespace PolaClip
             WriteResp(stream, "200 OK", "application/json", Encoding.UTF8.GetBytes("{\"kicked\":" + n + "}"));
         }
 
-        /// Sends `event: revoked` to every non-owner subscriber whose device id (or, lacking one, name) matches, then
-        /// closes its stream once the frame is flushed. Returns how many were kicked.
         public int Kick(string idOrName)
         {
             string key = (idOrName ?? "").Trim();
@@ -1536,7 +2140,7 @@ namespace PolaClip
             {
                 string payload = "{\"reason\":\"kicked_by_host\"" + (string.IsNullOrEmpty(m.DeviceId) ? "" : ",\"device_id\":" + SyncProtocol.JsonString(m.DeviceId)) + "}";
                 m.Queue.Enqueue(Encoding.UTF8.GetBytes("event: revoked\ndata: " + payload + "\n\n"));
-                m.Queue.CloseAfterDrain();   // the writer thread flushes the frame, then closes the socket
+                m.Queue.CloseAfterDrain();
             }
             if (matched.Count > 0) SendAll("event: devices\ndata: " + json.Serialize(devs) + "\n\n");
             return matched.Count;
@@ -1572,15 +2176,17 @@ namespace PolaClip
                     }
                 }
             }
-            // Write HTTP headers & ready BEFORE registering subscriber so broadcasts never interleave before headers
             string ready = json.Serialize(new Dictionary<string, object> { { "clients", devs.Count }, { "devices", devs }, { "latest_id", latestId } });
             string headStr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: ready\ndata: " + ready + "\n\n";
             if (!string.IsNullOrEmpty(catchUpJson)) headStr += "event: clip\ndata: " + catchUpJson + "\n\n";
             byte[] head = Encoding.UTF8.GetBytes(headStr);
-            // Not registered yet, so nothing else can write to this socket: the head goes out synchronously
-            // (bounded by SendTimeout), everything after it goes through the subscriber's own writer thread.
             try { stream.Write(head, 0, head.Length); stream.Flush(); }
-            catch (Exception) { try { client.Close(); } catch (Exception) { } return; }
+            catch (Exception)
+            {
+                try { client.Close(); } catch (Exception) { }
+                Interlocked.Decrement(ref activeConnections);
+                return;
+            }
 
             lock (syncLock)
             {
@@ -1591,15 +2197,8 @@ namespace PolaClip
             SendAll("event: devices\ndata: " + json.Serialize(devs) + "\n\n");
         }
 
-        List<Dictionary<string, string>> DevicesList()
-        {
-            lock (syncLock) { return DevicesListLocked(); }
-        }
-
-        List<Dictionary<string, string>> DevicesListLocked()
-        {
-            return DevicesListFrom(subs);
-        }
+        List<Dictionary<string, string>> DevicesList() { lock (syncLock) { return DevicesListLocked(); } }
+        List<Dictionary<string, string>> DevicesListLocked() { return DevicesListFrom(subs); }
 
         static List<Dictionary<string, string>> DevicesListFrom(IEnumerable<Sub> source)
         {
@@ -1617,12 +2216,15 @@ namespace PolaClip
         void RemoveSub(Sub s)
         {
             List<Dictionary<string, string>> devs = null;
+            bool removed;
             lock (syncLock)
             {
-                if (subs.Remove(s)) devs = DevicesListLocked();
+                removed = subs.Remove(s);
+                if (removed) devs = DevicesListLocked();
             }
             s.Queue.Close();
             try { s.Client.Close(); } catch (Exception) { }
+            if (removed) Interlocked.Decrement(ref activeConnections);
             if (devs != null) SendAll("event: devices\ndata: " + json.Serialize(devs) + "\n\n");
         }
 
@@ -1632,11 +2234,13 @@ namespace PolaClip
             lock (syncLock) { snap = subs.ToList(); }
             byte[] metaBytes = null;
             byte[] fullBytes = null;
+            bool targeted = entry.TargetId.Length > 0 || entry.TargetName.Length > 0;
             foreach (var s in snap)
             {
-                if (!MatchesTarget(entry.TargetId, entry.TargetName, s)) continue;   // targeted push: only the chosen device
+                if (!MatchesTarget(entry.TargetId, entry.TargetName, s)) continue;
                 byte[] frame;
-                if (s.MetaOnly || entry.Kind != "image")
+                // Targeted images are not in history, so always inline them on SSE!
+                if ((s.MetaOnly && !targeted) || entry.Kind != "image")
                 {
                     if (metaBytes == null) metaBytes = Encoding.UTF8.GetBytes("event: clip\ndata: " + SerializeEntry(entry, true) + "\n\n");
                     frame = metaBytes;
@@ -1658,14 +2262,11 @@ namespace PolaClip
             foreach (var s in snap) Enqueue(s, bytes);
         }
 
-        /// Never blocks: a subscriber that cannot keep up (queue overflow) is dropped instead of slowing the rest.
         void Enqueue(Sub s, byte[] frame)
         {
             if (!s.Queue.Enqueue(frame)) RemoveSub(s);
         }
 
-        /// One thread per subscriber: frames reach the socket in order, a stalled socket only stalls itself
-        /// (SendTimeout then throws and the subscriber is removed).
         void WriterLoop(Sub s)
         {
             try
@@ -1684,7 +2285,7 @@ namespace PolaClip
         bool Authorized(Dictionary<string, string> headers, Dictionary<string, string> query)
         {
             string got = "";
-            if (headers.ContainsKey("Authorization") && headers["Authorization"].StartsWith("Bearer "))
+            if (headers.ContainsKey("Authorization") && headers["Authorization"].StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
                 got = headers["Authorization"].Substring(7).Trim();
             else if (headers.ContainsKey("X-Token")) got = headers["X-Token"].Trim();
             else if (query.ContainsKey("token")) got = query["token"].Trim();
@@ -1700,12 +2301,13 @@ namespace PolaClip
             return diff == 0;
         }
 
-        static bool ReadHeaders(Stream s, out byte[] headerBytes, out byte[] extra)
+        static bool ReadHeaders(Stream s, int totalTimeoutMs, out byte[] headerBytes, out byte[] extra)
         {
             headerBytes = null; extra = null;
+            var sw = Stopwatch.StartNew();
             var ms = new MemoryStream();
             byte[] buf = new byte[4096];
-            while (ms.Length < 65536)
+            while (ms.Length < 65536 && sw.ElapsedMilliseconds < totalTimeoutMs)
             {
                 int r = s.Read(buf, 0, buf.Length);
                 if (r <= 0) return false;
@@ -1727,10 +2329,7 @@ namespace PolaClip
             return false;
         }
 
-        static string HeaderSafe(string v)
-        {
-            return (v ?? "").Replace("\r", "").Replace("\n", "");
-        }
+        static string HeaderSafe(string v) { return (v ?? "").Replace("\r", "").Replace("\n", ""); }
 
         static void WriteResp(Stream s, string status, string ct, byte[] body, string extraHeaders = "")
         {
@@ -1740,6 +2339,6 @@ namespace PolaClip
             s.Flush();
         }
 
-        const string MiniHTML = "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>PolaClip Sync</title><style>body{font-family:sans-serif;max-width:680px;margin:0 auto;padding:16px;background:#111;color:#eee}textarea{width:100%;padding:10px;border-radius:10px;border:1px solid #333;background:#1c1f26;color:#fff;box-sizing:border-box}button{padding:10px 14px;border-radius:10px;border:0;background:#4c8dff;color:#fff;font-weight:600;margin:6px 6px 6px 0}.card{background:#1c1f26;border-radius:12px;padding:12px;margin:10px 0;white-space:pre-wrap}</style></head><body><h3>PolaClip 跨设备剪贴板</h3><textarea id='t' rows='3' placeholder='输入文字发送...'></textarea><div><button onclick='send()'>发送</button><button onclick='pull()'>复制最新</button></div><div id='h'></div><script>const hp=new URLSearchParams(location.hash.replace(/^#/,'')),sp=new URLSearchParams(location.search),pt=hp.get('pair')||sp.get('pair');if(pt){localStorage.cs_tok=pt;history.replaceState(null,'',location.pathname);}const tok=localStorage.cs_tok||prompt('Token')||'';localStorage.cs_tok=tok;const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');const hdr={'Authorization':'Bearer '+tok,'X-Device':'mobile-web','X-Platform':'web'};async function load(){const r=await fetch('api/history',{headers:hdr});if(!r.ok)return;const a=await r.json();document.getElementById('h').innerHTML=a.map(x=>'<div class=card><small>'+esc(x.device)+'</small><br>'+(x.kind==='text'?esc(x.text):'[图片]')+'</div>').join('');}async function send(){const v=document.getElementById('t').value;if(!v)return;await fetch('api/clip',{method:'POST',headers:hdr,body:v});document.getElementById('t').value='';load();}async function pull(){const r=await fetch('api/clip?raw=1',{headers:hdr});if(r.ok){const s=await r.text();navigator.clipboard&&navigator.clipboard.writeText(s);alert('已获取: '+s.slice(0,60));}}load();new EventSource('api/events?token='+encodeURIComponent(tok)+'&device=mobile-web&platform=web').addEventListener('clip',load);</script></body></html>";
+        const string MiniHTML = "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>PolaClip Sync</title><style>body{font-family:system-ui,sans-serif;max-width:680px;margin:0 auto;padding:16px;background:#16181d;color:#f3f4f6}textarea{width:100%;padding:10px;border-radius:10px;border:1px solid #2f3441;background:#20232b;color:#fff;box-sizing:border-box}button{padding:10px 14px;border-radius:10px;border:0;background:#ff5a36;color:#fff;font-weight:600;margin:6px 6px 6px 0}.card{background:#20232b;border:1px solid #2f3441;border-radius:12px;padding:12px;margin:10px 0;white-space:pre-wrap}</style></head><body><h3>PolaClip 跨设备剪贴板</h3><textarea id='t' rows='3' placeholder='输入文字发送...'></textarea><div><button onclick='send()'>发送</button><button onclick='pull()'>复制最新</button></div><div id='h'></div><script>const hp=new URLSearchParams(location.hash.replace(/^#/,'')),sp=new URLSearchParams(location.search),pt=hp.get('pair')||sp.get('pair');if(pt){localStorage.pc_tok=pt;history.replaceState(null,'',location.pathname);}const tok=localStorage.pc_tok||prompt('Token')||'';localStorage.pc_tok=tok;const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');const hdr={'Authorization':'Bearer '+tok,'X-Device':'mobile-web','X-Platform':'web'};async function load(){const r=await fetch('api/history',{headers:hdr});if(!r.ok)return;const a=await r.json();document.getElementById('h').innerHTML=a.map(x=>'<div class=card><small>'+esc(x.device)+'</small><br>'+(x.kind==='text'?esc(x.text):'[图片]')+'</div>').join('');}async function send(){const v=document.getElementById('t').value;if(!v)return;await fetch('api/clip',{method:'POST',headers:hdr,body:v});document.getElementById('t').value='';load();}async function pull(){const r=await fetch('api/clip?raw=1',{headers:hdr});if(r.ok){const s=await r.text();navigator.clipboard&&navigator.clipboard.writeText(s);alert('已获取: '+s.slice(0,60));}}load();new EventSource('api/events?token='+encodeURIComponent(tok)+'&device=mobile-web&platform=web').addEventListener('clip',load);</script></body></html>";
     }
 }

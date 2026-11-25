@@ -3,35 +3,36 @@ using System.Text;
 
 namespace PolaClip
 {
-    /// Privacy tiers for sync feedback (DESIGN_SPEC §5). Default is Capsule.
+    /// Privacy tiers for sync & capture feedback. Default is BreathOnly (restrained top-edge glow).
     enum SyncFeedbackMode
     {
-        /// 仅边条呼吸灯: edge-handle pulse / breathing dot + tray dot only.
+        /// 顶边微光呼吸（克制，默认）: subtle 3px top-edge vermilion breath + tray dot only.
         BreathOnly,
-        /// 脱敏微胶囊 (default): additionally a ~180px sanitized, non-activating capsule.
+        /// 微光 + 脱敏文字胶囊: additionally a compact sanitized, non-activating capsule.
         Capsule,
         /// 完全静音: no visual or audible feedback at all.
         Silent
     }
 
-    /// Pure (UI-free) rules for what the discreet feedback may say. Nothing here ever receives clip content:
+    /// Pure (UI-free) rules for what discreet feedback may say. Never receives clip content:
     /// capsules show a device name and a fixed phrase, never a thumbnail, excerpt or code.
     static class Feedback
     {
         public const string LocalCapsule = "已收入拍立贴";
         public const int LocalCapsuleMs = 1200;
         public const int RemoteCapsuleMs = 1800;
-        public const int LocalPulseMs = 800;
+        public const int LocalPulseMs = 550;
         public const int MaxDeviceChars = 10;
 
         public static SyncFeedbackMode ParseMode(string raw)
         {
             switch ((raw ?? "").Trim().ToLowerInvariant())
             {
-                case "breath":
-                case "breathonly": return SyncFeedbackMode.BreathOnly;
+                case "capsule": return SyncFeedbackMode.Capsule;
                 case "silent": return SyncFeedbackMode.Silent;
-                default: return SyncFeedbackMode.Capsule;
+                case "breath":
+                case "breathonly":
+                default: return SyncFeedbackMode.BreathOnly;
             }
         }
 
@@ -39,9 +40,9 @@ namespace PolaClip
         {
             switch (mode)
             {
-                case SyncFeedbackMode.BreathOnly: return "breath";
+                case SyncFeedbackMode.Capsule: return "capsule";
                 case SyncFeedbackMode.Silent: return "silent";
-                default: return "capsule";
+                default: return "breath";
             }
         }
 

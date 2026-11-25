@@ -14,24 +14,13 @@ using System.Windows.Threading;
 
 namespace PolaClip
 {
-    /// Colors for the warm-archival (light) and charcoal (dark) paper.
+    /// Archival Polaroid paper palette matching the macOS PolaClip reference design.
     sealed class Theme
     {
         public bool Dark;
-        public Color Panel, PanelEdge, Paper, PaperEdge, Ink, Muted, Rule, Table;
+        public Color Panel, PanelEdge, Paper, PaperEdge, PhotoFrame, Ink, Muted, Rule, MarginRule, Table, Brand;
 
-        public static bool SystemIsDark()
-        {
-            try
-            {
-                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
-                {
-                    object v = k == null ? null : k.GetValue("AppsUseLightTheme");
-                    return v is int && (int)v == 0;
-                }
-            }
-            catch (Exception) { return false; }
-        }
+        public static bool SystemIsDark() { return ModernTheme.SystemIsDark(); }
 
         public static Theme Current()
         {
@@ -40,72 +29,90 @@ namespace PolaClip
                 ? new Theme
                 {
                     Dark = true,
-                    Panel = Color.FromArgb(0xF0, 0x1B, 0x1A, 0x18), PanelEdge = Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF),
-                    Paper = Color.FromRgb(0x2B, 0x2A, 0x28), PaperEdge = Color.FromRgb(0x3A, 0x38, 0x35),
-                    Ink = Color.FromRgb(0xED, 0xE8, 0xDE), Muted = Color.FromRgb(0xA3, 0x9C, 0x8E),
-                    Rule = Color.FromRgb(0x3F, 0x4B, 0x63), Table = Color.FromRgb(0x1B, 0x1A, 0x18)
+                    Panel = Color.FromArgb(0xEE, 0x1D, 0x20, 0x28),
+                    PanelEdge = Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF),
+                    Paper = Color.FromRgb(0x28, 0x27, 0x25),
+                    PaperEdge = Color.FromRgb(0x3B, 0x3A, 0x37),
+                    PhotoFrame = Color.FromRgb(0x1E, 0x1E, 0x1C),
+                    Ink = Color.FromRgb(0xF0, 0xEC, 0xE3),
+                    Muted = Color.FromRgb(0x9C, 0x99, 0x90),
+                    Rule = Color.FromArgb(0x28, 0xE6, 0xDF, 0xD2),
+                    MarginRule = Color.FromArgb(0x45, 0xFF, 0x5A, 0x36),
+                    Table = Color.FromRgb(0x18, 0x1A, 0x20),
+                    Brand = Color.FromRgb(0xFF, 0x5A, 0x36)
                 }
                 : new Theme
                 {
                     Dark = false,
-                    Panel = Color.FromArgb(0xEE, 0xE9, 0xE2, 0xD3), PanelEdge = Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF),
-                    Paper = Color.FromRgb(0xF7, 0xF4, 0xEE), PaperEdge = Color.FromRgb(0xE4, 0xDD, 0xCF),
-                    Ink = Color.FromRgb(0x2A, 0x27, 0x23), Muted = Color.FromRgb(0x7A, 0x73, 0x65),
-                    Rule = Color.FromRgb(0xB8, 0xC6, 0xDE), Table = Color.FromRgb(0xE9, 0xE2, 0xD3)
+                    Panel = Color.FromArgb(0xEC, 0xE9, 0xEE, 0xED),
+                    PanelEdge = Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF),
+                    Paper = Color.FromRgb(0xFA, 0xF8, 0xF4),
+                    PaperEdge = Color.FromRgb(0xE6, 0xE2, 0xD8),
+                    PhotoFrame = Color.FromRgb(0xF5, 0xF2, 0xEC),
+                    Ink = Color.FromRgb(0x1E, 0x20, 0x24),
+                    Muted = Color.FromRgb(0x76, 0x79, 0x80),
+                    Rule = Color.FromRgb(0xE8, 0xE3, 0xD9),
+                    MarginRule = Color.FromArgb(0x55, 0xE8, 0x7A, 0x64),
+                    Table = Color.FromRgb(0xEC, 0xEC, 0xEB),
+                    Brand = Color.FromRgb(0xFF, 0x5A, 0x36)
                 };
         }
     }
 
-    /// The film sprocket strip along a card's left edge: a color-coded band with punched holes.
-    sealed class SprocketStrip : FrameworkElement
+    /// Tiny tri-color Polaroid film micro-stripe (vermilion + amber + cobalt) in the bottom-left chin.
+    sealed class TriColorStripe : StackPanel
     {
-        readonly Brush band;
-        readonly Brush hole;
-        readonly bool outline;
-
-        public SprocketStrip(Color stripColor, Color holeColor)
+        public TriColorStripe()
         {
-            band = new SolidColorBrush(stripColor);
-            hole = new SolidColorBrush(holeColor);
-            outline = stripColor == Colors.White;
-            Width = 15;
-            SnapsToDevicePixels = true;
+            Orientation = Orientation.Horizontal;
+            VerticalAlignment = VerticalAlignment.Center;
+            Children.Add(MakeBar(Color.FromRgb(0xFF, 0x5A, 0x36)));
+            Children.Add(MakeBar(Color.FromRgb(0xF5, 0xA6, 0x23)));
+            Children.Add(MakeBar(Color.FromRgb(0x3D, 0x8F, 0xFF)));
         }
 
-        protected override void OnRender(DrawingContext dc)
+        static Border MakeBar(Color c)
         {
-            dc.DrawRectangle(band, null, new Rect(0, 0, ActualWidth, ActualHeight));
-            if (outline)
-                dc.DrawLine(new Pen(new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xB4)), 1), new Point(ActualWidth - 0.5, 0), new Point(ActualWidth - 0.5, ActualHeight));
-            for (double y = 6; y + 8 <= ActualHeight - 4; y += 15)
-                dc.DrawRoundedRectangle(hole, null, new Rect((ActualWidth - 6) / 2, y, 6, 8), 1.6, 1.6);
+            return new Border
+            {
+                Width = 7, Height = 2.4, CornerRadius = new CornerRadius(1.2),
+                Background = ModernTheme.B(c), Margin = new Thickness(0, 0, 2, 0)
+            };
         }
     }
 
-    /// Builds the Polaroid-style card for one ClipItem and wires click / drag / reveal behaviour.
+    /// Builds archival warm-paper Polaroid cards matching the macOS visual standard:
+    /// subtle ±1.1° tilt, ruled notebook paper texture with left coral margin rule,
+    /// tri-color bottom micro-stripe, vermilion #FF5A36 bottom-right dog-ear corner,
+    /// and Falbe-hardened uniform secret masking (fixed 12 bullets, re-masked by item.Id).
     sealed class CardFactory
     {
+        public const double SecretRevealSeconds = 3.0;
+        const string FixedSecretMask = "••••••••••••";
+
         readonly Theme theme;
         readonly Action<ClipItem, FrameworkElement> onCopy;
-        readonly Action<ClipItem> onSendMenu;
+        readonly Action<ClipItem> onContextMenu;
         readonly Action<bool> onDragState;
-        readonly Dictionary<long, DateTime> revealed = new Dictionary<long, DateTime>();
-        readonly HashSet<long> developed = new HashSet<long>();
-        public const double SecretRevealSeconds = 3;
 
-        public CardFactory(Theme theme, Action<ClipItem, FrameworkElement> onCopy, Action<ClipItem> onSendMenu, Action<bool> onDragState)
+        // Shared across rebuilds so reveal expiry always finds and masks the LIVE card by item.Id (Falbe #4).
+        static readonly Dictionary<long, DateTime> revealed = new Dictionary<long, DateTime>();
+        static readonly Dictionary<long, WeakReference> liveMasks = new Dictionary<long, WeakReference>();
+        static readonly HashSet<long> developed = new HashSet<long>();
+
+        public CardFactory(Theme theme, Action<ClipItem, FrameworkElement> onCopy, Action<ClipItem> onContextMenu, Action<bool> onDragState)
         {
             this.theme = theme;
             this.onCopy = onCopy;
-            this.onSendMenu = onSendMenu;
+            this.onContextMenu = onContextMenu;
             this.onDragState = onDragState;
         }
 
-        static SolidColorBrush B(Color c) { return new SolidColorBrush(c); }
+        static SolidColorBrush B(Color c) { return ModernTheme.B(c); }
 
-        public FrameworkElement Build(ClipItem item, int index, bool animateIn)
+        public FrameworkElement Build(ClipItem item, int index, bool horizontalTray, double cardWidth, double cardHeight, bool animateIn)
         {
-            double tilt = index % 2 == 0 ? -1.5 : 1.5;
+            double tilt = index % 2 == 0 ? -1.1 : 1.1;
             var rot = new RotateTransform(tilt);
             var lift = new TranslateTransform(0, 0);
             var tg = new TransformGroup();
@@ -118,55 +125,79 @@ namespace PolaClip
                 BorderBrush = B(theme.PaperEdge),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(3),
-                Margin = new Thickness(10, 6, 10, 12),
+                Margin = horizontalTray ? new Thickness(6, 8, 6, 10) : new Thickness(10, 6, 10, 10),
                 RenderTransform = tg,
                 RenderTransformOrigin = new Point(0.5, 0.5),
-                Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 2, Opacity = theme.Dark ? 0.55 : 0.28, Color = Colors.Black },
+                Effect = new DropShadowEffect
+                {
+                    BlurRadius = 14, ShadowDepth = 3, Direction = 270,
+                    Opacity = theme.Dark ? 0.55 : 0.20, Color = Colors.Black
+                },
                 Cursor = Cursors.Hand,
                 SnapsToDevicePixels = true
             };
+            if (horizontalTray)
+            {
+                card.Width = cardWidth;
+                card.Height = cardHeight;
+            }
 
-            var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var strip = new SprocketStrip(DeviceStyle.Strip(item.Platform, item.Device), theme.Table);
-            Grid.SetColumn(strip, 0);
-            grid.Children.Add(strip);
+            var rootGrid = new Grid();
+            var contentGrid = new Grid { Margin = new Thickness(7, 7, 7, 6) };
+            contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var body = new StackPanel { Margin = new Thickness(9, 8, 9, 4) };
-            Grid.SetColumn(body, 1);
-            grid.Children.Add(body);
+            FrameworkElement photo = BuildPhoto(item, horizontalTray, cardHeight);
+            Grid.SetRow(photo, 0);
+            contentGrid.Children.Add(photo);
 
-            FrameworkElement photo = BuildPhoto(item);
-            body.Children.Add(photo);
-            body.Children.Add(BuildCaption(item));
+            FrameworkElement chin = BuildChin(item, index);
+            Grid.SetRow(chin, 1);
+            contentGrid.Children.Add(chin);
 
-            // the "✓ COPIED" ink stamp
+            rootGrid.Children.Add(contentGrid);
+
+            // Signature vermilion #FF5A36 bottom-right folded corner triangle
+            var dogEar = new Polygon
+            {
+                Points = new PointCollection(new[] { new Point(9, 0), new Point(9, 9), new Point(0, 9) }),
+                Fill = B(theme.Brand),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                IsHitTestVisible = false,
+                Opacity = 0.92
+            };
+            rootGrid.Children.Add(dogEar);
+
+            // "✓ COPIED" vermilion ink stamp
             var stamp = new Border
             {
-                BorderBrush = B(Color.FromRgb(0xC0, 0x39, 0x2B)),
+                BorderBrush = B(theme.Brand),
                 BorderThickness = new Thickness(2),
                 CornerRadius = new CornerRadius(4),
-                Background = B(Color.FromArgb(0xD8, theme.Paper.R, theme.Paper.G, theme.Paper.B)),
-                Padding = new Thickness(10, 3, 10, 3),
+                Background = B(Color.FromArgb(0xE8, theme.Paper.R, theme.Paper.G, theme.Paper.B)),
+                Padding = new Thickness(9, 3, 9, 3),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = new RotateTransform(-9),
+                RenderTransform = new RotateTransform(-8),
                 Opacity = 0,
                 IsHitTestVisible = false,
                 Child = new TextBlock
                 {
-                    Text = "✓ COPIED", FontFamily = new FontFamily("Consolas"), FontWeight = FontWeights.Bold, FontSize = 16,
-                    Foreground = B(Color.FromRgb(0xC0, 0x39, 0x2B))
+                    Text = "✓ COPIED",
+                    FontFamily = ModernTheme.MonoFont,
+                    FontWeight = FontWeights.Bold,
+                    FontSize = 14,
+                    Foreground = B(theme.Brand)
                 }
             };
-            Grid.SetColumnSpan(stamp, 2);
-            grid.Children.Add(stamp);
-            card.Child = grid;
+            rootGrid.Children.Add(stamp);
+
+            card.Child = rootGrid;
             card.Tag = new CardState { Item = item, Stamp = stamp, Photo = photo };
 
-            // --- hover: straighten and lift 4 dip
+            // Hover: straighten and lift subtly (never shows secret preview tooltip — Falbe #4)
             card.MouseEnter += delegate
             {
                 rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(120)));
@@ -178,7 +209,6 @@ namespace PolaClip
                 lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)));
             };
 
-            // --- click = copy (a drag past the system threshold = drag out instead)
             Point? down = null;
             card.MouseLeftButtonDown += (s, e) => { down = e.GetPosition(card); };
             card.MouseMove += (s, e) =>
@@ -196,7 +226,7 @@ namespace PolaClip
                 down = null;
                 OnClick(item, card);
             };
-            card.MouseRightButtonUp += (s, e) => { e.Handled = true; if (onSendMenu != null) onSendMenu(item); };
+            card.MouseRightButtonUp += (s, e) => { e.Handled = true; if (onContextMenu != null) onContextMenu(item); };
 
             if (animateIn) PlayDevelop(item, card, photo, index);
             return card;
@@ -209,61 +239,111 @@ namespace PolaClip
             public FrameworkElement Photo;
         }
 
-        // ------------------------------------------------------------------ photo area
+        // ------------------------------------------------------------------ photo / paper surface
 
-        FrameworkElement BuildPhoto(ClipItem item)
+        FrameworkElement BuildPhoto(ClipItem item, bool horizontalTray, double cardHeight)
         {
-            if (item.Kind == ClipKind.Image) return BuildImage(item);
+            if (item.Kind == ClipKind.Image) return BuildImage(item, horizontalTray, cardHeight);
             if (item.Secret) return BuildSecret(item);
             if (item.IsLink) return BuildLink(item);
-            return BuildText(item);
+            return BuildText(item, horizontalTray);
         }
 
-        FrameworkElement BuildImage(ClipItem item)
+        FrameworkElement BuildImage(ClipItem item, bool horizontalTray, double cardHeight)
         {
-            var box = new Border { Background = B(theme.Dark ? Color.FromRgb(0x1E, 0x1D, 0x1B) : Color.FromRgb(0xCF, 0xC7, 0xB6)), CornerRadius = new CornerRadius(2), MinHeight = 90, MaxHeight = 230 };
+            var box = new Border
+            {
+                Background = B(theme.PhotoFrame),
+                BorderBrush = B(theme.PaperEdge),
+                BorderThickness = new Thickness(0.75),
+                CornerRadius = new CornerRadius(2),
+                ClipToBounds = true,
+                MinHeight = horizontalTray ? 80 : 96,
+                MaxHeight = horizontalTray ? Math.Max(100, cardHeight - 56) : 210
+            };
             try
             {
                 var bi = new BitmapImage();
                 bi.BeginInit();
                 bi.CacheOption = BitmapCacheOption.OnLoad;
-                bi.DecodePixelWidth = 640;
+                bi.DecodePixelWidth = 560;
                 bi.StreamSource = new MemoryStream(item.Png);
                 bi.EndInit();
                 bi.Freeze();
-                // photo area follows the picture's own ratio, clamped (MinHeight / MaxHeight)
                 box.Child = new Image { Source = bi, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
             }
             catch (Exception)
             {
-                box.Child = new TextBlock { Text = "📷", FontSize = 28, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                box.Child = new TextBlock { Text = "📷", FontSize = 26, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             }
             return box;
         }
 
-        FrameworkElement BuildText(ClipItem item)
+        FrameworkElement BuildText(ClipItem item, bool horizontalTray)
         {
-            // index-card ruled lines via a tiled drawing brush, 19 dip per line
-            var lineBrush = B(theme.Rule);
-            var tile = new DrawingBrush(new GeometryDrawing(null, new Pen(lineBrush, 0.8), new LineGeometry(new Point(0, 18.5), new Point(100, 18.5))))
+            // Archival ruled index paper: horizontal rule lines every 17 dip
+            var linePen = new Pen(B(theme.Rule), 0.75);
+            var tile = new DrawingBrush(new GeometryDrawing(null, linePen, new LineGeometry(new Point(0, 16.5), new Point(100, 16.5))))
             {
-                TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 100, 19), ViewportUnits = BrushMappingMode.Absolute,
-                Viewbox = new Rect(0, 0, 100, 19), ViewboxUnits = BrushMappingMode.Absolute
+                TileMode = TileMode.Tile,
+                Viewport = new Rect(0, 0, 100, 17),
+                ViewportUnits = BrushMappingMode.Absolute,
+                Viewbox = new Rect(0, 0, 100, 17),
+                ViewboxUnits = BrushMappingMode.Absolute
             };
-            string preview = item.Text.Length > 400 ? item.Text.Substring(0, 400) : item.Text;
+
+            var inner = new Grid();
+            inner.Background = tile;
+            // Subtle coral left margin rule (as in macOS Polaroid index cards)
+            inner.Children.Add(new Rectangle
+            {
+                Width = 1,
+                Fill = B(theme.MarginRule),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(11, 0, 0, 0),
+                IsHitTestVisible = false
+            });
+
+            var stack = new StackPanel { Margin = new Thickness(16, 4, 6, 4) };
+            if (!string.IsNullOrEmpty(item.Title))
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = item.Title,
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = B(theme.Brand),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 0, 0, 2)
+                });
+            }
+
+            string preview = item.Text.Length > 320 ? item.Text.Substring(0, 320) : item.Text;
             var tb = new TextBlock
             {
                 Text = preview,
-                FontFamily = new FontFamily("Consolas, Cascadia Mono, Microsoft YaHei UI"),
-                FontSize = 12.5,
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = horizontalTray ? 11.5 : 12.2,
                 LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-                LineHeight = 19,
+                LineHeight = 17,
                 TextWrapping = TextWrapping.Wrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxHeight = 57,
+                MaxHeight = horizontalTray ? (string.IsNullOrEmpty(item.Title) ? 119 : 102) : 68,
                 Foreground = B(theme.Ink)
             };
-            return new Border { Background = tile, Padding = new Thickness(2, 0, 2, 0), Child = tb };
+            stack.Children.Add(tb);
+            inner.Children.Add(stack);
+
+            return new Border
+            {
+                Background = B(theme.PhotoFrame),
+                BorderBrush = B(theme.PaperEdge),
+                BorderThickness = new Thickness(0.75),
+                CornerRadius = new CornerRadius(2),
+                ClipToBounds = true,
+                Child = inner
+            };
         }
 
         FrameworkElement BuildLink(ClipItem item)
@@ -271,84 +351,205 @@ namespace PolaClip
             string url = item.Text.Trim();
             string host = url;
             try { host = new Uri(url).Host; } catch (Exception) { }
-            var panel = new StackPanel();
-            panel.Children.Add(new TextBlock { Text = "🔗 " + host, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = B(theme.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
-            panel.Children.Add(new TextBlock { Text = url, FontSize = 11, Foreground = B(theme.Muted), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 0, 0), MaxHeight = 30, TextWrapping = TextWrapping.Wrap });
+            var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            panel.Children.Add(new TextBlock
+            {
+                Text = "🔗 " + host,
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B(theme.Ink),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            panel.Children.Add(new TextBlock
+            {
+                Text = url,
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 10.5,
+                Foreground = B(theme.Muted),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 4, 0, 0),
+                MaxHeight = 46,
+                TextWrapping = TextWrapping.Wrap
+            });
             return new Border
             {
-                CornerRadius = new CornerRadius(2), Padding = new Thickness(10, 12, 10, 12),
-                // ~8% site tint, fading away
-                Background = new LinearGradientBrush(Color.FromArgb(0x24, 0x2F, 0x6F, 0xEB), Color.FromArgb(0x06, 0x2F, 0x6F, 0xEB), 45),
+                CornerRadius = new CornerRadius(2),
+                BorderBrush = B(theme.PaperEdge),
+                BorderThickness = new Thickness(0.75),
+                Padding = new Thickness(10, 10, 10, 10),
+                Background = new LinearGradientBrush(Color.FromArgb(0x22, 0x3D, 0x8F, 0xFF), Color.FromArgb(0x06, 0x3D, 0x8F, 0xFF), 45),
                 Child = panel
             };
         }
 
+        /// Falbe audit #4: fixed uniform 12-bullet mask, no length/prefix/suffix leak, no hover preview.
         FrameworkElement BuildSecret(ClipItem item)
         {
-            var mask = new TextBlock { FontFamily = new FontFamily("Consolas"), FontSize = 15, Foreground = B(theme.Ink), Margin = new Thickness(0, 22, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Tag = "mask" };
+            var mask = new TextBlock
+            {
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 13.5,
+                Foreground = B(theme.Ink),
+                Margin = new Thickness(0, 26, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap,
+                Tag = "mask"
+            };
+            liveMasks[item.Id] = new WeakReference(mask);
+
             var stampTxt = new Border
             {
-                BorderBrush = B(Color.FromRgb(0xC0, 0x39, 0x2B)), BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(3),
-                Padding = new Thickness(6, 1, 6, 1), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
-                RenderTransformOrigin = new Point(0, 0.5), RenderTransform = new RotateTransform(-6),
-                Child = new TextBlock { Text = "CONFIDENTIAL", FontFamily = new FontFamily("Consolas"), FontWeight = FontWeights.Bold, FontSize = 12, Foreground = B(Color.FromRgb(0xC0, 0x39, 0x2B)) }
+                BorderBrush = B(theme.Brand),
+                BorderThickness = new Thickness(1.6),
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(5, 1, 5, 1),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+                RenderTransformOrigin = new Point(0, 0.5),
+                RenderTransform = new RotateTransform(-5),
+                Child = new TextBlock
+                {
+                    Text = "CONFIDENTIAL",
+                    FontFamily = ModernTheme.MonoFont,
+                    FontWeight = FontWeights.Bold,
+                    FontSize = 10.5,
+                    Foreground = B(theme.Brand)
+                }
             };
-            var g = new Grid { MinHeight = 66 };
+
+            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
+            if (!string.IsNullOrEmpty(item.Title))
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = item.Title,
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 11,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = B(theme.Muted),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+            }
+            stack.Children.Add(new TextBlock
+            {
+                Text = "点按显影 3 秒 · 再点复制",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 10,
+                Foreground = B(theme.Muted),
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+
+            var g = new Grid { MinHeight = 76 };
             g.Children.Add(stampTxt);
             g.Children.Add(mask);
-            var back = new Border { Background = B(theme.Dark ? Color.FromRgb(0x1E, 0x1D, 0x1B) : Color.FromRgb(0xE9, 0xE3, 0xD6)), CornerRadius = new CornerRadius(2), Padding = new Thickness(8, 8, 8, 8), Child = g };
+            g.Children.Add(stack);
+
+            var back = new Border
+            {
+                Background = B(theme.Dark ? Color.FromRgb(0x1D, 0x1C, 0x1A) : Color.FromRgb(0xF1, 0xEC, 0xE2)),
+                BorderBrush = B(theme.PaperEdge),
+                BorderThickness = new Thickness(0.75),
+                CornerRadius = new CornerRadius(2),
+                Padding = new Thickness(8, 8, 8, 6),
+                Child = g
+            };
             ApplyMask(item, mask);
             return back;
         }
 
-        void ApplyMask(ClipItem item, TextBlock mask)
+        static void ApplyMask(ClipItem item, TextBlock mask)
         {
             DateTime until;
             if (revealed.TryGetValue(item.Id, out until) && until > DateTime.UtcNow)
             {
-                mask.Text = item.Text.Length > 120 ? item.Text.Substring(0, 120) + "…" : item.Text;
+                mask.Text = item.Text.Length > 64 ? item.Text.Substring(0, 64) + "…" : item.Text;
             }
             else
             {
                 revealed.Remove(item.Id);
-                mask.Text = new string('•', Math.Min(16, Math.Max(6, item.Text.Length)));
+                mask.Text = FixedSecretMask;
             }
         }
 
-        FrameworkElement BuildCaption(ClipItem item)
+        /// Bottom chin: left = source dot + app/device + tri-color micro-stripe; right = time + char count/index.
+        FrameworkElement BuildChin(ClipItem item, int index)
         {
-            var g = new Grid { Margin = new Thickness(2, 9, 2, 3) };
+            var g = new Grid { Margin = new Thickness(2, 6, 6, 1) };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var hand = new FontFamily("Segoe Print, Ink Free, Segoe UI");
-            string who = item.IsLocal ? Loc.L("This PC", "Este PC", "本机") : item.Device;
-            var left = new TextBlock { Text = DeviceStyle.Glyph(item.Platform, item.Device) + " " + who, FontFamily = hand, FontSize = 12, Foreground = B(theme.Muted), TextTrimming = TextTrimming.CharacterEllipsis };
-            string meta = item.At.ToString("HH:mm", CultureInfo.InvariantCulture);
-            if (item.Kind == ClipKind.Text && !item.Secret) meta += " · " + item.Text.Length + " 字";
-            else if (item.Kind == ClipKind.Image) meta += " · " + Math.Max(1, (item.Png == null ? 0 : item.Png.Length) / 1024) + " KB";
-            var right = new TextBlock { Text = meta, FontFamily = hand, FontSize = 11, Foreground = B(theme.Muted), Margin = new Thickness(8, 0, 0, 0) };
-            Grid.SetColumn(right, 1);
+
+            // Left stack: dot + label, tri-color stripe below
+            var left = new StackPanel();
+            var whoRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            Color dotColor = !string.IsNullOrEmpty(item.PinColorHex)
+                ? ModernTheme.ParseHex(item.PinColorHex, theme.Brand)
+                : (item.IsLocal ? Color.FromRgb(0xB8, 0xBC, 0xC4) : DeviceStyle.Strip(item.Platform, item.Device));
+            whoRow.Children.Add(new Ellipse { Width = 5.5, Height = 5.5, Fill = B(dotColor), Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center });
+
+            string who;
+            if (item.IsPinnedEntry) who = string.IsNullOrEmpty(item.PinGroup) ? "常驻" : item.PinGroup;
+            else if (item.IsLocal) who = string.IsNullOrEmpty(item.SourceApp) ? "本机" : item.SourceApp;
+            else who = string.IsNullOrEmpty(item.Device) ? "其他设备" : item.Device;
+
+            whoRow.Children.Add(new TextBlock
+            {
+                Text = who,
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 11,
+                FontWeight = FontWeights.Medium,
+                Foreground = B(theme.Muted),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 86
+            });
+            left.Children.Add(whoRow);
+            var stripe = new TriColorStripe { Margin = new Thickness(0, 4, 0, 0) };
+            left.Children.Add(stripe);
             g.Children.Add(left);
+
+            // Right stack: time on top, char count or KB below (never reveal exact secret char count!)
+            var right = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            right.Children.Add(new TextBlock
+            {
+                Text = item.At.ToString("HH:mm", CultureInfo.InvariantCulture),
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 11,
+                Foreground = B(theme.Muted),
+                HorizontalAlignment = HorizontalAlignment.Right
+            });
+
+            string subMeta;
+            if (item.Secret) subMeta = "密钥";
+            else if (item.Kind == ClipKind.Image) subMeta = Math.Max(1, (item.Png == null ? 0 : item.Png.Length) / 1024) + " KB";
+            else subMeta = item.Text.Length.ToString("N0", CultureInfo.InvariantCulture) + " 字";
+
+            right.Children.Add(new TextBlock
+            {
+                Text = subMeta,
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 10,
+                Foreground = B(Color.FromArgb(0xAA, theme.Muted.R, theme.Muted.G, theme.Muted.B)),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 1, 0, 0)
+            });
+            Grid.SetColumn(right, 1);
             g.Children.Add(right);
             return g;
         }
 
-        // ------------------------------------------------------------------ behaviour
+        // ------------------------------------------------------------------ click / reveal / drag
 
         void OnClick(ClipItem item, Border card)
         {
-            var state = (CardState)card.Tag;
             if (item.Secret)
             {
                 DateTime until;
                 bool open = revealed.TryGetValue(item.Id, out until) && until > DateTime.UtcNow;
                 if (!open)
                 {
-                    // first click turns the print over for three seconds
                     revealed[item.Id] = DateTime.UtcNow.AddSeconds(SecretRevealSeconds);
-                    var mask = FindMask(state.Photo);
-                    if (mask != null) ApplyMask(item, mask);
-                    var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(SecretRevealSeconds + 0.05) };
+                    RefreshLiveMask(item);
+                    var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(SecretRevealSeconds + 0.06) };
                     t.Tick += delegate
                     {
                         t.Stop();
@@ -356,8 +557,8 @@ namespace PolaClip
                         if (revealed.TryGetValue(item.Id, out u) && u <= DateTime.UtcNow.AddMilliseconds(80))
                         {
                             revealed.Remove(item.Id);
-                            var m = FindMask(state.Photo);
-                            if (m != null) ApplyMask(item, m);
+                            // Look up CURRENT rendered mask by item.Id (Falbe #4)
+                            RefreshLiveMask(item);
                         }
                     };
                     t.Start();
@@ -367,17 +568,12 @@ namespace PolaClip
             if (onCopy != null) onCopy(item, card);
         }
 
-        static TextBlock FindMask(FrameworkElement photo)
+        static void RefreshLiveMask(ClipItem item)
         {
-            var b = photo as Border;
-            var g = b == null ? null : b.Child as Grid;
-            if (g == null) return null;
-            foreach (UIElement c in g.Children)
-            {
-                var tb = c as TextBlock;
-                if (tb != null && "mask".Equals(tb.Tag)) return tb;
-            }
-            return null;
+            WeakReference wr;
+            if (!liveMasks.TryGetValue(item.Id, out wr)) return;
+            var mask = wr.Target as TextBlock;
+            if (mask != null) ApplyMask(item, mask);
         }
 
         public static void FlashStamp(FrameworkElement card)
@@ -386,18 +582,18 @@ namespace PolaClip
             var st = b == null ? null : b.Tag as CardState;
             if (st == null) return;
             var stamp = st.Stamp;
-            var scale = new ScaleTransform(1.5, 1.5);
+            var scale = new ScaleTransform(1.4, 1.4);
             var group = new TransformGroup();
             group.Children.Add(scale);
-            group.Children.Add(new RotateTransform(-9));
+            group.Children.Add(new RotateTransform(-8));
             stamp.RenderTransform = group;
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.5, 1, TimeSpan.FromMilliseconds(120)));
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.5, 1, TimeSpan.FromMilliseconds(120)));
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.4, 1, TimeSpan.FromMilliseconds(110)));
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.4, 1, TimeSpan.FromMilliseconds(110)));
             var fade = new DoubleAnimationUsingKeyFrames();
             fade.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-            fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(120))));
-            fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(760))));
-            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1000))));
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(100))));
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(650))));
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(900))));
             stamp.BeginAnimation(UIElement.OpacityProperty, fade);
         }
 
@@ -422,8 +618,6 @@ namespace PolaClip
                 catch (Exception) { }
                 try
                 {
-                    // Also offer the image as a real file (WeChat / Explorer take FileDrop). The file lives in the bounded
-                    // SyncTemp LRU and is pinned so it cannot be evicted while the target is still reading it.
                     string path = SyncTemp.Store.PutPinned(item.TempName, item.Png, TimeSpan.FromMinutes(10));
                     var files = new System.Collections.Specialized.StringCollection();
                     files.Add(path);
@@ -438,23 +632,21 @@ namespace PolaClip
             finally
             {
                 if (onDragState != null) onDragState(false);
-                // Targets may finish copying the file just after the drop returns: keep it pinned a while longer.
                 if (pinned != null) SyncTemp.Store.PinFor(pinned, TimeSpan.FromMinutes(2));
             }
         }
 
-        /// "吐片显影": a new print drops in from the top as a sepia negative and develops to color in ~1.2 s.
-        /// Developing never blocks clicking or dragging (the overlay is not hit-testable).
         void PlayDevelop(ClipItem item, Border card, FrameworkElement photo, int index)
         {
+            if (item.IsPinnedEntry) return;
             if (!developed.Add(item.Id)) return;
             if ((DateTime.Now - item.At).TotalSeconds > 3) return;
-            var drop = new TranslateTransform(0, -26);
+            var drop = new TranslateTransform(0, -18);
             var tg = card.RenderTransform as TransformGroup;
             if (tg != null) tg.Children.Add(drop);
-            var begin = TimeSpan.FromMilliseconds(Math.Min(index, 6) * 40);
-            drop.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-26, 0, TimeSpan.FromMilliseconds(220)) { BeginTime = begin, EasingFunction = new BackEase { Amplitude = 0.3, EasingMode = EasingMode.EaseOut } });
-            card.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { BeginTime = begin });
+            var begin = TimeSpan.FromMilliseconds(Math.Min(index, 6) * 35);
+            drop.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-18, 0, TimeSpan.FromMilliseconds(200)) { BeginTime = begin, EasingFunction = new BackEase { Amplitude = 0.25, EasingMode = EasingMode.EaseOut } });
+            card.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { BeginTime = begin });
 
             var host = photo as Border;
             if (host == null) return;
@@ -462,13 +654,12 @@ namespace PolaClip
             var wrap = new Grid();
             host.Child = null;
             wrap.Children.Add(inner);
-            var negative = new Border { Background = B(Color.FromArgb(0xE6, 0x6B, 0x5B, 0x49)), CornerRadius = new CornerRadius(2), IsHitTestVisible = false };
+            var negative = new Border { Background = B(Color.FromArgb(0xCC, 0x6B, 0x5B, 0x49)), CornerRadius = new CornerRadius(2), IsHitTestVisible = false };
             wrap.Children.Add(negative);
             host.Child = wrap;
-            var dev = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(1200)) { BeginTime = begin, EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            var dev = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(950)) { BeginTime = begin, EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
             dev.Completed += delegate
             {
-                // collapse the temporary wrapper again
                 wrap.Children.Remove(inner);
                 host.Child = inner;
             };

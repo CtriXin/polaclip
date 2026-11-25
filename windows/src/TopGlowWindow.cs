@@ -1,0 +1,143 @@
+using System;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using Forms = System.Windows.Forms;
+
+namespace PolaClip
+{
+    /// Restrained top-edge warm vermilion breathing glow (~0.55 s).
+    /// No fake black notch, no popup, click-through, and excluded from screen capture (WDA_EXCLUDEFROMCAPTURE).
+    sealed class TopGlowWindow : ScreenWindow
+    {
+        readonly Border bar = new Border();
+        readonly ScaleTransform scaleX = new ScaleTransform(0.6, 1.0);
+        int generation;
+
+        public TopGlowWindow()
+        {
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ShowInTaskbar = false;
+            ShowActivated = false;
+            Topmost = true;
+            Focusable = false;
+            IsHitTestVisible = false;
+
+            var grad = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0xFF, 0x5A, 0x36), 0.0));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xF0, 0xFF, 0x5A, 0x36), 0.25));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xFF, 0x8A, 0x65), 0.50));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xF0, 0xFF, 0x5A, 0x36), 0.75));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0xFF, 0x5A, 0x36), 1.0));
+
+            bar.Height = 3.2;
+            bar.CornerRadius = new CornerRadius(1.6);
+            bar.Background = grad;
+            bar.VerticalAlignment = VerticalAlignment.Top;
+            bar.HorizontalAlignment = HorizontalAlignment.Center;
+            bar.RenderTransformOrigin = new Point(0.5, 0.5);
+            bar.RenderTransform = scaleX;
+            bar.Opacity = 0;
+            bar.Effect = new DropShadowEffect
+            {
+                Color = Color.FromRgb(0xFF, 0x5A, 0x36),
+                BlurRadius = 12,
+                ShadowDepth = 2,
+                Direction = 270,
+                Opacity = 0.85
+            };
+
+            Content = new Grid { Children = { bar }, IsHitTestVisible = false };
+        }
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            var hwnd = new WindowInteropHelper(this).Handle;
+            Native.SetExStyle(hwnd, Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW | Native.WS_EX_TRANSPARENT, true);
+            Native.ExcludeFromCapture(hwnd);
+            HwndSource.FromHwnd(hwnd).AddHook(delegate (IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
+            {
+                if (msg == Native.WM_MOUSEACTIVATE) { handled = true; return new IntPtr(Native.MA_NOACTIVATE); }
+                return IntPtr.Zero;
+            });
+        }
+
+        public void Breathe(Forms.Screen screen, double barWidthDip)
+        {
+            int gen = ++generation;
+            double sc = Screens.ScaleOf(screen);
+            double wDip = Math.Max(80, Math.Min(360, barWidthDip));
+            double winWDip = wDip + 36;
+            double winHDip = 22;
+
+            bar.Width = wDip;
+            int wPx = (int)Math.Round(winWDip * sc);
+            int hPx = (int)Math.Round(winHDip * sc);
+            var b = screen.Bounds;
+            int x = b.Left + (b.Width - wPx) / 2;
+            int y = b.Top;
+            Place(new System.Drawing.Rectangle(x, y, wPx, hPx));
+
+            if (!IsVisible) Show();
+            Native.SetWindowPos(new WindowInteropHelper(this).Handle, Native.HWND_TOPMOST, 0, 0, 0, 0,
+                Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+
+            var t = new Func<int, KeyTime>(ms => KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(ms)));
+            var fade = new DoubleAnimationUsingKeyFrames();
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, t(0)));
+            fade.KeyFrames.Add(new SplineDoubleKeyFrame(0.95, t(160), new KeySpline(0.2, 0.8, 0.2, 1)));
+            fade.KeyFrames.Add(new SplineDoubleKeyFrame(0.0, t(Feedback.LocalPulseMs), new KeySpline(0.4, 0.0, 0.2, 1)));
+            fade.Completed += delegate { if (gen == generation) Hide(); };
+            bar.BeginAnimation(UIElement.OpacityProperty, fade);
+
+            var expand = new DoubleAnimationUsingKeyFrames();
+            expand.KeyFrames.Add(new LinearDoubleKeyFrame(0.42, t(0)));
+            expand.KeyFrames.Add(new SplineDoubleKeyFrame(1.0, t(180), new KeySpline(0.2, 0.9, 0.2, 1)));
+            expand.KeyFrames.Add(new SplineDoubleKeyFrame(0.75, t(Feedback.LocalPulseMs), new KeySpline(0.4, 0.0, 0.2, 1)));
+            scaleX.BeginAnimation(ScaleTransform.ScaleXProperty, expand);
+        }
+
+        public void Dismiss()
+        {
+            generation++;
+            bar.BeginAnimation(UIElement.OpacityProperty, null);
+            if (IsVisible) Hide();
+        }
+    }
+
+    /// Coordinates top-edge breathing glow across either the pointer's screen or all screens.
+    sealed class TopGlowManager
+    {
+        readonly List<TopGlowWindow> pool = new List<TopGlowWindow>();
+
+        public void Trigger(GlowScreenScope scope, double barWidthDip)
+        {
+            var targets = scope == GlowScreenScope.All
+                ? Forms.Screen.AllScreens
+                : new[] { Screens.UnderPointer() };
+
+            while (pool.Count < targets.Length)
+                pool.Add(new TopGlowWindow());
+
+            for (int i = 0; i < targets.Length; i++)
+                pool[i].Breathe(targets[i], barWidthDip);
+        }
+
+        public void Shutdown()
+        {
+            for (int i = 0; i < pool.Count; i++)
+            {
+                try { pool[i].Dismiss(); pool[i].Close(); } catch (Exception) { }
+            }
+            pool.Clear();
+        }
+    }
+}

@@ -11,17 +11,19 @@ using Forms = System.Windows.Forms;
 
 namespace PolaClip
 {
-    /// Ties everything together: tray icon, the pointer poller that drives the zipper gesture, the edge handles,
-    /// the Polaroid drawer, the clipboard watcher and the CrossSync engine.
+    /// Ties everything together: tray icon, 60fps top-center / side dwell & zipper triggers,
+    /// floating Polaroid tray, Pinboard persistent groups, restrained top glow, clipboard watcher and CrossSync.
     sealed class Controller
     {
         const int MaxHistory = 30;
 
-        readonly List<ClipItem> history = new List<ClipItem>();        // newest first, memory only
+        readonly List<ClipItem> history = new List<ClipItem>();
         readonly List<EdgeHandleWindow> handles = new List<EdgeHandleWindow>();
         readonly DrawerWindow drawer = new DrawerWindow();
+        readonly TopGlowManager topGlow = new TopGlowManager();
         readonly OtpToast toast = new OtpToast();
         readonly CapsuleToast capsule = new CapsuleToast();
+        readonly PinboardStore pinboard = new PinboardStore(new DpapiPinboardVault(DpapiPinboardVault.DefaultPath));
         readonly ClipboardWatcher watcher;
         readonly ZipperGesture zipper = new ZipperGesture(new ZipperConfig());
         readonly DispatcherTimer poll = new DispatcherTimer(DispatcherPriority.Render);
@@ -33,6 +35,9 @@ namespace PolaClip
         EdgeConfig cfg = EdgeConfig.Load();
         List<EdgeZone> zones = new List<EdgeZone>();
         EdgeZone candidate, active;
+        EdgeZone dwellZone;
+        double dwellStartMs;
+        bool dwellBlocked;
         bool adjust;
         int tickCount;
         string otpCode;
@@ -42,6 +47,7 @@ namespace PolaClip
         bool trayBadge;
 
         public System.Drawing.Icon TrayIcon { get; private set; }
+        public PinboardStore Pinboard { get { return pinboard; } }
 
         public Controller()
         {
@@ -50,28 +56,30 @@ namespace PolaClip
 
             drawer.GetHistory = () => history;
             drawer.GetDevices = () => sync.OnlineDevices.Where(d => !IsSelf(d)).ToList();
+            drawer.GetPinboard = () => pinboard;
+            drawer.GetConfig = () => cfg;
             drawer.CopyItem = CopyToClipboard;
             drawer.SendItem = SendItem;
             drawer.DropExternal = HandleExternalDrop;
             drawer.FindItem = id => history.FirstOrDefault(i => i.Id == id);
             drawer.OpenSettings = () => SettingsWindow.ShowSingleton(this, 0);
             drawer.PinnedChanged = on => { if (pinItem != null) pinItem.Checked = on; };
+            pinboard.Changed += delegate { Dispatch(drawer.Refresh); };
 
             watcher = new ClipboardWatcher(ToggleDrawer);
             watcher.OnText = text => Dispatch(() => HandleLocalText(text));
             watcher.OnImage = png => Dispatch(() => HandleLocalImage(png));
 
-            // Startup, on the UI thread: wipe stale temp images and wrap a legacy plaintext token in DPAPI.
             SyncTemp.Store.Clean();
             sync.MigrateTokenOnStartup();
             sync.OnRemote = c => Dispatch(() => HandleRemote(c));
             sync.Changed += delegate { Dispatch(drawer.Refresh); };
-            // The host disconnected this device: sync is already stopped (no auto-reconnect). Say so discreetly — the
-            // status is also in Settings -> 跨设备同步. BreathOnly / Silent show nothing on screen.
             sync.OnRevoked = status => Dispatch(() =>
             {
                 if (Privacy.Mode == SyncFeedbackMode.Capsule)
-                    capsule.Present(PreferredZone(), SyncProtocol.RevokedStatus, 2600);
+                    capsule.Present(PreferredZone(), status, 2600);
+                else if (Privacy.Mode == SyncFeedbackMode.BreathOnly)
+                    topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
             });
             sync.StartIfEnabled();
 
@@ -121,6 +129,7 @@ namespace PolaClip
             watcher.Dispose();
             foreach (var h in handles) h.Close();
             drawer.Close(true);
+            topGlow.Shutdown();
             toast.Dismiss();
             capsule.Dismiss();
             SyncTemp.Store.Clean();
@@ -128,15 +137,13 @@ namespace PolaClip
             tray.Dispose();
         }
 
-        // ------------------------------------------------------------------ first run
-
         void SetUpFirstRun()
         {
-            After(1.0, delegate
+            After(0.9, delegate
             {
-                tray.BalloonTipTitle = "PolaClip";
-                tray.BalloonTipText = "把鼠标贴到屏幕左边缘的细条上，自上而下轻拉一下，拍立得抽屉就会滑出。也可按 Ctrl+Alt+P。";
-                tray.ShowBalloonTip(6000);
+                tray.BalloonTipTitle = "PolaClip 拍立贴";
+                tray.BalloonTipText = "把鼠标移到屏幕顶边正中稍停片刻，即可唤出拍立得悬浮暗盒。也可随时按 Ctrl+Alt+P。";
+                tray.ShowBalloonTip(5000);
                 OpenAtDefaultZone();
             });
         }
@@ -148,7 +155,7 @@ namespace PolaClip
             t.Start();
         }
 
-        // ------------------------------------------------------------------ edge handles + zipper
+        // ------------------------------------------------------------------ edge handles + top/side dwell + zipper
 
         public void ApplyEdgeConfig(EdgeConfig next)
         {
@@ -162,11 +169,17 @@ namespace PolaClip
             foreach (var h in handles) h.AdjustMode = on;
         }
 
+        public void PreviewTopGlow()
+        {
+            topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
+        }
+
         void RebuildHandles()
         {
             cfg = EdgeConfig.Load();
             foreach (var h in handles) h.Close();
             handles.Clear();
+            ResetDwell();
             zones = Settings.Get("edge.enabled", true) ? cfg.Zones() : new List<EdgeZone>();
             foreach (var z in zones)
             {
@@ -200,6 +213,17 @@ namespace PolaClip
             return z == null ? null : handles.FirstOrDefault(h => h.Zone == z);
         }
 
+        void ResetDwell()
+        {
+            if (dwellZone != null)
+            {
+                var h = HandleOf(dwellZone);
+                if (h != null) h.SetDwellProgress(0);
+            }
+            dwellZone = null;
+            dwellStartMs = 0;
+        }
+
         void Tick()
         {
             var p = Screens.Cursor();
@@ -218,9 +242,44 @@ namespace PolaClip
                 if (z.Hit.Contains(p.X, p.Y)) { hover = z; break; }
             if (hover != null && IsFullscreenApp(hover.Screen)) hover = null;
 
-            // While a button is held inside a zone, let a possible OLE drag land on the handle (external-drag peek).
             foreach (var h in handles) h.SetHitTestable(down && h.Zone == hover);
 
+            // Top-center mode OR side-hover mode: 60fps smooth dwell light ribbon (0.08 -> 1.0 over DwellMs)
+            bool useDwell = hover != null && (hover.Side == EdgeSide.Top || cfg.SideMode == SideTriggerMode.Hover);
+            if (cfg.Placement == PlacementMode.Top || cfg.SideMode == SideTriggerMode.Hover)
+            {
+                if (!useDwell || down)
+                {
+                    if (hover == null) dwellBlocked = false;
+                    ResetDwell();
+                    return;
+                }
+                if (dwellBlocked) return;
+
+                double nowMs = clock.Elapsed.TotalMilliseconds;
+                if (dwellZone != hover)
+                {
+                    ResetDwell();
+                    dwellZone = hover;
+                    dwellStartMs = nowMs;
+                }
+                double elapsed = nowMs - dwellStartMs;
+                double dwellTarget = Math.Max(50, cfg.DwellMs);
+                double progress = 0.08 + 0.92 * Math.Min(1.0, elapsed / dwellTarget);
+                var h = HandleOf(hover);
+                if (h != null) h.SetDwellProgress(progress);
+
+                if (elapsed >= dwellTarget)
+                {
+                    var triggerZone = hover;
+                    dwellBlocked = true;
+                    ResetDwell();
+                    OpenDrawer(triggerZone, false);
+                }
+                return;
+            }
+
+            // Side zipper pull-down mode
             if (zipper.State == ZipperState.Idle || zipper.State == ZipperState.Cancelled) candidate = hover;
             bool inZone = (zipper.State == ZipperState.Armed || zipper.State == ZipperState.Pulling)
                 ? (active != null && active.Hit.Contains(p.X, p.Y))
@@ -285,11 +344,12 @@ namespace PolaClip
             if (!drawer.IsOpen) OpenDrawer(zone, true);
         }
 
-        /// Hotkey / tray: open on the screen under the pointer, docked to the configured side.
         void OpenAtDefaultZone()
         {
             var screen = Screens.UnderPointer();
-            var side = cfg.Side == "right" ? EdgeSide.Right : EdgeSide.Left;
+            EdgeSide side = cfg.Placement == PlacementMode.Top
+                ? EdgeSide.Top
+                : (cfg.Placement == PlacementMode.Right ? EdgeSide.Right : EdgeSide.Left);
             OpenDrawer(cfg.MakeZone(screen, side, Screens.ScaleOf(screen)), false);
         }
 
@@ -311,9 +371,11 @@ namespace PolaClip
 
         EdgeZone PreferredZone()
         {
-            if (zones.Count > 0) return zones[0];
-            var screen = Forms.Screen.PrimaryScreen;
-            return cfg.MakeZone(screen, cfg.Side == "right" ? EdgeSide.Right : EdgeSide.Left, Screens.ScaleOf(screen));
+            var screen = Screens.UnderPointer();
+            EdgeSide side = cfg.Placement == PlacementMode.Top
+                ? EdgeSide.Top
+                : (cfg.Placement == PlacementMode.Right ? EdgeSide.Right : EdgeSide.Left);
+            return cfg.MakeZone(screen, side, Screens.ScaleOf(screen));
         }
 
         void AddHistory(ClipItem item)
@@ -326,44 +388,70 @@ namespace PolaClip
         void HandleLocalText(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
+            bool isSecret = SecretDetector.LooksSecret(text);
+            string appName = Native.ForegroundProcessName();
             var top = history.FirstOrDefault();
             if (top == null || !(top.IsLocal && top.Kind == ClipKind.Text && top.Text == text))
             {
                 AddHistory(new ClipItem
                 {
-                    Kind = ClipKind.Text, Text = text, IsLocal = true, Device = sync.DeviceName, DeviceId = sync.DeviceId,
-                    Platform = "windows", Secret = SecretDetector.LooksSecret(text)
+                    Kind = ClipKind.Text,
+                    Text = text,
+                    IsLocal = true,
+                    Device = sync.DeviceName,
+                    DeviceId = sync.DeviceId,
+                    Platform = "windows",
+                    SourceApp = appName,
+                    Secret = isSecret
                 });
             }
-            sync.PushText(text);
+            // Falbe audit #4: secrets are NOT synced across devices unless user explicitly enabled SyncSecrets
+            if (!isSecret || Privacy.SyncSecrets)
+                sync.PushText(text);
+
+            if (Privacy.GlowOnLocalText)
+                FeedbackLocalCapture(false);
         }
 
         void HandleLocalImage(byte[] png)
         {
-            AddHistory(new ClipItem { Kind = ClipKind.Image, Png = png, IsLocal = true, Device = sync.DeviceName, DeviceId = sync.DeviceId, Platform = "windows" });
-            sync.PushImage(png);
-            FeedbackLocalCapture();
+            string appName = Native.ForegroundProcessName();
+            AddHistory(new ClipItem
+            {
+                Kind = ClipKind.Image,
+                Png = png,
+                IsLocal = true,
+                Device = sync.DeviceName,
+                DeviceId = sync.DeviceId,
+                Platform = "windows",
+                SourceApp = appName
+            });
+            // Falbe audit #6: local screenshots stay local by default unless SyncScreenshots is enabled
+            if (Privacy.SyncScreenshots)
+                sync.PushImage(png);
+
+            if (Privacy.GlowOnLocalImage)
+                FeedbackLocalCapture(true);
         }
 
-        // ------------------------------------------------------------------ discreet feedback (never opens the drawer)
+        // ------------------------------------------------------------------ restrained feedback (top-edge glow default)
 
-        /// A screenshot / copied picture was taken in: the strip absorbs it with a 0.8 s pulse, plus (default tier)
-        /// the "已收入拍立贴" capsule. No thumbnail, no text, no focus change.
-        void FeedbackLocalCapture()
+        void FeedbackLocalCapture(bool showCapsuleIfEnabled)
         {
             var mode = Privacy.Mode;
             if (mode == SyncFeedbackMode.Silent) return;
+            topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
             foreach (var h in handles) h.PulseAbsorb();
-            if (mode == SyncFeedbackMode.Capsule && !drawer.IsOpen)
+            if (showCapsuleIfEnabled && mode == SyncFeedbackMode.Capsule && !drawer.IsOpen)
                 capsule.Present(PreferredZone(), Feedback.LocalCapsule, Feedback.LocalCapsuleMs);
         }
 
-        /// Something arrived from another device: the 3 pt dot and the tray dot breathe; the default tier adds a
-        /// sanitized capsule (device name + a fixed phrase only). The drawer is never opened by an arrival.
         void FeedbackRemoteArrival(string device, bool photo)
         {
             var mode = Privacy.Mode;
             if (mode == SyncFeedbackMode.Silent) return;
+            if (Privacy.GlowOnRemoteArrival)
+                topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
             if (!drawer.IsOpen)
             {
                 foreach (var h in handles) h.SetUnread(true);
@@ -386,7 +474,6 @@ namespace PolaClip
             catch (Exception ex) { Trace.Write("tray badge failed: " + ex.Message); }
         }
 
-        /// The tray icon with a small blue dot. One HICON for the whole process lifetime (created once, on demand).
         static System.Drawing.Icon MakeBadgedIcon(System.Drawing.Icon baseIcon)
         {
             using (var bmp = new System.Drawing.Bitmap(baseIcon.ToBitmap()))
@@ -396,7 +483,7 @@ namespace PolaClip
                 int d = Math.Max(6, bmp.Width * 11 / 32);
                 var r = new System.Drawing.Rectangle(bmp.Width - d - 1, bmp.Height - d - 1, d, d);
                 using (var ring = new System.Drawing.SolidBrush(System.Drawing.Color.White)) g.FillEllipse(ring, r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2);
-                using (var fill = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(0x2F, 0x6F, 0xEB))) g.FillEllipse(fill, r);
+                using (var fill = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(0xFF, 0x5A, 0x36))) g.FillEllipse(fill, r);
                 return System.Drawing.Icon.FromHandle(bmp.GetHicon());
             }
         }
@@ -410,40 +497,31 @@ namespace PolaClip
             else { item.Kind = ClipKind.Text; item.Text = c.Text ?? ""; item.Secret = SecretDetector.LooksSecret(item.Text); }
             AddHistory(item);
 
-            // Real file for outbound drags, in the bounded SyncTemp LRU (never prematurely deleted while pinned).
             if (item.Kind == ClipKind.Image)
                 try { SyncTemp.Store.Put(item.TempName, item.Png); } catch (Exception ex) { Trace.Write("synctemp put failed: " + ex.Message); }
 
-            // P0 "non-clobbering": by default a remote clip only lands in the drawer; the local clipboard is left alone.
-            if (!Settings.Get("sync.nonClobber", true)) WriteClipboard(item);
-
-            // Zero auto-popup (DESIGN_SPEC §5): the drawer stays shut — only the discreet cues above fire.
+            if (!Settings.Get("sync.nonClobber", true)) WriteClipboard(item, false);
             FeedbackRemoteArrival(item.Device, item.Kind == ClipKind.Image);
         }
 
-        void WriteClipboard(ClipItem item)
+        /// Falbe audit #3: remote clips and secrets ALWAYS carry the 3 Windows privacy exclusion formats.
+        void WriteClipboard(ClipItem item, bool stripMarkdown)
         {
-            ClipboardWatcher.IgnoreNext();
-            try
+            bool concealed = !item.IsLocal || item.Secret;
+            if (item.Kind == ClipKind.Text)
             {
-                if (item.Kind == ClipKind.Text) Clipboard.SetText(item.Text);
-                else
-                {
-                    var bi = new BitmapImage();
-                    bi.BeginInit();
-                    bi.CacheOption = BitmapCacheOption.OnLoad;
-                    bi.StreamSource = new MemoryStream(item.Png);
-                    bi.EndInit();
-                    bi.Freeze();
-                    Clipboard.SetImage(bi);
-                }
+                string payload = (stripMarkdown && !item.Secret) ? MarkdownStripper.Strip(item.Text) : item.Text;
+                SecureClipboard.WriteText(payload, concealed, 0);
             }
-            catch (Exception ex) { Trace.Write("clipboard write failed: " + ex.Message); }
+            else
+            {
+                SecureClipboard.WriteImage(item.Png, concealed);
+            }
         }
 
-        void CopyToClipboard(ClipItem item)
+        void CopyToClipboard(ClipItem item, bool stripMarkdown)
         {
-            WriteClipboard(item);
+            WriteClipboard(item, stripMarkdown);
         }
 
         void SendItem(ClipItem item, RemoteDevice dev)
@@ -454,7 +532,6 @@ namespace PolaClip
             else sync.PushImage(item.Png, tid, tname);
         }
 
-        /// A file / image / text dragged in from another app: peek-drop to everyone, or to the port it landed on.
         void HandleExternalDrop(IDataObject data, RemoteDevice dev)
         {
             string tid = dev == null ? sync.StickyTargetId : (dev.Id ?? "");
@@ -510,7 +587,7 @@ namespace PolaClip
             catch (Exception) { return null; }
         }
 
-        // ------------------------------------------------------------------ OTP: auto-copy, toast, 60 s burn (never in history)
+        // ------------------------------------------------------------------ OTP: concealed auto-copy, 60s burn
 
         void HandleOtp(RemoteClip c)
         {
@@ -518,7 +595,6 @@ namespace PolaClip
             if (code.Length == 0) return;
             int ttl = Feedback.OtpSeconds(c.TtlSeconds);
             bool auto = Settings.Get("otp.autoCopy", true);
-            // Without auto-copy the toast is the only way to use the code: no toast tier → nothing to act on, so drop it.
             if (!auto && Privacy.Mode != SyncFeedbackMode.Capsule) return;
 
             otpBurn.Stop();
@@ -526,21 +602,24 @@ namespace PolaClip
             otpCopied = false;
             if (auto) otpCopied = CopyOtp(code);
 
-            // The code itself never goes into history. The cue depends on the privacy tier:
-            //   Capsule → toast with a sentence (digits only if opted in), BreathOnly → dots only, Silent → nothing.
             var mode = Privacy.Mode;
             if (mode == SyncFeedbackMode.Capsule)
             {
                 toast.Present(PreferredZone(), code, c.Device, ttl, otpCopied, Privacy.ShowPlaintextOtpInToast);
+                topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
                 Sounds.Tink();
             }
             else
             {
                 toast.Dismiss();
-                if (mode == SyncFeedbackMode.BreathOnly && !drawer.IsOpen)
+                if (mode == SyncFeedbackMode.BreathOnly)
                 {
-                    foreach (var h in handles) h.SetUnread(true);
-                    SetTrayBadge(true);
+                    topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
+                    if (!drawer.IsOpen)
+                    {
+                        foreach (var h in handles) h.SetUnread(true);
+                        SetTrayBadge(true);
+                    }
                 }
             }
             otpBurn.Interval = TimeSpan.FromSeconds(ttl);
@@ -549,22 +628,9 @@ namespace PolaClip
 
         static bool CopyOtp(string code)
         {
-            ClipboardWatcher.IgnoreNext();
-            try
-            {
-                var data = new DataObject();
-                data.SetText(code, TextDataFormat.UnicodeText);
-                // keep it out of Windows clipboard history / cloud clipboard / other clipboard managers
-                data.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[] { 1, 0, 0, 0 }));
-                data.SetData("CanIncludeInClipboardHistory", new MemoryStream(new byte[] { 0, 0, 0, 0 }));
-                data.SetData("CanUploadToCloudClipboard", new MemoryStream(new byte[] { 0, 0, 0, 0 }));
-                Clipboard.SetDataObject(data, true);
-                return true;
-            }
-            catch (Exception ex) { Trace.Write("otp copy failed: " + ex.Message); return false; }
+            return SecureClipboard.WriteText(code, true, 0);
         }
 
-        /// Time is up (or the toast was clicked): wipe the code from the clipboard if it is still the one we put there.
         void BurnOtp()
         {
             otpBurn.Stop();
@@ -584,25 +650,25 @@ namespace PolaClip
             otpCopied = false;
         }
 
-        // ------------------------------------------------------------------ tray
+        // ------------------------------------------------------------------ tray menu
 
         void SetUpTray()
         {
             tray.Icon = TrayIcon;
-            tray.Text = "PolaClip";
+            tray.Text = "PolaClip 拍立贴";
             tray.Visible = true;
             tray.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) ToggleDrawer(); };
 
             var menu = new Forms.ContextMenuStrip();
             Action<string, Action> add = (text, act) => menu.Items.Add(text, null, delegate { act(); });
-            add("打开 / 收起抽屉   Ctrl+Alt+P", ToggleDrawer);
+            add("打开 / 收起拍立得暗盒   Ctrl+Alt+P", ToggleDrawer);
             pinItem = new Forms.ToolStripMenuItem("锁钉常驻（Pin）") { CheckOnClick = false };
             pinItem.Click += delegate { Dispatch(() => { if (!drawer.IsOpen) OpenAtDefaultZone(); drawer.TogglePinned(); }); };
             menu.Items.Add(pinItem);
             menu.Items.Add(new Forms.ToolStripSeparator());
-            add("设置…（侧边触发 / 偏好）", () => Dispatch(() => SettingsWindow.ShowSingleton(this, 0)));
-            add("跨设备同步 / 配对…", () => Dispatch(() => SettingsWindow.ShowSingleton(this, 1)));
-            edgeItem = new Forms.ToolStripMenuItem("启用侧边触发条") { Checked = Settings.Get("edge.enabled", true) };
+            add("设置…（外观 / 触发 / 隐私）", () => Dispatch(() => SettingsWindow.ShowSingleton(this, 0)));
+            add("跨设备 E2EE 同步 / 配对…", () => Dispatch(() => SettingsWindow.ShowSingleton(this, 2)));
+            edgeItem = new Forms.ToolStripMenuItem("启用边缘触发条") { Checked = Settings.Get("edge.enabled", true) };
             edgeItem.Click += delegate
             {
                 bool on = !Settings.Get("edge.enabled", true);
@@ -632,16 +698,26 @@ namespace PolaClip
     static class Program
     {
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
+            // Self-test CLI hook for real Windows CNG bcrypt.dll AES-256-GCM verification
+            if (args != null && args.Length > 0 && args[0] == "--selftest-crypto")
+            {
+                string detail;
+                bool ok = RelayCrypto.RunSelfTest(out detail);
+                try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "polaclip-selftest.txt"), (ok ? "PASS: " : "FAIL: ") + detail); }
+                catch (Exception) { }
+                Environment.Exit(ok ? 0 : 1);
+                return;
+            }
+
             bool first;
-            // Own mutex name: Clipline / Pegline can run at the same time.
-            using (var mutex = new Mutex(true, @"Global\PolaClipSingleInstance", out first))
+            // Falbe audit #6: session-scoped Local\ mutex
+            using (var mutex = new Mutex(true, @"Local\PolaClipSingleInstance", out first))
             {
                 if (!first) return;
                 Screens.Init();
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                // A slip in one gesture must not take the whole app down.
                 app.DispatcherUnhandledException += (s, e) => { Log(e.Exception); e.Handled = true; };
                 AppDomain.CurrentDomain.UnhandledException += (s, e) => Log(e.ExceptionObject as Exception);
                 Controller controller = null;

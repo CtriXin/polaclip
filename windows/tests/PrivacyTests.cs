@@ -22,8 +22,8 @@ static class PrivacyTests
 
     static void Feedbacks()
     {
-        Check(Feedback.ParseMode(null) == SyncFeedbackMode.Capsule, "default feedback mode is Capsule");
-        Check(Feedback.ParseMode("breath") == SyncFeedbackMode.BreathOnly && Feedback.ParseMode("silent") == SyncFeedbackMode.Silent, "mode keys parse");
+        Check(Feedback.ParseMode(null) == SyncFeedbackMode.BreathOnly, "default feedback mode is BreathOnly (restrained top glow)");
+        Check(Feedback.ParseMode("capsule") == SyncFeedbackMode.Capsule && Feedback.ParseMode("silent") == SyncFeedbackMode.Silent, "mode keys parse");
         foreach (SyncFeedbackMode m in Enum.GetValues(typeof(SyncFeedbackMode)))
             Check(Feedback.ParseMode(Feedback.ModeKey(m)) == m, "mode round-trips: " + m);
 

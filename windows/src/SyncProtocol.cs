@@ -5,13 +5,21 @@ using System.Text;
 
 namespace PolaClip
 {
+    enum SyncTransportMode
+    {
+        None,
+        LocalHost,
+        LanDirect,
+        CloudRelay
+    }
+
     class RemoteDevice
     {
         public string Id = "";
         public string Name;
         public string Platform;
+        public string LanUrl = "";
 
-        /// The key the UI filters / targets by: the hub's device id, or the name when it gave none.
         public string Key { get { return string.IsNullOrEmpty(Id) ? Name : Id; } }
 
         public string Icon
@@ -33,22 +41,40 @@ namespace PolaClip
         }
     }
 
-    /// A pairing payload: where the hub is and the shared token.
+    /// A pairing payload: either a direct LAN/self-hosted Hub, or an E2EE blind-relay room.
     sealed class PairingInfo
     {
         public string Hub = "";
         public string Token = "";
+        public bool IsE2ee;
+        public E2eeRoomConfig E2eeRoom;
+
+        public string DisplayEndpoint
+        {
+            get
+            {
+                if (IsE2ee && E2eeRoom != null)
+                    return E2eeRoom.RoomApiBase;
+                return Hub ?? "";
+            }
+        }
+
+        public bool IsPlainHttp
+        {
+            get
+            {
+                string u = DisplayEndpoint;
+                return u.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+            }
+        }
     }
 
-    /// One SSE data frame: the event name (may be empty) and its raw data line.
     sealed class SseFrame
     {
         public string Type = "";
         public string Data = "";
     }
 
-    /// Where the sync group's persistent bits live (settings, DPAPI token, online device list). CrossSync adapts its
-    /// settings to this; tests use an in-memory fake. Setting these never restarts or stops the engine by itself.
     interface ISyncGroupStore
     {
         bool Enabled { get; set; }
@@ -61,18 +87,16 @@ namespace PolaClip
         void ClearOnlineDevices();
     }
 
-    /// Pure (UI-free, platform-free) Protocol v2.1 rules shared by the engine and the tests:
-    /// pairing-code parsing, SSE line framing, the `revoked` event, kick requests and leaving a sync group.
+    /// Pure (UI-free, platform-free) Protocol v2.1 + E2EE rules shared by the engine and unit tests.
     static class SyncProtocol
     {
         public const string RevokedStatus = "已被主机断开连接";
         public const string RevokedTokenResetStatus = "已被主机断开连接（Token 已重置，请重新配对）";
+        public const string AuthFailedStatus = "认证失败（401），请重新配对";
         public const string LeftStatus = "已退出同步并清除配对";
 
         // ------------------------------------------------------------------ SSE framing
 
-        /// Feeds one line of an SSE stream. Returns a frame when the line is a `data:` line (the engine dispatches on it
-        /// immediately, exactly like before); `event:` lines set the pending type, a blank line resets it.
         public sealed class SseLineParser
         {
             string eventType = "";
@@ -94,7 +118,6 @@ namespace PolaClip
 
         // ------------------------------------------------------------------ revoked / kick / leave
 
-        /// The reason carried by an `event: revoked` frame (`kicked_by_host`, `token_reset`, ...). Never throws.
         public static string ParseRevokedReason(string data)
         {
             var map = ParseFlatJson(data);
@@ -104,11 +127,11 @@ namespace PolaClip
 
         public static string RevokedStatusFor(string reason)
         {
-            return reason == "token_reset" ? RevokedTokenResetStatus : RevokedStatus;
+            if (reason == "token_reset") return RevokedTokenResetStatus;
+            if (reason == "unauthorized") return AuthFailedStatus;
+            return RevokedStatus;
         }
 
-        /// Revoked by the hub: stop for good (no auto-reconnect), keep hub + token so the user can re-pair,
-        /// show the status text. Returns that text.
         public static string ApplyRevoked(ISyncGroupStore store, string reason)
         {
             string status = RevokedStatusFor(reason);
@@ -118,7 +141,6 @@ namespace PolaClip
             return status;
         }
 
-        /// Leaving the group: stop, forget the hub, the token (DPAPI setting), the sticky target and the device list.
         public static void ApplyLeave(ISyncGroupStore store)
         {
             store.Enabled = false;
@@ -131,7 +153,6 @@ namespace PolaClip
             store.Notice = LeftStatus;
         }
 
-        /// Only remote devices can be disconnected — never this machine.
         public static bool CanKick(RemoteDevice dev, string selfId, string selfName)
         {
             if (dev == null || string.IsNullOrEmpty(dev.Key)) return false;
@@ -140,13 +161,11 @@ namespace PolaClip
             return !string.Equals(dev.Name, selfName, StringComparison.OrdinalIgnoreCase);
         }
 
-        /// Body of `POST /api/devices/kick`.
         public static string KickBody(string deviceId)
         {
             return "{\"device_id\":" + JsonString(deviceId ?? "") + "}";
         }
 
-        /// How many devices the hub kicked (`{"kicked":N}`); 0 when the answer is unreadable.
         public static int ParseKicked(string json)
         {
             var map = ParseFlatJson(json);
@@ -155,7 +174,6 @@ namespace PolaClip
             return map != null && map.TryGetValue("kicked", out v) && int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out n) ? n : 0;
         }
 
-        /// The device list after a successful kick (the hub also pushes a `devices` event; this makes the UI instant).
         public static List<RemoteDevice> WithoutDevice(List<RemoteDevice> list, string key)
         {
             var res = new List<RemoteDevice>();
@@ -165,7 +183,6 @@ namespace PolaClip
             return res;
         }
 
-        /// `/api/health` → does this hub understand targeted sends (`target_device`)? Never throws.
         public static bool HealthSupportsTargets(string healthJson)
         {
             return HealthHasFeature(healthJson, "target_device");
@@ -188,11 +205,33 @@ namespace PolaClip
             return false;
         }
 
+        /// Whitelist for image MIME types (Falbe audit #6).
+        public static string SanitizeImageMime(string raw)
+        {
+            string m = (raw ?? "").Split(';')[0].Trim().ToLowerInvariant();
+            switch (m)
+            {
+                case "image/png":
+                case "image/jpeg":
+                case "image/jpg":
+                case "image/gif":
+                case "image/webp":
+                case "image/bmp":
+                case "image/tiff":
+                    return m;
+                default:
+                    return "image/png";
+            }
+        }
+
         // ------------------------------------------------------------------ pairing
 
-        /// Understands `polaclip://pair?hub=..&token=..`, `polaclip://<base64>`, `clipsync://<base64>` (standard or
-        /// URL-safe base64, padded or not), a bare JSON `{"hub":..,"token":..}`, and a hub web link carrying
-        /// `/#pair=<token>` (or `?pair=`). Surrounding whitespace, quotes and brackets are ignored. Null = not a code.
+        /// Parses:
+        /// - polaclip://e2ee?relay=...&room=...&auth=...&key=...
+        /// - polaclip://pair?hub=...&token=...
+        /// - polaclip://<base64> (and silent legacy scheme compatibility)
+        /// - bare JSON {"hub":...,"token":...}
+        /// - hub web link /#pair=<token> or ?pair=<token>
         public static PairingInfo ParsePairing(string raw)
         {
             string s = (raw ?? "").Trim().Trim('"', '\'', '<', '>', '`', ' ', '\t', '\r', '\n');
@@ -203,16 +242,44 @@ namespace PolaClip
             {
                 string rest = s.Substring("polaclip://".Length);
                 int q = rest.IndexOf('?');
-                if (q >= 0 && rest.Substring(0, q).Trim('/').ToLowerInvariant() == "pair")
+                if (q >= 0)
                 {
+                    string action = rest.Substring(0, q).Trim('/').ToLowerInvariant();
                     var query = ParseQuery(rest.Substring(q + 1));
-                    string h, t;
-                    if (query.TryGetValue("hub", out h) && query.TryGetValue("token", out t))
-                        return Make(h, t);
-                    return null;
+                    if (action == "e2ee")
+                    {
+                        string relay, room, auth, key;
+                        query.TryGetValue("relay", out relay);
+                        query.TryGetValue("room", out room);
+                        query.TryGetValue("auth", out auth);
+                        query.TryGetValue("key", out key);
+                        var cfg = new E2eeRoomConfig
+                        {
+                            RelayBase = string.IsNullOrWhiteSpace(relay) ? E2eeRoomConfig.DefaultRelayBase : relay.Trim().TrimEnd('/'),
+                            RoomId = (room ?? "").Trim(),
+                            RoomAuth = (auth ?? "").Trim(),
+                            KeyBase64Url = (key ?? "").Trim()
+                        };
+                        if (!cfg.IsValid) return null;
+                        return new PairingInfo
+                        {
+                            IsE2ee = true,
+                            E2eeRoom = cfg,
+                            Hub = cfg.RoomApiBase,
+                            Token = cfg.RoomAuth
+                        };
+                    }
+                    if (action == "pair")
+                    {
+                        string h, t;
+                        if (query.TryGetValue("hub", out h) && query.TryGetValue("token", out t))
+                            return Make(h, t);
+                        return null;
+                    }
                 }
                 return DecodeBase64Pair(rest);
             }
+            // Silent backward compatibility for legacy URI scheme (never surfaced in UI)
             if (lower.StartsWith("clipsync://", StringComparison.Ordinal))
                 return DecodeBase64Pair(s.Substring("clipsync://".Length));
 
@@ -279,7 +346,7 @@ namespace PolaClip
             return d;
         }
 
-        // ------------------------------------------------------------------ tiny JSON helpers (flat objects of scalars)
+        // ------------------------------------------------------------------ tiny JSON helpers
 
         public static string JsonString(string s)
         {
@@ -302,8 +369,6 @@ namespace PolaClip
             return sb.Append('"').ToString();
         }
 
-        /// Parses a flat JSON object into key -> scalar text (strings unescaped; numbers / true / false / null as written).
-        /// Nested values are skipped. Returns null when the text is not an object.
         public static Dictionary<string, string> ParseFlatJson(string json)
         {
             if (json == null) return null;
@@ -376,7 +441,7 @@ namespace PolaClip
                         sb.Append((char)code);
                         i += 4;
                         break;
-                    default: sb.Append(e); break;   // \" \\ \/
+                    default: sb.Append(e); break;
                 }
             }
             return false;
