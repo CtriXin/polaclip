@@ -94,10 +94,16 @@ static class ZipperTest
             Check(z.Damped(5) < 1.0, "damped progress stays below 100%");
         }
         failures += PrivacyTests.Run();
-        failures += SyncProtocolTests.Run();
         failures += FeatureTests.Run();
-        failures += PairingVectorsTests.Run();
         failures += SecurityAuditTests.Run();
+        string vectors = V3VectorsTests.FindVectors();
+        if (vectors == null) { Console.WriteLine("FAIL  spec/v3/vectors.json not found"); failures++; }
+        else
+        {
+            failures += V3VectorsTests.Run(vectors);
+            failures += V3EngineTests.Run(vectors);
+        }
+        failures += V3RelayInteropTests.Run();
         Console.WriteLine(failures == 0 ? "ALL PASS" : failures + " FAILED");
         Environment.Exit(failures == 0 ? 0 : 1);
     }

@@ -7,7 +7,7 @@ using System.Threading;
 using PolaClip;
 
 /// Falbe re-review security & robustness unit tests:
-/// - Hub auth & DNS rebinding Host validation (+ live LocalWindowsHub loopback test on .NET 4.8)
+/// - v3 LAN hub DNS rebinding Host validation (live hub tests: V3EngineTests)
 /// - A -> B -> A deduplication
 /// - Sticky target offline staging (never silent broadcast)
 /// - Clipboard 3 Windows exclusion formats
@@ -25,41 +25,23 @@ static class SecurityAuditTests
         StickyOfflineTests();
         ClipboardPrivacyTests();
         SettingsReadFailureTests();
-#if !NET8_0_OR_GREATER && WITH_HUB_TESTS
-        LiveLocalHubTests();
-#endif
         return failures;
     }
 
     static void HubAuthAndHostTests()
     {
-        var hdr = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var qry = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        Check(!SyncProtocol.IsHubRequestAuthorized(hdr, qry, "secret_tok"), "hub auth: missing token rejected");
-        hdr["Authorization"] = "Bearer wrong_tok";
-        Check(!SyncProtocol.IsHubRequestAuthorized(hdr, qry, "secret_tok"), "hub auth: wrong Bearer rejected");
-        hdr["Authorization"] = "Bearer secret_tok";
-        Check(SyncProtocol.IsHubRequestAuthorized(hdr, qry, "secret_tok"), "hub auth: valid Bearer accepted");
-        hdr.Clear();
-        hdr["X-Token"] = "secret_tok";
-        Check(SyncProtocol.IsHubRequestAuthorized(hdr, qry, "secret_tok"), "hub auth: X-Token accepted");
-        hdr.Clear();
-        qry["token"] = "secret_tok";
-        Check(SyncProtocol.IsHubRequestAuthorized(hdr, qry, "secret_tok"), "hub auth: ?token= accepted");
-
-        // DNS rebinding Host validation
-        Check(SyncProtocol.IsAllowedLocalHostHeader("127.0.0.1:8766"), "host guard: loopback IPv4 allowed");
-        Check(SyncProtocol.IsAllowedLocalHostHeader("192.168.1.20:8766"), "host guard: LAN IPv4 allowed");
-        Check(SyncProtocol.IsAllowedLocalHostHeader("100.79.136.65:8766"), "host guard: Tailscale IPv4 allowed");
-        Check(SyncProtocol.IsAllowedLocalHostHeader("[::1]:8766"), "host guard: loopback IPv6 allowed");
-        Check(SyncProtocol.IsAllowedLocalHostHeader("localhost:8766"), "host guard: localhost allowed");
-        Check(SyncProtocol.IsAllowedLocalHostHeader("xin-mac.local:8766"), "host guard: .local allowed");
-        Check(SyncProtocol.IsAllowedLocalHostHeader("xin-pc.tail1234.ts.net:8766"), "host guard: .ts.net allowed");
-        Check(!SyncProtocol.IsAllowedLocalHostHeader("evil.example:8766"), "host guard: public domain rejected (DNS rebinding)");
-        Check(!SyncProtocol.IsAllowedLocalHostHeader("attacker.com"), "host guard: bare public domain rejected");
-        Check(!SyncProtocol.IsAllowedLocalHostHeader(""), "host guard: empty Host rejected");
-        Check(!SyncProtocol.IsAllowedLocalHostHeader("localhost:99999"), "host guard: invalid port rejected");
+        // v3 LAN hub: no static token credential exists any more (?token= / X-Token / Bearer removed, §15.4);
+        // request auth is HMAC (V3EngineTests). DNS-rebinding Host guard (§7.1):
+        Check(LocalWindowsHub.IsAllowedHost("127.0.0.1:8766"), "host guard: loopback IPv4 allowed");
+        Check(LocalWindowsHub.IsAllowedHost("192.168.1.20:8766"), "host guard: LAN IPv4 allowed");
+        Check(LocalWindowsHub.IsAllowedHost("100.79.136.65:8766"), "host guard: Tailscale IPv4 literal allowed");
+        Check(LocalWindowsHub.IsAllowedHost("[::1]:8766"), "host guard: loopback IPv6 allowed");
+        Check(LocalWindowsHub.IsAllowedHost("localhost:8766"), "host guard: localhost allowed");
+        Check(LocalWindowsHub.IsAllowedHost("xin-pc.local:8766"), "host guard: .local allowed");
+        Check(!LocalWindowsHub.IsAllowedHost("evil.example:8766"), "host guard: public domain rejected (DNS rebinding)");
+        Check(!LocalWindowsHub.IsAllowedHost("attacker.com"), "host guard: bare public domain rejected");
+        Check(!LocalWindowsHub.IsAllowedHost(""), "host guard: empty Host rejected");
+        Check(!LocalWindowsHub.IsAllowedHost("localhost:99999"), "host guard: invalid port rejected");
     }
 
     static void AbaDedupTests()
@@ -135,102 +117,8 @@ static class SecurityAuditTests
         }
         finally
         {
-            try { Directory.Delete(dir, true); } catch (Exception) { }
+            try { File.Delete(file); File.Delete(file + ".tmp"); Directory.Delete(dir); } catch (Exception) { }
         }
     }
 
-#if !NET8_0_OR_GREATER && WITH_HUB_TESTS
-    static string RawHttp(int port, string req)
-    {
-        using (var c = new TcpClient("127.0.0.1", port))
-        {
-            c.ReceiveTimeout = 3000;
-            c.SendTimeout = 3000;
-            var s = c.GetStream();
-            byte[] b = Encoding.UTF8.GetBytes(req);
-            s.Write(b, 0, b.Length);
-            s.Flush();
-            using (var rd = new StreamReader(s, Encoding.UTF8))
-                return rd.ReadToEnd();
-        }
-    }
-
-    static void LiveLocalHubTests()
-    {
-        const string tok = "hub_test_token_12345678";
-        var hub = new LocalWindowsHub(0, tok) { OwnerDeviceId = "owner-win" };
-        Check(hub.Start() && hub.BoundPort > 0, "live hub: starts on ephemeral port " + hub.BoundPort);
-        int port = hub.BoundPort;
-        try
-        {
-            // 1) DNS rebinding Host rejected with 403
-            string rRebind = RawHttp(port, "GET /api/health HTTP/1.1\r\nHost: evil.example:" + port + "\r\nConnection: close\r\n\r\n");
-            Check(rRebind.StartsWith("HTTP/1.1 403", StringComparison.Ordinal), "live hub: Host: evil.example rejected with 403");
-
-            // 2) Missing token rejected with 401
-            string rUnauth = RawHttp(port, "GET /api/history HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nConnection: close\r\n\r\n");
-            Check(rUnauth.StartsWith("HTTP/1.1 401", StringComparison.Ordinal), "live hub: unauthenticated /api/history -> 401");
-
-            // 3) Valid Bearer accepted with 200
-            string rAuth = RawHttp(port, "GET /api/history HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nAuthorization: Bearer " + tok + "\r\nConnection: close\r\n\r\n");
-            Check(rAuth.StartsWith("HTTP/1.1 200", StringComparison.Ordinal), "live hub: valid Bearer /api/history -> 200");
-
-            // 4) Targeted clip NEVER stored in /api/history
-            string tBody = "{\"kind\":\"text\",\"text\":\"secret-dm\",\"target_device_id\":\"dev-x\",\"device\":\"win\"}";
-            string rPost = RawHttp(port, "POST /api/clip HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nAuthorization: Bearer " + tok + "\r\nContent-Type: application/json\r\nContent-Length: " + Encoding.UTF8.GetByteCount(tBody) + "\r\nConnection: close\r\n\r\n" + tBody);
-            string rHist = RawHttp(port, "GET /api/history HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nAuthorization: Bearer " + tok + "\r\nConnection: close\r\n\r\n");
-            Check(rPost.StartsWith("HTTP/1.1 200", StringComparison.Ordinal) && !rHist.Contains("secret-dm"), "live hub: targeted clip never written to /api/history");
-
-            // 5) /api/pair/exchange rejects non-JSON Content-Type with 415
-            string r415 = RawHttp(port, "POST /api/pair/exchange HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
-            Check(r415.StartsWith("HTTP/1.1 415", StringComparison.Ordinal), "live hub: /api/pair/exchange non-JSON -> 415");
-
-            // 6) SSE ready has instance_id AND Kick decrements ActiveConnections back to 0 (no leak!)
-            string readyLine = "";
-            bool sawRevoked = false;
-            var sseDone = new ManualResetEventSlim(false);
-            var sseThread = new Thread((ThreadStart)delegate
-            {
-                try
-                {
-                    using (var c = new TcpClient("127.0.0.1", port))
-                    {
-                        c.ReceiveTimeout = 4000;
-                        var s = c.GetStream();
-                        byte[] req = Encoding.UTF8.GetBytes("GET /api/events?device=Pixel&device_id=dev-kick&platform=android HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nAuthorization: Bearer " + tok + "\r\n\r\n");
-                        s.Write(req, 0, req.Length);
-                        s.Flush();
-                        using (var rd = new StreamReader(s, Encoding.UTF8))
-                        {
-                            string line;
-                            while ((line = rd.ReadLine()) != null)
-                            {
-                                if (line.Contains("\"instance_id\"")) readyLine = line;
-                                if (line.Contains("event: revoked")) sawRevoked = true;
-                            }
-                        }
-                    }
-                }
-                catch (Exception) { }
-                finally { sseDone.Set(); }
-            });
-            sseThread.IsBackground = true;
-            sseThread.Start();
-
-            // Wait briefly for SSE subscriber to register
-            for (int w = 0; w < 30 && readyLine.Length == 0; w++) Thread.Sleep(50);
-            Check(readyLine.Contains("\"instance_id\":\"" + hub.InstanceId + "\""), "live hub: SSE ready includes random instance_id");
-
-            int kicked = hub.Kick("dev-kick");
-            sseDone.Wait(3000);
-            Thread.Sleep(150);
-            Check(kicked == 1 && sawRevoked, "live hub: Kick sends event: revoked and closes stream");
-            Check(hub.ActiveConnections == 0, "live hub: ActiveConnections returns to 0 after Kick (no leak, got " + hub.ActiveConnections + ")");
-        }
-        finally
-        {
-            hub.Stop();
-        }
-    }
-#endif
 }

@@ -4,8 +4,8 @@ using System.Security.Cryptography;
 using System.Text;
 using PolaClip;
 
-/// Unit tests for RelayCrypto (AES-256-GCM + E2EE envelopes), MarkdownStripper, PinboardStore,
-/// and E2EE/MIME additions to SyncProtocol. Run from ZipperTest.Main (tools/run-tests.sh).
+/// Unit tests for MarkdownStripper and PinboardStore. Run from ZipperTest.Main (tools/run-tests.sh).
+/// (Protocol v3 crypto lives in V3VectorsTests / V3EngineTests / V3RelayInteropTests.)
 static class FeatureTests
 {
     static int failures;
@@ -21,54 +21,9 @@ static class FeatureTests
     public static int Run()
     {
         failures = 0;
-        CryptoTests();
         MarkdownTests();
         PinboardTests();
-        ProtocolAdditions();
         return failures;
-    }
-
-    static void CryptoTests()
-    {
-        string detail;
-        Check(RelayCrypto.RunSelfTest(out detail), "RelayCrypto: built-in NIST + tamper + round-trip self-test (" + detail + ")");
-
-        // Base64url round-trip without '=' padding
-        byte[] raw = RelayCrypto.RandomBytes(32);
-        string b64u = RelayCrypto.EncodeBase64Url(raw);
-        Check(!b64u.Contains("=") && !b64u.Contains("+") && !b64u.Contains("/"), "RelayCrypto: base64url has no padding or + /");
-        byte[] back = RelayCrypto.DecodeBase64Url(b64u);
-        Check(back != null && back.Length == 32 && back[0] == raw[0] && back[31] == raw[31], "RelayCrypto: base64url round-trips 32-byte key");
-
-        // Room creation + URI parse round-trip
-        var room = RelayCrypto.CreateNewRoom(null);
-        Check(room.IsValid && room.RoomId.Length == 32 && room.RelayBase == E2eeRoomConfig.DefaultRelayBase, "RelayCrypto: CreateNewRoom produces valid Sydney room");
-        string uri = room.ToPairingUri();
-        Check(uri.StartsWith("polaclip://e2ee?relay=", StringComparison.Ordinal), "RelayCrypto: pairing URI starts with polaclip://e2ee");
-        var parsed = SyncProtocol.ParsePairing(uri);
-        Check(parsed != null && parsed.IsE2ee && parsed.E2eeRoom != null
-            && parsed.E2eeRoom.RoomId == room.RoomId
-            && parsed.E2eeRoom.RoomAuth == room.RoomAuth
-            && parsed.E2eeRoom.KeyBase64Url == room.KeyBase64Url
-            && parsed.Hub == room.RoomApiBase, "SyncProtocol: parses polaclip://e2ee URI completely");
-
-        // Wrong key must fail decryption
-        byte[] keyA = RelayCrypto.DecodeBase64Url(room.KeyBase64Url);
-        byte[] keyB = RelayCrypto.RandomBytes(32);
-        var env = RelayCrypto.SealPayload(room.RoomId, keyA, new E2eeInnerPayload { Kind = "otp", Text = "849201", TtlSeconds = 45 });
-        string ptHash;
-        var okOpen = RelayCrypto.OpenPayload(room.RoomId, keyA, env.NonceBase64, env.CiphertextBase64, out ptHash);
-        Check(okOpen.Kind == "otp" && okOpen.Text == "849201" && okOpen.TtlSeconds == 45 && ptHash == env.Hash, "RelayCrypto: OTP inner payload round-trips with matching plaintext hash");
-
-        bool wrongKeyFailed = false;
-        try { RelayCrypto.OpenPayload(room.RoomId, keyB, env.NonceBase64, env.CiphertextBase64, out ptHash); }
-        catch (CryptographicException) { wrongKeyFailed = true; }
-        Check(wrongKeyFailed, "RelayCrypto: wrong key rejected with CryptographicException");
-
-        // Image inner payload round-trip
-        var imgEnv = RelayCrypto.SealPayload(room.RoomId, keyA, new E2eeInnerPayload { Kind = "image", Mime = "image/png", DataBase64 = Convert.ToBase64String(new byte[] { 137, 80, 78, 71 }) });
-        var imgOut = RelayCrypto.OpenPayload(room.RoomId, keyA, imgEnv.NonceBase64, imgEnv.CiphertextBase64, out ptHash);
-        Check(imgOut.Kind == "image" && imgOut.Mime == "image/png" && imgOut.DataBase64 == "iVBORw==", "RelayCrypto: image inner payload round-trips");
     }
 
     static void MarkdownTests()
@@ -112,14 +67,5 @@ static class FeatureTests
         Check(pb2.RenameItem(p1.Id, "新标题") && pb2.FindItem(p1.Id).Title == "新标题", "Pinboard: renames item");
         Check(pb2.DeleteGroup(custom.Id) && pb2.CountIn("常用") == 1, "Pinboard: deleting custom group moves its items to 常用");
         Check(!pb2.DeleteGroup(pb2.Groups[0].Id), "Pinboard: refuses to delete built-in group");
-    }
-
-    static void ProtocolAdditions()
-    {
-        Check(SyncProtocol.SanitizeImageMime("image/png; charset=binary") == "image/png", "Protocol: image/png allowed");
-        Check(SyncProtocol.SanitizeImageMime("image/webp") == "image/webp", "Protocol: image/webp allowed");
-        Check(SyncProtocol.SanitizeImageMime("text/html") == "image/png", "Protocol: non-image MIME normalized to image/png");
-        Check(SyncProtocol.SanitizeImageMime("image/svg+xml") == "image/png", "Protocol: image/svg+xml rejected to image/png");
-        Check(SyncProtocol.RevokedStatusFor("unauthorized") == SyncProtocol.AuthFailedStatus, "Protocol: 401 unauthorized maps to AuthFailedStatus");
     }
 }

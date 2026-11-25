@@ -107,6 +107,19 @@ namespace PolaClip
         }
     }
 
+    /// settings.ini adapter for the UI-free sync engine.
+    sealed class AppSettingsStore : IKeyValueStore
+    {
+        public string GetString(string key) { return Settings.GetString(key); }
+        public void SetString(string key, string value) { Settings.SetString(key, value); }
+    }
+
+    sealed partial class CrossSync
+    {
+        /// The app's single engine: settings.ini + DPAPI group store in %APPDATA%\PolaClip, LAN port 8766.
+        public static readonly CrossSync Instance = new CrossSync(new AppSettingsStore(), Settings.Dir, DefaultHostPort, true);
+    }
+
     /// Privacy, restrained top-glow triggers, and copy preferences.
     static class Privacy
     {

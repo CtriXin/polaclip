@@ -79,7 +79,6 @@ namespace PolaClip
             watcher.OnImage = png => Dispatch(() => HandleLocalImage(png));
 
             SyncTemp.Store.Clean();
-            sync.MigrateTokenOnStartup();
             sync.OnRemote = c => Dispatch(() => HandleRemote(c));
             sync.Changed += delegate { Dispatch(drawer.Refresh); };
             sync.OnRevoked = status => Dispatch(() =>
@@ -95,6 +94,12 @@ namespace PolaClip
                     capsule.Present(PreferredZone(), msg, 2600);
             });
             sync.StartIfEnabled();
+            // §15.3: a v2 pairing was wiped on startup — tell the user once (no content in the notice).
+            if (!string.IsNullOrEmpty(sync.UpgradeNotice))
+            {
+                string up = sync.UpgradeNotice;
+                Dispatch(() => capsule.Present(PreferredZone(), up, 4200));
+            }
 
             zipper.StateChanged += OnZipperState;
             toast.Burned += BurnOtp;
@@ -780,7 +785,7 @@ namespace PolaClip
             if (args != null && args.Length > 0 && args[0] == "--selftest-crypto")
             {
                 string detail;
-                bool ok = RelayCrypto.RunSelfTest(out detail);
+                bool ok = V3SelfTest.Run(out detail);
                 try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "polaclip-selftest.txt"), (ok ? "PASS: " : "FAIL: ") + detail); }
                 catch (Exception) { }
                 Environment.Exit(ok ? 0 : 1);
