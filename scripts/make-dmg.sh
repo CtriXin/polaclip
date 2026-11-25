@@ -68,9 +68,11 @@ if [ -n "$IDENTITY" ]; then
   echo "Signed $DMG with $IDENTITY"
   if PROBE="$(xcrun notarytool history --keychain-profile "$PROFILE" 2>&1)"; then
     echo "Notarizing with profile $PROFILE, this usually takes a few minutes..."
-    if xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait | tee "$WORK/notary.log" | grep -q "status: Accepted"; then
+    if xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait >"$WORK/notary.log" 2>&1 && grep -q "status: Accepted" "$WORK/notary.log"; then
+      cat "$WORK/notary.log"
       xcrun stapler staple "$DMG"
       xcrun stapler validate "$DMG"
+      xcrun stapler staple "$APP" || true
       NOTARIZED=1
     else
       cat "$WORK/notary.log"
