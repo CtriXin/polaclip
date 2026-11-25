@@ -1,6 +1,9 @@
 package io.github.ctrixin.polaclip;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -12,9 +15,15 @@ import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.util.LruCache;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewOutlineProvider;
+import android.view.ViewParent;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -152,137 +161,464 @@ final class ClipCards {
     }
 
     /**
-     * Native-feeling horizontal swipe container aligned 1:1 with iOS:
-     * - Swipe right: Copy (or View for locked secrets)
-     * - Swipe left: Pin / Unpin (moderate) or Dismiss with Undo (deep)
-     * Strictly yields to vertical scrolling unless horizontal intent dominates.
+     * 120Hz zero-jank horizontal swipe container aligned 1:1 with iOS:
+     * - Swipe right (or crisp flick right): Copy (or Unlock for locked secrets)
+     * - Swipe left (or crisp flick left): Pin / Unpin
+     * - Deep swipe left: Smooth slide-out Dismiss with Undo
+     * Uses onInterceptTouchEvent across the whole card (well + chin), zero per-frame allocations
+     * or requestLayout() during ACTION_MOVE, C1-continuous rubber-band resistance, GPU hardware
+     * layer during drag/settle, and VelocityTracker flick detection.
      */
     private static View wrapWithSwipe(final Ui ui, final PolaroidCard card, final ClipItem it,
                                       final PinboardStore.Pin pin, final boolean isPinned, final Callbacks cb) {
-        final android.content.Context ctx = ui.ctx;
-        final FrameLayout host = new FrameLayout(ctx);
-        host.setClipChildren(false);
-        host.setClipToPadding(false);
+        return new SwipeCardHost(ui, card, it, pin, isPinned, cb);
+    }
 
-        final LinearLayout actionBg = new LinearLayout(ctx);
-        actionBg.setOrientation(LinearLayout.HORIZONTAL);
-        actionBg.setGravity(Gravity.CENTER_VERTICAL);
-        actionBg.setPadding(ui.dp(18), 0, ui.dp(18), 0);
-        actionBg.setVisibility(View.INVISIBLE);
+    private static final class SwipeCardHost extends FrameLayout {
+        private static final int DRAG_IDLE = 0;
+        private static final int DRAG_HORIZONTAL = 1;
+        private static final int DRAG_VERTICAL = 2;
 
-        final ImageView bgIcon = ui.icon(R.drawable.ic_copy, 18, Color.WHITE);
-        final TextView bgText = ui.label("", 13.5f, Color.WHITE, true);
-        ((LinearLayout.LayoutParams) bgIcon.getLayoutParams()).rightMargin = ui.dp(7);
-        actionBg.addView(bgIcon);
-        actionBg.addView(bgText);
+        private static final int VISUAL_NONE = 0;
+        private static final int VISUAL_COPY = 1;
+        private static final int VISUAL_PIN = -1;
+        private static final int VISUAL_DELETE = -2;
 
-        host.addView(actionBg, new FrameLayout.LayoutParams(-1, -1));
-        host.addView(card, new FrameLayout.LayoutParams(-1, -2));
+        private static final PathInterpolator SETTLE_EASE = new PathInterpolator(0.18f, 0.96f, 0.28f, 1.0f);
+        private static final DecelerateInterpolator DISMISS_EASE = new DecelerateInterpolator(1.8f);
 
-        final int slop = android.view.ViewConfiguration.get(ctx).getScaledTouchSlop();
-        final float rightThresh = ui.dp(74);
-        final float leftPinThresh = ui.dp(64);
-        final float leftDelThresh = ui.dp(146);
-        final float maxSlide = ui.dp(184);
+        private final Ui ui;
+        private final PolaroidCard card;
+        private final ClipItem it;
+        private final PinboardStore.Pin pin;
+        private final Callbacks cb;
 
-        final float[] down = new float[2];
-        final boolean[] tracking = new boolean[2]; // [0]=decided, [1]=swiping
-        final int[] lastZone = new int[]{0}; // 0=none, 1=copy, -1=pin, -2=delete
+        private final FrameLayout actionBg;
+        private final GradientDrawable bgDrawable;
+        private final LinearLayout copyTray;
+        private final LinearLayout pinTray;
+        private final LinearLayout delTray;
 
-        final View.OnTouchListener swipeTouch = (v, ev) -> {
-            switch (ev.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    down[0] = ev.getRawX();
-                    down[1] = ev.getRawY();
-                    tracking[0] = false;
-                    tracking[1] = false;
-                    lastZone[0] = 0;
+        private final int pinColor;
+        private final int touchSlop;
+        private final float rightThresh;
+        private final float leftPinThresh;
+        private final float leftDelThresh;
+        private final float softRight;
+        private final float maxExtra;
+        private final float flickVelPx;
+        private final float flickMinDist;
+
+        private int activePointerId = MotionEvent.INVALID_POINTER_ID;
+        private float downX, downY;
+        private float dragOriginX;
+        private float baseTx;
+        private int dragState = DRAG_IDLE;
+        private int visualState = VISUAL_NONE;
+        private int lastZone = 0; // 0=none, 1=copy, -1=pin, -2=delete
+        private boolean dismissing = false;
+        private boolean ownHardwareLayer = false;
+        private VelocityTracker velocity;
+
+        SwipeCardHost(Ui ui, PolaroidCard card, ClipItem it, PinboardStore.Pin pin,
+                      boolean isPinned, Callbacks cb) {
+            super(ui.ctx);
+            this.ui = ui;
+            this.card = card;
+            this.it = it;
+            this.pin = pin;
+            this.cb = cb;
+
+            setClipChildren(false);
+            setClipToPadding(false);
+
+            Context ctx = ui.ctx;
+            touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+            rightThresh = ui.dp(64);
+            leftPinThresh = ui.dp(60);
+            leftDelThresh = ui.dp(134);
+            softRight = ui.dp(88);
+            maxExtra = ui.dp(36);
+            flickVelPx = ui.dp(620);
+            flickMinDist = ui.dp(24);
+            pinColor = isPinned ? Color.parseColor("#6E6A63") : Ui.OCHRE;
+
+            // Single pre-allocated rounded background; color updates use setColor() with zero allocation/layout
+            bgDrawable = ui.round(Ui.CORAL, 16, 0, 0);
+            actionBg = new FrameLayout(ctx);
+            actionBg.setBackground(bgDrawable);
+            actionBg.setVisibility(View.INVISIBLE);
+
+            copyTray = makeTray(ui, it.isSecret() ? R.drawable.ic_lock : R.drawable.ic_copy,
+                    it.isSecret() ? "解锁查看" : "复制卡片");
+            pinTray = makeTray(ui, R.drawable.ic_thumbtack, isPinned ? "取消收藏" : "置顶收藏");
+            delTray = makeTray(ui, R.drawable.ic_close, "松手移除");
+
+            int padH = ui.dp(18);
+            LayoutParams lpCopy = new LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL);
+            lpCopy.leftMargin = padH;
+            actionBg.addView(copyTray, lpCopy);
+
+            LayoutParams lpPin = new LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL);
+            lpPin.rightMargin = padH;
+            actionBg.addView(pinTray, lpPin);
+
+            LayoutParams lpDel = new LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL);
+            lpDel.rightMargin = padH;
+            actionBg.addView(delTray, lpDel);
+
+            copyTray.setVisibility(View.INVISIBLE);
+            pinTray.setVisibility(View.INVISIBLE);
+            delTray.setVisibility(View.INVISIBLE);
+
+            addView(actionBg, new LayoutParams(-1, -1));
+            addView(card, new LayoutParams(-1, -2));
+        }
+
+        private static LinearLayout makeTray(Ui ui, int iconRes, String label) {
+            LinearLayout row = new LinearLayout(ui.ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            ImageView ic = ui.icon(iconRes, 18, Color.WHITE);
+            ((LinearLayout.LayoutParams) ic.getLayoutParams()).rightMargin = ui.dp(7);
+            TextView tv = ui.label(label, 13.5f, Color.WHITE, true);
+            tv.setSingleLine(true);
+            row.addView(ic);
+            row.addView(tv);
+            return row;
+        }
+
+        private float effectiveDelThresh() {
+            int w = getWidth();
+            if (w <= 0) return leftDelThresh;
+            return Math.min(leftDelThresh, w * 0.46f);
+        }
+
+        private float applyResistance(float rawTx, float delThresh) {
+            if (rawTx > softRight) {
+                float over = rawTx - softRight;
+                return softRight + (over * maxExtra) / (over + maxExtra);
+            }
+            float softLeft = delThresh + ui.dp(18);
+            if (rawTx < -softLeft) {
+                float over = -rawTx - softLeft;
+                return -(softLeft + (over * maxExtra) / (over + maxExtra));
+            }
+            return rawTx;
+        }
+
+        private void acquireHardwareLayer() {
+            if (!ownHardwareLayer && card.getLayerType() == View.LAYER_TYPE_NONE) {
+                card.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                ownHardwareLayer = true;
+            }
+        }
+
+        private void releaseHardwareLayer() {
+            if (ownHardwareLayer) {
+                card.setLayerType(View.LAYER_TYPE_NONE, null);
+                ownHardwareLayer = false;
+            }
+        }
+
+        private void beginHorizontalDrag(float x) {
+            dragState = DRAG_HORIZONTAL;
+            dragOriginX = x;
+            baseTx = card.getTranslationX();
+            card.animate().cancel();
+            card.setScaleX(1f);
+            card.setScaleY(1f);
+            acquireHardwareLayer();
+            actionBg.animate().cancel();
+            actionBg.setAlpha(0f);
+            actionBg.setVisibility(View.VISIBLE);
+            ViewParent p = getParent();
+            if (p != null) p.requestDisallowInterceptTouchEvent(true);
+        }
+
+        private void resetVelocity() {
+            if (velocity != null) {
+                velocity.recycle();
+                velocity = null;
+            }
+        }
+
+        private void trackVelocity(MotionEvent ev) {
+            if (velocity == null) velocity = VelocityTracker.obtain();
+            velocity.addMovement(ev);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (dismissing) return true;
+            int action = ev.getActionMasked();
+            switch (action) {
+                case MotionEvent.ACTION_DOWN: {
+                    activePointerId = ev.getPointerId(0);
+                    downX = ev.getX(0);
+                    downY = ev.getY(0);
+                    dragState = DRAG_IDLE;
+                    resetVelocity();
+                    trackVelocity(ev);
+                    if (Math.abs(card.getTranslationX()) > 1f) {
+                        // Catch a bouncing card cleanly mid-animation
+                        beginHorizontalDrag(downX);
+                        return true;
+                    }
                     return false;
+                }
                 case MotionEvent.ACTION_MOVE: {
-                    float dx = ev.getRawX() - down[0];
-                    float dy = ev.getRawY() - down[1];
-                    if (!tracking[0]) {
-                        if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.45f) {
-                            tracking[0] = true;
-                            tracking[1] = true;
-                            card.setPressedAccent(false);
-                            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
-                            actionBg.setVisibility(View.VISIBLE);
-                        } else if (Math.abs(dy) > slop) {
-                            tracking[0] = true;
-                            tracking[1] = false;
+                    if (dragState == DRAG_HORIZONTAL) return true;
+                    if (dragState == DRAG_VERTICAL) return false;
+                    int idx = ev.findPointerIndex(activePointerId);
+                    if (idx < 0) return false;
+                    trackVelocity(ev);
+                    float x = ev.getX(idx);
+                    float y = ev.getY(idx);
+                    float dx = x - downX;
+                    float dy = y - downY;
+                    float adx = Math.abs(dx);
+                    float ady = Math.abs(dy);
+                    if (adx > touchSlop && adx > ady * 1.15f) {
+                        beginHorizontalDrag(x);
+                        return true;
+                    } else if (ady > touchSlop && ady >= adx) {
+                        dragState = DRAG_VERTICAL;
+                        return false;
+                    }
+                    return false;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    dragState = DRAG_IDLE;
+                    activePointerId = MotionEvent.INVALID_POINTER_ID;
+                    resetVelocity();
+                    return false;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (dismissing) return true;
+            int action = ev.getActionMasked();
+            trackVelocity(ev);
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:
+                    activePointerId = ev.getPointerId(0);
+                    downX = ev.getX(0);
+                    downY = ev.getY(0);
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    int idx = ev.findPointerIndex(activePointerId);
+                    if (idx < 0) return true;
+                    float x = ev.getX(idx);
+                    float y = ev.getY(idx);
+                    if (dragState == DRAG_IDLE) {
+                        float dx = x - downX;
+                        float dy = y - downY;
+                        float adx = Math.abs(dx);
+                        float ady = Math.abs(dy);
+                        if (adx > touchSlop && adx > ady * 1.15f) {
+                            beginHorizontalDrag(x);
+                        } else if (ady > touchSlop && ady >= adx) {
+                            dragState = DRAG_VERTICAL;
                             return false;
                         } else {
-                            return false;
+                            return true;
                         }
                     }
-                    if (!tracking[1]) return false;
+                    if (dragState != DRAG_HORIZONTAL) return false;
 
-                    float clamped = Math.max(-maxSlide, Math.min(maxSlide, dx * 0.88f));
-                    card.setTranslationX(clamped);
-
-                    int zone = 0;
-                    if (clamped > 8) {
-                        actionBg.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-                        actionBg.setBackground(ui.round(Ui.CORAL, 16, 0, 0));
-                        bgIcon.setImageResource(it.isSecret() ? R.drawable.ic_lock : R.drawable.ic_copy);
-                        bgText.setText(it.isSecret() ? "解锁查看" : "复制卡片");
-                        if (clamped >= rightThresh) zone = 1;
-                    } else if (clamped < -8) {
-                        actionBg.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-                        if (clamped <= -leftDelThresh) {
-                            actionBg.setBackground(ui.round(Ui.DANGER, 16, 0, 0));
-                            bgIcon.setImageResource(R.drawable.ic_close);
-                            bgText.setText("松手移除");
-                            zone = -2;
-                        } else {
-                            int pinColor = isPinned ? Color.parseColor("#6E6A63") : Ui.OCHRE;
-                            actionBg.setBackground(ui.round(pinColor, 16, 0, 0));
-                            bgIcon.setImageResource(R.drawable.ic_thumbtack);
-                            bgText.setText(isPinned ? "取消收藏" : "置顶收藏");
-                            if (clamped <= -leftPinThresh) zone = -1;
+                    float delThresh = effectiveDelThresh();
+                    float rawTx = baseTx + (x - dragOriginX);
+                    float tx = applyResistance(rawTx, delThresh);
+                    card.setTranslationX(tx);
+                    updateVisuals(tx, delThresh);
+                    return true;
+                }
+                case MotionEvent.ACTION_POINTER_UP: {
+                    int pIdx = ev.getActionIndex();
+                    if (ev.getPointerId(pIdx) == activePointerId) {
+                        int nextIdx = pIdx == 0 ? 1 : 0;
+                        if (nextIdx < ev.getPointerCount()) {
+                            activePointerId = ev.getPointerId(nextIdx);
+                            float nx = ev.getX(nextIdx);
+                            if (dragState == DRAG_HORIZONTAL) {
+                                baseTx = card.getTranslationX();
+                                dragOriginX = nx;
+                            } else {
+                                downX = nx;
+                                downY = ev.getY(nextIdx);
+                            }
                         }
                     }
-                    if (zone != lastZone[0] && zone != 0) {
-                        card.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-                    }
-                    lastZone[0] = zone;
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL: {
-                    if (!tracking[1]) return false;
-                    final int finalZone = (ev.getActionMasked() == MotionEvent.ACTION_UP) ? lastZone[0] : 0;
-                    tracking[0] = false;
-                    tracking[1] = false;
-                    lastZone[0] = 0;
-                    card.animate().translationX(0f).setDuration(200).withEndAction(() -> actionBg.setVisibility(View.INVISIBLE)).start();
-                    if (finalZone == 1) {
-                        if (it.isSecret()) cb.onOpen(it, pin, card);
-                        else cb.onQuickCopy(it, card);
-                    } else if (finalZone == -1) {
-                        cb.onTogglePin(it, pin);
-                    } else if (finalZone == -2) {
-                        cb.onDismiss(it, pin);
+                    float vx = 0f;
+                    if (velocity != null) {
+                        velocity.computeCurrentVelocity(1000);
+                        vx = velocity.getXVelocity(activePointerId);
                     }
+                    resetVelocity();
+                    boolean wasDragging = (dragState == DRAG_HORIZONTAL);
+                    dragState = DRAG_IDLE;
+                    activePointerId = MotionEvent.INVALID_POINTER_ID;
+                    if (!wasDragging) {
+                        if (Math.abs(card.getTranslationX()) > 0.5f) snapBack(null);
+                        return false;
+                    }
+                    finishDrag(action == MotionEvent.ACTION_UP, vx);
                     return true;
                 }
             }
-            return false;
-        };
+            return super.onTouchEvent(ev);
+        }
 
-        // Attach to the card's inner touchable well so taps still work cleanly while horizontal drags slide the card
-        View innerWell = ((LinearLayout) card.getChildAt(0)).getChildAt(0);
-        innerWell.setOnTouchListener((v, ev) -> {
-            boolean consumed = swipeTouch.onTouch(v, ev);
-            if (!consumed) {
-                int a = ev.getActionMasked();
-                if (a == MotionEvent.ACTION_DOWN) card.setPressedAccent(true);
-                else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) card.setPressedAccent(false);
+        private void updateVisuals(float tx, float delThresh) {
+            int nextVisual = VISUAL_NONE;
+            int zone = 0;
+            if (tx > 0.5f) {
+                nextVisual = VISUAL_COPY;
+                if (tx >= rightThresh) zone = 1;
+            } else if (tx < -0.5f) {
+                if (tx <= -delThresh) {
+                    nextVisual = VISUAL_DELETE;
+                    zone = -2;
+                } else {
+                    nextVisual = VISUAL_PIN;
+                    if (tx <= -leftPinThresh) zone = -1;
+                }
             }
-            return consumed;
-        });
-        return host;
+
+            // Smooth initial fade-in over first 10dp so no edge color flash ever appears
+            actionBg.setAlpha(Math.min(1f, Math.abs(tx) / Math.max(1f, ui.dp(10))));
+
+            // State-change-only updates: zero allocations & zero requestLayout() per frame
+            if (nextVisual != visualState) {
+                visualState = nextVisual;
+                if (nextVisual == VISUAL_COPY) {
+                    bgDrawable.setColor(Ui.CORAL);
+                    copyTray.setVisibility(View.VISIBLE);
+                    pinTray.setVisibility(View.INVISIBLE);
+                    delTray.setVisibility(View.INVISIBLE);
+                } else if (nextVisual == VISUAL_PIN) {
+                    bgDrawable.setColor(pinColor);
+                    copyTray.setVisibility(View.INVISIBLE);
+                    pinTray.setVisibility(View.VISIBLE);
+                    delTray.setVisibility(View.INVISIBLE);
+                } else if (nextVisual == VISUAL_DELETE) {
+                    bgDrawable.setColor(Ui.DANGER);
+                    copyTray.setVisibility(View.INVISIBLE);
+                    pinTray.setVisibility(View.INVISIBLE);
+                    delTray.setVisibility(View.VISIBLE);
+                } else {
+                    copyTray.setVisibility(View.INVISIBLE);
+                    pinTray.setVisibility(View.INVISIBLE);
+                    delTray.setVisibility(View.INVISIBLE);
+                }
+            }
+
+            // Pure RenderThread reveal scale/alpha (zero layout pass)
+            LinearLayout activeTray = nextVisual == VISUAL_COPY ? copyTray
+                    : (nextVisual == VISUAL_PIN ? pinTray : (nextVisual == VISUAL_DELETE ? delTray : null));
+            if (activeTray != null) {
+                float denom = nextVisual == VISUAL_COPY ? rightThresh : leftPinThresh;
+                float progress = Math.min(1f, Math.abs(tx) / Math.max(1f, denom));
+                float scale = 0.88f + 0.12f * progress;
+                if (zone != 0) scale = 1.03f;
+                activeTray.setAlpha(0.45f + 0.55f * progress);
+                activeTray.setScaleX(scale);
+                activeTray.setScaleY(scale);
+            }
+
+            if (zone != lastZone && zone != 0) {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            }
+            lastZone = zone;
+        }
+
+        private void finishDrag(boolean isUp, float vx) {
+            float tx = card.getTranslationX();
+            float delThresh = effectiveDelThresh();
+            int resolved = 0;
+            if (isUp) {
+                if (tx <= -delThresh) {
+                    resolved = -2;
+                } else if (tx >= rightThresh || (vx > flickVelPx && tx > flickMinDist)) {
+                    resolved = 1;
+                } else if (tx <= -leftPinThresh || (vx < -flickVelPx && tx < -flickMinDist)) {
+                    resolved = -1;
+                }
+            }
+            lastZone = 0;
+
+            if (resolved == -2) {
+                // Physical slide-out dismiss before notifying callback
+                dismissing = true;
+                float exitX = -Math.max(getWidth(), ui.dp(260));
+                actionBg.animate().alpha(0f).setDuration(150).start();
+                card.animate()
+                        .translationX(exitX)
+                        .alpha(0f)
+                        .setDuration(175)
+                        .setInterpolator(DISMISS_EASE)
+                        .setListener(new AnimatorListenerAdapter() {
+                            @Override public void onAnimationEnd(Animator animation) {
+                                card.animate().setListener(null);
+                                releaseHardwareLayer();
+                                cb.onDismiss(it, pin);
+                            }
+                        })
+                        .start();
+                return;
+            }
+
+            if (resolved == 1) {
+                snapBack(null);
+                if (it.isSecret()) cb.onOpen(it, pin, card);
+                else cb.onQuickCopy(it, card);
+            } else if (resolved == -1) {
+                // Let card glide smoothly back into place before rebuilding feed for pin state
+                snapBack(() -> cb.onTogglePin(it, pin));
+            } else {
+                snapBack(null);
+            }
+        }
+
+        private void snapBack(final Runnable onSettled) {
+            card.animate().cancel();
+            card.animate()
+                    .translationX(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(220)
+                    .setInterpolator(SETTLE_EASE)
+                    .setListener(new AnimatorListenerAdapter() {
+                        private boolean canceled = false;
+                        @Override public void onAnimationCancel(Animator animation) {
+                            canceled = true;
+                        }
+                        @Override public void onAnimationEnd(Animator animation) {
+                            card.animate().setListener(null);
+                            if (canceled) return;
+                            visualState = VISUAL_NONE;
+                            actionBg.setVisibility(View.INVISIBLE);
+                            releaseHardwareLayer();
+                            if (onSettled != null) onSettled.run();
+                        }
+                    })
+                    .start();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            resetVelocity();
+            releaseHardwareLayer();
+            super.onDetachedFromWindow();
+        }
     }
 
     private static View typeBadge(Ui ui, ClipItem it) {
@@ -390,7 +726,9 @@ final class ClipCards {
             LinearLayout ph = new LinearLayout(ctx);
             ph.setOrientation(LinearLayout.VERTICAL);
             ph.setGravity(Gravity.CENTER);
-            ph.addView(ui.icon(R.drawable.ic_camera, 22, ui.muted()));
+            ImageView camIc = ui.icon(R.drawable.ic_camera, 22, ui.muted());
+            ((LinearLayout.LayoutParams) camIc.getLayoutParams()).gravity = Gravity.CENTER_HORIZONTAL;
+            ph.addView(camIc);
             TextView t = ui.label(it.text, 11.5f, ui.muted(), false);
             t.setPadding(0, ui.dp(5), 0, 0);
             t.setGravity(Gravity.CENTER);
