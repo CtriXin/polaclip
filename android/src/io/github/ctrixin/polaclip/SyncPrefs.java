@@ -213,6 +213,19 @@ public final class SyncPrefs {
         prefs(ctx).edit().putBoolean("remote_overwrite_v2", v).putBoolean("remote_overwrite", v).apply();
     }
 
+    /**
+     * Automatically strip Markdown formatting (**bold**, ### headings, etc.) when writing remote clips
+     * or quick-copying cards to the phone clipboard, so pasting into WeChat / chat apps stays clean.
+     * Default ON; raw text is preserved in local history and can be copied from the detail sheet.
+     */
+    public static boolean isAutoStripMarkdown(Context ctx) {
+        return prefs(ctx).getBoolean("auto_strip_markdown", true);
+    }
+
+    public static void setAutoStripMarkdown(Context ctx, boolean v) {
+        prefs(ctx).edit().putBoolean("auto_strip_markdown", v).apply();
+    }
+
     /** P0: SMS / app verification codes are pushed to the other devices (never stored locally). */
     public static boolean isOtpPushEnabled(Context ctx) {
         return prefs(ctx).getBoolean("otp_push", true);

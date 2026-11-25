@@ -235,16 +235,20 @@ final class ClipDetailSheet {
             btns.add(revealBtn);
         }
 
-        final String copyLabel = it.isImage() ? "复制图片" : "复制原文";
+        boolean hasMd = it.isText() && !it.isSecret() && !it.isLink() && MarkdownStripper.containsMarkdown(it.text);
+        boolean autoStrip = SyncPrefs.isAutoStripMarkdown(act);
+        final String copyLabel = it.isImage() ? "复制图片" : (hasMd && autoStrip ? "复制纯文本" : "复制原文");
         final LinearLayout copy = ui.actionButton(R.drawable.ic_copy, copyLabel, 2);
         copy.setOnClickListener(v -> ClipActions.copyItem(act, it, ok -> { if (ok) flash(copy, "已复制", copyLabel); }));
         btns.add(copy);
 
-        if (it.isText() && MarkdownStripper.containsMarkdown(it.text)) {
-            final LinearLayout md = ui.actionButton(R.drawable.ic_copy, "去 Markdown 复制", 4);
+        if (hasMd) {
+            final String altLabel = autoStrip ? "复制原始 Markdown" : "去 Markdown 复制";
+            final LinearLayout md = ui.actionButton(R.drawable.ic_copy, altLabel, 4);
             md.setOnClickListener(v -> {
-                ClipActions.copyText(act, MarkdownStripper.strip(it.text), it.isSecret());
-                flash(md, "已复制纯文本", "去 Markdown 复制");
+                String payload = autoStrip ? it.text : MarkdownStripper.strip(it.text);
+                ClipActions.copyText(act, payload, it.isSecret());
+                flash(md, autoStrip ? "已复制原文" : "已复制纯文本", altLabel);
             });
             btns.add(md);
         }

@@ -770,7 +770,7 @@ public final class SyncEngine {
                     if (!text.isEmpty()) {
                         ClipItem item = new ClipItem("text", text, dev, devId, plat, hash, now, cid, 0);
                         if (!addRemoteLive(item, hubTime)) return;
-                        if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx)) writeClipboardText(text);
+                        if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx)) writeClipboardRemoteText(text);
                     }
                 } else if ("image".equals(kind)) {
                     int size = (int) Math.min(Integer.MAX_VALUE, obj.optLong("size_bytes", 0));
@@ -825,7 +825,7 @@ public final class SyncEngine {
             if (!echo.acceptInbound(hash, now)) return;
             ClipItem item = new ClipItem("text", text, dev, devId, plat, hash, now, cid, 0);
             if (!addRemoteLive(item, hubTime)) return;
-            if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx)) writeClipboardText(text);
+            if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx)) writeClipboardRemoteText(text);
         } else if ("image".equals(inner.kind)) {
             byte[] img = inner.contentBytes();
             if (img == null || img.length == 0 || img.length > MAX_IMAGE_BYTES) return;
@@ -1252,6 +1252,25 @@ public final class SyncEngine {
         String h = computeHash("text", text.getBytes(StandardCharsets.UTF_8));
         echo.skip(h, System.currentTimeMillis());
         echo.wroteClipboard(h);
+    }
+
+    /**
+     * Remote text -> phone clipboard. Strips Markdown automatically when {@link SyncPrefs#isAutoStripMarkdown} is on
+     * (never touches secrets or bare URLs), and suppresses echo on both the raw and stripped hashes so the cleaned
+     * text never bounces back to the desktop.
+     */
+    public void writeClipboardRemoteText(String text) {
+        if (appCtx == null || text == null) return;
+        suppressEcho(text);
+        String out = text;
+        if (SyncPrefs.isAutoStripMarkdown(appCtx)
+                && !SecretDetector.looksSecret(text)
+                && !ClipFormat.isLink(text)
+                && MarkdownStripper.containsMarkdown(text)) {
+            String cleaned = MarkdownStripper.strip(text);
+            if (!cleaned.trim().isEmpty()) out = cleaned;
+        }
+        writeClipboardText(out);
     }
 
     public void writeClipboardText(String text) {

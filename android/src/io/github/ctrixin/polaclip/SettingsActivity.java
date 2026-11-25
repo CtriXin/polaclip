@@ -71,6 +71,7 @@ public final class SettingsActivity extends Activity {
     private TextView lanHint;
 
     private Switch nonClobberSwitch;
+    private Switch stripMdSwitch;
     private Switch otpSwitch;
     private Switch secretsSwitch;
 
@@ -408,6 +409,27 @@ public final class SettingsActivity extends Activity {
         policyNote.setPadding(0, ui.dp(6), 0, 0);
         policy.addView(policyNote);
 
+        View divMd = new View(this);
+        divMd.setBackgroundColor(ui.border());
+        LinearLayout.LayoutParams dlpMd = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(1)));
+        dlpMd.setMargins(0, ui.dp(14), 0, ui.dp(14));
+        policy.addView(divMd, dlpMd);
+
+        stripMdSwitch = new Switch(this);
+        stripMdSwitch.setText("自动清除 Markdown 格式（纯文本粘贴）");
+        stripMdSwitch.setTextSize(14.5f);
+        stripMdSwitch.setTextColor(ui.text());
+        ui.styleSwitch(stripMdSwitch);
+        stripMdSwitch.setOnCheckedChangeListener((b, checked) -> {
+            if (updatingUi) return;
+            SyncPrefs.setAutoStripMarkdown(this, checked);
+        });
+        policy.addView(stripMdSwitch);
+        TextView stripMdNote = ui.label("开启（默认）：电脑同步到手机或点卡片复制时，自动去除 **加粗**、### 标题等 Markdown 符号，发微信更清爽；点开卡片详情仍可复制原文。", 12f, ui.muted(), false);
+        stripMdNote.setLineSpacing(ui.dp(2.5f), 1f);
+        stripMdNote.setPadding(0, ui.dp(6), 0, 0);
+        policy.addView(stripMdNote);
+
         View div = new View(this);
         div.setBackgroundColor(ui.border());
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(1)));
@@ -694,6 +716,7 @@ public final class SettingsActivity extends Activity {
         updatingUi = true;
         enableSwitch.setChecked(SyncPrefs.isEnabled(this));
         nonClobberSwitch.setChecked(SyncPrefs.isRemoteOverwrite(this));
+        stripMdSwitch.setChecked(SyncPrefs.isAutoStripMarkdown(this));
         otpSwitch.setChecked(SyncPrefs.isOtpPushEnabled(this));
         secretsSwitch.setChecked(SyncPrefs.isSyncSecrets(this));
         if (!hubInput.hasFocus()) hubInput.setText(SyncPrefs.getHubUrl(this));

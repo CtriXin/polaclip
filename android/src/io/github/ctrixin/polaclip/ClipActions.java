@@ -75,10 +75,17 @@ final class ClipActions {
         }
     }
 
-    /** Text: copy now. Image: fetch (local cache or {@code /api/history/{id}/raw}) then copy via FileProvider. */
+    /** Text: copy now (auto-stripping Markdown when enabled). Image: fetch then copy via FileProvider. */
     static void copyItem(Context ctx, ClipItem it, Done cb) {
         if (!it.isImage()) {
-            copyText(ctx, it.text, it.isSecret());
+            String out = it.text;
+            if (!it.isSecret() && !it.isLink()
+                    && SyncPrefs.isAutoStripMarkdown(ctx)
+                    && MarkdownStripper.containsMarkdown(it.text)) {
+                String cleaned = MarkdownStripper.strip(it.text);
+                if (!cleaned.trim().isEmpty()) out = cleaned;
+            }
+            copyText(ctx, out, it.isSecret());
             if (cb != null) cb.done(true);
             return;
         }
