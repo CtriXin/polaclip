@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PolaClip 拍立贴 — 屏幕顶边的拍立得剪贴板</title>
-<meta name="description" content="PolaClip 拍立贴：面向 macOS、Windows、Android 与 iOS 的端到端加密跨端剪贴板。截图无声入刘海，顶部正中落下拍立得暗盒，同网局域网直连，开源免费。">
+<title>PolaClip 拍立贴 — 藏在屏幕顶边的拍立得剪贴板</title>
+<meta name="description" content="PolaClip 拍立贴：支持 Mac、Windows、Android 和 iPhone 的端到端加密跨端剪贴板。截完图自动收进顶边，鼠标停一下落出抽屉，同一 Wi-Fi 自动局域网直连。">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/brand/web/favicon-32.png">
 <link rel="apple-touch-icon" href="assets/brand/web/apple-touch-icon.png">
 <style>
@@ -403,14 +403,14 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
       <span class="zh" data-i="brand_zh">拍立贴</span>
     </a>
     <nav class="nav-links" aria-label="Primary">
-      <a href="#experience" data-i="nav_exp">交互</a>
+      <a href="#experience" data-i="nav_exp">用法</a>
       <a href="#download" data-i="nav_dl">下载</a>
       <a href="#relay" data-i="nav_relay">加密与中继</a>
       <a href="https://github.com/ctrixin/polaclip" target="_blank" rel="noopener">GitHub</a>
     </nav>
     <div class="nav-actions">
       <button class="lang-btn" id="langBtn" aria-label="Switch language">EN</button>
-      <a class="nav-cta" href="#download" data-i="nav_get">免费下载</a>
+      <a class="nav-cta" href="#download" data-i="nav_get">下载</a>
     </div>
   </div>
 </header>
@@ -420,39 +420,39 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
   <section class="hero">
     <div class="wrap">
       <div class="hero-copy">
-        <h1 data-ih="hero_h1">屏幕顶边的<span class="dash" aria-hidden="true"></span>拍立得剪贴板</h1>
-        <p class="lede" data-i="hero_lede">截图无声滑入刘海，光标轻停顶边正中落下暗盒。macOS、Windows、Android 与 iOS 四端原生构建，端到端加密同步，开源免费。</p>
+        <h1 data-ih="hero_h1">藏在屏幕顶边的<span class="dash" aria-hidden="true"></span>拍立得剪贴板</h1>
+        <p class="lede" data-i="hero_lede">截完图自动收进顶边，鼠标移上去停一下就落出抽屉。支持 Mac、Windows、Android 和 iPhone，端到端加密，不用注册就能用。</p>
         <div class="hero-actions">
-          <a class="btn-primary" id="primaryDl" href="https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg">
+          <a class="btn-primary" id="primaryDl" href="/downloads/PolaClip-1.0.0.dmg">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
             <span id="primaryDlLabel" data-i="cta_mac">下载 macOS 版</span>
           </a>
-          <a class="btn-secondary" href="#download" data-i="cta_all">全部 4 个平台</a>
+          <a class="btn-secondary" href="#download" data-i="cta_all">其他系统</a>
           <a class="btn-secondary" href="https://github.com/ctrixin/polaclip" target="_blank" rel="noopener">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
             <span data-i="cta_gh">GitHub</span>
           </a>
         </div>
         <div class="hero-meta">
-          <span><i class="dot" aria-hidden="true"></i><span data-i="m_notary">Apple 公证签名 · Win 免管理员安装</span></span>
-          <span data-i="m_e2ee">Protocol v3 端到端加密</span>
-          <span data-i="m_relay">内置公共中继 · 同网局域网直连</span>
+          <span><i class="dot" aria-hidden="true"></i><span data-i="m_notary">免费开源 · 不用注册账号</span></span>
+          <span data-i="m_e2ee">端到端加密同步</span>
+          <span data-i="m_relay">同一 Wi-Fi 自动走局域网</span>
         </div>
       </div>
 
-      <!-- Studio Hero Stage (supports drop-in <video> replacement when real captures are added) -->
+      <!-- Studio Hero Stage -->
       <figure class="hero-stage" style="margin:0">
-        <img src="assets/media/hero-macbook-tray.jpg" alt="PolaClip 顶部正中毛玻璃拍立得暗盒在 MacBook Pro 上展开效果" width="1408" height="792">
+        <img src="assets/media/hero-macbook-tray.jpg" alt="PolaClip 顶部毛玻璃拍立得抽屉在 MacBook Pro 上展开效果" width="1408" height="792">
       </figure>
     </div>
   </section>
 
-  <!-- Signature Interactive 3-Scene Showcase -->
+  <!-- Interactive 3-Scene Showcase -->
   <section class="sec" id="experience">
     <div class="wrap">
       <div class="sec-head">
-        <h2 data-i="exp_h2">收得干脆，同步无感，投屏隐身。</h2>
-        <p data-i="exp_sub">没有喧宾夺主的弹窗，也不抢占双屏和侧边标签栏。点选左侧查看三项核心体验。</p>
+        <h2 data-i="exp_h2">平时不打扰，用时就在手边。</h2>
+        <p data-i="exp_sub">不弹大窗打断工作，也不挡双屏切换和浏览器侧边栏。</p>
       </div>
 
       <div class="showcase">
@@ -460,25 +460,25 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
           <button class="scene-btn" role="tab" aria-selected="true" data-scene="notch">
             <h3>
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M9 4v2a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1V4M8 21h8"/></svg>
-              <span data-i="sc1_t">刘海朱红微光与防投屏隐身</span>
+              <span data-i="sc1_t">截图不弹窗，投屏也不露馅</span>
             </h3>
-            <p data-i="sc1_p">截图或复制图片绝不自动弹抽屉，仅在物理刘海或顶边轻闪 0.6 秒朱红微光；窗口默认对腾讯会议、录屏与投屏完全不可见。</p>
+            <p data-i="sc1_p">截图或复制图片时，只在屏幕顶边闪一下红线提醒你收好了，不会突然弹出抽屉。开会共享屏幕或录屏时，窗口默认对别人不可见。</p>
           </button>
 
           <button class="scene-btn" role="tab" aria-selected="false" data-scene="sync">
             <h3>
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
-              <span data-i="sc2_t">四端打通与验证码 60 秒自焚</span>
+              <span data-i="sc2_t">手机电脑互传，验证码自动贴</span>
             </h3>
-            <p data-i="sc2_p">Mac、Windows、Android 折叠屏与 iPhone 经 6 位校验码加密入组；拖到顶部设备口定向发送，安卓短信验证码直达电脑且 60 秒自动销毁。</p>
+            <p data-i="sc2_p">Mac、Windows、Android 和 iPhone 扫码核对 6 位数字就能连在一起。把图片拖到顶边发给指定设备，手机收到短信验证码会直接送到电脑剪贴板，60 秒后清掉。</p>
           </button>
 
           <button class="scene-btn" role="tab" aria-selected="false" data-scene="cards">
             <h3>
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><rect x="7" y="6" width="10" height="9" rx="1"/><path d="M14 18h3"/></svg>
-              <span data-i="sc3_t">拍立得相纸卡片与去 Markdown 复制</span>
+              <span data-i="sc3_t">拍立得卡片，顺手去掉 Markdown</span>
             </h3>
-            <p data-i="sc3_p">点卡片盖红章即刻复制并收起；默认自动剥离 Markdown 标记发微信更干净；密钥卡背面朝上，按住 Option 临时查看。</p>
+            <p data-i="sc3_p">每条记录是一张小相纸，点一下就复制并收起。复制带星号、井号的 Markdown 文本时默认自动洗成纯文字，贴微信更干净；密码和 Token 会反扣着，按住 Option 才翻开。</p>
           </button>
         </div>
 
@@ -486,31 +486,31 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
           <!-- Scene 1 -->
           <div class="scene-panel active" data-panel="notch">
             <div class="scene-media" id="notchMedia">
-              <img src="assets/media/feature-notch-glow.jpg" alt="MacBook Pro 物理刘海朱红微光与脱敏相纸吸入效果" width="1280" height="960">
+              <img src="assets/media/feature-notch-glow.jpg" alt="MacBook Pro 屏幕顶边红色微光提醒效果" width="1280" height="960">
               <div class="privacy-mask" aria-live="polite">
-                <span class="tag">sharingType = .none / WDA_EXCLUDEFROMCAPTURE</span>
-                <p data-i="sc1_mask">会议投屏与系统录屏视角：PolaClip 暗盒、微光提示与设置窗完全隐身，同事只看到你的正常桌面。</p>
+                <span class="tag">防投屏隐身已开启</span>
+                <p data-i="sc1_mask">对方在腾讯会议或录屏里看到的画面：PolaClip 抽屉、提示条和设置窗口都会自动隐藏，只露出你的正常桌面。</p>
               </div>
             </div>
             <div class="scene-bar">
-              <span><strong data-i="sc1_bar_b">实机防社死保护</strong> · <span data-i="sc1_bar_s">菜单栏可一键临时关闭，兼容远程桌面</span></span>
-              <button class="mini-btn" id="shareViewBtn" aria-pressed="false" data-i="sc1_btn">切换同事投屏视角</button>
+              <span><strong data-i="sc1_bar_b">默认对录屏和投屏隐身</strong> · <span data-i="sc1_bar_s">远程控制电脑时，菜单栏可一键关掉</span></span>
+              <button class="mini-btn" id="shareViewBtn" aria-pressed="false" data-i="sc1_btn">看看对方投屏视角</button>
             </div>
           </div>
 
           <!-- Scene 2 -->
           <div class="scene-panel" data-panel="sync">
             <div class="scene-media">
-              <img src="assets/media/feature-four-devices.jpg" alt="MacBook Pro、Windows 笔记本、Galaxy Z Fold 与 iPhone 四端同框同步" width="1408" height="792">
+              <img src="assets/media/feature-four-devices.jpg" alt="MacBook Pro、Windows 笔记本、折叠屏手机与 iPhone 同步展示" width="1408" height="792">
               <div class="otp-toast" id="otpToast" role="status" aria-live="polite">
-                <strong id="otpTitle">验证码已就绪 · 60 秒后自动清除</strong>
-                <small id="otpSub">来自 Z Fold · 按 ⌘V / Ctrl+V 直接粘贴，不写入历史</small>
+                <strong id="otpTitle">验证码已复制 · 60 秒后自动清空</strong>
+                <small id="otpSub">来自 Android · 直接按 ⌘V / Ctrl+V 粘贴，不留历史</small>
                 <span class="burn" id="otpBurn"></span>
               </div>
             </div>
             <div class="scene-bar">
-              <span><strong data-i="sc2_bar_b">同 Wi-Fi 优先局域网 Hub 直连</strong> · <span data-i="sc2_bar_s">远端内容默认不覆盖本机剪贴板</span></span>
-              <button class="mini-btn" id="otpSimBtn" data-i="sc2_btn">模拟安卓收到验证码</button>
+              <span><strong data-i="sc2_bar_b">连着同一 Wi-Fi 自动走局域网</strong> · <span data-i="sc2_bar_s">别人发来的内容默认不覆盖你正在用的剪贴板</span></span>
+              <button class="mini-btn" id="otpSimBtn" data-i="sc2_btn">试一下验证码提醒</button>
             </div>
           </div>
 
@@ -533,7 +533,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
               </button>
             </div>
             <div class="scene-bar">
-              <span id="cardHint" data-i="sc3_hint">点击左侧相纸测试去 Markdown 复制；点击右侧密钥卡临时显影 3 秒。</span>
+              <span id="cardHint" data-i="sc3_hint">点左边相纸试试复制效果；点右边密钥卡临时翻看 3 秒。</span>
               <button class="mini-btn active" id="stripMdToggle" aria-pressed="true" data-i="sc3_btn">去 Markdown：开</button>
             </div>
           </div>
@@ -546,47 +546,47 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
   <section class="sec" id="download">
     <div class="wrap">
       <div class="sec-head">
-        <h2 data-i="dl_h2">四个平台，各自原生。</h2>
-        <p data-i="dl_sub">任选一台电脑创建 E2EE 同步组，点「添加新设备」打开 2 分钟配对窗，核对 6 位校验码即完成绑定。</p>
+        <h2 data-i="dl_h2">下载安装</h2>
+        <p data-i="dl_sub">先在任意一台电脑上建好同步组，其他设备扫码并核对 6 位数字就能加入。</p>
       </div>
 
       <div class="dl-grid">
-        <a class="dl-card" data-os="mac" href="https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg">
+        <a class="dl-card" data-os="mac" href="/downloads/PolaClip-1.0.0.dmg">
           <div class="dl-top">
             <span class="dl-os">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
               macOS
             </span>
-            <span class="dl-tag">Universal</span>
+            <span class="dl-tag">v1.0.0 · Build 6</span>
           </div>
           <span class="dl-file">PolaClip-1.0.0.dmg</span>
-          <p class="dl-desc" data-i="dl_mac">macOS 14+（Apple Silicon &amp; Intel），Apple 公证签名，拖入 Applications 即用。</p>
+          <p class="dl-desc" data-i="dl_mac">macOS 14 及以上（Apple 芯片 / Intel 通用），已通过 Apple 公证，拖进应用程序即可使用。</p>
           <span class="dl-go"><span data-i="dl_act_mac">下载 DMG</span><span>↓</span></span>
         </a>
 
-        <a class="dl-card" data-os="win" href="https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip-Windows.zip">
+        <a class="dl-card" data-os="win" href="/downloads/PolaClip-Windows.zip">
           <div class="dl-top">
             <span class="dl-os">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>
               Windows
             </span>
-            <span class="dl-tag">Win 10/11</span>
+            <span class="dl-tag">v1.0.0 · Build 6</span>
           </div>
           <span class="dl-file">PolaClip-Windows.zip</span>
-          <p class="dl-desc" data-i="dl_win">解压后双击 Install-PolaClip.cmd 一键编译安装，无需管理员权限，自动对接 .NET 4.8。</p>
-          <span class="dl-go"><span data-i="dl_act_win">下载一键包</span><span>↓</span></span>
+          <p class="dl-desc" data-i="dl_win">Windows 10 / 11，解压后双击 Install-PolaClip.cmd 自动安装，不需要管理员权限。</p>
+          <span class="dl-go"><span data-i="dl_act_win">下载安装包</span><span>↓</span></span>
         </a>
 
-        <a class="dl-card" data-os="and" href="https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip.apk">
+        <a class="dl-card" data-os="and" href="/downloads/PolaClip.apk">
           <div class="dl-top">
             <span class="dl-os">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
               Android
             </span>
-            <span class="dl-tag">Fold 适配</span>
+            <span class="dl-tag">v1.0.0 · Build 4</span>
           </div>
           <span class="dl-file">PolaClip.apk</span>
-          <p class="dl-desc" data-i="dl_and">Android 8+，原生适配大折叠屏双栏画廊与通知验证码 60 秒直达电脑。</p>
+          <p class="dl-desc" data-i="dl_and">Android 8 及以上，适配折叠屏双栏显示，支持自动抓取短信验证码发给电脑。</p>
           <span class="dl-go"><span data-i="dl_act_and">下载 APK</span><span>↓</span></span>
         </a>
 
@@ -596,44 +596,44 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M10 5h4"/></svg>
               iOS
             </span>
-            <span class="dl-tag">TestFlight</span>
+            <span class="dl-tag">v1.0.0 · Build 5</span>
           </div>
-          <span class="dl-file">io.github.ctrixin.polaclip</span>
-          <p class="dl-desc" data-i="dl_ios">iOS 17+，包含拍立得主 App、零联网隔离的快捷键盘与系统分享扩展。</p>
-          <span class="dl-go"><span data-i="dl_act_ios">加入 TestFlight</span><span>→</span></span>
+          <span class="dl-file">TestFlight</span>
+          <p class="dl-desc" data-i="dl_ios">iOS 17 及以上，含主应用、系统分享菜单，以及离线隔离的快捷粘贴键盘。</p>
+          <span class="dl-go"><span data-i="dl_act_ios">打开 TestFlight</span><span>→</span></span>
         </a>
       </div>
 
       <p class="dl-foot" data-ih="dl_foot">
-        <span>安装包托管于 GitHub Releases；全端采用 Protocol v3（<code>polaclip://v3/pair</code>），旧版未加密配对码已停止支持。</span>
+        <span>以上为本站直链安装包；如需核对版本，可在任意客户端「设置 → 关于 PolaClip」查看版本号。</span>
       </p>
     </div>
   </section>
 
-  <!-- Relay & Protocol Spec Sheet -->
+  <!-- Relay & Technical Spec Sheet -->
   <section class="sec" id="relay">
     <div class="wrap">
       <div class="sec-head">
-        <h2 data-i="rel_h2">只转发密文，一条命令自建。</h2>
-        <p data-ih="rel_sub">跨网络默认使用开源公共盲中继 <span class="mono">https://polaclip.evilsngx.ccwu.cc</span>，无需注册账号；同一局域网设备自动走本机 Hub 直连。</p>
+        <h2 data-i="rel_h2">中继只传密文，也可以自己部署。</h2>
+        <p data-ih="rel_sub">跨网络同步默认走公共中继 <span class="mono">https://polaclip.evilsngx.ccwu.cc</span>，装好就能用；手机和电脑连着同一个 Wi-Fi 时自动走局域网直连。</p>
       </div>
 
       <div class="spec-grid">
         <div class="spec-box">
-          <h3 data-i="rel_box1_h">零知识设计 · 随时切自建</h3>
-          <p data-i="rel_box1_p">所有剪贴板正文、图片、设备名与局域网地址均在本机以 AES-256-GCM 加密后发出，中继无密钥也无法留存明文。</p>
+          <h3 data-i="rel_box1_h">为什么放心用公共中继</h3>
+          <p data-i="rel_box1_p">剪贴板里的文字、图片和设备信息在离开本机前就已经加密，中继服务器没有密钥，看不到你复制了什么。</p>
           <ul class="spec-points">
             <li>
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
-              <span data-i="rel_p1">剪贴密文仅驻留内存最多 10 分钟，不落盘、重启即清空。</span>
+              <span data-i="rel_p1">密文只在内存里暂存最多 10 分钟，不写硬盘，重启即清空。</span>
             </li>
             <li>
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
-              <span data-i="rel_p2">6 位 SAS 限时配对窗，踢出设备即永久吊销并原子轮换组密钥（epoch +1）。</span>
+              <span data-i="rel_p2">添加新设备需要 2 分钟内面对面核对 6 位数字；移除设备后立即失效，旧设备再也收不到新内容。</span>
             </li>
             <li>
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
-              <span data-i="rel_p3">无注册、无邮箱手机号；重要或大流量团队场景可在自有 VPS 一键启动私有中继。</span>
+              <span data-i="rel_p3">不注册账号、不绑手机号；如果在内网或有大流量需求，一条命令就能在自己的服务器上起私有中继。</span>
             </li>
           </ul>
           <div class="cmd-row">
@@ -643,19 +643,19 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
         </div>
 
         <div class="spec-box">
-          <h3 data-i="rel_box2_h">公共中继公开限额</h3>
+          <h3 data-i="rel_box2_h">公共中继使用限制</h3>
           <table class="limits">
             <tbody>
               <tr><th data-i="lim_t">单条文字 / 验证码</th><td>256 KiB</td></tr>
               <tr><th data-i="lim_i">单张图片</th><td>5 MiB</td></tr>
               <tr><th data-i="lim_d">每组设备上限</th><td>6 devices</td></tr>
-              <tr><th data-i="lim_m">每组速率</th><td>60 clips / min</td></tr>
-              <tr><th data-i="lim_b">每组每日密文流量</th><td>200 MiB / day</td></tr>
-              <tr><th data-i="lim_h">内存历史保留</th><td>10 min</td></tr>
+              <tr><th data-i="lim_m">每组发送频率</th><td>60 / min</td></tr>
+              <tr><th data-i="lim_b">每组每日流量</th><td>200 MiB / day</td></tr>
+              <tr><th data-i="lim_h">内存暂存时间</th><td>10 min</td></tr>
               <tr><th data-i="lim_r">单 IP 每小时新建组</th><td>5 rooms / hr</td></tr>
             </tbody>
           </table>
-          <p class="limits-note" data-i="lim_lan">同一局域网 Hub 直连不受上述中继限额限制（单条支持最高 12 MiB）。</p>
+          <p class="limits-note" data-i="lim_lan">同一 Wi-Fi 下的局域网直连不受这些限制（单条最高 12 MiB）。</p>
         </div>
       </div>
     </div>
@@ -683,78 +683,78 @@ var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelect
 
 var I18N={
   zh:{
-    brand_zh:"拍立贴",nav_exp:"交互",nav_dl:"下载",nav_relay:"加密与中继",nav_get:"免费下载",
-    hero_h1:'屏幕顶边的<span class="dash" aria-hidden="true"></span>拍立得剪贴板',
-    hero_lede:"截图无声滑入刘海，光标轻停顶边正中落下暗盒。macOS、Windows、Android 与 iOS 四端原生构建，端到端加密同步，开源免费。",
-    cta_mac:"下载 macOS 版",cta_win:"下载 Windows 版",cta_and:"下载 Android APK",cta_ios:"获取 iOS TestFlight",
-    cta_all:"全部 4 个平台",cta_gh:"GitHub",
-    m_notary:"Apple 公证签名 · Win 免管理员安装",m_e2ee:"Protocol v3 端到端加密",m_relay:"内置公共中继 · 同网局域网直连",
-    exp_h2:"收得干脆，同步无感，投屏隐身。",exp_sub:"没有喧宾夺主的弹窗，也不抢占双屏和侧边标签栏。点选左侧查看三项核心体验。",
-    sc1_t:"刘海朱红微光与防投屏隐身",sc1_p:"截图或复制图片绝不自动弹抽屉，仅在物理刘海或顶边轻闪 0.6 秒朱红微光；窗口默认对腾讯会议、录屏与投屏完全不可见。",
-    sc1_mask:"会议投屏与系统录屏视角：PolaClip 暗盒、微光提示与设置窗完全隐身，同事只看到你的正常桌面。",
-    sc1_bar_b:"实机防社死保护",sc1_bar_s:"菜单栏可一键临时关闭，兼容远程桌面",sc1_btn:"切换同事投屏视角",sc1_btn_back:"切回你的屏幕视角",
-    sc2_t:"四端打通与验证码 60 秒自焚",sc2_p:"Mac、Windows、Android 折叠屏与 iPhone 经 6 位校验码加密入组；拖到顶部设备口定向发送，安卓短信验证码直达电脑且 60 秒自动销毁。",
-    sc2_bar_b:"同 Wi-Fi 优先局域网 Hub 直连",sc2_bar_s:"远端内容默认不覆盖本机剪贴板",sc2_btn:"模拟安卓收到验证码",
-    sc3_t:"拍立得相纸卡片与去 Markdown 复制",sc3_p:"点卡片盖红章即刻复制并收起；默认自动剥离 Markdown 标记发微信更干净；密钥卡背面朝上，按住 Option 临时查看。",
-    sc3_hint:"点击左侧相纸测试去 Markdown 复制；点击右侧密钥卡临时显影 3 秒。",
+    brand_zh:"拍立贴",nav_exp:"用法",nav_dl:"下载",nav_relay:"加密与中继",nav_get:"下载",
+    hero_h1:'藏在屏幕顶边的<span class="dash" aria-hidden="true"></span>拍立得剪贴板',
+    hero_lede:"截完图自动收进顶边，鼠标移上去停一下就落出抽屉。支持 Mac、Windows、Android 和 iPhone，端到端加密，不用注册就能用。",
+    cta_mac:"下载 macOS 版",cta_win:"下载 Windows 版",cta_and:"下载 Android APK",cta_ios:"打开 iOS TestFlight",
+    cta_all:"其他系统",cta_gh:"GitHub",
+    m_notary:"免费开源 · 不用注册账号",m_e2ee:"端到端加密同步",m_relay:"同一 Wi-Fi 自动走局域网",
+    exp_h2:"平时不打扰，用时就在手边。",exp_sub:"不弹大窗打断工作，也不挡双屏切换和浏览器侧边栏。",
+    sc1_t:"截图不弹窗，投屏也不露馅",sc1_p:"截图或复制图片时，只在屏幕顶边闪一下红线提醒你收好了，不会突然弹出抽屉。开会共享屏幕或录屏时，窗口默认对别人不可见。",
+    sc1_mask:"对方在腾讯会议或录屏里看到的画面：PolaClip 抽屉、提示条和设置窗口都会自动隐藏，只露出你的正常桌面。",
+    sc1_bar_b:"默认对录屏和投屏隐身",sc1_bar_s:"远程控制电脑时，菜单栏可一键关掉",sc1_btn:"看看对方投屏视角",sc1_btn_back:"切回你的屏幕视角",
+    sc2_t:"手机电脑互传，验证码自动贴",sc2_p:"Mac、Windows、Android 和 iPhone 扫码核对 6 位数字就能连在一起。把图片拖到顶边发给指定设备，手机收到短信验证码会直接送到电脑剪贴板，60 秒后清掉。",
+    sc2_bar_b:"连着同一 Wi-Fi 自动走局域网",sc2_bar_s:"别人发来的内容默认不覆盖你正在用的剪贴板",sc2_btn:"试一下验证码提醒",
+    sc3_t:"拍立得卡片，顺手去掉 Markdown",sc3_p:"每条记录是一张小相纸，点一下就复制并收起。复制带星号、井号的 Markdown 文本时默认自动洗成纯文字，贴微信更干净；密码和 Token 会反扣着，按住 Option 才翻开。",
+    sc3_hint:"点左边相纸试试复制效果；点右边密钥卡临时翻看 3 秒。",
     sc3_btn_on:"去 Markdown：开",sc3_btn_off:"去 Markdown：关",
-    dl_h2:"四个平台，各自原生。",dl_sub:"任选一台电脑创建 E2EE 同步组，点「添加新设备」打开 2 分钟配对窗，核对 6 位校验码即完成绑定。",
-    dl_mac:"macOS 14+（Apple Silicon & Intel），Apple 公证签名，拖入 Applications 即用。",
-    dl_win:"解压后双击 Install-PolaClip.cmd 一键编译安装，无需管理员权限，自动对接 .NET 4.8。",
-    dl_and:"Android 8+，原生适配大折叠屏双栏画廊与通知验证码 60 秒直达电脑。",
-    dl_ios:"iOS 17+，包含拍立得主 App、零联网隔离的快捷键盘与系统分享扩展。",
-    dl_act_mac:"下载 DMG",dl_act_win:"下载一键包",dl_act_and:"下载 APK",dl_act_ios:"加入 TestFlight",
-    dl_foot:'<span>安装包托管于 GitHub Releases；全端采用 Protocol v3（<code>polaclip://v3/pair</code>），旧版未加密配对码已停止支持。</span>',
-    rel_h2:"只转发密文，一条命令自建。",
-    rel_sub:'跨网络默认使用开源公共盲中继 <span class="mono">https://polaclip.evilsngx.ccwu.cc</span>，无需注册账号；同一局域网设备自动走本机 Hub 直连。',
-    rel_box1_h:"零知识设计 · 随时切自建",rel_box1_p:"所有剪贴板正文、图片、设备名与局域网地址均在本机以 AES-256-GCM 加密后发出，中继无密钥也无法留存明文。",
-    rel_p1:"剪贴密文仅驻留内存最多 10 分钟，不落盘、重启即清空。",
-    rel_p2:"6 位 SAS 限时配对窗，踢出设备即永久吊销并原子轮换组密钥（epoch +1）。",
-    rel_p3:"无注册、无邮箱手机号；重要或大流量团队场景可在自有 VPS 一键启动私有中继。",
-    copy_cmd:"复制",copied_cmd:"已复制自建命令",
-    rel_box2_h:"公共中继公开限额",lim_t:"单条文字 / 验证码",lim_i:"单张图片",lim_d:"每组设备上限",lim_m:"每组速率",lim_b:"每组每日密文流量",lim_h:"内存历史保留",lim_r:"单 IP 每小时新建组",
-    lim_lan:"同一局域网 Hub 直连不受上述中继限额限制（单条支持最高 12 MiB）。",
+    dl_h2:"下载安装",dl_sub:"先在任意一台电脑上建好同步组，其他设备扫码并核对 6 位数字就能加入。",
+    dl_mac:"macOS 14 及以上（Apple 芯片 / Intel 通用），已通过 Apple 公证，拖进应用程序即可使用。",
+    dl_win:"Windows 10 / 11，解压后双击 Install-PolaClip.cmd 自动安装，不需要管理员权限。",
+    dl_and:"Android 8 及以上，适配折叠屏双栏显示，支持自动抓取短信验证码发给电脑。",
+    dl_ios:"iOS 17 及以上，含主应用、系统分享菜单，以及离线隔离的快捷粘贴键盘。",
+    dl_act_mac:"下载 DMG",dl_act_win:"下载安装包",dl_act_and:"下载 APK",dl_act_ios:"打开 TestFlight",
+    dl_foot:'<span>以上为本站直链安装包；如需核对版本，可在任意客户端「设置 → 关于 PolaClip」查看版本号。</span>',
+    rel_h2:"中继只传密文，也可以自己部署。",
+    rel_sub:'跨网络同步默认走公共中继 <span class="mono">https://polaclip.evilsngx.ccwu.cc</span>，装好就能用；手机和电脑连着同一个 Wi-Fi 时自动走局域网直连。',
+    rel_box1_h:"为什么放心用公共中继",rel_box1_p:"剪贴板里的文字、图片和设备信息在离开本机前就已经加密，中继服务器没有密钥，看不到你复制了什么。",
+    rel_p1:"密文只在内存里暂存最多 10 分钟，不写硬盘，重启即清空。",
+    rel_p2:"添加新设备需要 2 分钟内面对面核对 6 位数字；移除设备后立即失效，旧设备再也收不到新内容。",
+    rel_p3:"不注册账号、不绑手机号；如果在内网或有大流量需求，一条命令就能在自己的服务器上起私有中继。",
+    copy_cmd:"复制",copied_cmd:"已复制部署命令",
+    rel_box2_h:"公共中继使用限制",lim_t:"单条文字 / 验证码",lim_i:"单张图片",lim_d:"每组设备上限",lim_m:"每组发送频率",lim_b:"每组每日流量",lim_h:"内存暂存时间",lim_r:"单 IP 每小时新建组",
+    lim_lan:"同一 Wi-Fi 下的局域网直连不受这些限制（单条最高 12 MiB）。",
     foot_lic:"MIT License · 基于 Tendedero 与 Clipline 演进，PolaClip © CtriXin",foot_relay:"自建中继文档",
-    otp_t:"验证码已就绪 · 60 秒后自动清除",otp_s:"来自 Z Fold · 按 ⌘V / Ctrl+V 直接粘贴，不写入历史",
-    toast_md_clean:"已复制纯文本（已自动去除 Markdown 标记）",toast_md_raw:"已复制原文（保留 Markdown 格式）",
-    toast_key:"密钥卡显影 3 秒后自动翻回背面"
+    otp_t:"验证码已复制 · 60 秒后自动清空",otp_s:"来自 Android · 直接按 ⌘V / Ctrl+V 粘贴，不留历史",
+    toast_md_clean:"已复制纯文本（去掉了 Markdown 符号）",toast_md_raw:"已复制原文（保留 Markdown 格式）",
+    toast_key:"密钥卡翻开 3 秒后会自动扣回"
   },
   en:{
-    brand_zh:"",nav_exp:"Experience",nav_dl:"Download",nav_relay:"Relay & E2EE",nav_get:"Download",
+    brand_zh:"",nav_exp:"How it works",nav_dl:"Download",nav_relay:"Privacy & Relay",nav_get:"Download",
     hero_h1:'Top-edge<span class="dash" aria-hidden="true"></span>Polaroid clipboard',
-    hero_lede:"Screenshots slip quietly into the notch; hover top-center to drop a frosted Polaroid tray. Native macOS, Windows, Android & iOS apps with zero-knowledge E2EE sync.",
-    cta_mac:"Download for macOS",cta_win:"Download for Windows",cta_and:"Download Android APK",cta_ios:"Join iOS TestFlight",
-    cta_all:"All 4 platforms",cta_gh:"GitHub",
-    m_notary:"Apple Notarized · No Windows Admin",m_e2ee:"Protocol v3 End-to-End Encrypted",m_relay:"Built-in public relay · LAN direct fast path",
-    exp_h2:"Quiet capture. Seamless sync. Invisible on screen share.",exp_sub:"No intrusive popups, zero collision with multi-monitor edges or vertical browser tabs.",
-    sc1_t:"Notch vermilion glow & capture privacy",sc1_p:"Screenshots never pop the tray open—just a 0.6s vermilion hairline breath along the notch. All trays and settings stay invisible to screen sharing and recording by default.",
-    sc1_mask:"Colleague screen-share view: PolaClip trays, notch feedback, and Settings vanish completely while remaining crystal clear on your display.",
-    sc1_bar_b:"Screen-share privacy on by default",sc1_bar_s:"One-click menu bar toggle for remote desktop",sc1_btn:"Preview screen-share view",sc1_btn_back:"Back to your screen view",
-    sc2_t:"Four-platform E2EE & 60s auto-burn OTP",sc2_p:"Bind macOS, Windows, foldable Android & iOS with a 6-digit SAS code. Drag any print onto a device port to send directly; Android SMS OTPs land on your desktop and burn in 60s.",
-    sc2_bar_b:"LAN Hub direct on same Wi-Fi",sc2_bar_s:"Remote clips never clobber local clipboard by default",sc2_btn:"Simulate Android OTP",
-    sc3_t:"Tactile Polaroid prints & clean Markdown copy",sc3_p:"Click to stamp COPIED and dismiss; automatically strips Markdown symbols for clean pasting into chat; API keys stay face-down until Option-peeked.",
-    sc3_hint:"Click the left card to test clean copy; click the right secret card to peek for 3 seconds.",
+    hero_lede:"Screenshots tuck quietly into the top edge. Hover top-center to drop the tray. Native apps for Mac, Windows, Android and iPhone with end-to-end encryption and no account required.",
+    cta_mac:"Download for macOS",cta_win:"Download for Windows",cta_and:"Download Android APK",cta_ios:"Open iOS TestFlight",
+    cta_all:"Other platforms",cta_gh:"GitHub",
+    m_notary:"Free & open source · No account",m_e2ee:"End-to-end encrypted",m_relay:"Automatic LAN direct on same Wi-Fi",
+    exp_h2:"Out of the way until you need it.",exp_sub:"No popups stealing focus, and never in the way of sidebars or second monitors.",
+    sc1_t:"Quiet screenshots, invisible on screen share",sc1_p:"Taking a screenshot flashes a brief red hairline along the top edge instead of popping open a window. Trays and settings stay hidden during screen sharing and screen recording.",
+    sc1_mask:"What others see on a call or recording: PolaClip trays, indicators, and settings disappear completely while remaining clear on your own screen.",
+    sc1_bar_b:"Hidden from screen sharing by default",sc1_bar_s:"Toggle off in the menu bar when using remote desktop",sc1_btn:"Preview screen-share view",sc1_btn_back:"Back to your view",
+    sc2_t:"Sync across devices & auto-paste OTPs",sc2_p:"Scan a QR code and confirm 6 digits to link Mac, Windows, Android, and iPhone. Drag prints to send to a specific device; SMS verification codes from Android land ready to paste and clear after 60s.",
+    sc2_bar_b:"Direct over LAN on the same Wi-Fi",sc2_bar_s:"Incoming clips never overwrite your local clipboard",sc2_btn:"Try OTP preview",
+    sc3_t:"Polaroid cards that clean up Markdown",sc3_p:"Click any card to copy and dismiss. Strips Markdown formatting by default so pasted text stays clean in chat apps. Passwords and API keys stay face-down until you hold Option.",
+    sc3_hint:"Click the left card to test copying; click the right card to peek for 3 seconds.",
     sc3_btn_on:"Strip Markdown: On",sc3_btn_off:"Strip Markdown: Off",
-    dl_h2:"Four platforms, built native.",dl_sub:"Create an E2EE sync group on any computer, open the 2-minute Add Device window, and confirm the 6-digit SAS code.",
-    dl_mac:"macOS 14+ (Apple Silicon & Intel), Apple-notarized Universal build. Drag into Applications.",
-    dl_win:"Extract and double-click Install-PolaClip.cmd. No admin privileges needed; builds natively on .NET 4.8.",
-    dl_and:"Android 8+, adaptive multi-column layout for foldables + 60s SMS OTP forwarding to desktop.",
-    dl_ios:"iOS 17+, includes Polaroid feed, zero-network isolated keyboard extension & Share sheet.",
+    dl_h2:"Download",dl_sub:"Create a sync group on one computer, then scan the QR code and confirm 6 digits on your other devices.",
+    dl_mac:"macOS 14+ (Apple Silicon & Intel), Apple-notarized. Drag into Applications.",
+    dl_win:"Windows 10 / 11. Unzip and run Install-PolaClip.cmd — no admin rights required.",
+    dl_and:"Android 8+, two-column layout for foldables and automatic SMS OTP forwarding.",
+    dl_ios:"iOS 17+, includes the Polaroid feed, Share extension, and offline-isolated keyboard.",
     dl_act_mac:"Download DMG",dl_act_win:"Download Zip",dl_act_and:"Download APK",dl_act_ios:"Open TestFlight",
-    dl_foot:'<span>Releases are hosted on GitHub Releases. Protocol v3 (<code>polaclip://v3/pair</code>) replaces legacy unencrypted pairing codes.</span>',
-    rel_h2:"Ciphertext-only relay. Self-host in one command.",
-    rel_sub:'Cross-network sync defaults to the open-source blind relay <span class="mono">https://polaclip.evilsngx.ccwu.cc</span> with no accounts; same-Wi-Fi devices connect directly over your local Hub.',
-    rel_box1_h:"Zero-knowledge · Bring your own relay anytime",rel_box1_p:"Clipboard text, images, device names and LAN hints are encrypted on-device with AES-256-GCM before leaving your machine.",
-    rel_p1:"Encrypted clips stay in RAM for at most 10 minutes—never written to disk.",
-    rel_p2:"Timed 6-digit SAS pairing window; kicking a device revokes credentials and rotates the group key atomically.",
-    rel_p3:"No sign-up, email or phone required. Spin up a private relay on any VPS with one command.",
-    copy_cmd:"Copy",copied_cmd:"Self-host command copied",
-    rel_box2_h:"Public relay limits",lim_t:"Text / OTP clip",lim_i:"Image clip",lim_d:"Devices per group",lim_m:"Rate per group",lim_b:"Daily ciphertext budget",lim_h:"Memory retention",lim_r:"New groups per IP",
-    lim_lan:"Direct LAN Hub transfers bypass relay quotas (up to 12 MiB per item).",
+    dl_foot:'<span>Direct downloads hosted here. Check your installed build anytime in Settings → About PolaClip.</span>',
+    rel_h2:"Ciphertext-only relay, or host your own.",
+    rel_sub:'Cross-network sync uses <span class="mono">https://polaclip.evilsngx.ccwu.cc</span> out of the box. Devices on the same Wi-Fi connect directly over LAN.',
+    rel_box1_h:"Why the public relay can't read your clips",rel_box1_p:"Text, images, and device metadata are encrypted with AES-256-GCM before leaving your device. The relay never has the key.",
+    rel_p1:"Encrypted items stay in RAM for up to 10 minutes and are never written to disk.",
+    rel_p2:"New devices confirm a 6-digit code within 2 minutes; removing a device cuts off access immediately.",
+    rel_p3:"No sign-up, email, or phone number. Run your own private relay on any VPS with one command.",
+    copy_cmd:"Copy",copied_cmd:"Command copied",
+    rel_box2_h:"Public relay limits",lim_t:"Text / OTP",lim_i:"Image",lim_d:"Devices per group",lim_m:"Rate per group",lim_b:"Daily budget",lim_h:"RAM retention",lim_r:"New groups per IP",
+    lim_lan:"Direct LAN sync has no relay quota (up to 12 MiB per item).",
     foot_lic:"MIT License · Evolved from Tendedero & Clipline; PolaClip © CtriXin",foot_relay:"Relay docs",
-    otp_t:"OTP ready · auto-burns in 60s",otp_s:"From Z Fold · Press ⌘V / Ctrl+V to paste (excluded from history)",
-    toast_md_clean:"Copied clean text (Markdown stripped)",toast_md_raw:"Copied raw Markdown",
-    toast_key:"Secret card revealed for 3 seconds"
+    otp_t:"OTP copied · clears in 60s",otp_s:"From Android · Press ⌘V / Ctrl+V to paste (not saved to history)",
+    toast_md_clean:"Copied plain text (Markdown stripped)",toast_md_raw:"Copied raw Markdown",
+    toast_key:"Revealed for 3 seconds"
   }
 };
 
@@ -782,9 +782,9 @@ function detectOS(){
 }
 
 var OS_MAP={
-  mac:{href:"https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg",key:"cta_mac"},
-  win:{href:"https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip-Windows.zip",key:"cta_win"},
-  and:{href:"https://github.com/ctrixin/polaclip/releases/latest/download/PolaClip.apk",key:"cta_and"},
+  mac:{href:"/downloads/PolaClip-1.0.0.dmg",key:"cta_mac"},
+  win:{href:"/downloads/PolaClip-Windows.zip",key:"cta_win"},
+  and:{href:"/downloads/PolaClip.apk",key:"cta_and"},
   ios:{href:"https://testflight.apple.com/",key:"cta_ios"}
 };
 var visitorOS = detectOS();
