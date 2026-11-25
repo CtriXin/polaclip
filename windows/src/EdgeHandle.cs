@@ -13,21 +13,22 @@ namespace PolaClip
     /// Shows 60fps dwell progress (8% -> 100%) in warm vermilion #FF5A36, and lights up in Settings adjust mode.
     sealed class EdgeHandleWindow : ScreenWindow
     {
-        static readonly Color Brand = Color.FromRgb(0xFF, 0x5A, 0x36);
-        static readonly Color BrandWarm = Color.FromRgb(0xFF, 0x94, 0x72);
+        // Aligned with macOS EdgeHandleView.adjustBlue (#3D8FFF)
+        static readonly Color Brand = Color.FromRgb(0x3D, 0x8F, 0xFF);
+        static readonly Color BrandLight = Color.FromRgb(0x88, 0xBD, 0xFF);
 
         public EdgeZone Zone { get; private set; }
         readonly Grid root = new Grid();
         readonly Border line = new Border { CornerRadius = new CornerRadius(2), Opacity = 0.08 };
         readonly Border progressBar = new Border { CornerRadius = new CornerRadius(2), Opacity = 0 };
         readonly ScaleTransform dotScale = new ScaleTransform(1, 1);
-        readonly Ellipse dot = new Ellipse { Width = 3.5, Height = 3.5, Fill = new SolidColorBrush(Brand), Opacity = 0.45, IsHitTestVisible = false, RenderTransformOrigin = new Point(0.5, 0.5) };
+        readonly Ellipse dot = new Ellipse { Width = 3.5, Height = 3.5, Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x5A, 0x36)), Opacity = 0.55, IsHitTestVisible = false, RenderTransformOrigin = new Point(0.5, 0.5) };
         readonly Border glow = new Border { CornerRadius = new CornerRadius(2), Opacity = 0, IsHitTestVisible = false };
-        readonly Border band = new Border { Background = new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0x5A, 0x36)), CornerRadius = new CornerRadius(4), Visibility = Visibility.Collapsed };
+        readonly Border band = new Border { Background = new SolidColorBrush(Color.FromArgb(0x88, 0x3D, 0x8F, 0xFF)), CornerRadius = new CornerRadius(4), Visibility = Visibility.Collapsed };
         readonly Rectangle hitPreview = new Rectangle
         {
-            Stroke = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0x5A, 0x36)), StrokeThickness = 1, StrokeDashArray = new DoubleCollection(new[] { 3.0, 3.0 }),
-            Fill = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0x5A, 0x36)), Visibility = Visibility.Collapsed
+            Stroke = new SolidColorBrush(Color.FromArgb(0xCC, 0x3D, 0x8F, 0xFF)), StrokeThickness = 1, StrokeDashArray = new DoubleCollection(new[] { 3.0, 3.0 }),
+            Fill = new SolidColorBrush(Color.FromArgb(0x1E, 0x3D, 0x8F, 0xFF)), Visibility = Visibility.Collapsed
         };
         readonly Canvas ticks = new Canvas { Visibility = Visibility.Collapsed, IsHitTestVisible = false };
 
@@ -56,9 +57,9 @@ namespace PolaClip
 
             line.Background = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
             dot.RenderTransform = dotScale;
-            glow.Background = new LinearGradientBrush(BrandWarm, Brand, 0);
+            glow.Background = new LinearGradientBrush(BrandLight, Brand, 0);
             glow.Effect = new DropShadowEffect { Color = Brand, BlurRadius = 14, ShadowDepth = 0, Opacity = 0.9 };
-            progressBar.Background = new LinearGradientBrush(BrandWarm, Brand, 0);
+            progressBar.Background = new LinearGradientBrush(BrandLight, Brand, 0);
             progressBar.Effect = new DropShadowEffect { Color = Brand, BlurRadius = 10, ShadowDepth = 0, Opacity = 0.85 };
 
             var hit = new Rectangle { Fill = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) };

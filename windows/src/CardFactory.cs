@@ -31,12 +31,12 @@ namespace PolaClip
                     Dark = true,
                     Panel = Color.FromArgb(0xEE, 0x1D, 0x20, 0x28),
                     PanelEdge = Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF),
-                    Paper = Color.FromRgb(0x28, 0x27, 0x25),
-                    PaperEdge = Color.FromRgb(0x3B, 0x3A, 0x37),
-                    PhotoFrame = Color.FromRgb(0x1E, 0x1E, 0x1C),
-                    Ink = Color.FromRgb(0xF0, 0xEC, 0xE3),
-                    Muted = Color.FromRgb(0x9C, 0x99, 0x90),
-                    Rule = Color.FromArgb(0x28, 0xE6, 0xDF, 0xD2),
+                    Paper = Color.FromRgb(0x27, 0x2A, 0x32),
+                    PaperEdge = Color.FromRgb(0x3B, 0x3E, 0x48),
+                    PhotoFrame = Color.FromRgb(0x33, 0x36, 0x40),
+                    Ink = Color.FromRgb(0xEB, 0xE6, 0xDE),
+                    Muted = Color.FromRgb(0x9C, 0xA0, 0xAA),
+                    Rule = Color.FromArgb(0x26, 0xE6, 0xDF, 0xD2),
                     MarginRule = Color.FromArgb(0x45, 0xFF, 0x5A, 0x36),
                     Table = Color.FromRgb(0x18, 0x1A, 0x20),
                     Brand = Color.FromRgb(0xFF, 0x5A, 0x36)
@@ -46,13 +46,13 @@ namespace PolaClip
                     Dark = false,
                     Panel = Color.FromArgb(0xEC, 0xE9, 0xEE, 0xED),
                     PanelEdge = Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF),
-                    Paper = Color.FromRgb(0xFA, 0xF8, 0xF4),
-                    PaperEdge = Color.FromRgb(0xE6, 0xE2, 0xD8),
-                    PhotoFrame = Color.FromRgb(0xF5, 0xF2, 0xEC),
-                    Ink = Color.FromRgb(0x1E, 0x20, 0x24),
+                    Paper = Color.FromRgb(0xF9, 0xF6, 0xF0),
+                    PaperEdge = Color.FromRgb(0xE6, 0xE1, 0xD7),
+                    PhotoFrame = Color.FromRgb(0xFF, 0xFD, 0xF6),
+                    Ink = Color.FromRgb(0x29, 0x26, 0x24),
                     Muted = Color.FromRgb(0x76, 0x79, 0x80),
-                    Rule = Color.FromRgb(0xE8, 0xE3, 0xD9),
-                    MarginRule = Color.FromArgb(0x55, 0xE8, 0x7A, 0x64),
+                    Rule = Color.FromRgb(0xE8, 0xDF, 0xD0),
+                    MarginRule = Color.FromArgb(0x55, 0xEB, 0x4D, 0x38),
                     Table = Color.FromRgb(0xEC, 0xEC, 0xEB),
                     Brand = Color.FromRgb(0xFF, 0x5A, 0x36)
                 };
@@ -66,9 +66,9 @@ namespace PolaClip
         {
             Orientation = Orientation.Horizontal;
             VerticalAlignment = VerticalAlignment.Center;
-            Children.Add(MakeBar(Color.FromRgb(0xFF, 0x5A, 0x36)));
-            Children.Add(MakeBar(Color.FromRgb(0xF5, 0xA6, 0x23)));
-            Children.Add(MakeBar(Color.FromRgb(0x3D, 0x8F, 0xFF)));
+            Children.Add(MakeBar(Color.FromRgb(0xEB, 0x4D, 0x38))); // filmRed
+            Children.Add(MakeBar(Color.FromRgb(0xFA, 0xB8, 0x38))); // filmAmber
+            Children.Add(MakeBar(Color.FromRgb(0x33, 0x80, 0xEB))); // filmBlue
         }
 
         static Border MakeBar(Color c)

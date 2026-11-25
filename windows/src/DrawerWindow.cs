@@ -495,31 +495,50 @@ namespace PolaClip
             return stack;
         }
 
+        /// Matches macOS BrandMark: two overlapping Polaroids (muted back outline + warm paper front + #3D8FFF photo window).
         UIElement BuildBrandGlyph()
         {
-            var outer = new Border
+            var c = new Canvas
             {
-                Width = 18, Height = 18, CornerRadius = new CornerRadius(4),
-                Background = ModernTheme.B(theme.Dark ? Color.FromRgb(0x30, 0x34, 0x40) : Colors.White),
-                BorderBrush = ModernTheme.B(theme.Brand),
-                BorderThickness = new Thickness(1.5),
+                Width = 18, Height = 18,
                 Margin = new Thickness(0, 0, 8, 0),
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                SnapsToDevicePixels = true
             };
-            outer.Child = new Border
+            var back = new Rectangle
             {
-                Width = 8, Height = 6, CornerRadius = new CornerRadius(1.2),
-                Background = ModernTheme.B(theme.Brand),
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 2.5, 0, 0)
+                Width = 11.2, Height = 13.0, RadiusX = 2, RadiusY = 2,
+                Stroke = ModernTheme.B(theme.Muted), StrokeThickness = 1.2, Fill = Brushes.Transparent
             };
-            return outer;
+            Canvas.SetLeft(back, 5.4);
+            Canvas.SetTop(back, 0.4);
+            c.Children.Add(back);
+
+            var front = new Rectangle
+            {
+                Width = 11.2, Height = 13.6, RadiusX = 2, RadiusY = 2,
+                Fill = ModernTheme.B(Color.FromRgb(0xF9, 0xF6, 0xF0)),
+                Stroke = ModernTheme.B(theme.Ink), StrokeThickness = 1.3
+            };
+            Canvas.SetLeft(front, 1.4);
+            Canvas.SetTop(front, 3.6);
+            c.Children.Add(front);
+
+            var photo = new Rectangle
+            {
+                Width = 6.8, Height = 8.0, RadiusX = 0.8, RadiusY = 0.8,
+                Fill = ModernTheme.B(Color.FromRgb(0x3D, 0x8F, 0xFF))
+            };
+            Canvas.SetLeft(photo, 3.6);
+            Canvas.SetTop(photo, 5.8);
+            c.Children.Add(photo);
+            return c;
         }
 
         StackPanel BuildShelfTabs(PinboardStore pinboard)
         {
             var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            sp.Children.Add(MakeShelfPill("◷", PinboardStore.RecentTabName, "#4B83F6", activeShelf == PinboardStore.RecentTabName, () =>
+            sp.Children.Add(MakeShelfPill("◷", PinboardStore.RecentTabName, "#3D8FFF", activeShelf == PinboardStore.RecentTabName, () =>
             {
                 activeShelf = PinboardStore.RecentTabName;
                 Rebuild();
@@ -729,7 +748,7 @@ namespace PolaClip
             var b = new Border
             {
                 Width = 28, Height = 28, CornerRadius = new CornerRadius(14),
-                Background = active ? ModernTheme.B(mt.BrandSoft) : Brushes.Transparent,
+                Background = active ? ModernTheme.B(mt.VermilionSoft) : Brushes.Transparent,
                 Cursor = Cursors.Hand, ToolTip = tip, Margin = new Thickness(2, 0, 0, 0),
                 Child = tb
             };
@@ -1005,7 +1024,7 @@ namespace PolaClip
             dropText.HorizontalAlignment = HorizontalAlignment.Center;
             dropText.VerticalAlignment = VerticalAlignment.Center;
             dropOverlay.Background = ModernTheme.B(Color.FromArgb(0xD6, theme.Paper.R, theme.Paper.G, theme.Paper.B));
-            dropOverlay.BorderBrush = ModernTheme.B(theme.Brand);
+            dropOverlay.BorderBrush = ModernTheme.B(mt.Brand);
             dropOverlay.BorderThickness = new Thickness(2);
             dropOverlay.CornerRadius = new CornerRadius(22);
             dropOverlay.Child = dropText;

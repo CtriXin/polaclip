@@ -34,11 +34,13 @@ namespace PolaClip
         public Color TextSecondary;
         public Color TextMuted;
 
-        // Brand & semantic
-        public Color Brand;       // #FF5A36 Vermilion
+        // Brand & semantic (aligned 1:1 with macOS Paper.accent #3D8FFF + Paper.vermilion #FF5A36)
+        public Color Brand;       // #3D8FFF primary interactive accent (switches, sliders, tabs, primary buttons)
         public Color BrandHover;
         public Color BrandPressed;
         public Color BrandSoft;
+        public Color Vermilion;   // #FF5A36 Dieter Rams signature accent (peel corner, COPIED stamp, top glow, pin, secret)
+        public Color VermilionSoft;
         public Color Cobalt;
         public Color Success;
         public Color Warning;
@@ -80,11 +82,13 @@ namespace PolaClip
                     TextPrimary = Color.FromRgb(0xF3, 0xF4, 0xF6),
                     TextSecondary = Color.FromRgb(0x9C, 0xA3, 0xAF),
                     TextMuted = Color.FromRgb(0x6B, 0x72, 0x80),
-                    Brand = Color.FromRgb(0xFF, 0x5A, 0x36),
-                    BrandHover = Color.FromRgb(0xFF, 0x6E, 0x4E),
-                    BrandPressed = Color.FromRgb(0xE0, 0x48, 0x26),
-                    BrandSoft = Color.FromArgb(0x2B, 0xFF, 0x5A, 0x36),
-                    Cobalt = Color.FromRgb(0x4B, 0x83, 0xF6),
+                    Brand = Color.FromRgb(0x3D, 0x8F, 0xFF),
+                    BrandHover = Color.FromRgb(0x52, 0x9C, 0xFF),
+                    BrandPressed = Color.FromRgb(0x2A, 0x7A, 0xEC),
+                    BrandSoft = Color.FromArgb(0x28, 0x3D, 0x8F, 0xFF),
+                    Vermilion = Color.FromRgb(0xFF, 0x5A, 0x36),
+                    VermilionSoft = Color.FromArgb(0x28, 0xFF, 0x5A, 0x36),
+                    Cobalt = Color.FromRgb(0x3D, 0x8F, 0xFF),
                     Success = Color.FromRgb(0x2B, 0xB6, 0x73),
                     Warning = Color.FromRgb(0xF5, 0xA6, 0x23),
                     Danger = Color.FromRgb(0xF0, 0x5A, 0x5A),
@@ -105,10 +109,12 @@ namespace PolaClip
                 TextPrimary = Color.FromRgb(0x1A, 0x1D, 0x24),
                 TextSecondary = Color.FromRgb(0x6B, 0x72, 0x80),
                 TextMuted = Color.FromRgb(0x9C, 0xA3, 0xAF),
-                Brand = Color.FromRgb(0xFF, 0x5A, 0x36),
-                BrandHover = Color.FromRgb(0xEC, 0x4B, 0x28),
-                BrandPressed = Color.FromRgb(0xD4, 0x3D, 0x1D),
-                BrandSoft = Color.FromArgb(0x1E, 0xFF, 0x5A, 0x36),
+                Brand = Color.FromRgb(0x3D, 0x8F, 0xFF),
+                BrandHover = Color.FromRgb(0x2A, 0x7C, 0xEE),
+                BrandPressed = Color.FromRgb(0x1E, 0x6A, 0xD8),
+                BrandSoft = Color.FromArgb(0x24, 0x3D, 0x8F, 0xFF),
+                Vermilion = Color.FromRgb(0xFF, 0x5A, 0x36),
+                VermilionSoft = Color.FromArgb(0x20, 0xFF, 0x5A, 0x36),
                 Cobalt = Color.FromRgb(0x3D, 0x8F, 0xFF),
                 Success = Color.FromRgb(0x22, 0xA0, 0x62),
                 Warning = Color.FromRgb(0xD9, 0x77, 0x06),

@@ -295,7 +295,7 @@ namespace PolaClip
 
             var c1 = new StackPanel();
             c1.Children.Add(mt.SectionHeader("暗盒停靠与触发位置"));
-            c1.Children.Add(mt.SubText("调节本页参数时，屏幕边缘会同步亮起暖朱红光带与虚线命中区，所见即所得。"));
+            c1.Children.Add(mt.SubText("调节本页参数时，屏幕边缘会同步亮起蓝色光带与虚线命中区，所见即所得。"));
 
             CheckBox tEnable;
             c1.Children.Add(mt.ToggleRow("启用屏幕边缘触发条", "关闭后仍可通过 Ctrl+Alt+P 或系统托盘图标呼出暗盒", Settings.Get("edge.enabled", true), v =>
@@ -344,7 +344,7 @@ namespace PolaClip
             if (cfg.Placement == PlacementMode.Top)
             {
                 c2.Children.Add(mt.SectionHeader("顶边居中触发条几何"));
-                c2.Children.Add(mt.SubText("鼠标移到屏幕最顶边居中热区并停顿片刻，60fps 暖朱红进度光带充满即滑出横向拍立得暗盒。"));
+                c2.Children.Add(mt.SubText("鼠标移到屏幕最顶边居中热区并停顿片刻，60fps 蓝色进度光带充满即滑出横向拍立得暗盒。"));
                 c2.Children.Add(mt.SliderRow("热区宽度（% 屏宽）", 15, 60, cfg.TopWidthPct, 1,
                     v => string.Format(CultureInfo.InvariantCulture, "{0:0}%", v),
                     v => { if (!loading) { cfg.TopWidthPct = v; CommitTrigger(); } }, out s1, out b1));
