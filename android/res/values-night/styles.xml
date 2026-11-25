@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- PolaClip Warm Darkroom Charcoal (#181817) NoActionBar theme (1:1 aligned with iOS PolaTheme). -->
+    <style name="PolaTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">#181817</item>
+        <item name="android:navigationBarColor">#181817</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">#181817</item>
+        <item name="android:colorAccent">#FF5A36</item>
+        <item name="android:colorControlActivated">#FF5A36</item>
+    </style>
+
+    <style name="PolaSheet" parent="@android:style/Theme.DeviceDefault.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+        <item name="android:colorAccent">#FF5A36</item>
+    </style>
+
+    <style name="PolaQuick" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Activity</item>
+        <item name="android:colorAccent">#FF5A36</item>
+    </style>
+</resources>

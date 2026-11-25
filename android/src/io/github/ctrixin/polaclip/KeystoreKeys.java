@@ -12,6 +12,7 @@ final class KeystoreKeys {
 
     static final String ALIAS_STORE = "polaclip.board.v1";
     static final String ALIAS_TOKEN = "polaclip.token.v1";
+    static final String ALIAS_E2EE_KEY = "polaclip.e2ee.v1";
 
     static synchronized SecretKey getOrCreate(String alias) throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");

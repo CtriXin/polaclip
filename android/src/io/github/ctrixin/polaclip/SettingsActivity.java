@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -14,10 +15,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
+import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -27,13 +30,16 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Everything that is configuration rather than content: sync on/off, pairing (QR / pasted code / LAN auto-discovery
- * with a 6-digit PIN), online devices with kick / leave, sync policy, verification-code push, auto-copy
- * permissions, manual server settings and diagnostics. Opened from the ⚙ button on the home screen.
+ * Dieter Rams Ceramic White x Obsidian Settings screen (NoActionBar, 100% vector icons):
+ * - Sync status, live route indicator (LAN direct vs E2EE relay), online devices & kick/leave
+ * - Sydney Public E2EE Blind Relay: scan / paste polaclip://e2ee?... / one-click create room / masked invite reveal
+ * - LAN auto-discovery (6-digit PIN)
+ * - Sync & privacy policies (non-clobbering clipboard, syncSecrets=false default)
+ * - OTP push, auto-copy permissions, manual server fallback & local history housekeeping
  */
 public final class SettingsActivity extends Activity {
     private static final int REQ_QR_SCAN = 301;
-    /** How long 「显示」 reveals the pairing code / token before it is masked again. */
+    /** How long 「显示 10 秒」 reveals the pairing / E2EE invite URI before auto-masking. */
     static final long REVEAL_MS = 10_000L;
 
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -47,26 +53,39 @@ public final class SettingsActivity extends Activity {
 
     private Switch enableSwitch;
     private TextView statusView;
+    private LinearLayout routeBadge;
+    private ImageView routeIcon;
+    private TextView routeText;
     private TextView revokedView;
     private LinearLayout devicesBox;
-    private Button leaveBtn;
+    private LinearLayout leaveBtn;
+
+    private LinearLayout e2eeRoomBox;
+    private TextView e2eeRoomMeta;
+    private TextView pairCodeView;
+    private LinearLayout pairRevealBtn;
+    private boolean pairRevealed = false;
+    private final Runnable remaskPairing = this::maskPairing;
+
     private LinearLayout hostsBox;
     private TextView lanHint;
+
     private Switch nonClobberSwitch;
     private Switch otpSwitch;
     private Switch secretsSwitch;
-    private TextView pairCodeView;
-    private Button pairRevealBtn;
-    private boolean pairRevealed = false;
-    private final Runnable remaskPairing = this::maskPairing;
+
+    private ImageView otpIcon;
     private TextView otpStatus;
-    private Button otpAccessBtn;
+    private LinearLayout otpAccessBtn;
+
     private LinearLayout permBody;
     private TextView permSummaryView;
     private TextView permOverlayView;
     private TextView permAccessView;
+
     private LinearLayout cfgBody;
-    private TextView cfgToggle;
+    private TextView cfgToggleText;
+    private ImageView cfgChevron;
     private EditText hubInput;
     private EditText tokenInput;
     private EditText deviceInput;
@@ -79,6 +98,16 @@ public final class SettingsActivity extends Activity {
         SyncEngine.get().init(this);
         ui = new Ui(this);
         buildUi();
+        ui.applySystemBars(this);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        ui = new Ui(this);
+        buildUi();
+        ui.applySystemBars(this);
+        refreshUi();
     }
 
     @Override
@@ -91,7 +120,7 @@ public final class SettingsActivity extends Activity {
 
     @Override
     protected void onPause() {
-        maskPairing();                   // never leave the code revealed behind the recents screen
+        maskPairing();                   // never leave secrets revealed behind the recents screen
         SyncEngine.get().removeListener(syncListener);
         stopDiscovery();
         super.onPause();
@@ -109,9 +138,9 @@ public final class SettingsActivity extends Activity {
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK && data != null) {
             String qr = data.getStringExtra(QrScanActivity.EXTRA_QR_TEXT);
             if (SyncPrefs.parsePairing(qr) == null && !PairingParser.isE2eeInvite(qr)) {
-                Toast.makeText(this, "未识别到有效的 PolaClip 配对二维码", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "未识别到有效的 PolaClip 配对或 E2EE 房间二维码", Toast.LENGTH_LONG).show();
             } else {
-                PairingUi.confirmPairing(this, qr, "扫码配对成功，正在连接…", this::refreshUi);
+                PairingUi.confirmPairing(this, qr, "配对成功，正在连接…", this::refreshUi);
             }
         }
     }
@@ -127,7 +156,7 @@ public final class SettingsActivity extends Activity {
             rebuildHosts();
         });
         discovery.start();
-        h.postDelayed(this::rebuildHosts, 8500);   // flip the hint from "searching" to "nothing found"
+        h.postDelayed(this::rebuildHosts, 8500);
     }
 
     private void stopDiscovery() {
@@ -141,7 +170,7 @@ public final class SettingsActivity extends Activity {
         if (hosts.isEmpty()) {
             boolean waited = System.currentTimeMillis() - discoveryStartedAt > 8000;
             lanHint.setText(!browsing && waited
-                    ? "没有发现局域网主机。请确认 Mac 上的 PolaClip 已开启「作为主机」，并且与手机在同一个 Wi-Fi；也可以用上方的扫码 / 粘贴配对码。"
+                    ? "未发现局域网主机。请确认同一 Wi-Fi 下电脑已开启「作为主机」，或直接使用上方 E2EE 云同步房间。"
                     : "正在搜索同一 Wi-Fi 下的 PolaClip 主机…");
             lanHint.setVisibility(View.VISIBLE);
             return;
@@ -151,19 +180,30 @@ public final class SettingsActivity extends Activity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(ui.dp(12), ui.dp(10), ui.dp(10), ui.dp(10));
-            row.setBackground(ui.round(ui.chipBg(), 10, ui.border(), 1));
-            TextView name = ui.label("💻 " + host.label(), 14, ui.text(), true);
+            row.setPadding(ui.dp(12), ui.dp(11), ui.dp(10), ui.dp(11));
+            row.setBackground(ui.round(ui.subtleFill(), 12, ui.border(), 1));
+
+            ImageView ic = ui.icon(R.drawable.ic_laptop, 18, ui.muted());
+            ((LinearLayout.LayoutParams) ic.getLayoutParams()).rightMargin = ui.dp(10);
+            row.addView(ic);
+
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
+            TextView name = ui.label(host.label(), 14f, ui.text(), true);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(name);
             List<String> bases = host.baseUrls();
-            col.addView(ui.label(bases.isEmpty() ? "正在解析地址…" : bases.get(0).replace("http://", "") + " · 局域网直连", 11.5f, ui.muted(), false));
+            col.addView(ui.label(bases.isEmpty() ? "正在解析地址…" : bases.get(0).replace("http://", "") + " · 局域网直连",
+                    11.5f, ui.muted(), false));
             row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
-            Button go = ui.button("输入 PIN 连接", 1);
-            go.setTextSize(12.5f);
+
+            LinearLayout go = ui.actionButton(0, "PIN 连接", 2);
+            go.setMinimumHeight(ui.dp(34));
+            go.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6));
             go.setOnClickListener(v -> PairingUi.showPinDialog(this, host, this::refreshUi));
             row.addView(go, new LinearLayout.LayoutParams(-2, -2));
+
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.topMargin = ui.dp(8);
             hostsBox.addView(row, lp);
@@ -173,32 +213,47 @@ public final class SettingsActivity extends Activity {
     // ------------------------------------------------------------------ static UI
 
     private void buildUi() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(ui.bg());
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(32));
-        scroll.addView(root);
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackgroundColor(ui.bg());
+        outer.setFitsSystemWindows(true);
 
+        // Clean custom NoActionBar top header with floating circular back button (matches Home)
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = ui.label("‹", 30, ui.text(), false);
-        back.setPadding(ui.dp(4), 0, ui.dp(16), ui.dp(4));
+        bar.setClipChildren(false);
+        bar.setClipToPadding(false);
+        bar.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(8));
+        android.widget.FrameLayout back = ui.floatingCircleBtn(R.drawable.ic_back, 40, 18, ui.text(), 0, "返回");
         back.setOnClickListener(v -> finish());
+        ((LinearLayout.LayoutParams) back.getLayoutParams()).rightMargin = ui.dp(12);
         bar.addView(back);
-        TextView title = ui.label("设置", 22, ui.text(), true);
-        title.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        TextView title = ui.label("配对与设置", 22f, ui.text(), true);
+        title.setLetterSpacing(-0.02f);
         bar.addView(title);
-        root.addView(bar);
+        View stripe = ui.polaColorStripe(8, 3f, 2f);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(-2, -2);
+        stLp.leftMargin = ui.dp(10);
+        stLp.topMargin = ui.dp(2);
+        bar.addView(stripe, stLp);
+        outer.addView(bar);
 
-        // ---- sync + online devices
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(36));
+        scroll.addView(root);
+        outer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        // ---- Card 1: Sync status + online devices
         LinearLayout sync = ui.panel();
-        ((LinearLayout.LayoutParams) sync.getLayoutParams()).topMargin = ui.dp(10);
         enableSwitch = new Switch(this);
         enableSwitch.setText("后台无感同步");
-        enableSwitch.setTextSize(16);
+        enableSwitch.setTextSize(15.5f);
+        enableSwitch.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         enableSwitch.setTextColor(ui.text());
+        ui.styleSwitch(enableSwitch);
         enableSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (updatingUi) return;
             SyncPrefs.setEnabled(this, checked);
@@ -206,97 +261,205 @@ public final class SettingsActivity extends Activity {
             refreshUi();
         });
         sync.addView(enableSwitch);
-        statusView = ui.label("", 13.5f, ui.muted(), false);
-        statusView.setPadding(0, ui.dp(6), 0, ui.dp(2));
+
+        statusView = ui.label("", 13f, ui.muted(), false);
+        statusView.setPadding(0, ui.dp(8), 0, ui.dp(4));
         sync.addView(statusView);
-        revokedView = ui.label("", 13, Ui.DANGER, true);
-        revokedView.setPadding(0, ui.dp(2), 0, ui.dp(4));
+
+        routeBadge = new LinearLayout(this);
+        routeBadge.setOrientation(LinearLayout.HORIZONTAL);
+        routeBadge.setGravity(Gravity.CENTER_VERTICAL);
+        routeBadge.setPadding(ui.dp(10), ui.dp(5), ui.dp(12), ui.dp(5));
+        routeBadge.setBackground(ui.round(ui.subtleFill(), 10, ui.border(), 1));
+        routeIcon = ui.icon(R.drawable.ic_bolt, 14, Ui.VERMILION);
+        ((LinearLayout.LayoutParams) routeIcon.getLayoutParams()).rightMargin = ui.dp(6);
+        routeBadge.addView(routeIcon);
+        routeText = ui.label("", 12f, ui.text(), true);
+        routeBadge.addView(routeText);
+        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(-2, -2);
+        rblp.topMargin = ui.dp(4);
+        sync.addView(routeBadge, rblp);
+
+        revokedView = ui.label("", 12.5f, Ui.DANGER, true);
+        revokedView.setPadding(0, ui.dp(6), 0, ui.dp(4));
         sync.addView(revokedView);
 
-        TextView devTitle = ui.label("在线设备", 12, ui.muted(), true);
-        devTitle.setPadding(0, ui.dp(10), 0, ui.dp(4));
+        TextView devTitle = ui.label("在线设备", 12f, ui.muted(), true);
+        devTitle.setPadding(0, ui.dp(14), 0, ui.dp(6));
         sync.addView(devTitle);
         devicesBox = new LinearLayout(this);
         devicesBox.setOrientation(LinearLayout.VERTICAL);
         sync.addView(devicesBox);
-        leaveBtn = ui.button("退出同步并清除配对", 3);
+
+        leaveBtn = ui.actionButton(0, "退出同步并清除配对", 3);
         leaveBtn.setOnClickListener(v -> confirmLeave());
-        sync.addView(leaveBtn, ui.fullWidth(12));
+        sync.addView(leaveBtn, ui.fullWidth(14));
         root.addView(sync);
 
-        // ---- pairing
+        // ---- Card 2: E2EE Cloud Sync & Pairing (Sydney blind relay + LAN fast path)
         LinearLayout pair = ui.panel();
-        pair.addView(ui.label("配对电脑", 16, ui.text(), true));
+        LinearLayout pairHead = new LinearLayout(this);
+        pairHead.setOrientation(LinearLayout.HORIZONTAL);
+        pairHead.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView cloudIc = ui.icon(R.drawable.ic_cloud, 18, Ui.VERMILION);
+        ((LinearLayout.LayoutParams) cloudIc.getLayoutParams()).rightMargin = ui.dp(8);
+        pairHead.addView(cloudIc);
+        pairHead.addView(ui.label("E2EE 加密云同步与配对", 15.5f, ui.text(), true));
+        pair.addView(pairHead);
+
+        TextView pairSub = ui.label("扫描或粘贴 Mac / Windows 的 polaclip://e2ee 邀请码，或一键创建新房间。同局域网设备自动 250ms 优先直连。",
+                12.5f, ui.muted(), false);
+        pairSub.setLineSpacing(ui.dp(3), 1f);
+        pairSub.setPadding(0, ui.dp(6), 0, ui.dp(12));
+        pair.addView(pairSub);
+
         LinearLayout row1 = new LinearLayout(this);
-        Button scan = ui.button("📷 扫码配对", 1);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout scan = ui.actionButton(R.drawable.ic_qr, "扫码加入 / 配对", 2);
         scan.setOnClickListener(v -> startActivityForResult(new Intent(this, QrScanActivity.class), REQ_QR_SCAN));
         LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, -2, 1f);
-        l1.rightMargin = ui.dp(10);
+        l1.rightMargin = ui.dp(8);
         row1.addView(scan, l1);
-        Button paste = ui.button("粘贴配对码", 0);
+
+        LinearLayout paste = ui.actionButton(R.drawable.ic_copy, "粘贴邀请码", 0);
         paste.setOnClickListener(v -> pastePairingCode());
         row1.addView(paste, new LinearLayout.LayoutParams(0, -2, 1f));
-        pair.addView(row1, ui.fullWidth(10));
+        pair.addView(row1, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView lanTitle = ui.label("局域网自动发现  ·  无需 IP / Tailscale", 12, ui.muted(), true);
-        lanTitle.setPadding(0, ui.dp(16), 0, ui.dp(2));
-        pair.addView(lanTitle);
-        lanHint = ui.label("正在搜索同一 Wi-Fi 下的 PolaClip 主机…", 12.5f, ui.muted(), false);
-        lanHint.setLineSpacing(ui.dp(2), 1f);
-        lanHint.setPadding(0, ui.dp(4), 0, 0);
-        pair.addView(lanHint);
-        hostsBox = new LinearLayout(this);
-        hostsBox.setOrientation(LinearLayout.VERTICAL);
-        pair.addView(hostsBox);
+        LinearLayout createE2ee = ui.actionButton(R.drawable.ic_lock, "一键创建 E2EE 云同步房间", 4);
+        createE2ee.setOnClickListener(v -> confirmCreateE2eeRoom());
+        pair.addView(createE2ee, ui.fullWidth(8));
+
+        // Current room / pairing invite display (masked by default, 10s timed reveal with FLAG_SECURE)
+        e2eeRoomBox = new LinearLayout(this);
+        e2eeRoomBox.setOrientation(LinearLayout.VERTICAL);
+        e2eeRoomBox.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
+        e2eeRoomBox.setBackground(ui.round(ui.subtleFill(), 12, ui.border(), 1));
+
+        e2eeRoomMeta = ui.label("", 12f, ui.muted(), true);
+        e2eeRoomBox.addView(e2eeRoomMeta);
+
+        pairCodeView = ui.label(SecretDetector.FULL_MASK, 12.5f, ui.text(), false);
+        pairCodeView.setTypeface(Typeface.MONOSPACE);
+        pairCodeView.setPadding(0, ui.dp(6), 0, ui.dp(10));
+        e2eeRoomBox.addView(pairCodeView);
+
+        LinearLayout pcRow = new LinearLayout(this);
+        pcRow.setOrientation(LinearLayout.HORIZONTAL);
+        pairRevealBtn = ui.actionButton(R.drawable.ic_eye, "显示 10 秒", 0);
+        pairRevealBtn.setMinimumHeight(ui.dp(38));
+        pairRevealBtn.setOnClickListener(v -> { if (pairRevealed) maskPairing(); else revealPairing(); });
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(0, -2, 1f);
+        pl.rightMargin = ui.dp(8);
+        pcRow.addView(pairRevealBtn, pl);
+
+        LinearLayout pairCopy = ui.actionButton(R.drawable.ic_copy, "复制邀请码", 0);
+        pairCopy.setMinimumHeight(ui.dp(38));
+        pairCopy.setOnClickListener(v -> {
+            String code = currentPairingCode();
+            if (code.isEmpty()) { Toast.makeText(this, "尚未加入房间或配对", Toast.LENGTH_SHORT).show(); return; }
+            ClipActions.copyPairingSecret(this, code);
+            Toast.makeText(this, "已复制（敏感保护、不进历史、60 秒后自动清除）", Toast.LENGTH_SHORT).show();
+        });
+        pcRow.addView(pairCopy, new LinearLayout.LayoutParams(0, -2, 1f));
+        e2eeRoomBox.addView(pcRow);
+        pair.addView(e2eeRoomBox, ui.fullWidth(12));
+
+        // Official E2EE relay privacy disclaimer
+        TextView disclaimer = ui.label(RelayCrypto.DISCLAIMER, 11.5f, ui.faint(), false);
+        disclaimer.setLineSpacing(ui.dp(3), 1f);
+        disclaimer.setPadding(0, ui.dp(12), 0, 0);
+        pair.addView(disclaimer);
         root.addView(pair);
 
-        // ---- sync policy
+        // ---- Card 3: LAN auto-discovery (6-digit PIN)
+        LinearLayout lanCard = ui.panel();
+        LinearLayout lanHead = new LinearLayout(this);
+        lanHead.setOrientation(LinearLayout.HORIZONTAL);
+        lanHead.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView radarIc = ui.icon(R.drawable.ic_radar, 18, ui.muted());
+        ((LinearLayout.LayoutParams) radarIc.getLayoutParams()).rightMargin = ui.dp(8);
+        lanHead.addView(radarIc);
+        lanHead.addView(ui.label("局域网自动发现（6 位配对码）", 15f, ui.text(), true));
+        lanCard.addView(lanHead);
+        lanHint = ui.label("正在搜索同一 Wi-Fi 下的 PolaClip 主机…", 12.5f, ui.muted(), false);
+        lanHint.setLineSpacing(ui.dp(3), 1f);
+        lanHint.setPadding(0, ui.dp(8), 0, 0);
+        lanCard.addView(lanHint);
+        hostsBox = new LinearLayout(this);
+        hostsBox.setOrientation(LinearLayout.VERTICAL);
+        lanCard.addView(hostsBox);
+        root.addView(lanCard);
+
+        // ---- Card 4: Sync & Privacy policy
         LinearLayout policy = ui.panel();
         nonClobberSwitch = new Switch(this);
         nonClobberSwitch.setText("远端仅进抽屉，不自动覆盖本机剪贴板");
         nonClobberSwitch.setTextSize(14.5f);
         nonClobberSwitch.setTextColor(ui.text());
+        ui.styleSwitch(nonClobberSwitch);
         nonClobberSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (updatingUi) return;
             SyncPrefs.setRemoteOverwrite(this, !checked);
         });
         policy.addView(nonClobberSwitch);
-        TextView policyNote = ui.label("开启（默认）：别的设备复制的内容只出现在首页照片栏，点一下才复制，避免双机互相覆盖。关闭：收到即写入本机剪贴板。", 12, ui.muted(), false);
+        TextView policyNote = ui.label("开启（默认）：其他设备复制的内容仅显示在首页拍立得流，点一下才复制，避免覆盖本机剪贴板。", 12f, ui.muted(), false);
+        policyNote.setLineSpacing(ui.dp(2.5f), 1f);
         policyNote.setPadding(0, ui.dp(6), 0, 0);
         policy.addView(policyNote);
+
+        View div = new View(this);
+        div.setBackgroundColor(ui.border());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(1)));
+        dlp.setMargins(0, ui.dp(14), 0, ui.dp(14));
+        policy.addView(div, dlp);
+
         secretsSwitch = new Switch(this);
         secretsSwitch.setText("同步密钥类内容（密码 / API Key / Token）");
         secretsSwitch.setTextSize(14.5f);
         secretsSwitch.setTextColor(ui.text());
+        ui.styleSwitch(secretsSwitch);
         secretsSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (updatingUi) return;
             SyncPrefs.setSyncSecrets(this, checked);
         });
-        LinearLayout.LayoutParams sl = ui.fullWidth(14);
-        policy.addView(secretsSwitch, sl);
-        TextView secretsNote = ui.label("关闭（默认）：识别为密钥的内容只留在本机（遮罩显示、不落盘），不会推送到其它设备。", 12, ui.muted(), false);
+        policy.addView(secretsSwitch);
+        TextView secretsNote = ui.label("关闭（默认）：识别为密钥的内容仅留在本机（固定全遮罩显示、不落盘），绝不推送给其他设备。", 12f, ui.muted(), false);
+        secretsNote.setLineSpacing(ui.dp(2.5f), 1f);
         secretsNote.setPadding(0, ui.dp(6), 0, 0);
         policy.addView(secretsNote);
         root.addView(policy);
 
-        // ---- OTP
+        // ---- Card 5: OTP push
         LinearLayout otp = ui.panel();
         otpSwitch = new Switch(this);
         otpSwitch.setText("验证码直达电脑");
-        otpSwitch.setTextSize(16);
+        otpSwitch.setTextSize(15.5f);
+        otpSwitch.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         otpSwitch.setTextColor(ui.text());
+        ui.styleSwitch(otpSwitch);
         otpSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (updatingUi) return;
             SyncPrefs.setOtpPushEnabled(this, checked);
             refreshUi();
         });
         otp.addView(otpSwitch);
-        TextView otpNote = ui.label("识别短信 / App 通知里的 4–8 位验证码（验证码、动态码、校验码、code、OTP），立即推到电脑剪贴板；60 秒自动焚毁，不写入任何历史。", 12, ui.muted(), false);
-        otpNote.setPadding(0, ui.dp(6), 0, ui.dp(6));
+        TextView otpNote = ui.label("识别短信 / App 通知中的 4–8 位验证码，立即推到电脑剪贴板；60 秒自动焚毁，不写入历史。", 12f, ui.muted(), false);
+        otpNote.setLineSpacing(ui.dp(2.5f), 1f);
+        otpNote.setPadding(0, ui.dp(6), 0, ui.dp(8));
         otp.addView(otpNote);
+
+        LinearLayout otpRow = new LinearLayout(this);
+        otpRow.setOrientation(LinearLayout.HORIZONTAL);
+        otpRow.setGravity(Gravity.CENTER_VERTICAL);
+        otpIcon = ui.icon(R.drawable.ic_check, 15, ui.muted());
+        ((LinearLayout.LayoutParams) otpIcon.getLayoutParams()).rightMargin = ui.dp(6);
+        otpRow.addView(otpIcon);
         otpStatus = ui.label("", 12.5f, ui.muted(), true);
-        otp.addView(otpStatus);
-        otpAccessBtn = ui.button("去开启通知使用权", 1);
+        otpRow.addView(otpStatus);
+        otp.addView(otpRow);
+
+        otpAccessBtn = ui.actionButton(0, "去开启通知使用权", 2);
         otpAccessBtn.setOnClickListener(v -> {
             try {
                 startActivity(OtpNotificationListenerService.accessSettingsIntent(this));
@@ -304,19 +467,19 @@ public final class SettingsActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
             }
         });
-        otp.addView(otpAccessBtn, ui.fullWidth(8));
+        otp.addView(otpAccessBtn, ui.fullWidth(10));
         root.addView(otp);
 
-        // ---- auto-copy permissions
+        // ---- Card 6: Auto-copy permissions
         LinearLayout permCard = ui.panel();
-        permSummaryView = ui.label("", 14, ui.text(), true);
+        permSummaryView = ui.label("", 14.5f, ui.text(), true);
         permCard.addView(permSummaryView);
         permBody = new LinearLayout(this);
         permBody.setOrientation(LinearLayout.VERTICAL);
-        permBody.setPadding(0, ui.dp(8), 0, 0);
+        permBody.setPadding(0, ui.dp(10), 0, 0);
         permOverlayView = ui.label("", 12.5f, ui.muted(), false);
         permBody.addView(permOverlayView);
-        Button btnOverlay = ui.button("1. 开启悬浮窗（1像素隐形读剪贴板）", 0);
+        LinearLayout btnOverlay = ui.actionButton(0, "1. 开启悬浮窗（1 像素隐形读剪贴板）", 0);
         btnOverlay.setOnClickListener(v ->
                 startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
         LinearLayout.LayoutParams bl = ui.fullWidth(6);
@@ -324,68 +487,46 @@ public final class SettingsActivity extends Activity {
         permBody.addView(btnOverlay, bl);
         permAccessView = ui.label("", 12.5f, ui.muted(), false);
         permBody.addView(permAccessView);
-        Button btnAccess = ui.button("2. 开启无障碍（微信复制自动感应）", 0);
+        LinearLayout btnAccess = ui.actionButton(0, "2. 开启无障碍（微信复制自动感应）", 0);
         btnAccess.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         permBody.addView(btnAccess, ui.fullWidth(6));
         permCard.addView(permBody);
         root.addView(permCard);
 
-        // ---- manual connection (collapsible)
+        // ---- Card 7: Manual connection + diagnostics (collapsible)
         LinearLayout cfgCard = ui.panel();
-        cfgToggle = ui.label("手动连接设置 ▸", 14, ui.text(), true);
-        cfgToggle.setOnClickListener(v -> {
+        LinearLayout cfgHead = new LinearLayout(this);
+        cfgHead.setOrientation(LinearLayout.HORIZONTAL);
+        cfgHead.setGravity(Gravity.CENTER_VERTICAL);
+        cfgHead.setClickable(true);
+        cfgToggleText = ui.label("高级与手动连接设置", 14.5f, ui.text(), true);
+        cfgHead.addView(cfgToggleText, new LinearLayout.LayoutParams(0, -2, 1f));
+        cfgChevron = ui.icon(R.drawable.ic_chevron_right, 16, ui.muted());
+        cfgHead.addView(cfgChevron);
+        cfgHead.setOnClickListener(v -> {
             cfgExpanded = !cfgExpanded;
             cfgBody.setVisibility(cfgExpanded ? View.VISIBLE : View.GONE);
-            cfgToggle.setText(cfgExpanded ? "手动连接设置 ▾" : "手动连接设置 ▸");
+            cfgChevron.setImageResource(cfgExpanded ? R.drawable.ic_chevron_down : R.drawable.ic_chevron_right);
         });
-        cfgCard.addView(cfgToggle);
+        cfgCard.addView(cfgHead);
+
         cfgBody = new LinearLayout(this);
         cfgBody.setOrientation(LinearLayout.VERTICAL);
-        cfgBody.setVisibility(View.GONE);
-        cfgBody.setPadding(0, ui.dp(10), 0, 0);
-        hubInput = new EditText(this);
-        hubInput.setHint("Hub 地址，如 http://100.x.y.z:8765");
-        hubInput.setTextColor(ui.text());
-        hubInput.setHintTextColor(ui.muted());
-        cfgBody.addView(hubInput);
-        tokenInput = new EditText(this);
-        tokenInput.setHint("访问 Token");
-        tokenInput.setTextColor(ui.text());
-        tokenInput.setHintTextColor(ui.muted());
-        tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        cfgBody.addView(tokenInput);
-        deviceInput = new EditText(this);
-        deviceInput.setHint("设备名，如 z-fold8");
-        deviceInput.setTextColor(ui.text());
-        deviceInput.setHintTextColor(ui.muted());
-        cfgBody.addView(deviceInput);
-        Button btnSave = ui.button("保存并重连", 1);
-        btnSave.setOnClickListener(v -> saveManual());
-        cfgBody.addView(btnSave, ui.fullWidth(8));
+        cfgBody.setVisibility(cfgExpanded ? View.VISIBLE : View.GONE);
+        cfgBody.setPadding(0, ui.dp(12), 0, 0);
 
-        // This phone's pairing code (to pair another phone to the same hub): masked by default, timed reveal.
-        TextView pcTitle = ui.label("本机配对码（含 Token，仅发给自己的设备）", 12, ui.muted(), true);
-        pcTitle.setPadding(0, ui.dp(14), 0, ui.dp(4));
-        cfgBody.addView(pcTitle);
-        pairCodeView = ui.label(SecretDetector.FULL_MASK, 12.5f, ui.text(), false);
-        pairCodeView.setTypeface(Typeface.MONOSPACE);
-        cfgBody.addView(pairCodeView);
-        LinearLayout pcRow = new LinearLayout(this);
-        pairRevealBtn = ui.button("显示 10 秒", 0);
-        pairRevealBtn.setOnClickListener(v -> { if (pairRevealed) maskPairing(); else revealPairing(); });
-        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(0, -2, 1f);
-        pl.rightMargin = ui.dp(10);
-        pcRow.addView(pairRevealBtn, pl);
-        Button pairCopy = ui.button("复制配对码", 0);
-        pairCopy.setOnClickListener(v -> {
-            String code = currentPairingCode();
-            if (code.isEmpty()) { Toast.makeText(this, "尚未配对", Toast.LENGTH_SHORT).show(); return; }
-            ClipActions.copyPairingSecret(this, code);
-            Toast.makeText(this, "已复制（不进历史、不同步，60 秒后自动清除）", Toast.LENGTH_SHORT).show();
-        });
-        pcRow.addView(pairCopy, new LinearLayout.LayoutParams(0, -2, 1f));
-        cfgBody.addView(pcRow, ui.fullWidth(6));
-        Button btnDiag = ui.button("复制诊断日志（不含 Token）", 0);
+        hubInput = styledInput("Hub 地址，如 http://100.x.y.z:8765", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        cfgBody.addView(hubInput);
+        tokenInput = styledInput("访问 Token", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        cfgBody.addView(tokenInput, ui.fullWidth(8));
+        deviceInput = styledInput("本机设备名，如 z-fold8", InputType.TYPE_CLASS_TEXT);
+        cfgBody.addView(deviceInput, ui.fullWidth(8));
+
+        LinearLayout btnSave = ui.actionButton(0, "保存并重连", 2);
+        btnSave.setOnClickListener(v -> saveManual());
+        cfgBody.addView(btnSave, ui.fullWidth(10));
+
+        LinearLayout btnDiag = ui.actionButton(R.drawable.ic_copy, "复制诊断日志（不含密钥）", 0);
         btnDiag.setOnClickListener(v -> {
             SyncEngine.get().writeClipboardText(SyncEngine.get().getDiagnosticReport(this));
             Toast.makeText(this, "已复制诊断日志", Toast.LENGTH_SHORT).show();
@@ -394,13 +535,15 @@ public final class SettingsActivity extends Activity {
         cfgCard.addView(cfgBody);
         root.addView(cfgCard);
 
-        // ---- history housekeeping
+        // ---- Card 8: Local history housekeeping
         LinearLayout hist = ui.panel();
-        hist.addView(ui.label("本机历史", 14, ui.text(), true));
-        TextView hn = ui.label("最近历史（最多 120 条，不含验证码）与常驻分组只保存在本机私有存储。清空最近历史不会影响常驻分组里的收藏。", 12, ui.muted(), false);
-        hn.setPadding(0, ui.dp(4), 0, ui.dp(8));
+        hist.addView(ui.label("本机历史", 14.5f, ui.text(), true));
+        TextView hn = ui.label("最近历史（最多 120 条，不含验证码）与常驻分组经 AndroidKeyStore 加密保存在本机私有存储。清空最近历史不影响常驻收藏。",
+                12f, ui.muted(), false);
+        hn.setLineSpacing(ui.dp(2.5f), 1f);
+        hn.setPadding(0, ui.dp(6), 0, ui.dp(12));
         hist.addView(hn);
-        Button clear = ui.button("清空最近历史", 3);
+        LinearLayout clear = ui.actionButton(0, "清空最近历史", 3);
         clear.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("清空最近历史？")
                 .setMessage("只清空「最近」里的卡片，常驻分组里的收藏会保留。")
@@ -414,29 +557,62 @@ public final class SettingsActivity extends Activity {
         hist.addView(clear);
         root.addView(hist);
 
-        TextView about = ui.label("PolaClip · io.github.ctrixin.polaclip · 与 Clipline 并存，互不干扰", 11.5f, ui.muted(), false);
+        TextView about = ui.label("PolaClip · 拍立得暗袋 · io.github.ctrixin.polaclip", 11.5f, ui.faint(), false);
         about.setGravity(Gravity.CENTER);
-        about.setPadding(0, ui.dp(8), 0, 0);
+        about.setPadding(0, ui.dp(6), 0, 0);
         root.addView(about);
 
-        setContentView(scroll);
+        setContentView(outer);
     }
 
-    private static String currentPairingCode(android.content.Context c) {
-        return PairingParser.buildPairingCode(SyncPrefs.getHubUrl(c), SyncPrefs.getToken(c));
+    private EditText styledInput(String hint, int inputType) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setHintTextColor(ui.faint());
+        et.setTextColor(ui.text());
+        et.setTextSize(13.5f);
+        et.setSingleLine(true);
+        et.setInputType(inputType);
+        et.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+        et.setBackground(ui.round(ui.subtleFill(), 10, ui.border(), 1));
+        return et;
     }
 
-    private String currentPairingCode() { return currentPairingCode(this); }
+    // ------------------------------------------------------------------ E2EE room creation & reveal
+
+    private void confirmCreateE2eeRoom() {
+        String msg = "将在公共中继（" + RelayCrypto.DEFAULT_PUBLIC_RELAY + "）生成一个全新的端到端加密房间（AES-256-GCM）。\n\n"
+                + (SyncPrefs.isPaired(this) ? "注意：这将替换当前同步配置。\n\n" : "")
+                + RelayCrypto.DISCLAIMER;
+        new AlertDialog.Builder(this)
+                .setTitle("创建 E2EE 云同步房间？")
+                .setMessage(msg)
+                .setPositiveButton("创建并启用", (d, w) -> {
+                    RelayCrypto.RoomConfig cfg = RelayCrypto.generateRoom(RelayCrypto.DEFAULT_PUBLIC_RELAY);
+                    SyncPrefs.applyE2eePairing(this, cfg);
+                    ClipSyncService.startOrStop(this);
+                    Toast.makeText(this, "已创建 E2EE 房间，可复制邀请码给 Mac / Windows 加入", Toast.LENGTH_LONG).show();
+                    refreshUi();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private String currentPairingCode() {
+        RelayCrypto.RoomConfig e2ee = SyncPrefs.getE2eeConfig(this);
+        if (e2ee != null) return e2ee.pairingUri();
+        return PairingParser.buildPairingCode(SyncPrefs.getHubUrl(this), SyncPrefs.getToken(this));
+    }
 
     /** Reveal: FLAG_SECURE first (no screenshots / screen recording / recents thumbnail), then the real code. */
     private void revealPairing() {
         String code = currentPairingCode();
-        if (code.isEmpty()) { Toast.makeText(this, "尚未配对", Toast.LENGTH_SHORT).show(); return; }
-        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        if (code.isEmpty()) { Toast.makeText(this, "尚未加入房间或配对", Toast.LENGTH_SHORT).show(); return; }
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         pairRevealed = true;
         pairCodeView.setText(code);
-        tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        pairRevealBtn.setText("隐藏");
+        if (tokenInput != null) tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        Ui.setActionText(pairRevealBtn, "隐藏");
         h.removeCallbacks(remaskPairing);
         h.postDelayed(remaskPairing, REVEAL_MS);
     }
@@ -446,11 +622,10 @@ public final class SettingsActivity extends Activity {
         pairRevealed = false;
         if (pairCodeView != null) pairCodeView.setText(SecretDetector.FULL_MASK);
         if (tokenInput != null) tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        if (pairRevealBtn != null) pairRevealBtn.setText("显示 10 秒");
-        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        Ui.setActionText(pairRevealBtn, "显示 10 秒");
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
 
-    /** Manual hub / token edit: a changed pairing goes through the same confirmation as every other entry point. */
     private void saveManual() {
         SyncPrefs.setDeviceName(this, deviceInput.getText().toString());
         String hubs = PairingParser.normalizeHubs(hubInput.getText().toString());
@@ -459,7 +634,7 @@ public final class SettingsActivity extends Activity {
             Toast.makeText(this, "Hub 地址或 Token 无效（需 http(s)://，Token 不能含空格）", Toast.LENGTH_LONG).show();
             return;
         }
-        if (hubs.equals(SyncPrefs.getHubUrl(this)) && tok.equals(SyncPrefs.getToken(this))) {
+        if (!SyncPrefs.isE2eeActive(this) && hubs.equals(SyncPrefs.getHubUrl(this)) && tok.equals(SyncPrefs.getToken(this))) {
             SyncPrefs.setEnabled(this, true);
             ClipSyncService.startOrStop(this);
             Toast.makeText(this, "已保存并重连", Toast.LENGTH_SHORT).show();
@@ -480,14 +655,14 @@ public final class SettingsActivity extends Activity {
         if (cs != null && (SyncPrefs.parsePairing(cs.toString()) != null || PairingParser.isE2eeInvite(cs.toString()))) {
             PairingUi.confirmPairing(this, cs.toString(), "配对成功，正在连接…", this::refreshUi);
         } else {
-            Toast.makeText(this, "剪贴板中无有效配对码，建议点「扫码配对」或用下方局域网发现", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "剪贴板中无有效 polaclip://e2ee 或主机配对码", Toast.LENGTH_LONG).show();
         }
     }
 
     private void confirmLeave() {
         new AlertDialog.Builder(this)
                 .setTitle("退出同步并清除配对？")
-                .setMessage("本机会断开与主机的连接，并忘记主机地址和 Token。本机已保存的历史与常驻分组不会被删除；之后可以重新配对。")
+                .setMessage("本机会断开当前连接并清除房间密钥 / Token。本机历史与常驻分组会保留，随时可重新加入。")
                 .setPositiveButton("退出并清除", (d, w) -> {
                     SyncEngine.get().leaveSync(this);
                     Toast.makeText(this, "已退出同步并清除配对", Toast.LENGTH_SHORT).show();
@@ -500,7 +675,7 @@ public final class SettingsActivity extends Activity {
     private void confirmKick(final SyncEngine.DeviceInfo d) {
         new AlertDialog.Builder(this)
                 .setTitle("断开「" + d.name + "」？")
-                .setMessage("主机会把它移出同步并关闭它的连接，它需要重新配对才能再接入。")
+                .setMessage("服务器会将其移出同步并关闭连接，对方需重新加入房间或配对。")
                 .setPositiveButton("断开", (dlg, w) -> SyncEngine.get().kickDevice(this, d, (ok, msg) -> {
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
                     refreshUi();
@@ -514,6 +689,8 @@ public final class SettingsActivity extends Activity {
     private void refreshUi() {
         if (enableSwitch == null) return;
         boolean paired = SyncPrefs.isPaired(this);
+        RelayCrypto.RoomConfig e2ee = SyncPrefs.getE2eeConfig(this);
+
         updatingUi = true;
         enableSwitch.setChecked(SyncPrefs.isEnabled(this));
         nonClobberSwitch.setChecked(!SyncPrefs.isRemoteOverwrite(this));
@@ -526,20 +703,50 @@ public final class SettingsActivity extends Activity {
 
         SyncEngine eng = SyncEngine.get();
         statusView.setText("状态：" + eng.getStatus());
-        statusView.setTextColor(eng.isConnected() ? Ui.GREEN : ui.muted());
+        statusView.setTextColor(eng.isConnected() ? ui.green() : ui.muted());
+
+        if (paired) {
+            routeBadge.setVisibility(View.VISIBLE);
+            String r = eng.getLastRoute();
+            boolean isLan = SyncEngine.ROUTE_LAN_DIRECT.equals(r) || e2ee == null;
+            routeIcon.setImageResource(isLan ? R.drawable.ic_bolt : R.drawable.ic_cloud);
+            routeIcon.setColorFilter(isLan ? ui.green() : Ui.VERMILION, android.graphics.PorterDuff.Mode.SRC_IN);
+            routeText.setText("当前链路：" + eng.getRouteLabel(this));
+        } else {
+            routeBadge.setVisibility(View.GONE);
+        }
+
         String revoked = SyncPrefs.getRevokedNote(this);
         revokedView.setVisibility(revoked.isEmpty() ? View.GONE : View.VISIBLE);
-        revokedView.setText("⛔ " + revoked + " · 已停止自动重连，请重新配对");
+        revokedView.setText(revoked + " · 已停止自动重连，请重新配对");
         leaveBtn.setVisibility(paired ? View.VISIBLE : View.GONE);
+
+        // Room / invite box
+        if (paired) {
+            e2eeRoomBox.setVisibility(View.VISIBLE);
+            if (e2ee != null) {
+                String host = ClipFormat.host(e2ee.relay);
+                e2eeRoomMeta.setText("当前 E2EE 房间 · " + (host.isEmpty() ? e2ee.relay : host) + " · " + e2ee.roomPrefix() + "…");
+            } else {
+                e2eeRoomMeta.setText("当前同步主机配对码（含 Token，仅发给自己的设备）");
+            }
+            if (!pairRevealed) pairCodeView.setText(SecretDetector.FULL_MASK);
+        } else {
+            e2eeRoomBox.setVisibility(View.GONE);
+        }
 
         rebuildDevices();
 
         boolean otpAccess = OtpNotificationListenerService.isAccessGranted(this);
         if (otpAccess) {
-            otpStatus.setText(SyncPrefs.isOtpPushEnabled(this) ? "✅ 通知使用权已开启 · 验证码监听运行中" : "✅ 通知使用权已开启 · 推送已暂停（开关关闭）");
-            otpStatus.setTextColor(Ui.GREEN);
+            otpIcon.setImageResource(R.drawable.ic_check);
+            otpIcon.setColorFilter(ui.green(), android.graphics.PorterDuff.Mode.SRC_IN);
+            otpStatus.setText(SyncPrefs.isOtpPushEnabled(this) ? "通知使用权已开启 · 验证码监听运行中" : "通知使用权已开启 · 推送已暂停");
+            otpStatus.setTextColor(ui.green());
         } else {
-            otpStatus.setText("⚪ 通知使用权未开启，验证码无法被识别");
+            otpIcon.setImageResource(R.drawable.ic_lock);
+            otpIcon.setColorFilter(ui.faint(), android.graphics.PorterDuff.Mode.SRC_IN);
+            otpStatus.setText("通知使用权未开启，验证码无法识别");
             otpStatus.setTextColor(ui.muted());
         }
         otpAccessBtn.setVisibility(otpAccess ? View.GONE : View.VISIBLE);
@@ -547,15 +754,17 @@ public final class SettingsActivity extends Activity {
         boolean overlayOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this);
         boolean accOk = isAccessibilityEnabled();
         if (overlayOk && accOk) {
-            permSummaryView.setText("✅ 微信内复制自动上传已就绪");
-            permSummaryView.setTextColor(Ui.GREEN);
+            permSummaryView.setText("微信内复制自动上传已就绪");
+            permSummaryView.setTextColor(ui.green());
             permBody.setVisibility(View.GONE);
         } else {
-            permSummaryView.setText("开启微信内复制自动上传（还差 " + ((!overlayOk && !accOk) ? "2" : "1") + " 项）");
+            permSummaryView.setText("微信内复制自动上传（还差 " + ((!overlayOk && !accOk) ? "2" : "1") + " 项权限）");
             permSummaryView.setTextColor(ui.text());
             permBody.setVisibility(View.VISIBLE);
-            permOverlayView.setText(overlayOk ? "✅ 悬浮窗权限已开启" : "⚪ 悬浮窗权限未开启");
-            permAccessView.setText(accOk ? "✅ 无障碍感应已开启" : "⚪ 无障碍感应未开启");
+            permOverlayView.setText(overlayOk ? "已开启 · 悬浮窗权限" : "未开启 · 悬浮窗权限");
+            permOverlayView.setTextColor(overlayOk ? ui.green() : ui.muted());
+            permAccessView.setText(accOk ? "已开启 · 无障碍感应" : "未开启 · 无障碍感应");
+            permAccessView.setTextColor(accOk ? ui.green() : ui.muted());
         }
     }
 
@@ -563,7 +772,7 @@ public final class SettingsActivity extends Activity {
         devicesBox.removeAllViews();
         List<SyncEngine.DeviceInfo> devs = SyncEngine.get().getOnlineDevices();
         if (devs.isEmpty()) {
-            devicesBox.addView(ui.label("暂无在线设备（未连接时不会显示）", 12.5f, ui.muted(), false));
+            devicesBox.addView(ui.label("暂无在线设备（未连接时不会显示）", 12.5f, ui.faint(), false));
             return;
         }
         for (final SyncEngine.DeviceInfo d : devs) {
@@ -571,29 +780,40 @@ public final class SettingsActivity extends Activity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, ui.dp(5), 0, ui.dp(5));
-            View dot = ui.dotView(Ui.platformColor(d.platform), 10);
-            ((LinearLayout.LayoutParams) dot.getLayoutParams()).rightMargin = ui.dp(10);
-            row.addView(dot);
+            row.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
+            row.setBackground(ui.round(ui.subtleFill(), 10, ui.border(), 1));
+
+            ImageView devIc = ui.icon(Ui.platformIconRes(d.platform), 16, ui.muted());
+            ((LinearLayout.LayoutParams) devIc.getLayoutParams()).rightMargin = ui.dp(10);
+            row.addView(devIc);
+
             String plat = Ui.platformName(d.platform);
-            TextView name = ui.label(Ui.platformGlyph(d.platform, d.name) + " " + d.name
-                    + (plat.isEmpty() ? "" : "  ·  " + plat), 14, ui.text(), false);
+            boolean hasLan = !d.lanUrl.isEmpty();
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView name = ui.label(d.name, 13.5f, ui.text(), true);
             name.setSingleLine(true);
-            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(name);
+            String sub = (plat.isEmpty() ? "" : plat) + (hasLan ? " · 支持局域网直连" : "");
+            if (!sub.isEmpty()) col.addView(ui.label(sub, 11f, hasLan ? ui.green() : ui.muted(), false));
+            row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+
             if (self) {
-                TextView me = ui.label("本机", 12, ui.muted(), true);
+                TextView me = ui.label("本机", 11.5f, ui.muted(), true);
                 me.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
-                me.setBackground(ui.round(ui.chipBg(), 10, ui.border(), 1));
+                me.setBackground(ui.round(ui.surface(), 10, ui.border(), 1));
                 row.addView(me);
             } else {
-                Button kick = ui.button("断开", 3);
-                kick.setMinimumHeight(ui.dp(34));
-                kick.setPadding(ui.dp(14), ui.dp(4), ui.dp(14), ui.dp(4));
+                LinearLayout kick = ui.actionButton(0, "断开", 3);
+                kick.setMinimumHeight(ui.dp(32));
+                kick.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(4));
                 kick.setOnClickListener(v -> confirmKick(d));
                 row.addView(kick);
             }
-            devicesBox.addView(row);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+            rlp.bottomMargin = ui.dp(6);
+            devicesBox.addView(row, rlp);
         }
     }
 

@@ -77,6 +77,76 @@ public final class HubApi {
         throw last;
     }
 
+    /** Metadata row from an E2EE room's {@code GET /api/history} (ciphertext is omitted and fetched via /raw). */
+    public static final class E2eeHistoryMeta {
+        public final long id;
+        public final String metaKind;
+        public final String device;
+        public final String deviceId;
+        public final String platform;
+        public final long timeMs;
+        public E2eeHistoryMeta(long id, String metaKind, String device, String deviceId, String platform, long timeMs) {
+            this.id = id;
+            this.metaKind = metaKind;
+            this.device = device;
+            this.deviceId = deviceId;
+            this.platform = platform;
+            this.timeMs = timeMs;
+        }
+    }
+
+    /** Parses {@code kind == "e2ee"} rows from {@code GET /api/history}, ignoring plaintext / ephemeral / targeted rows. */
+    public static List<E2eeHistoryMeta> parseE2eeHistoryMeta(String json, long nowMs) {
+        List<E2eeHistoryMeta> out = new ArrayList<>();
+        Object root = MiniJson.tryParse(json);
+        for (Object o : MiniJson.asArray(root)) {
+            Map<String, Object> m = MiniJson.asObject(o);
+            if (!"e2ee".equals(MiniJson.str(m, "kind", ""))) continue;
+            if (MiniJson.bool(m, "ephemeral", false) || m.get("ttl_seconds") instanceof Number) continue;
+            String mk = MiniJson.str(m, "meta_kind", "");
+            if ("otp".equals(mk)) continue;
+            if (!MiniJson.str(m, "target_device", "").isEmpty() || !MiniJson.str(m, "target_device_id", "").isEmpty()) continue;
+            long id = MiniJson.lng(m, "id", 0);
+            if (id <= 0) continue;
+            long time = ClipFormat.parseIso8601(MiniJson.str(m, "created_at", ""), nowMs);
+            out.add(new E2eeHistoryMeta(id, mk, MiniJson.str(m, "device", ""),
+                    MiniJson.str(m, "device_id", ""), MiniJson.str(m, "platform", ""), time));
+        }
+        return out;
+    }
+
+    /** Fetches {@code GET <base>/api/history} metadata for an E2EE room. */
+    public static List<E2eeHistoryMeta> fetchE2eeHistoryMeta(String base, String token, int timeoutMs) throws IOException {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(base + "/api/history").openConnection();
+            c.setConnectTimeout(timeoutMs);
+            c.setReadTimeout(timeoutMs);
+            c.setRequestProperty("Authorization", "Bearer " + token);
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code);
+            return parseE2eeHistoryMeta(readBounded(c.getInputStream()), System.currentTimeMillis());
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /** Fetches the full JSON E2EE envelope from {@code GET <base>/api/history/{id}/raw}. */
+    public static Map<String, Object> fetchE2eeEnvelope(String base, String token, long id, int timeoutMs) throws IOException {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(base + "/api/history/" + id + "/raw").openConnection();
+            c.setConnectTimeout(timeoutMs);
+            c.setReadTimeout(timeoutMs);
+            c.setRequestProperty("Authorization", "Bearer " + token);
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code);
+            return MiniJson.asObject(MiniJson.tryParse(readBounded(c.getInputStream())));
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     /** @return number of devices kicked (&ge;0), or one of the negative KICK_* codes. */
     public static int kick(List<String> bases, String token, String deviceId, String deviceName, int timeoutMs) {
         Map<String, Object> body = new LinkedHashMap<>();

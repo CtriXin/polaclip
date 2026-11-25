@@ -1,16 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Detail bottom sheet: a floating dialog whose own content draws the paper sheet + rounded top corners. -->
-    <style name="PolaSheet" parent="@android:style/Theme.DeviceDefault.Dialog.NoActionBar">
+    <!-- PolaClip Warm Archival Paper (#F7F4EE) NoActionBar theme (1:1 aligned with iOS PolaTheme). -->
+    <style name="PolaTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">#F7F4EE</item>
+        <item name="android:navigationBarColor">#F7F4EE</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#F7F4EE</item>
+        <item name="android:colorAccent">#FF5A36</item>
+        <item name="android:colorControlActivated">#FF5A36</item>
+    </style>
+
+    <style name="PolaSheet" parent="@android:style/Theme.DeviceDefault.Light.Dialog.NoActionBar">
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsFloating">true</item>
         <item name="android:backgroundDimEnabled">true</item>
         <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+        <item name="android:colorAccent">#FF5A36</item>
     </style>
 
-    <!-- QuickHistoryActivity: a full-window translucent overlay (scrim + bottom sheet drawn by the activity),
-         so it floats right over WeChat / Chrome / Feishu without a title bar or a window background. -->
-    <style name="PolaQuick" parent="@android:style/Theme.DeviceDefault.DayNight">
+    <style name="PolaQuick" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowNoTitle">true</item>
@@ -18,5 +29,6 @@
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:windowShowWallpaper">false</item>
         <item name="android:windowAnimationStyle">@android:style/Animation.Activity</item>
+        <item name="android:colorAccent">#FF5A36</item>
     </style>
 </resources>

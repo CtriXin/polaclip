@@ -3,11 +3,16 @@ package io.github.ctrixin.polaclip;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Typeface;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -15,15 +20,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
-import android.text.Spannable;
-import android.text.SpannableString;
+import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.inputmethod.EditorInfo;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -34,40 +36,49 @@ import android.widget.TextView;
 import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * PolaClip home = the Polaroid Clipboard History &amp; Pinboard Workbench:
- * header (badge · live connection · 发送剪贴板 · ⚙) → live search → 最近 | 常用 | 密钥 | custom | + shelf tabs →
- * online device ports → rich Polaroid cards (1 column; 2-column masonry from sw600dp / Z Fold unfolded).
- * Tap a card for the detail sheet; the 📋 icon on a card copies instantly. All connection / OTP / pairing
- * configuration lives in {@link SettingsActivity}.
+ * PolaClip "拍立得暗袋" Home — 1:1 aligned with iOS PolaroidFeedView:
+ * - Warm archival paper canvas (#F7F4EE / #181817)
+ * - Hero header: 「拍立贴 — — —」 + live status pill + single floating circular settings/QR button with status dot
+ * - Unpaired state: tactile Polaroid Darkroom Aperture Hero print + 3 trust badges + 2 thumb-friendly CTAs (zero clutter)
+ * - Paired / Feed state: clean search bar + single unified filter shelf with counts + Polaroid print cards
+ *   (1-col cover / 2-col Fold unfolded) + floating frosted bottom quick-send pill dock (replaces generic Android FAB)
  */
 public final class MainActivity extends Activity {
     private static final int REQ_QR_SCAN = 301;
-    private static final String TAB_RECENT = "recent";
+    private static final String FILTER_ALL = "all";
+    private static final String FILTER_FAV = PinboardStore.GROUP_FAV;
+    private static final String FILTER_SECRET = PinboardStore.GROUP_SECRET;
+    private static final String FILTER_MAC = "plat:macos";
+    private static final String FILTER_WIN = "plat:windows";
+    private static final String FILTER_ANDROID = "plat:android";
+    private static final String FILTER_IOS = "plat:ios";
     private static final int PAGE = 40;
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private Ui ui;
     private boolean wide;
 
-    // state kept across rebuilds (fold / unfold, dark-mode switch)
-    private String tab = TAB_RECENT;
+    private String filter = FILTER_ALL;
     private String query = "";
-    private String filterKey = "";
     private int shown = PAGE;
 
     private View statusDot;
     private TextView statusText;
-    private Button sendBtn;
+    private FrameLayout topCircleBtn;
+    private LinearLayout alertBox;
+    private LinearLayout searchWrap;
     private EditText searchInput;
-    private TextView searchClear;
-    private LinearLayout tabsRow;
-    private LinearLayout portsRow;
-    private TextView targetHint;
-    private LinearLayout banner;
+    private LinearLayout searchClear;
+    private HorizontalScrollView filterScroll;
+    private LinearLayout filterRow;
     private LinearLayout feedBox;
     private ScrollView feedScroll;
+    private LinearLayout bottomDockWrap;
+    private TextView dockTargetLabel;
+    private LinearLayout dockSendBtn;
 
     private final SyncEngine.Listener syncListener = this::scheduleRefresh;
     private final Runnable refreshTask = this::refreshAll;
@@ -79,9 +90,10 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         SyncEngine.get().init(this);
         ui = new Ui(this);
-        wide = getResources().getConfiguration().screenWidthDp >= 600;   // sw600dp: Fold unfolded / tablet
+        wide = getResources().getConfiguration().screenWidthDp >= 600;
         handleDeepLink(getIntent());
         buildUi();
+        ui.applySystemBars(this);
         requestNotifIfNeeded();
         if (SyncPrefs.isEnabled(this)) ClipSyncService.startOrStop(this);
     }
@@ -92,6 +104,7 @@ public final class MainActivity extends Activity {
         ui = new Ui(this);
         wide = newConfig.screenWidthDp >= 600;
         buildUi();
+        ui.applySystemBars(this);
         refreshAll();
     }
 
@@ -129,9 +142,9 @@ public final class MainActivity extends Activity {
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK && data != null) {
             String qr = data.getStringExtra(QrScanActivity.EXTRA_QR_TEXT);
             if (SyncPrefs.parsePairing(qr) == null && !PairingParser.isE2eeInvite(qr)) {
-                Toast.makeText(this, "未识别到有效的 PolaClip 配对二维码", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "未识别到有效的 PolaClip 配对或 E2EE 房间二维码", Toast.LENGTH_LONG).show();
             } else {
-                PairingUi.confirmPairing(this, qr, "扫码配对成功，正在连接…", this::scheduleRefresh);
+                PairingUi.confirmPairing(this, qr, "配对成功，正在连接…", this::scheduleRefresh);
             }
         }
     }
@@ -139,7 +152,7 @@ public final class MainActivity extends Activity {
     private void handleDeepLink(Intent intent) {
         if (intent == null || intent.getData() == null) return;
         final String raw = intent.getData().toString();
-        intent.setData(null);   // consumed: a rotation / re-creation must not ask (or apply) again
+        intent.setData(null);
         if (SyncPrefs.parsePairing(raw) == null && !PairingParser.isE2eeInvite(raw)) {
             Toast.makeText(this, "无效的配对链接", Toast.LENGTH_LONG).show();
             return;
@@ -154,151 +167,132 @@ public final class MainActivity extends Activity {
         }
     }
 
-    // ------------------------------------------------------------------ static chrome
+    // ------------------------------------------------------------------ root layout
 
     private void buildUi() {
-        FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(ui.bg());
-
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        frame.addView(col, new FrameLayout.LayoutParams(-1, -1));
-
-        col.addView(buildHeader());
-        col.addView(buildSearch());
-
-        HorizontalScrollView tabsScroll = new HorizontalScrollView(this);
-        tabsScroll.setHorizontalScrollBarEnabled(false);
-        tabsRow = new LinearLayout(this);
-        tabsRow.setOrientation(LinearLayout.HORIZONTAL);
-        tabsRow.setGravity(Gravity.CENTER_VERTICAL);
-        tabsRow.setPadding(ui.dp(16), ui.dp(2), ui.dp(8), ui.dp(2));
-        tabsScroll.addView(tabsRow);
-        col.addView(tabsScroll, new LinearLayout.LayoutParams(-1, -2));
-
-        HorizontalScrollView portsScroll = new HorizontalScrollView(this);
-        portsScroll.setHorizontalScrollBarEnabled(false);
-        portsRow = new LinearLayout(this);
-        portsRow.setOrientation(LinearLayout.HORIZONTAL);
-        portsRow.setGravity(Gravity.CENTER_VERTICAL);
-        portsRow.setPadding(ui.dp(16), ui.dp(6), ui.dp(8), ui.dp(2));
-        portsScroll.addView(portsRow);
-        col.addView(portsScroll, new LinearLayout.LayoutParams(-1, -2));
-
-        targetHint = ui.label("", 12, Color.parseColor("#D97706"), true);
-        targetHint.setPadding(ui.dp(20), ui.dp(2), ui.dp(16), 0);
-        col.addView(targetHint);
-
-        banner = new LinearLayout(this);
-        banner.setOrientation(LinearLayout.VERTICAL);
-        banner.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), 0);
-        col.addView(banner, new LinearLayout.LayoutParams(-1, -2));
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(ui.bg());
+        root.setFitsSystemWindows(true);
 
         feedScroll = new ScrollView(this);
         feedScroll.setClipToPadding(false);
+        feedScroll.setVerticalScrollBarEnabled(false);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setClipChildren(false);
+        content.setClipToPadding(false);
+        content.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(116));
+
+        content.addView(buildHeader());
+
+        alertBox = new LinearLayout(this);
+        alertBox.setOrientation(LinearLayout.VERTICAL);
+        content.addView(alertBox, ui.fullWidth(12));
+
+        searchWrap = buildSearchBar();
+        content.addView(searchWrap, ui.fullWidth(14));
+
+        filterScroll = new HorizontalScrollView(this);
+        filterScroll.setHorizontalScrollBarEnabled(false);
+        filterScroll.setClipToPadding(false);
+        filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.setGravity(Gravity.CENTER_VERTICAL);
+        filterRow.setPadding(0, ui.dp(2), 0, ui.dp(2));
+        filterScroll.addView(filterRow);
+        content.addView(filterScroll, ui.fullWidth(12));
+
         feedBox = new LinearLayout(this);
         feedBox.setOrientation(LinearLayout.VERTICAL);
         feedBox.setClipChildren(false);
-        feedBox.setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(96));
-        feedScroll.addView(feedBox);
-        col.addView(feedScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        feedBox.setClipToPadding(false);
+        content.addView(feedBox, ui.fullWidth(14));
 
-        TextView fab = new TextView(this);
-        fab.setText("＋");
-        fab.setTextSize(26);
-        fab.setTextColor(Color.WHITE);
-        fab.setGravity(Gravity.CENTER);
-        fab.setContentDescription("手动添加");
-        GradientDrawable fg = new GradientDrawable();
-        fg.setShape(GradientDrawable.OVAL);
-        fg.setColor(Ui.VERMILION);
-        fab.setBackground(fg);
-        fab.setElevation(ui.dp(6));
-        fab.setOnClickListener(v -> showAddDialog());
-        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(ui.dp(56), ui.dp(56), Gravity.BOTTOM | Gravity.END);
-        flp.setMargins(0, 0, ui.dp(18), ui.dp(20));
-        frame.addView(fab, flp);
+        feedScroll.addView(content);
+        root.addView(feedScroll, new FrameLayout.LayoutParams(-1, -1));
 
-        setContentView(frame);
+        // Floating frosted bottom pill dock (replaces generic Android corner FAB)
+        bottomDockWrap = buildBottomDock();
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
+                wide ? ui.dp(500) : FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        dlp.setMargins(ui.dp(18), 0, ui.dp(18), ui.dp(16));
+        root.addView(bottomDockWrap, dlp);
+
+        setContentView(root);
     }
 
+    /** Hero Header: 「拍立贴 — — —」 + compact status capsule | single floating circular button with live dot. */
     private View buildHeader() {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(ui.dp(16), ui.dp(12), ui.dp(8), ui.dp(6));
+        header.setClipChildren(false);
+        header.setClipToPadding(false);
 
-        ImageView badge = new ImageView(this);
-        badge.setImageResource(R.mipmap.ic_launcher);   // R2-01 badge
-        badge.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        badge.setBackground(ui.round(ui.paper(), 9, 0, 0));
-        badge.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
-        badge.setClipToOutline(true);
-        header.addView(badge, new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)));
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
 
-        LinearLayout titles = new LinearLayout(this);
-        titles.setOrientation(LinearLayout.VERTICAL);
-        titles.setPadding(ui.dp(10), 0, ui.dp(6), 0);
-        TextView title = ui.label("PolaClip", 22, ui.text(), true);
-        title.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        titles.addView(title);
-        LinearLayout st = new LinearLayout(this);
-        st.setOrientation(LinearLayout.HORIZONTAL);
-        st.setGravity(Gravity.CENTER_VERTICAL);
-        statusDot = ui.dotView(ui.muted(), 8);
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = ui.label("拍立贴", 30f, ui.text(), true);
+        title.setLetterSpacing(-0.02f);
+        titleRow.addView(title);
+
+        View stripe = ui.polaColorStripe(10, 3.5f, 2.5f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+        slp.leftMargin = ui.dp(10);
+        slp.topMargin = ui.dp(4);
+        titleRow.addView(stripe, slp);
+        left.addView(titleRow);
+
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(ui.dp(10), ui.dp(5), ui.dp(11), ui.dp(5));
+        pill.setBackground(ui.round(Ui.withAlpha(ui.surface(), 220), 16, ui.border(), 1));
+        statusDot = ui.dotView(ui.faint(), 7);
         ((LinearLayout.LayoutParams) statusDot.getLayoutParams()).rightMargin = ui.dp(6);
-        st.addView(statusDot);
-        statusText = ui.label("未连接", 12, ui.muted(), false);
+        pill.addView(statusDot);
+        statusText = ui.label("未配对 · 拍立得式跨端剪贴板", 11.5f, ui.muted(), true);
         statusText.setSingleLine(true);
-        statusText.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        st.addView(statusText);
-        titles.addView(st);
-        header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
+        statusText.setEllipsize(TextUtils.TruncateAt.END);
+        pill.addView(statusText);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+        plp.topMargin = ui.dp(6);
+        left.addView(pill, plp);
 
-        sendBtn = ui.button("发送剪贴板", 2);
-        sendBtn.setTextSize(12.5f);
-        sendBtn.setMinimumHeight(ui.dp(36));
-        sendBtn.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6));
-        sendBtn.setOnClickListener(v -> {
-            if (!SyncPrefs.isEnabled(this)) {
-                Toast.makeText(this, "同步未开启，点右上角 ⚙ 配对", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            OverlayClipboardReader.triggerReadAndPush(this);
-            String tn = SyncPrefs.getTargetName(this);
-            Toast.makeText(this, tn.isEmpty() ? "已发送当前剪贴板" : "已定向发送到 " + tn, Toast.LENGTH_SHORT).show();
-        });
-        header.addView(sendBtn, new LinearLayout.LayoutParams(-2, -2));
+        header.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView gear = new TextView(this);
-        gear.setText("⚙");
-        gear.setTextSize(22);
-        gear.setTextColor(ui.text());
-        gear.setGravity(Gravity.CENTER);
-        gear.setContentDescription("设置");
-        gear.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-        header.addView(gear, new LinearLayout.LayoutParams(ui.dp(46), ui.dp(44)));
+        topCircleBtn = ui.floatingCircleBtn(R.drawable.ic_qr, 46, 19, Ui.CORAL, ui.faint(), "设置");
+        topCircleBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        header.addView(topCircleBtn);
         return header;
     }
 
-    private View buildSearch() {
+    private LinearLayout buildSearchBar() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(ui.round(ui.paper(), 20, ui.border(), 1));
+        row.setBackground(ui.round(ui.surface(), 14, ui.border(), 1));
+        ui.softCardShadow(row, 2);
         row.setPadding(ui.dp(14), 0, ui.dp(6), 0);
-        TextView icon = ui.label("🔍", 14, ui.muted(), false);
-        row.addView(icon);
+
+        row.addView(ui.icon(R.drawable.ic_search, 16, ui.muted()));
+
         searchInput = new EditText(this);
-        searchInput.setHint("搜索文字 · 链接 · 标题 · 设备名");
-        searchInput.setHintTextColor(ui.muted());
+        searchInput.setHint("搜索卡片文本、链接或设备…");
+        searchInput.setHintTextColor(ui.faint());
         searchInput.setTextColor(ui.text());
-        searchInput.setTextSize(14);
+        searchInput.setTextSize(14f);
         searchInput.setSingleLine(true);
         searchInput.setBackground(null);
         searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         searchInput.setInputType(InputType.TYPE_CLASS_TEXT);
-        searchInput.setPadding(ui.dp(8), ui.dp(10), ui.dp(4), ui.dp(10));
+        searchInput.setPadding(ui.dp(10), ui.dp(11), ui.dp(4), ui.dp(11));
         searchInput.setText(query);
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -311,15 +305,120 @@ public final class MainActivity extends Activity {
             }
         });
         row.addView(searchInput, new LinearLayout.LayoutParams(0, -2, 1f));
-        searchClear = ui.label("×", 22, ui.muted(), false);
-        searchClear.setGravity(Gravity.CENTER);
+
+        searchClear = ui.iconBtn(R.drawable.ic_close, 32, 14, ui.muted(), Color.TRANSPARENT, 0, "清除");
         searchClear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
         searchClear.setOnClickListener(v -> searchInput.setText(""));
-        row.addView(searchClear, new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(8));
-        row.setLayoutParams(lp);
+        row.addView(searchClear);
         return row;
+    }
+
+    /** Floating frosted pill dock: [➤ 所有设备 ⌄] + [Solid Coral 发送剪贴板]. */
+    private LinearLayout buildBottomDock() {
+        LinearLayout dock = new LinearLayout(this);
+        dock.setOrientation(LinearLayout.HORIZONTAL);
+        dock.setGravity(Gravity.CENTER_VERTICAL);
+        dock.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7));
+        int glassFill = ui.dark ? Color.parseColor("#EB262522") : Color.parseColor("#F2FDFCF8");
+        dock.setBackground(ui.round(glassFill, 28, ui.border(), 1));
+        ui.softCardShadow(dock, 10);
+
+        // Left selector pill: pick target device or manually add a note
+        LinearLayout targetPill = new LinearLayout(this);
+        targetPill.setOrientation(LinearLayout.HORIZONTAL);
+        targetPill.setGravity(Gravity.CENTER_VERTICAL);
+        targetPill.setClickable(true);
+        targetPill.setFocusable(true);
+        targetPill.setMinimumHeight(ui.dp(46));
+        targetPill.setPadding(ui.dp(14), ui.dp(10), ui.dp(12), ui.dp(10));
+        targetPill.setBackground(ui.round(ui.surface(), 23, ui.border(), 1));
+
+        ImageView arrowIc = ui.icon(R.drawable.ic_send, 14.5f, Ui.CORAL);
+        ((LinearLayout.LayoutParams) arrowIc.getLayoutParams()).rightMargin = ui.dp(7);
+        targetPill.addView(arrowIc);
+
+        dockTargetLabel = ui.label("所有设备", 13.5f, ui.text(), true);
+        dockTargetLabel.setSingleLine(true);
+        dockTargetLabel.setEllipsize(TextUtils.TruncateAt.END);
+        targetPill.addView(dockTargetLabel);
+
+        ImageView updown = ui.icon(R.drawable.ic_updown, 13, Ui.withAlpha(Ui.CORAL, 175));
+        ((LinearLayout.LayoutParams) updown.getLayoutParams()).leftMargin = ui.dp(5);
+        targetPill.addView(updown);
+
+        targetPill.setOnClickListener(v -> showDockMenu());
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+        tlp.rightMargin = ui.dp(8);
+        dock.addView(targetPill, tlp);
+
+        // Right primary solid coral button
+        dockSendBtn = new LinearLayout(this);
+        dockSendBtn.setOrientation(LinearLayout.HORIZONTAL);
+        dockSendBtn.setGravity(Gravity.CENTER);
+        dockSendBtn.setClickable(true);
+        dockSendBtn.setFocusable(true);
+        dockSendBtn.setMinimumHeight(ui.dp(46));
+        dockSendBtn.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10));
+        dockSendBtn.setBackground(ui.round(Ui.CORAL, 23, 0, 0));
+        ui.softShadow(dockSendBtn, 4, Color.parseColor("#4DFF5A36"));
+
+        ImageView sendIc = ui.icon(R.drawable.ic_copy, 16, Color.WHITE);
+        ((LinearLayout.LayoutParams) sendIc.getLayoutParams()).rightMargin = ui.dp(7);
+        dockSendBtn.addView(sendIc);
+        TextView sendTv = ui.label("发送剪贴板", 14.5f, Color.WHITE, true);
+        sendTv.setSingleLine(true);
+        dockSendBtn.addView(sendTv);
+        dockSendBtn.setTag(sendTv);
+        dockSendBtn.setOnClickListener(v -> onDockPrimaryClick());
+
+        dock.addView(dockSendBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        return dock;
+    }
+
+    private void onDockPrimaryClick() {
+        if (!SyncPrefs.isPaired(this) || !SyncPrefs.isEnabled(this)) {
+            startActivityForResult(new Intent(this, QrScanActivity.class), REQ_QR_SCAN);
+            return;
+        }
+        OverlayClipboardReader.triggerReadAndPush(this);
+        String tn = SyncPrefs.getTargetName(this);
+        Toast.makeText(this, tn.isEmpty() ? "已发送当前剪贴板" : "已定向发送到 " + tn, Toast.LENGTH_SHORT).show();
+    }
+
+    private void showDockMenu() {
+        final List<SyncEngine.DeviceInfo> remotes = SyncEngine.get().getRemoteDevices(this);
+        List<String> labels = new ArrayList<>();
+        labels.add("发给所有在线设备" + (SyncPrefs.getTargetName(this).isEmpty() ? "  ✓" : ""));
+        for (SyncEngine.DeviceInfo d : remotes) {
+            boolean cur = isTarget(d);
+            String plat = Ui.platformName(d.platform);
+            labels.add("定向发给 " + d.name + (plat.isEmpty() ? "" : " · " + plat) + (cur ? "  ✓" : ""));
+        }
+        labels.add("手动记录一条拍立贴…");
+        labels.add("刷新同步历史");
+
+        final int addIdx = remotes.size() + 1;
+        final int refreshIdx = remotes.size() + 2;
+        new AlertDialog.Builder(this)
+                .setTitle("发送目标与快捷操作")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    if (which == 0) {
+                        SyncPrefs.setTarget(this, "", "");
+                        Toast.makeText(this, "已恢复发送给所有设备", Toast.LENGTH_SHORT).show();
+                        refreshAll();
+                    } else if (which <= remotes.size()) {
+                        SyncEngine.DeviceInfo dev = remotes.get(which - 1);
+                        SyncPrefs.setTarget(this, dev.id, dev.name);
+                        Toast.makeText(this, "已设为定向发送：" + dev.name, Toast.LENGTH_SHORT).show();
+                        refreshAll();
+                    } else if (which == addIdx) {
+                        showAddDialog();
+                    } else if (which == refreshIdx) {
+                        SyncEngine.get().refreshHistory(this, true);
+                        Toast.makeText(this, "正在刷新同步历史…", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
     }
 
     // ------------------------------------------------------------------ refresh pipeline
@@ -330,108 +429,154 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshAll() {
-        refreshHeader();
-        rebuildTabs();
-        rebuildPorts();
-        rebuildBanner();
-        rebuildFeed();
+        boolean paired = SyncPrefs.isPaired(this);
+        boolean hasClips = !SyncEngine.get().store().history().isEmpty()
+                || !SyncEngine.get().store().pinsIn(FILTER_FAV).isEmpty()
+                || !SyncEngine.get().store().pinsIn(FILTER_SECRET).isEmpty();
+        boolean showChrome = paired || hasClips;
+
+        refreshHeader(paired);
+        rebuildAlertBanner();
+        searchWrap.setVisibility(showChrome ? View.VISIBLE : View.GONE);
+        filterScroll.setVisibility(showChrome ? View.VISIBLE : View.GONE);
+        bottomDockWrap.setVisibility(showChrome ? View.VISIBLE : View.GONE);
+
+        if (showChrome) {
+            rebuildFilterShelf();
+            refreshDock(paired);
+        }
+        rebuildFeed(paired, hasClips);
     }
 
-    private void refreshHeader() {
+    private void refreshHeader(boolean paired) {
         SyncEngine eng = SyncEngine.get();
         boolean connected = eng.isConnected();
-        if (connected) {
+        boolean e2ee = SyncPrefs.isE2eeActive(this);
+        boolean revoked = !SyncPrefs.getRevokedNote(this).isEmpty() && !SyncPrefs.isEnabled(this);
+
+        int dotColor;
+        String text;
+        if (revoked) {
+            dotColor = Ui.DANGER;
+            text = "连接已停止 · 请重新配对";
+        } else if (connected) {
+            dotColor = Ui.EMERALD;
             int n = Math.max(1, eng.getOnlineDevices().size());
-            statusText.setText("已连接 · " + n + " 台设备");
-            statusText.setTextColor(Ui.GREEN);
-            statusDot.setBackground(ui.dot(Ui.GREEN));
+            text = (e2ee ? "E2EE 在线 · " : "在线 · ") + n + " 台设备已连通";
+        } else if (paired && SyncPrefs.isEnabled(this)) {
+            dotColor = Ui.OCHRE;
+            text = e2ee ? "正在连接悉尼 E2EE 房间…" : "连接中 · 等待主机响应";
         } else {
-            String detail = eng.getStatus();
-            boolean revoked = !SyncPrefs.getRevokedNote(this).isEmpty();
-            statusText.setText("未连接" + (detail.isEmpty() || "未开启".equals(detail) ? "" : " · " + detail));
-            statusText.setTextColor(revoked ? Ui.DANGER : ui.muted());
-            statusDot.setBackground(ui.dot(revoked ? Ui.DANGER : ui.muted()));
+            dotColor = ui.faint();
+            text = "未配对 · 拍立得式跨端剪贴板";
+        }
+        statusDot.setBackground(ui.dot(dotColor));
+        statusText.setText(text);
+        statusText.setTextColor(revoked ? Ui.DANGER : ui.muted());
+
+        // Update floating circular button icon + live top-right dot
+        Object[] refs = (Object[]) topCircleBtn.getTag();
+        if (refs != null) {
+            ImageView iv = (ImageView) refs[0];
+            View dot = (View) refs[1];
+            iv.setImageResource(paired ? R.drawable.ic_radar : R.drawable.ic_qr);
+            iv.setColorFilter(paired ? ui.text() : Ui.CORAL, PorterDuff.Mode.SRC_IN);
+            dot.setBackground(ui.oval(dotColor, ui.bg(), 2));
+            dot.setVisibility(View.VISIBLE);
         }
     }
 
-    private void rebuildTabs() {
-        tabsRow.removeAllViews();
-        final PinboardStore st = SyncEngine.get().store();
-        if (!TAB_RECENT.equals(tab) && st.group(tab) == null) tab = TAB_RECENT;
-        tabsRow.addView(tabChip("最近", TAB_RECENT.equals(tab), Ui.BLUE, 0, null));
-        for (final PinboardStore.Group g : st.groups()) {
-            tabsRow.addView(tabChip(g.name, g.id.equals(tab), g.color, g.color, g));
-        }
-        TextView plus = ui.chip("+", false, Ui.BLUE);
-        plus.setContentDescription("新建分组");
-        plus.setOnClickListener(v -> showGroupDialog(null));
-        tabsRow.addView(plus);
-    }
-
-    private TextView tabChip(String name, boolean selected, int accent, int dotColor, final PinboardStore.Group g) {
-        TextView c = ui.chip(name, selected, accent);
-        if (!selected && dotColor != 0) {
-            SpannableString sp = new SpannableString("● " + name);
-            sp.setSpan(new ForegroundColorSpan(dotColor), 0, 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-            c.setText(sp);
-        }
-        final String id = g == null ? TAB_RECENT : g.id;
-        c.setOnClickListener(v -> {
-            tab = id;
-            shown = PAGE;
-            rebuildTabs();
-            rebuildFeed();
-            feedScroll.scrollTo(0, 0);
-        });
-        if (g != null) c.setOnLongClickListener(v -> { showGroupMenu(g); return true; });
-        return c;
-    }
-
-    private void rebuildPorts() {
-        portsRow.removeAllViews();
-        List<SyncEngine.DeviceInfo> remotes = SyncEngine.get().getRemoteDevices(this);
-        boolean filterAlive = filterKey.isEmpty();
-        boolean targetAlive = SyncPrefs.getTargetId(this).isEmpty() && SyncPrefs.getTargetName(this).isEmpty();
-        for (SyncEngine.DeviceInfo d : remotes) {
-            if (keyOf(d).equals(filterKey)) filterAlive = true;
-            if (isTarget(d)) targetAlive = true;
-        }
-        if (!filterAlive && SyncEngine.get().isConnected()) filterKey = "";
-        if (!targetAlive && SyncEngine.get().isConnected()) SyncPrefs.setTarget(this, "", "");
-
-        portsRow.addView(port("全部", null, filterKey.isEmpty(), false));
-        // keep a device filter usable even while it is briefly offline: show it as a chip too
-        for (SyncEngine.DeviceInfo d : remotes) {
-            portsRow.addView(port(Ui.platformGlyph(d.platform, d.name) + " " + d.name, d, keyOf(d).equals(filterKey), isTarget(d)));
-        }
-        if (remotes.isEmpty()) {
-            TextView none = ui.label(SyncEngine.get().isConnected() ? "暂无其他在线设备" : "未连接 · 显示本机历史", 12, ui.muted(), false);
-            none.setPadding(ui.dp(4), 0, ui.dp(10), 0);
-            portsRow.addView(none);
-        }
-        TextView refresh = ui.chip("↻ 刷新", false, Ui.BLUE);
-        refresh.setOnClickListener(v -> {
-            if (!SyncPrefs.isEnabled(this)) {
-                Toast.makeText(this, "同步未开启，点 ⚙ 配对", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            SyncEngine.get().refreshHistory(this, true);
-            Toast.makeText(this, "正在从主机拉取最近的剪贴…", Toast.LENGTH_SHORT).show();
-        });
-        portsRow.addView(refresh);
-
+    private void refreshDock(boolean paired) {
         String tn = SyncPrefs.getTargetName(this);
-        if (tn.isEmpty()) {
-            targetHint.setVisibility(View.GONE);
-            sendBtn.setText("发送剪贴板");
+        if (!paired) {
+            dockTargetLabel.setText("本机操作");
+            Ui.setActionText(dockSendBtn, "扫码加入房间");
+        } else if (tn.isEmpty()) {
+            dockTargetLabel.setText("所有设备");
+            Ui.setActionText(dockSendBtn, "发送剪贴板");
         } else {
-            targetHint.setVisibility(View.VISIBLE);
-            targetHint.setText("➤ 定向发送中：仅发给 " + tn + "（长按该设备取消）");
-            sendBtn.setText("发给 " + (tn.length() > 6 ? tn.substring(0, 6) + "…" : tn));
+            dockTargetLabel.setText(tn.length() > 8 ? tn.substring(0, 8) + "…" : tn);
+            Ui.setActionText(dockSendBtn, "发给 " + (tn.length() > 6 ? tn.substring(0, 6) + "…" : tn));
         }
     }
 
-    private String keyOf(SyncEngine.DeviceInfo d) { return d.id.isEmpty() ? d.name : d.id; }
+    private void rebuildAlertBanner() {
+        alertBox.removeAllViews();
+        String revoked = SyncPrefs.getRevokedNote(this);
+        if (revoked.isEmpty() || SyncPrefs.isEnabled(this)) {
+            alertBox.setVisibility(View.GONE);
+            return;
+        }
+        alertBox.setVisibility(View.VISIBLE);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(ui.dp(14), ui.dp(12), ui.dp(12), ui.dp(12));
+        row.setBackground(ui.round(Ui.withAlpha(Ui.DANGER, 22), 14, Ui.withAlpha(Ui.DANGER, 55), 1));
+        TextView tv = ui.label(revoked, 12.5f, Ui.DANGER, true);
+        row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView btn = ui.label("去配对", 12f, Ui.DANGER, true);
+        btn.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
+        btn.setBackground(ui.round(Ui.withAlpha(Ui.DANGER, 30), 14, 0, 0));
+        btn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        row.addView(btn);
+        alertBox.addView(row);
+    }
+
+    /** Single unified horizontal filter shelf with pill counts (mirrors iOS sim-new-feed.png). */
+    private void rebuildFilterShelf() {
+        filterRow.removeAllViews();
+        PinboardStore st = SyncEngine.get().store();
+        List<ClipItem> hist = st.history();
+
+        addFilter(FILTER_ALL, 0, "全部", hist.size());
+        addFilter(FILTER_FAV, R.drawable.ic_thumbtack, "收藏", st.pinsIn(FILTER_FAV).size());
+        addFilter(FILTER_SECRET, R.drawable.ic_lock, "密钥", st.pinsIn(FILTER_SECRET).size());
+
+        int macCount = countPlatform(hist, "mac");
+        int winCount = countPlatform(hist, "win");
+        int andCount = countPlatform(hist, "android");
+        int iosCount = countPlatform(hist, "ios");
+
+        if (macCount > 0 || FILTER_MAC.equals(filter)) addFilter(FILTER_MAC, R.drawable.ic_laptop, "Mac", macCount);
+        if (winCount > 0 || FILTER_WIN.equals(filter)) addFilter(FILTER_WIN, R.drawable.ic_desktop, "Win", winCount);
+        if (andCount > 0 || FILTER_ANDROID.equals(filter)) addFilter(FILTER_ANDROID, R.drawable.ic_phone, "Android", andCount);
+        if (iosCount > 0 || FILTER_IOS.equals(filter)) addFilter(FILTER_IOS, R.drawable.ic_phone, "iPhone", iosCount);
+
+        for (PinboardStore.Group g : st.groups()) {
+            if (!g.builtin) {
+                addFilter(g.id, 0, g.name, st.pinsIn(g.id).size());
+            }
+        }
+    }
+
+    private void addFilter(final String id, int iconRes, String label, int count) {
+        LinearLayout pill = ui.filterPill(iconRes, label, count, id.equals(filter));
+        pill.setOnClickListener(v -> {
+            filter = id;
+            shown = PAGE;
+            rebuildFilterShelf();
+            rebuildFeed();
+        });
+        filterRow.addView(pill);
+    }
+
+    private int countPlatform(List<ClipItem> hist, String key) {
+        int n = 0;
+        for (ClipItem it : hist) {
+            if (matchesPlatform(it.platform, key)) n++;
+        }
+        return n;
+    }
+
+    private boolean matchesPlatform(String plat, String key) {
+        String p = plat == null ? "" : plat.toLowerCase(Locale.ROOT);
+        if ("mac".equals(key)) return p.contains("mac") || p.contains("darwin");
+        if ("win".equals(key)) return p.contains("win");
+        if ("ios".equals(key)) return p.contains("ios") || p.contains("iphone") || p.contains("ipad");
+        if ("android".equals(key)) return p.contains("android");
+        return false;
+    }
 
     private boolean isTarget(SyncEngine.DeviceInfo d) {
         String tid = SyncPrefs.getTargetId(this);
@@ -440,69 +585,7 @@ public final class MainActivity extends Activity {
         return !tn.isEmpty() && tn.equalsIgnoreCase(d.name);
     }
 
-    private View port(String label, final SyncEngine.DeviceInfo dev, boolean selected, boolean target) {
-        int accent = dev == null ? Color.parseColor("#4B5563") : Ui.darken(Ui.platformColor(dev.platform));
-        TextView chip = ui.chip((target ? "➤ " : "") + label, selected, accent);
-        if (target) chip.setBackground(ui.round(selected ? accent : ui.chipBg(), 18, Color.parseColor("#D97706"), 2));
-        chip.setOnClickListener(v -> {
-            filterKey = (dev == null) ? "" : keyOf(dev);
-            shown = PAGE;
-            rebuildPorts();
-            rebuildFeed();
-        });
-        if (dev != null) {
-            chip.setOnLongClickListener(v -> {
-                if (isTarget(dev)) {
-                    SyncPrefs.setTarget(this, "", "");
-                    Toast.makeText(this, "已恢复发送给所有设备", Toast.LENGTH_SHORT).show();
-                } else {
-                    SyncPrefs.setTarget(this, dev.id, dev.name);
-                    Toast.makeText(this, "已设为定向发送：" + dev.name, Toast.LENGTH_SHORT).show();
-                }
-                rebuildPorts();
-                return true;
-            });
-        }
-        return chip;
-    }
-
-    private void rebuildBanner() {
-        banner.removeAllViews();
-        String revoked = SyncPrefs.getRevokedNote(this);
-        boolean paired = SyncPrefs.isPaired(this);
-        if (!revoked.isEmpty() && !SyncPrefs.isEnabled(this)) {
-            LinearLayout p = ui.panel();
-            p.setBackground(ui.round(ui.dark ? Color.parseColor("#3A2724") : Color.parseColor("#FBE9E6"), 12, Ui.DANGER, 1));
-            p.addView(ui.label("⛔ " + revoked, 14, Ui.DANGER, true));
-            TextView sub = ui.label("同步已停止，不会再自动重连。下方是本机已保存的历史；到设置里重新配对即可恢复。", 12.5f, ui.muted(), false);
-            sub.setPadding(0, ui.dp(4), 0, ui.dp(8));
-            p.addView(sub);
-            Button b = ui.button("⚙ 重新配对", 1);
-            b.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-            p.addView(b);
-            banner.addView(p);
-        } else if (!paired) {
-            LinearLayout p = ui.panel();
-            p.addView(ui.label("还没有连接电脑", 15, ui.text(), true));
-            TextView sub = ui.label("同一 Wi-Fi 下的 Mac 会自动出现在设置里，输入它显示的 6 位配对码即可；也可以扫码配对。未连接时仍可手动记录并收藏文字。", 12.5f, ui.muted(), false);
-            sub.setLineSpacing(ui.dp(2), 1f);
-            sub.setPadding(0, ui.dp(4), 0, ui.dp(10));
-            p.addView(sub);
-            LinearLayout row = new LinearLayout(this);
-            Button scan = ui.button("📷 扫码配对", 1);
-            scan.setOnClickListener(v -> startActivityForResult(new Intent(this, QrScanActivity.class), REQ_QR_SCAN));
-            LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, -2, 1f);
-            a.rightMargin = ui.dp(8);
-            row.addView(scan, a);
-            Button lan = ui.button("🔎 发现局域网主机", 0);
-            lan.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-            row.addView(lan, new LinearLayout.LayoutParams(0, -2, 1f));
-            p.addView(row);
-            banner.addView(p);
-        }
-    }
-
-    // ------------------------------------------------------------------ the Polaroid feed
+    // ------------------------------------------------------------------ Feed & Hero
 
     private static final class Entry {
         final ClipItem item;
@@ -513,22 +596,42 @@ public final class MainActivity extends Activity {
     private List<Entry> collect() {
         PinboardStore st = SyncEngine.get().store();
         List<Entry> out = new ArrayList<>();
-        if (TAB_RECENT.equals(tab)) {
-            for (ClipItem it : PinboardStore.filter(st.history(), query, filterKey)) out.add(new Entry(it, null));
+        if (FILTER_ALL.equals(filter)) {
+            for (ClipItem it : PinboardStore.filter(st.history(), query, "")) out.add(new Entry(it, null));
+        } else if (filter.startsWith("plat:")) {
+            String key = filter.substring(5);
+            String normKey = "macos".equals(key) ? "mac" : ("windows".equals(key) ? "win" : key);
+            for (ClipItem it : PinboardStore.filter(st.history(), query, "")) {
+                if (matchesPlatform(it.platform, normKey)) out.add(new Entry(it, null));
+            }
         } else {
-            for (PinboardStore.Pin p : st.filterPins(tab, query, filterKey)) out.add(new Entry(p.item, p));
+            for (PinboardStore.Pin p : st.filterPins(filter, query, "")) out.add(new Entry(p.item, p));
         }
         return out;
     }
 
     private void rebuildFeed() {
+        boolean paired = SyncPrefs.isPaired(this);
+        boolean hasClips = !SyncEngine.get().store().history().isEmpty();
+        rebuildFeed(paired, hasClips);
+    }
+
+    private void rebuildFeed(boolean paired, boolean hasClips) {
         feedBox.removeAllViews();
         final PinboardStore st = SyncEngine.get().store();
-        List<Entry> entries = collect();
-        if (entries.isEmpty()) {
-            feedBox.addView(emptyState());
+
+        // Clean Unpaired Darkroom Hero Showcase (1:1 aligned with iOS sim-new-empty.png!)
+        if (!paired && !hasClips) {
+            feedBox.addView(buildUnpairedHero());
             return;
         }
+
+        List<Entry> entries = collect();
+        if (entries.isEmpty()) {
+            feedBox.addView(buildEmptyCard(paired));
+            return;
+        }
+
         LinearLayout[] cols;
         int[] heights;
         if (wide) {
@@ -537,9 +640,9 @@ public final class MainActivity extends Activity {
             rowBox.setClipChildren(false);
             cols = new LinearLayout[]{newColumn(), newColumn()};
             LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, -2, 1f);
-            a.rightMargin = ui.dp(5);
+            a.rightMargin = ui.dp(8);
             LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(0, -2, 1f);
-            b.leftMargin = ui.dp(5);
+            b.leftMargin = ui.dp(8);
             rowBox.addView(cols[0], a);
             rowBox.addView(cols[1], b);
             feedBox.addView(rowBox);
@@ -562,6 +665,20 @@ public final class MainActivity extends Activity {
                     card.flashCopied();
                 }
             }
+            @Override public void onTogglePin(ClipItem item, PinboardStore.Pin pin) {
+                PinboardStore store = SyncEngine.get().store();
+                String targetGroup = item.isSecret() ? PinboardStore.GROUP_SECRET : PinboardStore.GROUP_FAV;
+                PinboardStore.Pin existing = pin != null ? pin : store.findPin(item, targetGroup);
+                if (existing != null) {
+                    store.unpin(existing.id);
+                    Toast.makeText(MainActivity.this, "已取消收藏", Toast.LENGTH_SHORT).show();
+                } else {
+                    store.pin(item, targetGroup, "");
+                    Toast.makeText(MainActivity.this, item.isSecret() ? "已收藏到「密钥」" : "已收藏", Toast.LENGTH_SHORT).show();
+                }
+                SyncEngine.get().scheduleSave();
+                scheduleRefresh();
+            }
         };
 
         int total = entries.size();
@@ -569,7 +686,7 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < limit; i++) {
             Entry e = entries.get(i);
             int c = 0;
-            for (int k = 1; k < cols.length; k++) if (heights[k] < heights[c]) c = k;   // masonry: shortest column
+            for (int k = 1; k < cols.length; k++) if (heights[k] < heights[c]) c = k;
             List<PinboardStore.Group> tags = null;
             if (e.pin == null) {
                 List<String> ids = st.groupsOf(e.item);
@@ -580,14 +697,245 @@ public final class MainActivity extends Activity {
             }
             View card = ClipCards.build(ui, e.item, e.pin, tags, false, i, cb);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.setMargins(ui.dp(6), ui.dp(2), ui.dp(6), ui.dp(16));   // room for the tilt + elevation
+            lp.bottomMargin = ui.dp(16);
             cols[c].addView(card, lp);
             heights[c] += estimateHeight(e.item);
         }
         if (total > limit) {
-            Button more = ui.button("显示更多（还有 " + (total - limit) + " 条）", 0);
+            LinearLayout more = ui.actionButton(0, "显示更多（还有 " + (total - limit) + " 条）", 0);
             more.setOnClickListener(v -> { shown += PAGE; rebuildFeed(); });
-            feedBox.addView(more, ui.fullWidth(4));
+            feedBox.addView(more, ui.fullWidth(2));
+        }
+    }
+
+    /** Custom darkroom aperture viewfinder canvas (concentric white aperture rings). */
+    private static final class ApertureRingCanvas extends View {
+        private final Paint ring1 = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ring2 = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float dp;
+
+        ApertureRingCanvas(Context ctx) {
+            super(ctx);
+            dp = ctx.getResources().getDisplayMetrics().density;
+            ring1.setStyle(Paint.Style.STROKE);
+            ring1.setColor(0x14FFFFFF);
+            ring1.setStrokeWidth(Math.max(1f, dp));
+            ring2.setStyle(Paint.Style.STROKE);
+            ring2.setColor(0x20FFFFFF);
+            ring2.setStrokeWidth(Math.max(1f, dp));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            c.drawCircle(cx, cy, 76 * dp, ring1);
+            c.drawCircle(cx, cy, 52 * dp, ring2);
+        }
+    }
+
+    /** Tactile Polaroid Instant-Film Darkroom Hero Showcase (1:1 aligned with iOS sim-new-empty.png). */
+    private View buildUnpairedHero() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setClipChildren(false);
+        wrap.setClipToPadding(false);
+
+        // 1. Tactile Polaroid Print Hero Card
+        LinearLayout heroCard = new LinearLayout(this);
+        heroCard.setOrientation(LinearLayout.VERTICAL);
+        heroCard.setBackground(ui.round(ui.surface(), 18, ui.border(), 1));
+        ui.softCardShadow(heroCard, 9);
+
+        // Darkroom viewfinder upper frame
+        FrameLayout vf = new FrameLayout(this);
+        GradientDrawable darkroom = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#1E1E20"), Color.parseColor("#302E2B")});
+        darkroom.setCornerRadius(ui.dp(11));
+        vf.setBackground(darkroom);
+        vf.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
+        vf.setClipToOutline(true);
+
+        vf.addView(new ApertureRingCanvas(this), new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout center = new LinearLayout(this);
+        center.setOrientation(LinearLayout.VERTICAL);
+        center.setGravity(Gravity.CENTER);
+
+        FrameLayout shutterCircle = new FrameLayout(this);
+        shutterCircle.setBackground(ui.oval(Ui.withAlpha(Ui.CORAL, 46), 0, 0));
+        shutterCircle.addView(ui.icon(R.drawable.ic_aperture, 30, Ui.CORAL),
+                new FrameLayout.LayoutParams(ui.dp(30), ui.dp(30), Gravity.CENTER));
+        center.addView(shutterCircle, new LinearLayout.LayoutParams(ui.dp(64), ui.dp(64)));
+
+        TextView tagline = ui.label("跨端剪贴板 · 像拍立得一样显影", 14.5f, Color.parseColor("#EBF7F4EE"), true);
+        tagline.setGravity(Gravity.CENTER);
+        tagline.setPadding(0, ui.dp(14), 0, 0);
+        center.addView(tagline, new LinearLayout.LayoutParams(-2, -2));
+
+        vf.addView(center, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+
+        LinearLayout.LayoutParams vflp = new LinearLayout.LayoutParams(-1, ui.dp(190));
+        vflp.setMargins(ui.dp(14), ui.dp(14), ui.dp(14), 0);
+        heroCard.addView(vf, vflp);
+
+        // Wide Polaroid white bottom chin
+        LinearLayout chin = new LinearLayout(this);
+        chin.setOrientation(LinearLayout.HORIZONTAL);
+        chin.setGravity(Gravity.CENTER_VERTICAL);
+        chin.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
+
+        LinearLayout chinLeft = new LinearLayout(this);
+        chinLeft.setOrientation(LinearLayout.VERTICAL);
+        chinLeft.addView(ui.label("PolaClip · 你的边缘暗袋", 15f, ui.text(), true));
+        TextView sub = ui.label("Mac · Windows · Android · iPhone 无缝同步", 12f, ui.muted(), false);
+        sub.setPadding(0, ui.dp(3), 0, 0);
+        chinLeft.addView(sub);
+        chin.addView(chinLeft, new LinearLayout.LayoutParams(0, -2, 1f));
+        chin.addView(ui.polaColorStripe(12, 4, 2.5f));
+        heroCard.addView(chin);
+
+        wrap.addView(heroCard, new LinearLayout.LayoutParams(-1, -2));
+
+        // 2. Three trust badges (exact iOS symmetry)
+        LinearLayout badges = new LinearLayout(this);
+        badges.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout b1 = trustBadge(R.drawable.ic_shield_lock, "仅本机 Keystore", Ui.EMERALD);
+        LinearLayout b2 = trustBadge(R.drawable.ic_cloud, "E2EE 加密中继", Ui.COBALT);
+        LinearLayout b3 = trustBadge(R.drawable.ic_radar, "局域网直连", Ui.CORAL);
+        LinearLayout.LayoutParams blp1 = new LinearLayout.LayoutParams(0, -2, 1f);
+        blp1.rightMargin = ui.dp(8);
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(0, -2, 1f);
+        blp2.rightMargin = ui.dp(8);
+        badges.addView(b1, blp1);
+        badges.addView(b2, blp2);
+        badges.addView(b3, new LinearLayout.LayoutParams(0, -2, 1f));
+        wrap.addView(badges, ui.fullWidth(18));
+
+        // 3. Two generous full-width CTAs
+        LinearLayout scanBtn = ui.actionButton(R.drawable.ic_qr, "扫描桌面端配对二维码", 2);
+        scanBtn.setMinimumHeight(ui.dp(52));
+        scanBtn.setOnClickListener(v -> startActivityForResult(new Intent(this, QrScanActivity.class), REQ_QR_SCAN));
+        wrap.addView(scanBtn, ui.fullWidth(16));
+
+        LinearLayout pasteBtn = ui.actionButton(R.drawable.ic_copy, "一键粘贴剪贴板配对码", 0);
+        pasteBtn.setMinimumHeight(ui.dp(50));
+        pasteBtn.setOnClickListener(v -> pastePairingFromClipboard());
+        wrap.addView(pasteBtn, ui.fullWidth(10));
+
+        // 4. Clean understated secondary links (E2EE room creation / LAN PIN / manual note)
+        LinearLayout links = new LinearLayout(this);
+        links.setOrientation(LinearLayout.HORIZONTAL);
+        links.setGravity(Gravity.CENTER);
+        links.setPadding(0, ui.dp(14), 0, ui.dp(4));
+
+        TextView createRoom = ui.label("创建 E2EE 房间", 12.5f, Ui.CORAL, true);
+        createRoom.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
+        createRoom.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        links.addView(createRoom);
+
+        links.addView(ui.label("·", 12.5f, ui.faint(), false));
+
+        TextView lanPair = ui.label("局域网发现", 12.5f, ui.muted(), true);
+        lanPair.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
+        lanPair.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        links.addView(lanPair);
+
+        links.addView(ui.label("·", 12.5f, ui.faint(), false));
+
+        TextView addLocal = ui.label("手动记一条", 12.5f, ui.muted(), true);
+        addLocal.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
+        addLocal.setOnClickListener(v -> showAddDialog());
+        links.addView(addLocal);
+        wrap.addView(links);
+
+        // 5. Concise E2EE privacy caption
+        TextView cap = ui.label(RelayCrypto.DISCLAIMER, 11.5f, ui.faint(), false);
+        cap.setGravity(Gravity.CENTER);
+        cap.setLineSpacing(ui.dp(3), 1f);
+        cap.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), 0);
+        wrap.addView(cap);
+
+        return wrap;
+    }
+
+    private LinearLayout trustBadge(int iconRes, String title, int tint) {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.HORIZONTAL);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(ui.dp(6), ui.dp(9), ui.dp(6), ui.dp(9));
+        b.setBackground(ui.round(ui.surface(), 11, ui.border(), 1));
+        ui.softCardShadow(b, 1.5f);
+        ImageView iv = ui.icon(iconRes, 13, tint);
+        ((LinearLayout.LayoutParams) iv.getLayoutParams()).rightMargin = ui.dp(4);
+        b.addView(iv);
+        TextView tv = ui.label(title, 10.5f, ui.text(), true);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        b.addView(tv);
+        return b;
+    }
+
+    private View buildEmptyCard(boolean paired) {
+        LinearLayout p = ui.panel();
+        p.setGravity(Gravity.CENTER_HORIZONTAL);
+        p.setPadding(ui.dp(22), ui.dp(28), ui.dp(22), ui.dp(24));
+
+        FrameLayout icWrap = new FrameLayout(this);
+        icWrap.setBackground(ui.oval(Ui.withAlpha(Ui.CORAL, 28), 0, 0));
+        icWrap.addView(ui.icon(query.trim().isEmpty() ? R.drawable.ic_camera : R.drawable.ic_search, 24, Ui.CORAL),
+                new FrameLayout.LayoutParams(ui.dp(24), ui.dp(24), Gravity.CENTER));
+        p.addView(icWrap, new LinearLayout.LayoutParams(ui.dp(54), ui.dp(54)));
+
+        String title, body;
+        if (!query.trim().isEmpty()) {
+            title = "没有找到匹配的卡片";
+            body = "试试更短的关键词，或切换回「全部」。";
+        } else if (!FILTER_ALL.equals(filter)) {
+            title = "这个分类还没有卡片";
+            body = "点卡片底部的图钉即可收藏，或切换回「全部」查看全部同步记录。";
+        } else {
+            title = "暗袋已就绪，等待第一张显影卡片";
+            body = "在 Mac / Windows 复制文本、链接或截图，会立刻浮现在这里；也可以点下方按钮把手机剪贴板发过去。";
+        }
+
+        TextView t = ui.label(title, 15.5f, ui.text(), true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, ui.dp(14), 0, ui.dp(6));
+        p.addView(t);
+
+        TextView b = ui.label(body, 12.5f, ui.muted(), false);
+        b.setGravity(Gravity.CENTER);
+        b.setLineSpacing(ui.dp(3), 1f);
+        p.addView(b);
+
+        if (!FILTER_ALL.equals(filter) || !query.trim().isEmpty()) {
+            TextView reset = ui.label("查看全部", 13f, Ui.CORAL, true);
+            reset.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(4));
+            reset.setOnClickListener(v -> {
+                filter = FILTER_ALL;
+                query = "";
+                searchInput.setText("");
+                refreshAll();
+            });
+            p.addView(reset);
+        }
+        return p;
+    }
+
+    private void pastePairingFromClipboard() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm == null || !cm.hasPrimaryClip()) {
+            Toast.makeText(this, "剪贴板为空", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ClipData clip = cm.getPrimaryClip();
+        CharSequence cs = (clip != null && clip.getItemCount() > 0) ? clip.getItemAt(0).coerceToText(this) : null;
+        String raw = cs == null ? "" : cs.toString();
+        if (SyncPrefs.parsePairing(raw) != null || PairingParser.isE2eeInvite(raw)) {
+            PairingUi.confirmPairing(this, raw, "配对成功，正在连接…", this::scheduleRefresh);
+        } else {
+            Toast.makeText(this, "剪贴板中未找到有效的 polaclip://e2ee 或主机配对码", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -599,58 +947,17 @@ public final class MainActivity extends Activity {
     }
 
     private int estimateHeight(ClipItem r) {
-        if (r.isImage()) return 200;
-        if (r.isSecret()) return 150;
-        if (r.isLink()) return 140;
-        return 100 + Math.min(4, 1 + r.text.length() / 34) * 18;
+        if (r.isImage()) return 220;
+        if (r.isSecret()) return 145;
+        if (r.isLink()) return 155;
+        return 135 + Math.min(5, 1 + r.text.length() / 32) * 18;
     }
 
-    private View emptyState() {
-        LinearLayout p = ui.panel();
-        p.setGravity(Gravity.CENTER_HORIZONTAL);
-        p.setPadding(ui.dp(20), ui.dp(26), ui.dp(20), ui.dp(22));
-        PinboardStore.Group g = SyncEngine.get().store().group(tab);
-        String title, body;
-        if (!query.trim().isEmpty()) {
-            title = "没有匹配「" + query.trim() + "」的内容";
-            body = "试试更短的关键词，或换一个分组 / 设备再找。";
-        } else if (g != null) {
-            title = "「" + g.name + "」还没有收藏";
-            body = "点开任意一张卡片 → 收藏到常驻分组，常用的文字、链接和密钥就会一直待在这里。也可以直接手动添加。";
-        } else if (!filterKey.isEmpty()) {
-            title = "这台设备还没有新照片";
-            body = "在它上面复制点什么，会立刻冲洗出一张。";
-        } else {
-            title = "还没有拍立贴";
-            body = "复制一段文字、链接，或分享一张截图给 PolaClip，它就会在这里冲洗出来。也可以点下方「＋ 手动添加」写一条。";
-        }
-        TextView icon = ui.label("📷", 34, ui.muted(), false);
-        icon.setGravity(Gravity.CENTER);
-        p.addView(icon);
-        TextView t = ui.label(title, 16, ui.text(), true);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, ui.dp(8), 0, ui.dp(6));
-        p.addView(t);
-        TextView b = ui.label(body, 13, ui.muted(), false);
-        b.setGravity(Gravity.CENTER);
-        b.setLineSpacing(ui.dp(3), 1f);
-        p.addView(b);
-        Button add = ui.button("＋ 手动添加", 2);
-        add.setOnClickListener(v -> showAddDialog());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.topMargin = ui.dp(14);
-        lp.gravity = Gravity.CENTER_HORIZONTAL;
-        p.addView(add, lp);
-        LinearLayout.LayoutParams plp = (LinearLayout.LayoutParams) p.getLayoutParams();
-        plp.setMargins(ui.dp(6), ui.dp(6), ui.dp(6), 0);
-        return p;
-    }
-
-    // ------------------------------------------------------------------ dialogs
+    // ------------------------------------------------------------------ manual note dialog
 
     private void showAddDialog() {
         final PinboardStore st = SyncEngine.get().store();
-        final PinboardStore.Group inGroup = TAB_RECENT.equals(tab) ? null : st.group(tab);
+        final PinboardStore.Group inGroup = (FILTER_ALL.equals(filter) || filter.startsWith("plat:")) ? null : st.group(filter);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(ui.dp(22), ui.dp(8), ui.dp(22), 0);
@@ -661,7 +968,7 @@ public final class MainActivity extends Activity {
         et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         box.addView(et);
         AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle("手动添加")
+                .setTitle("手动记录拍立贴")
                 .setView(box)
                 .setPositiveButton("保存", (d, w) -> addNote(et.getText().toString(), false, inGroup))
                 .setNegativeButton("取消", null);
@@ -677,101 +984,7 @@ public final class MainActivity extends Activity {
         }
         if (group != null) SyncEngine.get().store().pin(it, group.id, "");
         SyncEngine.get().scheduleSave();
-        Toast.makeText(this, send ? "已保存并发送" : (group != null ? "已收藏到「" + group.name + "」" : "已保存"), Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, send ? "已保存并发送" : "已显影到暗袋", Toast.LENGTH_SHORT).show();
         scheduleRefresh();
-    }
-
-    private void showGroupMenu(final PinboardStore.Group g) {
-        List<String> items = new ArrayList<>();
-        if (!g.builtin) items.add("重命名");
-        items.add("更改标签颜色");
-        if (!g.builtin) items.add("删除分组（连同其中的收藏）");
-        final String[] arr = items.toArray(new String[0]);
-        new AlertDialog.Builder(this)
-                .setTitle("分组「" + g.name + "」")
-                .setItems(arr, (d, which) -> {
-                    String s = arr[which];
-                    if (s.startsWith("重命名") || s.startsWith("更改")) showGroupDialog(g);
-                    else confirmDeleteGroup(g);
-                })
-                .show();
-    }
-
-    private void confirmDeleteGroup(final PinboardStore.Group g) {
-        int n = SyncEngine.get().store().pinsIn(g.id).size();
-        new AlertDialog.Builder(this)
-                .setTitle("删除分组「" + g.name + "」？")
-                .setMessage(n > 0 ? "其中的 " + n + " 条收藏会一并移除（不影响最近历史）。" : "这个分组是空的。")
-                .setPositiveButton("删除", (d, w) -> {
-                    SyncEngine.get().store().removeGroup(g.id);
-                    SyncEngine.get().scheduleSave();
-                    if (g.id.equals(tab)) tab = TAB_RECENT;
-                    scheduleRefresh();
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    /** New group (existing == null) or rename / recolour. */
-    private void showGroupDialog(final PinboardStore.Group existing) {
-        final PinboardStore st = SyncEngine.get().store();
-        final int[] chosen = {existing != null ? existing.color : PinboardStore.PALETTE[2]};
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(ui.dp(22), ui.dp(8), ui.dp(22), 0);
-        final EditText name = new EditText(this);
-        name.setHint("分组名称，如「工作」「地址」");
-        name.setSingleLine(true);
-        name.setText(existing != null ? existing.name : "");
-        name.setEnabled(existing == null || !existing.builtin);
-        box.addView(name);
-        TextView lbl = ui.label("标签颜色", 12, ui.muted(), true);
-        lbl.setPadding(0, ui.dp(12), 0, ui.dp(6));
-        box.addView(lbl);
-        final LinearLayout sw = new LinearLayout(this);
-        sw.setOrientation(LinearLayout.HORIZONTAL);
-        final List<View> dots = new ArrayList<>();
-        for (final int c : PinboardStore.PALETTE) {
-            View dv = new View(this);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34));
-            lp.rightMargin = ui.dp(10);
-            sw.addView(dv, lp);
-            dots.add(dv);
-            dv.setOnClickListener(v -> { chosen[0] = c; paintSwatches(dots, chosen[0]); });
-        }
-        paintSwatches(dots, chosen[0]);
-        box.addView(sw);
-        new AlertDialog.Builder(this)
-                .setTitle(existing == null ? "新建分组" : "编辑分组")
-                .setView(box)
-                .setPositiveButton("保存", (d, w) -> {
-                    if (existing == null) {
-                        PinboardStore.Group g = st.addGroup(name.getText().toString(), chosen[0]);
-                        if (g == null) {
-                            Toast.makeText(this, "名称为空 / 重复，或分组已达上限", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        tab = g.id;
-                    } else if (!st.updateGroup(existing.id, name.getText().toString(), chosen[0])) {
-                        Toast.makeText(this, "名称为空或与其他分组重复", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    SyncEngine.get().scheduleSave();
-                    shown = PAGE;
-                    scheduleRefresh();
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    private void paintSwatches(List<View> dots, int selected) {
-        for (int i = 0; i < dots.size(); i++) {
-            int c = PinboardStore.PALETTE[i];
-            GradientDrawable gd = new GradientDrawable();
-            gd.setShape(GradientDrawable.OVAL);
-            gd.setColor(c);
-            if (c == selected) gd.setStroke(ui.dp(3), ui.text());
-            dots.get(i).setBackground(gd);
-        }
     }
 }

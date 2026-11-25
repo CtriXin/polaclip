@@ -36,6 +36,7 @@ public final class SyncPrefs {
      */
     /** {sealed, plain} of the last decrypt, so the hot path does not hit the Keystore on every request. */
     private static volatile String[] tokenCache;
+    private static volatile String[] e2eeKeyCache;
 
     public static String getToken(Context ctx) {
         SharedPreferences p = prefs(ctx);
@@ -79,6 +80,99 @@ public final class SyncPrefs {
         String enc = prefs(ctx).getString("token_enc", "");
         return enc != null && !enc.isEmpty();
     }
+
+    // ------------------------------------------------------------------ E2EE relay mode (never sent to relay)
+
+    public static String getE2eeRelay(Context ctx) {
+        return prefs(ctx).getString("e2ee_relay", "").trim();
+    }
+
+    public static String getE2eeRoomId(Context ctx) {
+        return prefs(ctx).getString("e2ee_room_id", "").trim();
+    }
+
+    /**
+     * End-to-end encryption key (32B base64url, never sent to the relay), stored AES-GCM sealed
+     * with a non-exportable AndroidKeyStore key ({@link KeystoreKeys#ALIAS_E2EE_KEY}).
+     */
+    public static String getE2eeKey(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        String enc = p.getString("e2ee_key_enc", "");
+        if (enc != null && !enc.isEmpty()) {
+            String[] c = e2eeKeyCache;
+            if (c != null && c[0].equals(enc)) return c[1];
+            try {
+                String k = KeystoreKeys.box(KeystoreKeys.ALIAS_E2EE_KEY).openFromBase64(enc).trim();
+                e2eeKeyCache = new String[]{enc, k};
+                return k;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+        String fallback = p.getString("e2ee_key_plain", "");
+        return fallback == null ? "" : fallback.trim();
+    }
+
+    private static void setE2eeKey(Context ctx, String v) {
+        String k = v == null ? "" : v.trim();
+        e2eeKeyCache = null;
+        SharedPreferences.Editor e = prefs(ctx).edit();
+        if (k.isEmpty()) {
+            e.remove("e2ee_key_enc").remove("e2ee_key_plain");
+        } else {
+            try {
+                e.putString("e2ee_key_enc", KeystoreKeys.box(KeystoreKeys.ALIAS_E2EE_KEY).sealToBase64(k))
+                        .remove("e2ee_key_plain");
+            } catch (Exception ex) {
+                e.putString("e2ee_key_plain", k).remove("e2ee_key_enc");
+            }
+        }
+        e.commit();
+    }
+
+    public static boolean isE2eeKeySealed(Context ctx) {
+        String enc = prefs(ctx).getString("e2ee_key_enc", "");
+        return enc != null && !enc.isEmpty();
+    }
+
+    public static boolean isE2eeActive(Context ctx) {
+        return getE2eeConfig(ctx) != null;
+    }
+
+    public static RelayCrypto.RoomConfig getE2eeConfig(Context ctx) {
+        String key = getE2eeKey(ctx);
+        if (key.isEmpty()) return null;
+        String relay = getE2eeRelay(ctx);
+        String roomId = getE2eeRoomId(ctx);
+        String auth = getToken(ctx);
+        RelayCrypto.RoomConfig cfg = new RelayCrypto.RoomConfig(relay, roomId, auth, key);
+        return cfg.isValid() ? cfg : null;
+    }
+
+    private static void clearE2eeOnly(Context ctx) {
+        setE2eeKey(ctx, "");
+        prefs(ctx).edit().remove("e2ee_relay").remove("e2ee_room_id").commit();
+    }
+
+    /** Stores a confirmed E2EE relay room (from QR / paste / deep link or local one-click room creation). */
+    public static void applyE2eePairing(Context ctx, RelayCrypto.RoomConfig cfg) {
+        if (cfg == null || !cfg.isValid()) return;
+        SyncEngine.get().resetForNewPairing();
+        setHubUrl(ctx, cfg.roomBaseUrl());
+        setToken(ctx, cfg.roomAuth);
+        prefs(ctx).edit()
+                .putString("e2ee_relay", cfg.relay)
+                .putString("e2ee_room_id", cfg.roomId)
+                .commit();
+        setE2eeKey(ctx, cfg.e2eeKey);
+        setLastWorkingHub(ctx, "");
+        setHubInstance(ctx, "");
+        setTarget(ctx, "", "");
+        setRevokedNote(ctx, "");
+        setEnabled(ctx, true);
+    }
+
+    // ------------------------------------------------------------------ Device & general prefs
 
     public static String getDeviceName(Context ctx) {
         String def = Build.MODEL == null ? "android" : Build.MODEL.toLowerCase().replace(" ", "-");
@@ -160,7 +254,7 @@ public final class SyncPrefs {
 
     /**
      * Applies a pairing payload. UI code must only call this AFTER the user confirmed the target hub in an
-     * AlertDialog (see MainActivity#confirmPairing): a hostile link must never silently re-point the clipboard.
+     * AlertDialog (see PairingUi#confirmPairing): a hostile link must never silently re-point the clipboard.
      */
     public static boolean importPairing(Context ctx, String raw) {
         String[] parsed = parsePairing(raw);
@@ -171,8 +265,9 @@ public final class SyncPrefs {
 
     /** Stores a hub list + token the user has confirmed (deep link / QR / paste dialog, or the LAN PIN exchange). */
     public static void applyPairing(Context ctx, String hubs, String token) {
-        // A different hub: nothing of the old one may leak into it (active hub, queued clips, clip ids, instance).
+        // Switching to classic hub mode clears any previous E2EE room so modes never mix.
         SyncEngine.get().resetForNewPairing();
+        clearE2eeOnly(ctx);
         setHubUrl(ctx, hubs);
         setToken(ctx, token);
         setLastWorkingHub(ctx, "");       // a different hub: forget the old hub's address and sticky target
@@ -182,9 +277,10 @@ public final class SyncPrefs {
         setEnabled(ctx, true);
     }
 
-    /** 「退出同步并清除配对」: no hub, no token, sync off. */
+    /** 「退出同步并清除配对」: no hub, no token, no E2EE key, sync off. Local history / pins are kept. */
     public static void clearPairing(Context ctx) {
         SyncEngine.get().resetForNewPairing();
+        clearE2eeOnly(ctx);
         setHubInstance(ctx, "");
         setEnabled(ctx, false);
         setHubUrl(ctx, "");
@@ -201,5 +297,14 @@ public final class SyncPrefs {
         prefs(ctx).edit().putString("revoked_note", v == null ? "" : v).apply();
     }
 
-    public static boolean isPaired(Context ctx) { return !getHubUrl(ctx).isEmpty() && !getToken(ctx).isEmpty(); }
+    public static boolean isPaired(Context ctx) {
+        return isE2eeActive(ctx) || (!getHubUrl(ctx).isEmpty() && !getToken(ctx).isEmpty());
+    }
+
+    /** Short description of the current target for confirmation dialogs. */
+    public static String currentTargetSummary(Context ctx) {
+        RelayCrypto.RoomConfig e2ee = getE2eeConfig(ctx);
+        if (e2ee != null) return e2ee.relay + "（E2EE 房间 " + e2ee.roomPrefix() + "…）";
+        return getHubUrl(ctx);
+    }
 }

@@ -18,7 +18,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -33,9 +32,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Tap a card -> this bottom sheet: the full preview (scrollable text / full-resolution image fetched lazily /
- * CONFIDENTIAL 3-second reveal for secrets) and the actions: copy, copy without Markdown, send to a device,
- * pin into a group, system share, delete.
+ * Tap a card -> this bottom sheet: full preview (scrollable text / lazy full-res image /
+ * CONFIDENTIAL 3-second reveal with FLAG_SECURE) and Dieter Rams vector actions.
  */
 final class ClipDetailSheet {
     private static final long REVEAL_MS = 3000L;
@@ -48,7 +46,7 @@ final class ClipDetailSheet {
     private final Handler h = new Handler(Looper.getMainLooper());
     private Dialog dialog;
     private TextView secretText;
-    private Button revealBtn;
+    private LinearLayout revealBtn;
     private final Runnable remask = this::mask;
 
     private ClipDetailSheet(Activity act, ClipItem it, PinboardStore.Pin pin, Runnable onChanged) {
@@ -63,7 +61,6 @@ final class ClipDetailSheet {
         new ClipDetailSheet(act, it, pin, onChanged).open();
     }
 
-    /** ScrollView that never grows past {@code maxPx}. */
     private static final class CappedScroll extends ScrollView {
         private final int maxPx;
         CappedScroll(android.content.Context c, int maxPx) { super(c); this.maxPx = maxPx; }
@@ -78,7 +75,7 @@ final class ClipDetailSheet {
 
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(16));
+        root.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(20));
         float r = ui.dp(22);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(ui.sheet());
@@ -87,9 +84,9 @@ final class ClipDetailSheet {
 
         View grab = new View(act);
         grab.setBackground(ui.round(ui.border(), 3, 0, 0));
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ui.dp(40), ui.dp(4));
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(4));
         glp.gravity = Gravity.CENTER_HORIZONTAL;
-        glp.bottomMargin = ui.dp(10);
+        glp.bottomMargin = ui.dp(12);
         root.addView(grab, glp);
 
         root.addView(header());
@@ -99,10 +96,10 @@ final class ClipDetailSheet {
         scroll.setVerticalScrollBarEnabled(true);
         scroll.addView(preview());
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
-        slp.topMargin = ui.dp(10);
+        slp.topMargin = ui.dp(12);
         root.addView(scroll, slp);
 
-        root.addView(actions(), ui.fullWidth(14));
+        root.addView(actions(), ui.fullWidth(16));
 
         CappedScroll outer = new CappedScroll(act, (int) (dm.heightPixels * 0.9f));
         outer.addView(root);
@@ -112,42 +109,40 @@ final class ClipDetailSheet {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setGravity(Gravity.BOTTOM);
             w.setLayout(Math.min(dm.widthPixels, ui.dp(620)), WindowManager.LayoutParams.WRAP_CONTENT);
-            w.setDimAmount(0.5f);
+            w.setDimAmount(0.45f);
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             // A secret's sheet (masked or revealed) is never captured: no screenshot, recording, cast or recents thumb.
             if (it.isSecret()) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
         dialog.setOnDismissListener(d -> h.removeCallbacksAndMessages(null));
         dialog.show();
-        outer.setTranslationY(ui.dp(70));
+        outer.setTranslationY(ui.dp(60));
         outer.setAlpha(0f);
         outer.animate().translationY(0).alpha(1f).setDuration(180).start();
     }
-
-    // ------------------------------------------------------------------ header + preview
 
     private View header() {
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        View dot = ui.dotView(Ui.platformColor(it.platform), 10);
-        ((LinearLayout.LayoutParams) dot.getLayoutParams()).rightMargin = ui.dp(8);
-        row.addView(dot);
+
+        ImageView devIc = ui.icon(Ui.platformIconRes(it.platform), 18, ui.muted());
+        ((LinearLayout.LayoutParams) devIc.getLayoutParams()).rightMargin = ui.dp(10);
+        row.addView(devIc);
 
         LinearLayout col = new LinearLayout(act);
         col.setOrientation(LinearLayout.VERTICAL);
         String plat = Ui.platformName(it.platform);
-        TextView who = ui.label(Ui.platformGlyph(it.platform, it.device) + " " + (it.device.isEmpty() ? "未知设备" : it.device)
+        TextView who = ui.label((it.device.isEmpty() ? "本机" : it.device)
                 + (plat.isEmpty() ? "" : " · " + plat), 15, ui.text(), true);
         who.setSingleLine(true);
         col.addView(who);
         String when = new java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA).format(new java.util.Date(it.timeMs));
-        TextView sub = ui.label(when + (it.isSecret() ? "" : " · " + ClipFormat.sizeLabel(it)), 12, ui.muted(), false);
+        TextView sub = ui.label(when + (it.isSecret() ? " · 密钥保护" : " · " + ClipFormat.sizeLabel(it)), 12, ui.muted(), false);
         col.addView(sub);
         row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView close = ui.label("✕", 18, ui.muted(), false);
-        close.setPadding(ui.dp(12), ui.dp(6), ui.dp(4), ui.dp(6));
+        LinearLayout close = ui.iconBtn(R.drawable.ic_close, 34, 16, ui.muted(), ui.subtleFill(), 0, "关闭");
         close.setOnClickListener(v -> dialog.dismiss());
         row.addView(close);
         return row;
@@ -155,8 +150,8 @@ final class ClipDetailSheet {
 
     private View preview() {
         FrameLayout holder = new FrameLayout(act);
-        holder.setBackground(ui.round(ui.paper(), 8, ui.paperEdge(), 1));
-        holder.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
+        holder.setBackground(ui.round(ui.paper(), 10, ui.paperEdge(), 1));
+        holder.setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14));
 
         if (it.isImage()) {
             final ImageView iv = new ImageView(act);
@@ -171,7 +166,7 @@ final class ClipDetailSheet {
             SyncEngine.get().fetchImage(act, it, uri -> {
                 File f = uri == null ? null : SyncEngine.get().cachedImageFile(act, it);
                 if (f == null) {
-                    status.setText(it.clipId > 0 ? "图片无法获取（Hub 已清理或无法连接）" : "这张图片无法再次获取");
+                    status.setText(it.clipId > 0 ? "图片无法获取（服务器已清理或无法连接）" : "这张图片无法再次获取");
                     return;
                 }
                 final File file = f;
@@ -187,30 +182,29 @@ final class ClipDetailSheet {
             return holder;
         }
 
-        TextView body;
         if (it.isSecret()) {
             LinearLayout col = new LinearLayout(act);
             col.setOrientation(LinearLayout.VERTICAL);
-            TextView stamp = ui.label("CONFIDENTIAL", 13, Ui.DANGER, true);
+            TextView stamp = ui.label("CONFIDENTIAL", 12, Ui.DANGER, true);
             stamp.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
             stamp.setLetterSpacing(0.14f);
             stamp.setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3));
-            stamp.setBackground(ui.round(0, 3, Ui.DANGER, 2));
+            stamp.setBackground(ui.round(0, 4, Ui.DANGER, 1.5f));
             stamp.setRotation(-3f);
             col.addView(stamp, new LinearLayout.LayoutParams(-2, -2));
-            body = ui.label("", 15, ui.text(), false);
+            TextView body = ui.label("", 15, ui.text(), false);
             body.setTypeface(Typeface.MONOSPACE);
-            body.setPadding(0, ui.dp(12), 0, ui.dp(4));
+            body.setPadding(0, ui.dp(14), 0, ui.dp(4));
             col.addView(body);
             holder.addView(col);
             secretText = body;
             mask();
             return holder;
         }
-        body = ui.label(it.text, 15, ui.text(), false);
-        body.setLineSpacing(ui.dp(3), 1f);
+
+        TextView body = ui.label(it.text, 14.5f, it.isLink() ? Ui.VERMILION : ui.text(), false);
+        body.setLineSpacing(ui.dp(4), 1f);
         body.setTextIsSelectable(true);
-        if (it.isLink()) body.setTextColor(Ui.BLUE);
         holder.addView(body);
         return holder;
     }
@@ -219,7 +213,7 @@ final class ClipDetailSheet {
         if (secretText == null) return;
         secretText.setText(ClipCards.maskOf(it.text));
         secretText.setTextIsSelectable(false);
-        if (revealBtn != null) revealBtn.setText("👁 显示 3 秒");
+        Ui.setActionText(revealBtn, "显示 3 秒");
     }
 
     private void reveal() {
@@ -227,45 +221,44 @@ final class ClipDetailSheet {
         secretText.setText(it.text);
         h.removeCallbacks(remask);
         h.postDelayed(remask, REVEAL_MS);
-        if (revealBtn != null) revealBtn.setText("3 秒后自动隐藏…");
+        Ui.setActionText(revealBtn, "3 秒后自动隐藏…");
     }
-
-    // ------------------------------------------------------------------ actions
 
     private View actions() {
         LinearLayout col = new LinearLayout(act);
         col.setOrientation(LinearLayout.VERTICAL);
-        List<Button> btns = new ArrayList<>();
+        List<LinearLayout> btns = new ArrayList<>();
 
         if (it.isSecret()) {
-            revealBtn = ui.button("👁 显示 3 秒", 0);
+            revealBtn = ui.actionButton(R.drawable.ic_eye, "显示 3 秒", 0);
             revealBtn.setOnClickListener(v -> reveal());
             btns.add(revealBtn);
         }
 
-        final Button copy = ui.button(it.isImage() ? "复制图片" : "复制原文", 2);
-        copy.setOnClickListener(v -> ClipActions.copyItem(act, it, ok -> { if (ok) flash(copy, "✓ 已复制", it.isImage() ? "复制图片" : "复制原文"); }));
+        final String copyLabel = it.isImage() ? "复制图片" : "复制原文";
+        final LinearLayout copy = ui.actionButton(R.drawable.ic_copy, copyLabel, 2);
+        copy.setOnClickListener(v -> ClipActions.copyItem(act, it, ok -> { if (ok) flash(copy, "已复制", copyLabel); }));
         btns.add(copy);
 
         if (it.isText() && MarkdownStripper.containsMarkdown(it.text)) {
-            final Button md = ui.button("去 Markdown 复制", 1);
+            final LinearLayout md = ui.actionButton(R.drawable.ic_copy, "去 Markdown 复制", 4);
             md.setOnClickListener(v -> {
                 ClipActions.copyText(act, MarkdownStripper.strip(it.text), it.isSecret());
-                flash(md, "✓ 已复制纯文本", "去 Markdown 复制");
+                flash(md, "已复制纯文本", "去 Markdown 复制");
             });
             btns.add(md);
         }
 
-        Button send = ui.button("定向发给设备 ›", 0);
+        LinearLayout send = ui.actionButton(R.drawable.ic_send, "定向发给设备", 0);
         send.setOnClickListener(v -> pickDevice());
         btns.add(send);
 
-        Button fav = ui.button(isPinned() ? "已收藏 · 管理 ›" : "收藏到常驻分组 ›", 0);
+        LinearLayout fav = ui.actionButton(R.drawable.ic_pin, isPinned() ? "已收藏 · 管理" : "收藏到分组", 0);
         fav.setOnClickListener(v -> pinDialog());
         btns.add(fav);
 
         if (it.isLink()) {
-            Button open = ui.button("打开链接", 0);
+            LinearLayout open = ui.actionButton(R.drawable.ic_link, "打开链接", 0);
             open.setOnClickListener(v -> {
                 try {
                     act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(it.text.trim())));
@@ -276,11 +269,11 @@ final class ClipDetailSheet {
             btns.add(open);
         }
 
-        Button share = ui.button("系统分享", 0);
+        LinearLayout share = ui.actionButton(0, "系统分享", 0);
         share.setOnClickListener(v -> ClipActions.share(act, it));
         btns.add(share);
 
-        Button del = ui.button(pin != null ? "移出分组" : "删除", 3);
+        LinearLayout del = ui.actionButton(0, pin != null ? "移出分组" : "删除", 3);
         del.setOnClickListener(v -> {
             PinboardStore st = SyncEngine.get().store();
             if (pin != null) st.unpin(pin.id); else st.removeHistory(it);
@@ -302,7 +295,7 @@ final class ClipDetailSheet {
                 b.leftMargin = ui.dp(4);
                 row.addView(btns.get(i + 1), b);
             } else {
-                ((LinearLayout.LayoutParams) btns.get(i).getLayoutParams()).rightMargin = 0;
+                a.rightMargin = 0;
             }
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
             rlp.topMargin = i == 0 ? 0 : ui.dp(8);
@@ -313,22 +306,23 @@ final class ClipDetailSheet {
 
     private boolean isPinned() { return !SyncEngine.get().store().groupsOf(it).isEmpty(); }
 
-    private void flash(final Button b, String done, final String normal) {
-        b.setText(done);
-        h.postDelayed(() -> b.setText(normal), 1300);
+    private void flash(final LinearLayout b, String done, final String normal) {
+        Ui.setActionText(b, done);
+        h.postDelayed(() -> Ui.setActionText(b, normal), 1300);
     }
 
     private void pickDevice() {
         final List<SyncEngine.DeviceInfo> remotes = SyncEngine.get().getRemoteDevices(act);
         if (remotes.isEmpty()) {
-            Toast.makeText(act, "暂无其他在线设备（需先配对并保持连接）", Toast.LENGTH_SHORT).show();
+            Toast.makeText(act, "暂无其他在线设备（需先加入房间或配对）", Toast.LENGTH_SHORT).show();
             return;
         }
         String[] labels = new String[remotes.size() + 1];
         labels[0] = "发送给所有设备";
         for (int i = 0; i < remotes.size(); i++) {
             SyncEngine.DeviceInfo d = remotes.get(i);
-            labels[i + 1] = "➤ " + Ui.platformGlyph(d.platform, d.name) + " " + d.name;
+            String plat = Ui.platformName(d.platform);
+            labels[i + 1] = d.name + (plat.isEmpty() ? "" : " · " + plat);
         }
         new AlertDialog.Builder(act)
                 .setTitle("定向发给设备")
@@ -360,8 +354,8 @@ final class ClipDetailSheet {
             PinboardStore.Group g = groups.get(i);
             RadioButton rb = new RadioButton(act);
             boolean already = st.findPin(it, g.id) != null;
-            rb.setText("● " + g.name + (already ? "  ✓ 已收藏" : ""));
-            rb.setTextColor(g.color);
+            rb.setText(g.name + (already ? " · 已收藏" : ""));
+            rb.setTextColor(ui.text());
             rb.setId(1000 + i);
             rb.setTextSize(15);
             rg.addView(rb);

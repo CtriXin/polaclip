@@ -9,6 +9,7 @@ import android.util.Base64;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -17,21 +18,36 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.io.File;
 
 public final class SyncEngine {
+    public static final String ROUTE_LAN_PREFERRED = "lan_preferred";
+    public static final String ROUTE_LAN_DIRECT = "lan_direct";
+    public static final String ROUTE_E2EE_RELAY = "e2ee_relay";
+
     public static final class DeviceInfo {
         public final String id;
         public final String name;
         public final String platform;
+        public final String lanUrl;
+
         public DeviceInfo(String id, String name, String platform) {
+            this(id, name, platform, "");
+        }
+
+        public DeviceInfo(String id, String name, String platform, String lanUrl) {
             this.id = id;
             this.name = name;
             this.platform = platform;
+            this.lanUrl = lanUrl == null ? "" : lanUrl;
         }
     }
 
@@ -45,6 +61,7 @@ public final class SyncEngine {
     }
 
     private static final int MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+    private static final int MAX_SEEN_NONCES = 256;
 
     private static final class PendingItem {
         final String kind;
@@ -68,8 +85,9 @@ public final class SyncEngine {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newCachedThreadPool();
-    /** Echo-only de-duplication (A → B → A is re-sent) + the never-sync skip list for copied pairing codes. */
+    /** Echo-only de-duplication (A -> B -> A is re-sent) + the never-sync skip list for copied pairing codes. */
     private final EchoGuard echo = new EchoGuard();
+    private final LinkedHashSet<String> seenNonces = new LinkedHashSet<>();
     private final List<Listener> listeners = new ArrayList<>();
     private final List<DeviceInfo> onlineDevices = new ArrayList<>();
     private final List<PendingItem> pendingOutbound = new ArrayList<>();
@@ -80,6 +98,7 @@ public final class SyncEngine {
     private volatile String status = "未开启";
     private volatile boolean connected = false;
     private volatile String activeHub = "";
+    private volatile String lastRoute = ROUTE_LAN_PREFERRED;
     private volatile long lastClipId = 0;
     private volatile long lastPullAt = 0;
     private volatile PinboardStore store;
@@ -100,6 +119,7 @@ public final class SyncEngine {
     }
 
     public String getDiagnosticReport(Context ctx) {
+        RelayCrypto.RoomConfig e2ee = SyncPrefs.getE2eeConfig(ctx);
         StringBuilder sb = new StringBuilder();
         sb.append("PolaClip Android (io.github.ctrixin.polaclip)\n");
         sb.append("device=").append(SyncPrefs.getDeviceName(ctx))
@@ -107,6 +127,10 @@ public final class SyncEngine {
         sb.append("enabled=").append(SyncPrefs.isEnabled(ctx))
           .append(" connected=").append(connected)
           .append(" status=").append(status).append("\n");
+        sb.append("e2ee=").append(e2ee != null)
+          .append(" room=").append(e2ee == null ? "-" : e2ee.roomPrefix() + "…")
+          .append(" route=").append(lastRoute)
+          .append(" e2eeKeySealed=").append(SyncPrefs.isE2eeKeySealed(ctx)).append("\n");
         sb.append("activeHub=").append(activeHub.isEmpty() ? "-" : activeHub).append("\n");
         sb.append("candidates=").append(SyncPrefs.getHubUrl(ctx)).append("\n");
         sb.append("lastClipId=").append(lastClipId)
@@ -118,6 +142,15 @@ public final class SyncEngine {
             for (String line : diagLogs) sb.append(line).append("\n");
         }
         return sb.toString();
+    }
+
+    public String getLastRoute() { return lastRoute; }
+
+    public String getRouteLabel(Context ctx) {
+        if (!SyncPrefs.isE2eeActive(ctx)) return "局域网 / 主机直连";
+        if (ROUTE_LAN_DIRECT.equals(lastRoute)) return "局域网直连";
+        if (ROUTE_E2EE_RELAY.equals(lastRoute)) return "E2EE 加密中继";
+        return "局域网优先 · E2EE 中继兜底";
     }
 
     public void reconnectNow(Context ctx) {
@@ -151,6 +184,7 @@ public final class SyncEngine {
         }
         return status;
     }
+
     public boolean isConnected() { return connected; }
 
     public List<DeviceInfo> getOnlineDevices() {
@@ -208,6 +242,18 @@ public final class SyncEngine {
 
     public static String hashOf(String kind, byte[] raw) { return computeHash(kind, raw); }
 
+    private boolean markNonceSeen(String nonce) {
+        if (nonce == null || nonce.isEmpty()) return true;
+        synchronized (seenNonces) {
+            if (!seenNonces.add(nonce)) return false;
+            while (seenNonces.size() > MAX_SEEN_NONCES) {
+                java.util.Iterator<String> it = seenNonces.iterator();
+                if (it.hasNext()) { it.next(); it.remove(); } else break;
+            }
+            return true;
+        }
+    }
+
     public synchronized void start(Context ctx) {
         init(ctx);
         stop();
@@ -217,23 +263,31 @@ public final class SyncEngine {
             notifyListeners();
             return;
         }
-        List<String> hubs = orderedHubs(appCtx);
-        String tok = SyncPrefs.getToken(appCtx);
+        final RelayCrypto.RoomConfig e2ee = SyncPrefs.getE2eeConfig(appCtx);
+        List<String> hubs;
+        String tok;
+        if (e2ee != null) {
+            hubs = java.util.Collections.singletonList(e2ee.roomBaseUrl());
+            tok = e2ee.roomAuth;
+        } else {
+            hubs = orderedHubs(appCtx);
+            tok = SyncPrefs.getToken(appCtx);
+        }
         if (hubs.isEmpty() || tok.isEmpty()) {
-            status = "请粘贴配对码";
+            status = "请扫码或粘贴邀请码";
             connected = false;
             notifyListeners();
             return;
         }
         final long myGen = generation.incrementAndGet();
         running = true;
-        status = "连接中…";
+        status = e2ee != null ? "正在连接 E2EE 房间…" : "连接中…";
         connected = false;
         notifyListeners();
         final String dev = SyncPrefs.getDeviceName(appCtx);
         final String devId = SyncPrefs.getDeviceId(appCtx);
-        logDiag("start gen=" + myGen + " hubs=" + hubs.size());
-        Thread t = new Thread(() -> sseLoop(myGen, hubs, tok, dev, devId), "PolaClipSSE-" + myGen);
+        logDiag("start gen=" + myGen + " e2ee=" + (e2ee != null) + " hubs=" + hubs.size());
+        Thread t = new Thread(() -> sseLoop(myGen, hubs, tok, dev, devId, e2ee), "PolaClipSSE-" + myGen);
         t.setDaemon(true);
         sseThread = t;
         t.start();
@@ -275,7 +329,7 @@ public final class SyncEngine {
         if (text == null || text.trim().isEmpty()) return false;
         Context c = ctx.getApplicationContext();
         byte[] raw = text.getBytes(StandardCharsets.UTF_8);
-        if (raw.length > 10 * 1024 * 1024) return false;
+        if (raw.length > MAX_IMAGE_BYTES) return false;
         String hash = computeHash("text", raw);
         long now = System.currentTimeMillis();
         if (echo.isSkipped(hash, now)) return false;           // a pairing code / PIN PolaClip itself copied
@@ -319,7 +373,7 @@ public final class SyncEngine {
     }
 
     public boolean pushImage(Context ctx, byte[] bytes, String mime, String tid, String tname, boolean force) {
-        if (bytes == null || bytes.length == 0 || bytes.length > 10 * 1024 * 1024) return false;
+        if (bytes == null || bytes.length == 0 || bytes.length > MAX_IMAGE_BYTES) return false;
         Context c = ctx.getApplicationContext();
         if (!SyncPrefs.isEnabled(c)) return false;
         String hash = computeHash("image", bytes);
@@ -357,7 +411,12 @@ public final class SyncEngine {
 
     private void sendPayload(Context ctx, String kind, String text, byte[] imgBytes, String mime,
                              String targetId, String targetName, int ttlSeconds, boolean enqueueOnFail) {
-        init(ctx);   // entry points like the accessibility service / OTP listener may run before any activity
+        init(ctx);
+        RelayCrypto.RoomConfig e2ee = SyncPrefs.getE2eeConfig(ctx);
+        if (e2ee != null) {
+            sendE2eePayload(ctx, e2ee, kind, text, imgBytes, mime, targetId, targetName, ttlSeconds, enqueueOnFail);
+            return;
+        }
         List<String> targets = new ArrayList<>();
         if (!activeHub.isEmpty()) targets.add(activeHub);
         for (String h : orderedHubs(ctx)) {
@@ -383,74 +442,164 @@ public final class SyncEngine {
             if (targetId != null && !targetId.isEmpty()) obj.put("target_device_id", targetId);
             if (targetName != null && !targetName.isEmpty()) obj.put("target_device", targetName);
             if (ttlSeconds > 0) obj.put("ttl_seconds", ttlSeconds);
-            // One-time codes live only in flight on the hub: never stored in history, never replayed on reconnect.
             if ("otp".equals(kind)) obj.put("ephemeral", true);
             byte[] body = obj.toString().getBytes(StandardCharsets.UTF_8);
 
             for (String base : targets) {
-                HttpURLConnection conn = null;
-                try {
-                    conn = (HttpURLConnection) new URL(base + "/api/clip").openConnection();
-                    conn.setRequestMethod("POST");
-                    conn.setConnectTimeout(6000);
-                    conn.setReadTimeout(10000);
-                    conn.setDoOutput(true);
-                    conn.setFixedLengthStreamingMode(body.length);
-                    conn.setRequestProperty("Authorization", "Bearer " + tok);
-                    conn.setRequestProperty("Content-Type", "application/json");
-                    conn.setRequestProperty("X-Device", dev);
-                    conn.setRequestProperty("X-Device-Id", devId);
-                    conn.setRequestProperty("X-Platform", "android");
-                    if (ttlSeconds > 0) conn.setRequestProperty("X-TTL-Seconds", String.valueOf(ttlSeconds));
-                    if ("otp".equals(kind)) conn.setRequestProperty("X-Ephemeral", "1");
-                    try (OutputStream os = conn.getOutputStream()) {
-                        os.write(body);
-                    }
-                    int code = conn.getResponseCode();
-                    if (code == 401) {
-                        // Token revoked / reset: stop for good instead of retrying every few seconds.
-                        logDiag("push " + kind + " HTTP 401 -> stop");
-                        handleRevoked(generation.get(), "unauthorized");
-                        return;
-                    }
-                    if (code >= 200 && code < 300) {
-                        activeHub = base;
-                        SyncPrefs.setLastWorkingHub(ctx, base);
-                        if (!"otp".equals(kind)) recordOwnPush(ctx, kind, text, imgBytes, mime, dev, devId);
-                        return;
-                    }
-                    logDiag("push " + kind + " to " + base + " HTTP " + code);
-                } catch (Exception e) {
-                    logDiag("push " + kind + " to " + base + " err: " + e.getClass().getSimpleName());
-                } finally {
-                    if (conn != null) conn.disconnect();
+                int code = postClip(base, body, tok, dev, devId, ttlSeconds, "otp".equals(kind), 6000, 10000);
+                if (code == 401) {
+                    logDiag("push " + kind + " HTTP 401 -> stop");
+                    handleRevoked(generation.get(), "unauthorized");
+                    return;
                 }
-            }
-            if (enqueueOnFail) {
-                synchronized (pendingOutbound) {
-                    pendingOutbound.add(new PendingItem(kind, text, imgBytes, mime, targetId, targetName));
-                    if (pendingOutbound.size() > 3) pendingOutbound.remove(0);
+                if (code >= 200 && code < 300) {
+                    activeHub = base;
+                    SyncPrefs.setLastWorkingHub(ctx, base);
+                    if (!"otp".equals(kind)) recordOwnPush(ctx, kind, text, imgBytes, mime, dev, devId);
+                    return;
                 }
-                logDiag("queued outbound " + kind + " for retry");
+                logDiag("push " + kind + " to " + base + " HTTP " + code);
             }
+            enqueueOutboundIfNeeded(kind, text, imgBytes, mime, targetId, targetName, enqueueOnFail);
         } catch (Exception ignored) {}
+    }
+
+    /** E2EE outbound: encrypt once with AES-256-GCM, attempt 250ms LAN direct delivery, fallback to Sydney relay. */
+    private void sendE2eePayload(Context ctx, RelayCrypto.RoomConfig cfg, String kind, String text, byte[] imgBytes,
+                                 String mime, String targetId, String targetName, int ttlSeconds, boolean enqueueOnFail) {
+        String dev = SyncPrefs.getDeviceName(ctx);
+        String devId = SyncPrefs.getDeviceId(ctx);
+        try {
+            RelayCrypto.InnerPayload inner;
+            if ("otp".equals(kind)) inner = RelayCrypto.InnerPayload.otp(text, ttlSeconds > 0 ? ttlSeconds : 60);
+            else if ("image".equals(kind)) inner = RelayCrypto.InnerPayload.image(imgBytes, mime);
+            else inner = RelayCrypto.InnerPayload.text(text);
+
+            RelayCrypto.EnvelopeResult env = RelayCrypto.makeEnvelope(
+                    inner, cfg.roomId, cfg.e2eeKey, dev, devId, targetId, targetName);
+            markNonceSeen(env.nonce);
+
+            // 1. Try 250ms LAN fast path in parallel if peers advertised usable lan_url
+            List<RelayCrypto.PeerLan> peers = new ArrayList<>();
+            for (DeviceInfo d : getRemoteDevices(ctx)) {
+                peers.add(new RelayCrypto.PeerLan(d.id, d.name, d.lanUrl));
+            }
+            List<String> lanUrls = RelayCrypto.planLanUrls(targetId, targetName, peers, "");
+            if (!lanUrls.isEmpty() && tryLanDirectAll(lanUrls, env.jsonBytes, cfg.roomAuth, dev, devId)) {
+                lastRoute = ROUTE_LAN_DIRECT;
+                logDiag("e2ee push " + kind + " via LAN direct (" + lanUrls.size() + " peer)");
+                if (!"otp".equals(kind)) recordOwnPush(ctx, kind, text, imgBytes, mime, dev, devId);
+                notifyListeners();
+                return;
+            }
+
+            // 2. Fallback seamlessly to the blind E2EE relay
+            String base = cfg.roomBaseUrl();
+            int code = postClip(base, env.jsonBytes, cfg.roomAuth, dev, devId, ttlSeconds, "otp".equals(kind), 6000, 12000);
+            if (code == 401) {
+                logDiag("e2ee push " + kind + " HTTP 401 -> stop");
+                handleRevoked(generation.get(), "unauthorized");
+                return;
+            }
+            if (code >= 200 && code < 300) {
+                activeHub = base;
+                lastRoute = ROUTE_E2EE_RELAY;
+                SyncPrefs.setLastWorkingHub(ctx, base);
+                logDiag("e2ee push " + kind + " via relay");
+                if (!"otp".equals(kind)) recordOwnPush(ctx, kind, text, imgBytes, mime, dev, devId);
+                notifyListeners();
+                return;
+            }
+            logDiag("e2ee push " + kind + " relay HTTP " + code);
+            enqueueOutboundIfNeeded(kind, text, imgBytes, mime, targetId, targetName, enqueueOnFail);
+        } catch (Exception e) {
+            logDiag("e2ee push err: " + e.getClass().getSimpleName());
+            enqueueOutboundIfNeeded(kind, text, imgBytes, mime, targetId, targetName, enqueueOnFail);
+        }
+    }
+
+    private boolean tryLanDirectAll(List<String> urls, byte[] body, String auth, String dev, String devId) {
+        if (urls.size() == 1) {
+            return RelayCrypto.postLanDirect(urls.get(0), body, auth, dev, devId, RelayCrypto.LAN_FAST_TIMEOUT_MS);
+        }
+        CountDownLatch latch = new CountDownLatch(urls.size());
+        AtomicBoolean allOk = new AtomicBoolean(true);
+        for (String u : urls) {
+            io.execute(() -> {
+                try {
+                    if (!RelayCrypto.postLanDirect(u, body, auth, dev, devId, RelayCrypto.LAN_FAST_TIMEOUT_MS)) {
+                        allOk.set(false);
+                    }
+                } finally {
+                    latch.countDown();
+                }
+            });
+        }
+        try {
+            boolean done = latch.await(RelayCrypto.LAN_FAST_TIMEOUT_MS + 100L, TimeUnit.MILLISECONDS);
+            return done && allOk.get();
+        } catch (InterruptedException e) {
+            return false;
+        }
+    }
+
+    private int postClip(String base, byte[] body, String tok, String dev, String devId,
+                         int ttlSeconds, boolean ephemeral, int connectMs, int readMs) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(base + "/api/clip").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(connectMs);
+            conn.setReadTimeout(readMs);
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(body.length);
+            conn.setRequestProperty("Authorization", "Bearer " + tok);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("X-Device", dev);
+            conn.setRequestProperty("X-Device-Id", devId);
+            conn.setRequestProperty("X-Platform", "android");
+            if (ttlSeconds > 0) conn.setRequestProperty("X-TTL-Seconds", String.valueOf(ttlSeconds));
+            if (ephemeral) conn.setRequestProperty("X-Ephemeral", "1");
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body);
+            }
+            return conn.getResponseCode();
+        } catch (Exception e) {
+            return -1;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private void enqueueOutboundIfNeeded(String kind, String text, byte[] imgBytes, String mime,
+                                         String targetId, String targetName, boolean enqueueOnFail) {
+        if (!enqueueOnFail) return;
+        synchronized (pendingOutbound) {
+            pendingOutbound.add(new PendingItem(kind, text, imgBytes, mime, targetId, targetName));
+            if (pendingOutbound.size() > 3) pendingOutbound.remove(0);
+        }
+        logDiag("queued outbound " + kind + " for retry");
     }
 
     private boolean isCurrent(long gen) {
         return running && generation.get() == gen;
     }
 
-    private void sseLoop(long gen, List<String> hubs, String tok, String dev, String devId) {
+    private void sseLoop(long gen, List<String> hubs, String tok, String dev, String devId,
+                         RelayCrypto.RoomConfig e2ee) {
         int idx = 0;
         long backoffMs = 1000;
+        final boolean e2eeMode = (e2ee != null);
         while (isCurrent(gen)) {
             String base = hubs.get(idx % hubs.size());
             idx++;
             HttpURLConnection conn = null;
             try {
+                // E2EE mode MUST NOT send meta=1 (otherwise the relay strips ciphertext from SSE frames).
                 String q = "device=" + URLEncoder.encode(dev, "UTF-8")
                         + "&device_id=" + URLEncoder.encode(devId, "UTF-8")
-                        + "&platform=android&meta=1";
+                        + "&platform=android"
+                        + (e2eeMode ? "" : "&meta=1");
                 if (lastClipId > 0) q += "&since=" + lastClipId;
                 conn = (HttpURLConnection) new URL(base + "/api/events?" + q).openConnection();
                 conn.setRequestMethod("GET");
@@ -459,13 +608,11 @@ public final class SyncEngine {
                 conn.setRequestProperty("Authorization", "Bearer " + tok);
                 if (!isCurrent(gen)) break;
                 currentConn = conn;
-                // stop() may have run between the check and the assignment: never leave a stale connection reading.
                 if (!isCurrent(gen)) { conn.disconnect(); break; }
 
                 int code = conn.getResponseCode();
                 if (!isCurrent(gen)) break;
                 if (code == 401) {
-                    // Revoked / reset token: every hub of this pairing shares it, so retrying can never succeed.
                     logDiag("SSE " + base + " HTTP 401 -> stop, re-pair needed");
                     handleRevoked(gen, "unauthorized");
                     break;
@@ -483,8 +630,8 @@ public final class SyncEngine {
                 activeHub = base;
                 if (appCtx != null) SyncPrefs.setLastWorkingHub(appCtx, base);
                 connected = true;
-                status = "已连接";
-                logDiag("SSE connected " + base);
+                status = e2eeMode ? "E2EE 已连接" : "已连接";
+                logDiag("SSE connected " + (e2eeMode ? "e2ee:" + e2ee.roomPrefix() : base));
                 notifyListeners();
                 if (appCtx != null) flushPendingOutbound(appCtx);
                 lastPullAt = System.currentTimeMillis();
@@ -497,8 +644,8 @@ public final class SyncEngine {
                         if (line.startsWith("event:")) {
                             evType = line.substring(6).trim();
                         } else if (line.startsWith("data:")) {
-                            if (!isCurrent(gen)) break;           // a newer loop owns the state now
-                            handleEvent(gen, evType, line.substring(5).trim(), dev, devId);
+                            if (!isCurrent(gen)) break;
+                            handleEvent(gen, evType, line.substring(5).trim(), dev, devId, e2ee);
                         } else if (line.isEmpty()) {
                             evType = "";
                         }
@@ -506,7 +653,7 @@ public final class SyncEngine {
                 }
             } catch (Exception e) {
                 if (isCurrent(gen)) {
-                    logDiag("SSE err (" + base + "): " + e.getClass().getSimpleName());
+                    logDiag("SSE err (" + (e2eeMode ? "e2ee" : base) + "): " + e.getClass().getSimpleName());
                     connected = false;
                     status = "重连中…";
                     notifyListeners();
@@ -525,56 +672,66 @@ public final class SyncEngine {
         }
     }
 
-    private void handleEvent(long gen, String type, String data, String localDev, String localDevId) {
+    private void handleEvent(long gen, String type, String data, String localDev, String localDevId,
+                             RelayCrypto.RoomConfig e2ee) {
         try {
             if (!isCurrent(gen)) return;
             if ("ready".equals(type)) {
                 JSONObject obj = new JSONObject(data);
-                updateDevices(obj.optJSONArray("devices"));
+                updateDevices(obj.optJSONArray("devices"), e2ee != null);
                 noteHubInstance(obj.optString("instance_id", ""));
-                // The hub's own counter wins (a restarted hub starts again from 1); a replayed catch-up clip, if any,
-                // follows this event and moves it forward.
                 lastClipId = obj.optLong("latest_id", 0);
             } else if ("devices".equals(type)) {
-                updateDevices(new JSONArray(data));
+                updateDevices(new JSONArray(data), e2ee != null);
             } else if ("revoked".equals(type)) {
                 JSONObject obj = new JSONObject(data);
                 String target = obj.optString("device_id", "");
-                // A frame addressed to another device is not ours to obey.
                 if (!target.isEmpty() && !target.equalsIgnoreCase(localDevId)) return;
                 handleRevoked(gen, obj.optString("reason", "kicked_by_host"));
             } else if ("clip".equals(type)) {
                 JSONObject obj = new JSONObject(data);
                 long cid = obj.optLong("id", 0);
                 if (cid > lastClipId) lastClipId = cid;
+                String kind = obj.optString("kind", "");
+
+                if ("e2ee".equals(kind)) {
+                    if (e2ee == null) {
+                        logDiag("e2ee clip #" + cid + " ignored (no local key)");
+                        return;
+                    }
+                    handleIncomingE2ee(obj, e2ee, localDev, localDevId);
+                    return;
+                }
+
+                // Security: in E2EE mode a blind relay must NEVER inject plaintext clips.
+                if (e2ee != null) {
+                    logDiag("plaintext clip #" + cid + " rejected in E2EE mode");
+                    return;
+                }
+
                 String dev = obj.optString("device", "");
                 String devId = obj.optString("device_id", "");
                 String hash = obj.optString("hash", "");
-                String kind = obj.optString("kind", "");
                 String plat = obj.optString("platform", "");
-                boolean isSelf = !devId.isEmpty()
-                        ? devId.equalsIgnoreCase(localDevId)
-                        : dev.equalsIgnoreCase(localDev);
-                if (isSelf) return;
-                // OTP is ephemeral: a verification code is never shown in, or stored to, local history.
+                if (isSelfSender(devId, dev, localDevId, localDev)) return;
+                if (!isAddressedToMe(obj.optString("target_device_id", ""), obj.optString("target_device", ""), localDevId, localDev)) return;
                 if ("otp".equals(kind)) return;
+
                 long now = System.currentTimeMillis();
-                if (!echo.acceptInbound(hash, now)) return;     // replay of the frame we just handled
+                if (!echo.acceptInbound(hash, now)) return;
                 long hubTime = ClipFormat.parseIso8601(obj.optString("created_at", ""), now);
 
                 if ("text".equals(kind)) {
                     String text = obj.optString("text", "");
                     if (!text.isEmpty()) {
                         ClipItem item = new ClipItem("text", text, dev, devId, plat, hash, now, cid, 0);
-                        if (!addRemoteLive(item, hubTime)) return;   // deleted here: a replay must not resurrect it
-                        // P0 non-clobbering: by default the remote clip only enters the drawer.
+                        if (!addRemoteLive(item, hubTime)) return;
                         if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx)) writeClipboardText(text);
                     }
                 } else if ("image".equals(kind)) {
                     int size = (int) Math.min(Integer.MAX_VALUE, obj.optLong("size_bytes", 0));
                     ClipItem item = new ClipItem("image", ClipItem.imagePlaceholder(size), dev, devId, plat, hash, now, cid, size);
                     if (!addRemoteLive(item, hubTime)) return;
-                    // Optional "remote overwrites local clipboard" mode: pull the picture lazily and paste-ready it.
                     if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx) && cid > 0) {
                         fetchImage(appCtx, item, uri -> { if (uri != null) writeClipboardImage(appCtx, uri); });
                     }
@@ -583,18 +740,93 @@ public final class SyncEngine {
         } catch (Exception ignored) {}
     }
 
-    private void updateDevices(JSONArray arr) {
+    private void handleIncomingE2ee(JSONObject obj, RelayCrypto.RoomConfig e2ee, String localDev, String localDevId) {
+        long cid = obj.optLong("id", 0);
+        String nonce = obj.optString("nonce", "");
+        String ct = obj.optString("ciphertext", "");
+        if (nonce.isEmpty() || ct.isEmpty()) {
+            logDiag("e2ee clip #" + cid + " missing nonce/ciphertext");
+            return;
+        }
+        if (!markNonceSeen(nonce)) return;
+        RelayCrypto.InnerPayload inner;
+        try {
+            inner = RelayCrypto.decryptInner(nonce, ct, e2ee.e2eeKey);
+        } catch (Exception e) {
+            logDiag("e2ee clip #" + cid + " decrypt failed");
+            return;
+        }
+        String dev = obj.optString("device", "");
+        String devId = obj.optString("device_id", "");
+        String plat = obj.optString("platform", "");
+        if (isSelfSender(devId, dev, localDevId, localDev)) return;
+        if (!isAddressedToMe(obj.optString("target_device_id", ""), obj.optString("target_device", ""), localDevId, localDev)) return;
+        if ("otp".equals(inner.kind) || obj.optBoolean("ephemeral", false)) return;
+
+        long now = System.currentTimeMillis();
+        long hubTime = ClipFormat.parseIso8601(obj.optString("created_at", ""), now);
+
+        if ("text".equals(inner.kind)) {
+            String text = inner.text == null ? "" : inner.text;
+            if (text.isEmpty()) return;
+            String hash = computeHash("text", text.getBytes(StandardCharsets.UTF_8));
+            if (!echo.acceptInbound(hash, now)) return;
+            ClipItem item = new ClipItem("text", text, dev, devId, plat, hash, now, cid, 0);
+            if (!addRemoteLive(item, hubTime)) return;
+            if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx)) writeClipboardText(text);
+        } else if ("image".equals(inner.kind)) {
+            byte[] img = inner.contentBytes();
+            if (img == null || img.length == 0 || img.length > MAX_IMAGE_BYTES) return;
+            String hash = computeHash("image", img);
+            if (!echo.acceptInbound(hash, now)) return;
+            cacheImageBytes(appCtx, hash, inner.mime, img);
+            ClipItem item = new ClipItem("image", ClipItem.imagePlaceholder(img.length), dev, devId, plat, hash, now, cid, img.length);
+            if (!addRemoteLive(item, hubTime)) return;
+            if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx)) {
+                fetchImage(appCtx, item, uri -> { if (uri != null) writeClipboardImage(appCtx, uri); });
+            }
+        }
+    }
+
+    private boolean isSelfSender(String devId, String dev, String localDevId, String localDev) {
+        return !devId.isEmpty() ? devId.equalsIgnoreCase(localDevId) : dev.equalsIgnoreCase(localDev);
+    }
+
+    private boolean isAddressedToMe(String targetId, String targetName, String localDevId, String localDev) {
+        if ((targetId == null || targetId.isEmpty()) && (targetName == null || targetName.isEmpty())) return true;
+        if (targetId != null && !targetId.isEmpty()) return targetId.equalsIgnoreCase(localDevId);
+        return targetName != null && targetName.equalsIgnoreCase(localDev);
+    }
+
+    private void cacheImageBytes(Context ctx, String hash, String mime, byte[] img) {
+        if (ctx == null || img == null) return;
+        try {
+            String ext = mime != null && (mime.contains("jpeg") || mime.contains("jpg")) ? ".jpg" : ".png";
+            String k = hashKey(hash);
+            if (k != null) imageCache(ctx).put("img-" + k + ext, img);
+        } catch (Exception ignored) {}
+    }
+
+    private void updateDevices(JSONArray arr, boolean e2eeMode) {
         if (arr == null) return;
         List<DeviceInfo> list = new ArrayList<>();
         for (int i = 0; i < arr.length(); i++) {
             JSONObject d = arr.optJSONObject(i);
-            if (d != null) list.add(new DeviceInfo(d.optString("id"), d.optString("name"), d.optString("platform")));
+            if (d != null) {
+                list.add(new DeviceInfo(
+                        d.optString("id"),
+                        d.optString("name"),
+                        d.optString("platform"),
+                        d.optString("lan_url", "")));
+            }
         }
         synchronized (onlineDevices) {
             onlineDevices.clear();
             onlineDevices.addAll(list);
         }
-        if (connected) status = "已连接 · " + Math.max(1, list.size()) + " 台在线";
+        if (connected) {
+            status = (e2eeMode ? "E2EE 已连接 · " : "已连接 · ") + Math.max(1, list.size()) + " 台在线";
+        }
         notifyListeners();
     }
 
@@ -607,10 +839,6 @@ public final class SyncEngine {
         return true;
     }
 
-    /**
-     * {@code ready.instance_id} changed: the hub restarted and renumbered its clips from 1, so {@code since=} and every
-     * remembered clip id would point at the wrong clip. Forget them (images are cached by content hash, unaffected).
-     */
     private void noteHubInstance(String instance) {
         Context c = appCtx;
         if (c == null || instance == null || instance.isEmpty()) return;
@@ -627,13 +855,15 @@ public final class SyncEngine {
     }
 
     /**
-     * Called by {@link SyncPrefs#applyPairing} / {@link SyncPrefs#clearPairing}: a new (or no) hub must not inherit
-     * the old one's active address, queued outbound clips, clip-id cursor or echo state.
+     * Called by {@link SyncPrefs#applyPairing} / {@link SyncPrefs#applyE2eePairing} / {@link SyncPrefs#clearPairing}:
+     * a new (or no) hub/room must not inherit the old one's active address, queued outbound clips, clip-id cursor or echo state.
      */
     public void resetForNewPairing() {
         activeHub = "";
         lastClipId = 0;
+        lastRoute = ROUTE_LAN_PREFERRED;
         synchronized (pendingOutbound) { pendingOutbound.clear(); }
+        synchronized (seenNonces) { seenNonces.clear(); }
         echo.reset();
         PinboardStore st = store;
         if (st != null) { st.forgetHubIds(); scheduleSave(); }
@@ -682,7 +912,6 @@ public final class SyncEngine {
 
     // ------------------------------------------------------------------ revoked / kick / leave / history pull
 
-    /** Hub told THIS device it was kicked or the token was reset: stop for good (no reconnect loop) and say why. */
     private void handleRevoked(long gen, String reason) {
         Context c = appCtx;
         String note = "token_reset".equals(reason) ? "已被主机断开连接（Token 已重置，请重新配对）"
@@ -692,7 +921,6 @@ public final class SyncEngine {
             SyncPrefs.setEnabled(c, false);
             SyncPrefs.setRevokedNote(c, note);
         }
-        // Retire this loop's generation FIRST so the read loop ends and nothing reconnects.
         generation.incrementAndGet();
         running = false;
         connected = false;
@@ -701,10 +929,10 @@ public final class SyncEngine {
         HttpURLConnection cur = currentConn;
         if (cur != null) io.execute(() -> { try { cur.disconnect(); } catch (Exception ignored) {} });
         notifyListeners();
-        if (c != null) main.post(() -> ClipSyncService.startOrStop(c));   // enabled=false -> stops the service
+        if (c != null) main.post(() -> ClipSyncService.startOrStop(c));
     }
 
-    /** 「退出同步并清除配对」: forget hub + token + sticky target, stop sync. Local history / pins are kept. */
+    /** 「退出同步并清除配对」: forget hub + token + E2EE key + sticky target, stop sync. Local history / pins are kept. */
     public void leaveSync(Context ctx) {
         Context c = ctx.getApplicationContext();
         SyncPrefs.clearPairing(c);
@@ -716,7 +944,6 @@ public final class SyncEngine {
 
     public interface MessageCallback { void onMessage(boolean ok, String message); }
 
-    /** Remote device: asks the hub to disconnect it ({@code POST /api/devices/kick}). Callback on the main thread. */
     public void kickDevice(Context ctx, DeviceInfo d, MessageCallback cb) {
         final Context c = ctx.getApplicationContext();
         io.execute(() -> {
@@ -725,9 +952,9 @@ public final class SyncEngine {
             final String msg;
             if (n > 0) msg = "已断开 " + d.name;
             else if (n == 0) msg = d.name + " 已不在线或不能断开";
-            else if (n == HubApi.KICK_UNSUPPORTED) msg = "该 Hub 版本不支持断开设备";
-            else if (n == HubApi.KICK_UNAUTHORIZED) msg = "Token 无效，无法断开";
-            else if (n == HubApi.KICK_UNREACHABLE) msg = "未连接到 Hub，无法断开";
+            else if (n == HubApi.KICK_UNSUPPORTED) msg = "该服务器版本不支持断开设备";
+            else if (n == HubApi.KICK_UNAUTHORIZED) msg = "鉴权失效，无法断开";
+            else if (n == HubApi.KICK_UNREACHABLE) msg = "未连接到服务器，无法断开";
             else msg = "断开 " + d.name + " 失败";
             logDiag("kick " + d.name + " -> " + n);
             main.post(() -> cb.onMessage(ok, msg));
@@ -737,11 +964,16 @@ public final class SyncEngine {
     private List<String> hubCandidates(Context c) {
         List<String> hubs = new ArrayList<>();
         if (!activeHub.isEmpty()) hubs.add(activeHub);
+        RelayCrypto.RoomConfig e2ee = SyncPrefs.getE2eeConfig(c);
+        if (e2ee != null) {
+            String u = e2ee.roomBaseUrl();
+            if (!hubs.contains(u)) hubs.add(u);
+            return hubs;
+        }
         for (String h : orderedHubs(c)) if (!hubs.contains(h)) hubs.add(h);
         return hubs;
     }
 
-    /** Pulls {@code GET /api/history} and merges it into the local list (metadata only; pictures stay lazy). */
     public void refreshHistory(Context ctx, boolean force) {
         final Context c = ctx.getApplicationContext();
         init(c);
@@ -754,6 +986,11 @@ public final class SyncEngine {
         Context c = appCtx;
         PinboardStore st = store;
         if (c == null || st == null) return;
+        RelayCrypto.RoomConfig e2ee = SyncPrefs.getE2eeConfig(c);
+        if (e2ee != null) {
+            pullE2eeHistoryNow(c, st, e2ee);
+            return;
+        }
         List<String> hubs = hubCandidates(c);
         String tok = SyncPrefs.getToken(c);
         if (hubs.isEmpty() || tok.isEmpty()) return;
@@ -769,12 +1006,56 @@ public final class SyncEngine {
         }
     }
 
+    /** Pulls recent E2EE envelopes from {@code /api/history} + {@code /api/history/{id}/raw} and decrypts locally. */
+    private void pullE2eeHistoryNow(Context c, PinboardStore st, RelayCrypto.RoomConfig e2ee) {
+        try {
+            String base = e2ee.roomBaseUrl();
+            List<HubApi.E2eeHistoryMeta> metas = HubApi.fetchE2eeHistoryMeta(base, e2ee.roomAuth, 8000);
+            List<ClipItem> decoded = new ArrayList<>();
+            int limit = Math.min(metas.size(), 12);
+            for (int i = 0; i < limit; i++) {
+                HubApi.E2eeHistoryMeta meta = metas.get(i);
+                try {
+                    Map<String, Object> env = HubApi.fetchE2eeEnvelope(base, e2ee.roomAuth, meta.id, 8000);
+                    if (!"e2ee".equals(MiniJson.str(env, "kind", ""))) continue;
+                    String nonce = MiniJson.str(env, "nonce", "");
+                    String ct = MiniJson.str(env, "ciphertext", "");
+                    if (nonce.isEmpty() || ct.isEmpty()) continue;
+                    RelayCrypto.InnerPayload inner = RelayCrypto.decryptInner(nonce, ct, e2ee.e2eeKey);
+                    if ("otp".equals(inner.kind)) continue;
+                    if ("text".equals(inner.kind) && inner.text != null && !inner.text.isEmpty()) {
+                        String hash = computeHash("text", inner.text.getBytes(StandardCharsets.UTF_8));
+                        decoded.add(new ClipItem("text", inner.text, meta.device, meta.deviceId, meta.platform,
+                                hash, meta.timeMs, meta.id, 0));
+                    } else if ("image".equals(inner.kind)) {
+                        byte[] img = inner.contentBytes();
+                        if (img != null && img.length > 0 && img.length <= MAX_IMAGE_BYTES) {
+                            String hash = computeHash("image", img);
+                            cacheImageBytes(c, hash, inner.mime, img);
+                            decoded.add(new ClipItem("image", ClipItem.imagePlaceholder(img.length),
+                                    meta.device, meta.deviceId, meta.platform, hash, meta.timeMs, meta.id, img.length));
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // wrong key / evicted / corrupted entry: skip quietly
+                }
+            }
+            int added = st.mergeRemote(decoded);
+            lastPullAt = System.currentTimeMillis();
+            logDiag("e2ee history pull: " + decoded.size() + " decrypted, " + added + " new");
+            scheduleSave();
+            notifyListeners();
+        } catch (Exception e) {
+            logDiag("e2ee history pull failed: " + e.getClass().getSimpleName());
+        }
+    }
+
     private ImageCache imageCache(Context ctx) {
         ImageCache c = imageCache;
         if (c == null) {
             synchronized (this) {
                 if (imageCache == null) {
-                    imageCache = new ImageCache(new java.io.File(ctx.getApplicationContext().getCacheDir(), "sync_images"), 12, 48L * 1024 * 1024);
+                    imageCache = new ImageCache(new File(ctx.getApplicationContext().getCacheDir(), "sync_images"), 12, 48L * 1024 * 1024);
                 }
                 c = imageCache;
             }
@@ -782,23 +1063,16 @@ public final class SyncEngine {
         return c;
     }
 
-    /** Startup sweep of the lazily fetched images (called when the sync service starts). */
     public void clearImageCache(Context ctx) {
         try { imageCache(ctx).clear(); } catch (Exception ignored) {}
     }
 
-    /**
-     * Lazily fetches a remote image: GET /api/history/{id}/raw (nothing is downloaded until the user asks),
-     * stores it in the bounded LRU cache and hands back a FileProvider content:// URI on the main thread.
-     */
-    /** Preview file already on disk (own push or an earlier fetch); never touches the network. */
     public File cachedImageFile(Context ctx, ClipItem it) {
         try {
             ImageCache cache = imageCache(ctx);
-            File f = null;
             String k = hashKey(it.hash);
             if (k == null) return null;
-            f = cache.peek("local-" + k + ".png");
+            File f = cache.peek("local-" + k + ".png");
             if (f == null) f = cache.peek("local-" + k + ".jpg");
             if (f == null) f = cache.peek("img-" + k + ".png");
             if (f == null) f = cache.peek("img-" + k + ".jpg");
@@ -808,7 +1082,6 @@ public final class SyncEngine {
         }
     }
 
-    /** Image item -> content:// URI: local copy if we have it, else a lazy download by hub id. */
     public void fetchImage(Context ctx, ClipItem it, ImageCallback cb) {
         final Context c = ctx.getApplicationContext();
         File local = cachedImageFile(c, it);
@@ -834,10 +1107,6 @@ public final class SyncEngine {
         });
     }
 
-    /**
-     * Cache entries are keyed by the clip's content hash, never by the hub's volatile numeric id (a restarted hub
-     * renumbers from 1, so "clip-3" could be a different picture). Null when the hash is unknown / malformed.
-     */
     static String hashKey(String hash) {
         if (hash == null || hash.length() < 16) return null;
         String k = hash.substring(0, Math.min(32, hash.length())).toLowerCase(java.util.Locale.ROOT);
@@ -849,6 +1118,24 @@ public final class SyncEngine {
     }
 
     private android.net.Uri downloadImage(Context c, ImageCache cache, long clipId, String expectedHash) throws Exception {
+        RelayCrypto.RoomConfig e2ee = SyncPrefs.getE2eeConfig(c);
+        if (e2ee != null) {
+            Map<String, Object> env = HubApi.fetchE2eeEnvelope(e2ee.roomBaseUrl(), e2ee.roomAuth, clipId, 15000);
+            if (!"e2ee".equals(MiniJson.str(env, "kind", ""))) return null;
+            RelayCrypto.InnerPayload inner = RelayCrypto.decryptInner(
+                    MiniJson.str(env, "nonce", ""), MiniJson.str(env, "ciphertext", ""), e2ee.e2eeKey);
+            if (!"image".equals(inner.kind)) return null;
+            byte[] img = inner.contentBytes();
+            if (img == null || img.length == 0 || img.length > MAX_IMAGE_BYTES) return null;
+            String got = computeHash("image", img);
+            if (expectedHash != null && !expectedHash.isEmpty() && !expectedHash.equalsIgnoreCase(got)) {
+                logDiag("e2ee raw " + clipId + " hash mismatch -> dropped");
+                return null;
+            }
+            String ext = inner.mime != null && (inner.mime.contains("jpeg") || inner.mime.contains("jpg")) ? ".jpg" : ".png";
+            return FileProvider.uriFor(c, cache.put("img-" + hashKey(got) + ext, img));
+        }
+
         List<String> hubs = new ArrayList<>();
         if (!activeHub.isEmpty()) hubs.add(activeHub);
         for (String h : orderedHubs(c)) if (!hubs.contains(h)) hubs.add(h);
@@ -870,14 +1157,13 @@ public final class SyncEngine {
                 try (java.io.InputStream in = conn.getInputStream()) {
                     while ((n = in.read(buf)) > 0) {
                         bos.write(buf, 0, n);
-                        if (bos.size() > MAX_IMAGE_BYTES) return null;   // bounded even if Content-Length lied
+                        if (bos.size() > MAX_IMAGE_BYTES) return null;
                     }
                 }
                 if (bos.size() == 0) return null;
                 byte[] img = bos.toByteArray();
                 String got = computeHash("image", img);
                 if (expectedHash != null && !expectedHash.isEmpty() && !expectedHash.equalsIgnoreCase(got)) {
-                    // The id now names another clip (hub restarted): never show / paste the wrong picture.
                     logDiag("raw " + clipId + " hash mismatch -> dropped");
                     return null;
                 }
@@ -894,7 +1180,6 @@ public final class SyncEngine {
         return null;
     }
 
-    /** Puts an image on the system clipboard as a content:// URI served by {@link FileProvider}. */
     public void writeClipboardImage(Context ctx, android.net.Uri uri) {
         if (ctx == null || uri == null) return;
         final Context app = ctx.getApplicationContext();
@@ -909,12 +1194,10 @@ public final class SyncEngine {
         });
     }
 
-    /** Programmatic copies must not bounce back out as a "new" clip: remember the hash so the watcher ignores it. */
     public void suppressEcho(String text) {
         if (text != null) echo.wroteClipboard(computeHash("text", text.getBytes(StandardCharsets.UTF_8)));
     }
 
-    /** {@code text} (a pairing code / PIN) must never enter history or be broadcast, whatever reads the clipboard. */
     public void skipLocal(String text) {
         if (text == null) return;
         String h = computeHash("text", text.getBytes(StandardCharsets.UTF_8));
@@ -922,7 +1205,6 @@ public final class SyncEngine {
         echo.wroteClipboard(h);
     }
 
-    /** Remote overwrite / diagnostics copy. Secrets are always tagged IS_SENSITIVE (API 33+): no preview, no watcher. */
     public void writeClipboardText(String text) {
         if (appCtx == null || text == null) return;
         final Context app = appCtx;
@@ -960,7 +1242,6 @@ public final class SyncEngine {
         return out;
     }
 
-    /** Sleeps up to {@code ms}, returning early (interrupt) as soon as this loop's generation is retired. */
     private void sleepQuiet(long gen, long ms) {
         long end = System.currentTimeMillis() + ms;
         while (isCurrent(gen)) {

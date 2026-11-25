@@ -23,7 +23,7 @@
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:theme="@android:style/Theme.DeviceDefault.DayNight">
+        android:theme="@style/PolaTheme">
 
         <activity
             android:name=".MainActivity"
@@ -59,6 +59,7 @@
             android:label="PolaClip 设置"
             android:exported="false"
             android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density"
             android:windowSoftInputMode="adjustResize|stateHidden" />
 
         <!-- Floating quick-history popup (notification / Quick Settings tile / app shortcut): a translucent

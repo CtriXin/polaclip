@@ -32,11 +32,36 @@ public final class PairingParser {
     private static final Pattern TOKEN = Pattern.compile("\"token\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
     private static final String TRIM_CHARS = "\"'<>`";
 
-    /** True for a {@code polaclip://e2ee?…} relay invite (needs an E2EE-capable client; not a hub pairing). */
+    /** True for a {@code polaclip://e2ee?…} relay invite (not a classic hub pairing). */
     public static boolean isE2eeInvite(String raw) {
         if (raw == null) return false;
         String s = strip(raw).toLowerCase(Locale.ROOT);
         return s.startsWith("polaclip://e2ee?") || s.startsWith("polaclip://e2ee/?") || s.equals("polaclip://e2ee");
+    }
+
+    /** Parses a {@code polaclip://e2ee?relay=…&room=…&auth=…&key=…} invite, or null if malformed. */
+    public static RelayCrypto.RoomConfig parseE2ee(String raw) {
+        return RelayCrypto.parsePairingUri(raw);
+    }
+
+    /** Confirmation dialog text for joining an E2EE relay room (pure, JVM-testable). */
+    public static String confirmE2eeMessage(RelayCrypto.RoomConfig cfg, String currentSummary, boolean currentlyPaired) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("中继服务器（完整地址）：\n").append(cfg.relay).append("\n");
+        sb.append("加密房间：").append(cfg.roomPrefix()).append("…（AES-256-GCM 端到端加密）\n\n");
+        if (isPlainHttp(cfg.relay)) {
+            sb.append("注意：此中继地址使用明文 HTTP 传输，请仅在可信网络内使用。\n\n");
+        }
+        if (currentlyPaired) {
+            sb.append("注意：将替换现有配对");
+            if (currentSummary != null && !currentSummary.isEmpty()) {
+                sb.append("（当前：").append(currentSummary.replace(",", "、")).append("）");
+            }
+            sb.append("。\n\n");
+        }
+        sb.append(RelayCrypto.DISCLAIMER).append("\n\n");
+        sb.append("确认后，本机的剪贴板内容将在本地加密后同步到此房间。若非您本人发起，请点取消。");
+        return sb.toString();
     }
 
     /** @return {hub, token} or null when {@code raw} is not a well-formed pairing payload. */
