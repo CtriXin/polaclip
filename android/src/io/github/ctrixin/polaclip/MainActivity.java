@@ -128,7 +128,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK && data != null) {
             String qr = data.getStringExtra(QrScanActivity.EXTRA_QR_TEXT);
-            if (SyncPrefs.parsePairing(qr) == null) {
+            if (SyncPrefs.parsePairing(qr) == null && !PairingParser.isE2eeInvite(qr)) {
                 Toast.makeText(this, "未识别到有效的 PolaClip 配对二维码", Toast.LENGTH_LONG).show();
             } else {
                 PairingUi.confirmPairing(this, qr, "扫码配对成功，正在连接…", this::scheduleRefresh);
@@ -140,7 +140,7 @@ public final class MainActivity extends Activity {
         if (intent == null || intent.getData() == null) return;
         final String raw = intent.getData().toString();
         intent.setData(null);   // consumed: a rotation / re-creation must not ask (or apply) again
-        if (SyncPrefs.parsePairing(raw) == null) {
+        if (SyncPrefs.parsePairing(raw) == null && !PairingParser.isE2eeInvite(raw)) {
             Toast.makeText(this, "无效的配对链接", Toast.LENGTH_LONG).show();
             return;
         }

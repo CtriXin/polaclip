@@ -203,11 +203,9 @@ final class ClipCards {
         return photo;
     }
 
-    static String maskOf(String s) {
-        int n = Math.min(14, Math.max(6, s.length()));
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < n; i++) sb.append('•');
-        return sb.toString();
+    /** Fixed dot run: never derived from the secret (no prefix / suffix characters, no length). */
+    static String maskOf(String ignored) {
+        return SecretDetector.DOTS;
     }
 
     /** Down-sampled decode (never the full-resolution bitmap), cached by path + mtime. */

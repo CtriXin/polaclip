@@ -20,19 +20,56 @@ final class ClipActions {
 
     interface Done { void done(boolean ok); }
 
-    /** Text -> system clipboard. {@code sensitive} tags it IS_SENSITIVE (API 33+) so previews hide it and no sync watcher reads it. */
+    /** How long a copied pairing code / PIN may stay on the clipboard. */
+    static final long SENSITIVE_CLEAR_MS = 60_000L;
+
+    /**
+     * Plain-text clip; {@code sensitive} sets {@code ClipDescription.EXTRA_IS_SENSITIVE} (API 33+) so the system
+     * clipboard preview hides it and well-behaved clipboard readers (including PolaClip's own watcher) skip it.
+     */
+    static ClipData plainClip(String text, boolean sensitive) {
+        ClipData cd = ClipData.newPlainText("PolaClip", text);
+        if (sensitive && Build.VERSION.SDK_INT >= 33) {
+            PersistableBundle b = new PersistableBundle();
+            b.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+            cd.getDescription().setExtras(b);
+        }
+        return cd;
+    }
+
+    /** Text -> system clipboard. Secrets are ALWAYS tagged sensitive, whatever the caller passes. */
     static void copyText(Context ctx, String text, boolean sensitive) {
         try {
             SyncEngine.get().suppressEcho(text);
             ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm == null) return;
-            ClipData cd = ClipData.newPlainText("PolaClip", text);
-            if (sensitive && Build.VERSION.SDK_INT >= 33) {
-                PersistableBundle b = new PersistableBundle();
-                b.putBoolean(ClipPrivacy.EXTRA_IS_SENSITIVE, true);
-                cd.getDescription().setExtras(b);
-            }
-            cm.setPrimaryClip(cd);
+            cm.setPrimaryClip(plainClip(text, sensitive || SecretDetector.looksSecret(text)));
+        } catch (Exception e) {
+            Toast.makeText(ctx, "复制失败", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /**
+     * Pairing code / PIN copy: tagged IS_SENSITIVE, put on the never-sync skip list (it can never enter history or be
+     * broadcast to the group) and wiped from the clipboard after {@link #SENSITIVE_CLEAR_MS} if still unchanged.
+     */
+    static void copyPairingSecret(Context ctx, final String text) {
+        final Context app = ctx.getApplicationContext();
+        try {
+            SyncEngine.get().skipLocal(text);
+            final ClipboardManager cm = (ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return;
+            cm.setPrimaryClip(plainClip(text, true));
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                try {
+                    if (!cm.hasPrimaryClip()) return;
+                    ClipData cur = cm.getPrimaryClip();
+                    CharSequence cs = (cur != null && cur.getItemCount() > 0) ? cur.getItemAt(0).getText() : null;
+                    if (cs == null || !text.contentEquals(cs)) return;      // the user copied something else since
+                    if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip();
+                    else cm.setPrimaryClip(ClipData.newPlainText("", ""));
+                } catch (Exception ignored) {}
+            }, SENSITIVE_CLEAR_MS);
         } catch (Exception e) {
             Toast.makeText(ctx, "复制失败", Toast.LENGTH_SHORT).show();
         }
@@ -96,6 +133,11 @@ final class ClipActions {
             return;
         }
         if (!it.isImage()) {
+            if (SyncEngine.isSecretBlocked(ctx, it.text)) {
+                Toast.makeText(ctx, "密钥类内容默认不同步（可在 设置 → 同步密钥 中开启）", Toast.LENGTH_LONG).show();
+                if (cb != null) cb.done(false);
+                return;
+            }
             boolean ok = SyncEngine.get().pushText(ctx, it.text, tid, tname, true);
             Toast.makeText(ctx, ok ? "已发送给 " + where : "无法发送", Toast.LENGTH_SHORT).show();
             if (cb != null) cb.done(ok);
@@ -104,7 +146,7 @@ final class ClipActions {
         Toast.makeText(ctx, "正在准备图片…", Toast.LENGTH_SHORT).show();
         SyncEngine.get().fetchImage(ctx, it, uri -> {
             File f = uri == null ? null : SyncEngine.get().cachedImageFile(ctx, it);
-            if (f == null && uri != null && it.clipId > 0) {   // freshly downloaded: now in the cache by clip id
+            if (f == null && uri != null && it.clipId > 0) {   // freshly downloaded: now in the cache by content hash
                 f = SyncEngine.get().cachedImageFile(ctx, it);
             }
             if (f == null) {

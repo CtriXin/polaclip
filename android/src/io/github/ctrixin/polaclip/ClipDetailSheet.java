@@ -114,6 +114,8 @@ final class ClipDetailSheet {
             w.setLayout(Math.min(dm.widthPixels, ui.dp(620)), WindowManager.LayoutParams.WRAP_CONTENT);
             w.setDimAmount(0.5f);
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            // A secret's sheet (masked or revealed) is never captured: no screenshot, recording, cast or recents thumb.
+            if (it.isSecret()) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
         dialog.setOnDismissListener(d -> h.removeCallbacksAndMessages(null));
         dialog.show();

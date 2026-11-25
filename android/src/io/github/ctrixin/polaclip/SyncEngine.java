@@ -17,10 +17,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
@@ -71,7 +68,8 @@ public final class SyncEngine {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newCachedThreadPool();
-    private final Map<String, Long> recentHashes = new HashMap<>();
+    /** Echo-only de-duplication (A → B → A is re-sent) + the never-sync skip list for copied pairing codes. */
+    private final EchoGuard echo = new EchoGuard();
     private final List<Listener> listeners = new ArrayList<>();
     private final List<DeviceInfo> onlineDevices = new ArrayList<>();
     private final List<PendingItem> pendingOutbound = new ArrayList<>();
@@ -111,7 +109,10 @@ public final class SyncEngine {
           .append(" status=").append(status).append("\n");
         sb.append("activeHub=").append(activeHub.isEmpty() ? "-" : activeHub).append("\n");
         sb.append("candidates=").append(SyncPrefs.getHubUrl(ctx)).append("\n");
-        sb.append("lastClipId=").append(lastClipId).append("\n");
+        sb.append("lastClipId=").append(lastClipId)
+          .append(" hubInstance=").append(SyncPrefs.getHubInstance(ctx).isEmpty() ? "-" : "set").append("\n");
+        sb.append("tokenSealed=").append(SyncPrefs.isTokenSealed(ctx))
+          .append(" syncSecrets=").append(SyncPrefs.isSyncSecrets(ctx)).append("\n");
         sb.append("--- recent logs ---\n");
         synchronized (diagLogs) {
             for (String line : diagLogs) sb.append(line).append("\n");
@@ -162,7 +163,9 @@ public final class SyncEngine {
      */
     public synchronized void init(Context ctx) {
         if (appCtx == null) appCtx = ctx.getApplicationContext();
-        if (store == null) store = new PinboardStore(new File(appCtx.getFilesDir(), "polaclip_board.json"));
+        // Sealed with a non-exportable Android Keystore AES-GCM key; a legacy plaintext board is migrated on load.
+        if (store == null) store = new PinboardStore(new File(appCtx.getFilesDir(), "polaclip_board.json"),
+                KeystoreKeys.box(KeystoreKeys.ALIAS_STORE));
     }
 
     public PinboardStore store() {
@@ -271,15 +274,31 @@ public final class SyncEngine {
     public boolean pushText(Context ctx, String text, String targetId, String targetName, boolean force) {
         if (text == null || text.trim().isEmpty()) return false;
         Context c = ctx.getApplicationContext();
-        if (!SyncPrefs.isEnabled(c)) return false;
         byte[] raw = text.getBytes(StandardCharsets.UTF_8);
         if (raw.length > 10 * 1024 * 1024) return false;
         String hash = computeHash("text", raw);
-        if (!force && seenRecently(hash)) return false;
-        markHash(hash);
+        long now = System.currentTimeMillis();
+        if (echo.isSkipped(hash, now)) return false;           // a pairing code / PIN PolaClip itself copied
+        if (isSecretBlocked(c, text)) {
+            // Secrets never leave this phone unless 「同步密钥」 is on: keep it (masked, memory-only) in local history.
+            if (echo.shouldPush(hash, now, force)) {
+                init(c);
+                addHistory(new ClipItem("text", text, SyncPrefs.getDeviceName(c), SyncPrefs.getDeviceId(c), "android",
+                        hash, now, 0, 0));
+                logDiag("secret kept local (sync secrets off)");
+            }
+            return false;
+        }
+        if (!SyncPrefs.isEnabled(c)) return false;
+        if (!echo.shouldPush(hash, now, force)) return false;
 
         io.execute(() -> sendPayload(c, "text", text, null, null, targetId, targetName, 0, true));
         return true;
+    }
+
+    /** True when {@code text} looks like a password / key and the user has not opted into syncing secrets. */
+    public static boolean isSecretBlocked(Context ctx, String text) {
+        return SecretDetector.looksSecret(text) && !SyncPrefs.isSyncSecrets(ctx.getApplicationContext());
     }
 
     /**
@@ -304,8 +323,7 @@ public final class SyncEngine {
         Context c = ctx.getApplicationContext();
         if (!SyncPrefs.isEnabled(c)) return false;
         String hash = computeHash("image", bytes);
-        if (!force && seenRecently(hash)) return false;
-        markHash(hash);
+        if (!echo.shouldPush(hash, System.currentTimeMillis(), force)) return false;
         String finalMime = (mime == null || mime.isEmpty()) ? "image/png" : mime;
         io.execute(() -> sendPayload(c, "image", null, bytes, finalMime, tid, tname, 0, true));
         return true;
@@ -389,6 +407,12 @@ public final class SyncEngine {
                         os.write(body);
                     }
                     int code = conn.getResponseCode();
+                    if (code == 401) {
+                        // Token revoked / reset: stop for good instead of retrying every few seconds.
+                        logDiag("push " + kind + " HTTP 401 -> stop");
+                        handleRevoked(generation.get(), "unauthorized");
+                        return;
+                    }
                     if (code >= 200 && code < 300) {
                         activeHub = base;
                         SyncPrefs.setLastWorkingHub(ctx, base);
@@ -440,10 +464,16 @@ public final class SyncEngine {
 
                 int code = conn.getResponseCode();
                 if (!isCurrent(gen)) break;
+                if (code == 401) {
+                    // Revoked / reset token: every hub of this pairing shares it, so retrying can never succeed.
+                    logDiag("SSE " + base + " HTTP 401 -> stop, re-pair needed");
+                    handleRevoked(gen, "unauthorized");
+                    break;
+                }
                 if (code != 200) {
                     logDiag("SSE " + base + " HTTP " + code);
                     connected = false;
-                    status = (code == 401) ? "Token 无效" : ("HTTP " + code);
+                    status = "HTTP " + code;
                     notifyListeners();
                     sleepQuiet(gen, 4000);
                     continue;
@@ -501,6 +531,7 @@ public final class SyncEngine {
             if ("ready".equals(type)) {
                 JSONObject obj = new JSONObject(data);
                 updateDevices(obj.optJSONArray("devices"));
+                noteHubInstance(obj.optString("instance_id", ""));
                 // The hub's own counter wins (a restarted hub starts again from 1); a replayed catch-up clip, if any,
                 // follows this event and moves it forward.
                 lastClipId = obj.optLong("latest_id", 0);
@@ -524,25 +555,28 @@ public final class SyncEngine {
                 boolean isSelf = !devId.isEmpty()
                         ? devId.equalsIgnoreCase(localDevId)
                         : dev.equalsIgnoreCase(localDev);
-                if (isSelf || seenRecently(hash)) return;
+                if (isSelf) return;
                 // OTP is ephemeral: a verification code is never shown in, or stored to, local history.
                 if ("otp".equals(kind)) return;
-                markHash(hash);
+                long now = System.currentTimeMillis();
+                if (!echo.acceptInbound(hash, now)) return;     // replay of the frame we just handled
+                long hubTime = ClipFormat.parseIso8601(obj.optString("created_at", ""), now);
 
                 if ("text".equals(kind)) {
                     String text = obj.optString("text", "");
                     if (!text.isEmpty()) {
+                        ClipItem item = new ClipItem("text", text, dev, devId, plat, hash, now, cid, 0);
+                        if (!addRemoteLive(item, hubTime)) return;   // deleted here: a replay must not resurrect it
                         // P0 non-clobbering: by default the remote clip only enters the drawer.
                         if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx)) writeClipboardText(text);
-                        addHistory(new ClipItem("text", text, dev, devId, plat, hash, System.currentTimeMillis(), cid, 0));
                     }
                 } else if ("image".equals(kind)) {
                     int size = (int) Math.min(Integer.MAX_VALUE, obj.optLong("size_bytes", 0));
-                    addHistory(new ClipItem("image", ClipItem.imagePlaceholder(size), dev, devId, plat, hash,
-                            System.currentTimeMillis(), cid, size));
+                    ClipItem item = new ClipItem("image", ClipItem.imagePlaceholder(size), dev, devId, plat, hash, now, cid, size);
+                    if (!addRemoteLive(item, hubTime)) return;
                     // Optional "remote overwrites local clipboard" mode: pull the picture lazily and paste-ready it.
                     if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx) && cid > 0) {
-                        fetchImage(appCtx, cid, uri -> { if (uri != null) writeClipboardImage(appCtx, uri); });
+                        fetchImage(appCtx, item, uri -> { if (uri != null) writeClipboardImage(appCtx, uri); });
                     }
                 }
             }
@@ -564,6 +598,48 @@ public final class SyncEngine {
         notifyListeners();
     }
 
+    private boolean addRemoteLive(ClipItem item, long hubTime) {
+        PinboardStore st = store;
+        if (st == null || item == null || item.isOtp()) return false;
+        if (!st.addRemoteLive(item, hubTime)) return false;
+        scheduleSave();
+        notifyListeners();
+        return true;
+    }
+
+    /**
+     * {@code ready.instance_id} changed: the hub restarted and renumbered its clips from 1, so {@code since=} and every
+     * remembered clip id would point at the wrong clip. Forget them (images are cached by content hash, unaffected).
+     */
+    private void noteHubInstance(String instance) {
+        Context c = appCtx;
+        if (c == null || instance == null || instance.isEmpty()) return;
+        String known = SyncPrefs.getHubInstance(c);
+        if (instance.equals(known)) return;
+        if (!known.isEmpty()) {
+            logDiag("hub instance changed -> reset clip ids");
+            lastClipId = 0;
+            echo.reset();
+            PinboardStore st = store;
+            if (st != null) { st.forgetHubIds(); scheduleSave(); }
+        }
+        SyncPrefs.setHubInstance(c, instance);
+    }
+
+    /**
+     * Called by {@link SyncPrefs#applyPairing} / {@link SyncPrefs#clearPairing}: a new (or no) hub must not inherit
+     * the old one's active address, queued outbound clips, clip-id cursor or echo state.
+     */
+    public void resetForNewPairing() {
+        activeHub = "";
+        lastClipId = 0;
+        synchronized (pendingOutbound) { pendingOutbound.clear(); }
+        echo.reset();
+        PinboardStore st = store;
+        if (st != null) { st.forgetHubIds(); scheduleSave(); }
+        logDiag("pairing changed -> cleared active hub, queue, clip cursor");
+    }
+
     private void addHistory(ClipItem item) {
         PinboardStore st = store;
         if (st == null || item == null || item.isOtp()) return;
@@ -582,7 +658,8 @@ public final class SyncEngine {
             String hash = computeHash("image", img);
             try {
                 String ext = mime != null && (mime.contains("jpeg") || mime.contains("jpg")) ? ".jpg" : ".png";
-                imageCache(ctx).put("local-" + hash.substring(0, 16) + ext, img);
+                String k = hashKey(hash);
+                if (k != null) imageCache(ctx).put("local-" + k + ext, img);
             } catch (Exception ignored) {}
             addHistory(new ClipItem("image", ClipItem.imagePlaceholder(img.length), dev, devId, "android", hash, now, 0, img.length));
         }
@@ -608,7 +685,8 @@ public final class SyncEngine {
     /** Hub told THIS device it was kicked or the token was reset: stop for good (no reconnect loop) and say why. */
     private void handleRevoked(long gen, String reason) {
         Context c = appCtx;
-        String note = "token_reset".equals(reason) ? "已被主机断开连接（Token 已重置，请重新配对）" : "已被主机断开连接";
+        String note = "token_reset".equals(reason) ? "已被主机断开连接（Token 已重置，请重新配对）"
+                : "unauthorized".equals(reason) ? "Token 无效或已被撤销（HTTP 401），请重新配对" : "已被主机断开连接";
         logDiag("revoked by hub: " + reason);
         if (c != null) {
             SyncPrefs.setEnabled(c, false);
@@ -718,15 +796,12 @@ public final class SyncEngine {
         try {
             ImageCache cache = imageCache(ctx);
             File f = null;
-            if (!it.hash.isEmpty()) {
-                String h = it.hash.length() >= 16 ? it.hash.substring(0, 16) : it.hash;
-                f = cache.peek("local-" + h + ".png");
-                if (f == null) f = cache.peek("local-" + h + ".jpg");
-            }
-            if (f == null && it.clipId > 0) {
-                f = cache.peek("clip-" + it.clipId + ".png");
-                if (f == null) f = cache.peek("clip-" + it.clipId + ".jpg");
-            }
+            String k = hashKey(it.hash);
+            if (k == null) return null;
+            f = cache.peek("local-" + k + ".png");
+            if (f == null) f = cache.peek("local-" + k + ".jpg");
+            if (f == null) f = cache.peek("img-" + k + ".png");
+            if (f == null) f = cache.peek("img-" + k + ".jpg");
             return f;
         } catch (Exception e) {
             return null;
@@ -745,22 +820,12 @@ public final class SyncEngine {
             return;
         }
         if (it.clipId <= 0) { main.post(() -> cb.onImage(null)); return; }
-        fetchImage(c, it.clipId, cb);
-    }
-
-    public void fetchImage(Context ctx, long clipId, ImageCallback cb) {
-        final Context c = ctx.getApplicationContext();
+        final long clipId = it.clipId;
+        final String hash = it.hash;
         io.execute(() -> {
             android.net.Uri result = null;
             try {
-                ImageCache cache = imageCache(c);
-                java.io.File cached = cache.get("clip-" + clipId + ".png");
-                if (cached == null) cached = cache.get("clip-" + clipId + ".jpg");
-                if (cached != null) {
-                    result = FileProvider.uriFor(c, cached);
-                } else if (clipId > 0) {
-                    result = downloadImage(c, cache, clipId);
-                }
+                result = downloadImage(c, imageCache(c), clipId, hash);
             } catch (Exception e) {
                 logDiag("fetch img #" + clipId + " fail: " + e.getClass().getSimpleName());
             }
@@ -769,7 +834,21 @@ public final class SyncEngine {
         });
     }
 
-    private android.net.Uri downloadImage(Context c, ImageCache cache, long clipId) throws Exception {
+    /**
+     * Cache entries are keyed by the clip's content hash, never by the hub's volatile numeric id (a restarted hub
+     * renumbers from 1, so "clip-3" could be a different picture). Null when the hash is unknown / malformed.
+     */
+    static String hashKey(String hash) {
+        if (hash == null || hash.length() < 16) return null;
+        String k = hash.substring(0, Math.min(32, hash.length())).toLowerCase(java.util.Locale.ROOT);
+        for (int i = 0; i < k.length(); i++) {
+            char ch = k.charAt(i);
+            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return null;
+        }
+        return k;
+    }
+
+    private android.net.Uri downloadImage(Context c, ImageCache cache, long clipId, String expectedHash) throws Exception {
         List<String> hubs = new ArrayList<>();
         if (!activeHub.isEmpty()) hubs.add(activeHub);
         for (String h : orderedHubs(c)) if (!hubs.contains(h)) hubs.add(h);
@@ -795,9 +874,17 @@ public final class SyncEngine {
                     }
                 }
                 if (bos.size() == 0) return null;
+                byte[] img = bos.toByteArray();
+                String got = computeHash("image", img);
+                if (expectedHash != null && !expectedHash.isEmpty() && !expectedHash.equalsIgnoreCase(got)) {
+                    // The id now names another clip (hub restarted): never show / paste the wrong picture.
+                    logDiag("raw " + clipId + " hash mismatch -> dropped");
+                    return null;
+                }
                 String ct = conn.getContentType() == null ? "" : conn.getContentType().toLowerCase(java.util.Locale.ROOT);
                 String ext = ct.contains("jpeg") || ct.contains("jpg") ? ".jpg" : ".png";
-                return FileProvider.uriFor(c, cache.put("clip-" + clipId + ext, bos.toByteArray()));
+                String k = hashKey(got);
+                return FileProvider.uriFor(c, cache.put("img-" + k + ext, img));
             } catch (java.io.IOException e) {
                 logDiag("raw " + clipId + " via " + base + ": " + e.getClass().getSimpleName());
             } finally {
@@ -824,36 +911,29 @@ public final class SyncEngine {
 
     /** Programmatic copies must not bounce back out as a "new" clip: remember the hash so the watcher ignores it. */
     public void suppressEcho(String text) {
-        if (text != null) markHash(computeHash("text", text.getBytes(StandardCharsets.UTF_8)));
+        if (text != null) echo.wroteClipboard(computeHash("text", text.getBytes(StandardCharsets.UTF_8)));
     }
 
+    /** {@code text} (a pairing code / PIN) must never enter history or be broadcast, whatever reads the clipboard. */
+    public void skipLocal(String text) {
+        if (text == null) return;
+        String h = computeHash("text", text.getBytes(StandardCharsets.UTF_8));
+        echo.skip(h, System.currentTimeMillis());
+        echo.wroteClipboard(h);
+    }
+
+    /** Remote overwrite / diagnostics copy. Secrets are always tagged IS_SENSITIVE (API 33+): no preview, no watcher. */
     public void writeClipboardText(String text) {
         if (appCtx == null || text == null) return;
+        final Context app = appCtx;
         suppressEcho(text);
+        final boolean sensitive = SecretDetector.looksSecret(text);
         main.post(() -> {
             try {
-                ClipboardManager cm = (ClipboardManager) appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm != null) {
-                    cm.setPrimaryClip(ClipData.newPlainText("PolaClip", text));
-                }
+                ClipboardManager cm = (ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipActions.plainClip(text, sensitive));
             } catch (Exception ignored) {}
         });
-    }
-
-    private synchronized void markHash(String h) {
-        if (h == null || h.isEmpty()) return;
-        long now = System.currentTimeMillis();
-        recentHashes.put(h, now);
-        Iterator<Map.Entry<String, Long>> it = recentHashes.entrySet().iterator();
-        while (it.hasNext()) {
-            if (now - it.next().getValue() > 20000L) it.remove();
-        }
-    }
-
-    private synchronized boolean seenRecently(String h) {
-        if (h == null || h.isEmpty()) return false;
-        Long ts = recentHashes.get(h);
-        return ts != null && (System.currentTimeMillis() - ts) <= 15000L;
     }
 
     private static String computeHash(String kind, byte[] raw) {

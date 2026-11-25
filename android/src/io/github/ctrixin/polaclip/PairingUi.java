@@ -23,29 +23,32 @@ final class PairingUi {
      * user explicitly confirms: a hostile link or QR must never silently re-point this phone's clipboard sync.
      */
     static void confirmPairing(final Activity act, final String raw, final String successToast, final Runnable after) {
+        if (PairingParser.isE2eeInvite(raw)) {
+            Toast.makeText(act, "这是端到端加密中继邀请（polaclip://e2ee），当前 Android 版本暂不支持，请使用主机配对码或局域网配对", Toast.LENGTH_LONG).show();
+            return;
+        }
         final String[] parsed = SyncPrefs.parsePairing(raw);
         if (parsed == null) {
             Toast.makeText(act, "无效的配对码", Toast.LENGTH_LONG).show();
             return;
         }
+        confirmApply(act, "确认配对到同步主机？", parsed[0], parsed[1], successToast, after);
+    }
+
+    /** Shows {@link PairingParser#confirmMessage} and applies {hubs, token} only on 「确认配对」. */
+    static void confirmApply(final Activity act, String title, final String hubs, final String token,
+                             final String successToast, final Runnable after) {
         if (act.isFinishing()) return;
         if (pairingDialog != null && pairingDialog.isShowing()) pairingDialog.dismiss();
-        final String hubs = parsed[0];
-        boolean plainHttp = hubs.toLowerCase(Locale.ROOT).contains("http://");
-        String msg = "目标 Hub 地址：\n" + hubs.replace(",", "\n") + "\n\n"
-                + (plainHttp ? "⚠ 此地址未加密（HTTP）。仅在可信的局域网 / Tailscale 内确认。\n\n" : "")
-                + "确认后，本机的剪贴板内容将同步到此服务器。若非您本人发起，请点取消。";
+        String msg = PairingParser.confirmMessage(hubs, SyncPrefs.getHubUrl(act), SyncPrefs.isPaired(act));
         pairingDialog = new AlertDialog.Builder(act)
-                .setTitle("确认配对到同步主机？")
+                .setTitle(title)
                 .setMessage(msg)
                 .setPositiveButton("确认配对", (d, which) -> {
-                    if (SyncPrefs.importPairing(act, raw)) {
-                        ClipSyncService.startOrStop(act);
-                        Toast.makeText(act, successToast, Toast.LENGTH_SHORT).show();
-                        if (after != null) after.run();
-                    } else {
-                        Toast.makeText(act, "配对失败", Toast.LENGTH_SHORT).show();
-                    }
+                    SyncPrefs.applyPairing(act, hubs, token);
+                    ClipSyncService.startOrStop(act);
+                    Toast.makeText(act, successToast, Toast.LENGTH_SHORT).show();
+                    if (after != null) after.run();
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -105,11 +108,10 @@ final class PairingUi {
                 act.runOnUiThread(() -> {
                     if (act.isFinishing() || act.isDestroyed()) return;
                     if (r.status == LanPairing.Status.OK) {
-                        SyncPrefs.applyPairing(act, r.hubs, r.token);
-                        ClipSyncService.startOrStop(act);
-                        Toast.makeText(act, "已连接 " + host.name, Toast.LENGTH_SHORT).show();
+                        // The PIN only proves the host answered; the user still confirms the exact address it returned
+                        // (a spoofed Bonjour name could otherwise relay the PIN and hand back its own hub).
                         dlg.dismiss();
-                        if (after != null) after.run();
+                        confirmApply(act, "确认连接「" + host.name + "」？", r.hubs, r.token, "已连接 " + host.name, after);
                     } else {
                         ok.setEnabled(true);
                         err.setTextColor(Ui.DANGER);

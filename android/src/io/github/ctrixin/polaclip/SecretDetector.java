@@ -12,6 +12,19 @@ public final class SecretDetector {
 
     private SecretDetector() {}
 
+    /**
+     * The ONLY thing ever shown in place of a secret (cards, previews, quick overlay, pin titles, notifications):
+     * fixed text, so not a single character, prefix / suffix or the exact length of the secret leaks.
+     */
+    public static final String FULL_MASK = "CONFIDENTIAL · ••••••••";
+    /** Dot run under the CONFIDENTIAL stamp; same fixed length for every secret. */
+    public static final String DOTS = "••••••••";
+
+    /** Display-safe text: {@link #FULL_MASK} for a secret, the text itself otherwise. */
+    public static String displayText(String t) {
+        return looksSecret(t) ? FULL_MASK : (t == null ? "" : t);
+    }
+
     public static boolean looksSecret(String t) {
         if (t == null) return false;
         String s = t.trim();

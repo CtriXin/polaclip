@@ -23,13 +23,19 @@ import java.util.Map;
  *   <li>one-time codes ({@code kind=otp}) are never stored — neither in memory nor on disk;</li>
  *   <li>secret-looking clips (passwords / API keys) stay in the in-memory list but are NOT written to the
  *       history file; only an explicit pin into a group persists them;</li>
- *   <li>image bytes are never stored here, only metadata.</li>
+ *   <li>image bytes are never stored here, only metadata;</li>
+ *   <li>deleting / clearing leaves tombstones (content key + hub-id watermark) so the next
+ *       {@code GET /api/history} pull or SSE replay can never resurrect what the user removed;</li>
+ *   <li>with a {@link SecretBox} the whole file is AES-GCM sealed (Android Keystore key); a legacy plaintext file
+ *       is read once and re-written sealed.</li>
  * </ul>
  */
 public final class PinboardStore {
     public static final int MAX_HISTORY = 120;
     public static final int MAX_GROUPS = 12;
     public static final int MAX_PINS = 400;
+    public static final int MAX_TOMBSTONES = 1000;
+    private static final long TOMBSTONE_TTL_MS = 30L * 24 * 3600 * 1000;
     public static final String GROUP_FAV = "fav";
     public static final String GROUP_SECRET = "sec";
 
@@ -65,7 +71,12 @@ public final class PinboardStore {
     }
 
     private final File file;
+    private final SecretBox box;
     private final List<ClipItem> history = new ArrayList<>();
+    /** content key -> deletion time. */
+    private final Map<String, Long> tombstones = new LinkedHashMap<>();
+    /** Hub clip ids at or below this were cleared ("清空最近历史"); 0 = none. Reset when the hub instance changes. */
+    private long clearedThroughId = 0;
     private final List<Group> groups = new ArrayList<>();
     private final List<Pin> pins = new ArrayList<>();
     private long seq = 0;
@@ -75,8 +86,12 @@ public final class PinboardStore {
     public PinboardStore() { this(null); }
 
     /** File-backed store: loads {@code file} if it exists (a corrupt file is ignored, never fatal). */
-    public PinboardStore(File file) {
+    public PinboardStore(File file) { this(file, null); }
+
+    /** File-backed store sealed with {@code box} (null = plaintext, tests only). */
+    public PinboardStore(File file, SecretBox box) {
         this.file = file;
+        this.box = box;
         groups.add(new Group(GROUP_FAV, "常用", PALETTE[1], true));
         groups.add(new Group(GROUP_SECRET, "密钥", PALETTE[0], true));
         if (file != null && file.isFile()) load();
@@ -90,6 +105,8 @@ public final class PinboardStore {
      */
     public synchronized boolean addHistory(ClipItem item) {
         if (item == null || item.isOtp()) return false;
+        // A fresh local capture (or a live remote copy) is a new event: it may come back after a delete.
+        if (tombstones.remove(item.key()) != null) dirty = true;
         boolean isNew = true;
         ClipItem merged = item;
         for (int i = 0; i < history.size(); i++) {
@@ -117,6 +134,7 @@ public final class PinboardStore {
         int added = 0;
         for (ClipItem r : remote) {
             if (r == null || r.isOtp()) continue;
+            if (isTombstoned(r)) continue;
             int idx = indexOfKey(r.key());
             if (idx >= 0) {
                 ClipItem old = history.get(idx);
@@ -139,6 +157,50 @@ public final class PinboardStore {
         return added;
     }
 
+    /**
+     * A live SSE clip from another device. Unlike {@link #mergeRemote} it may revive a deleted clip, but only when
+     * the hub stamped it AFTER the deletion (a real new copy, not a reconnect replay of the old one).
+     * @return true when added / moved to the front.
+     */
+    public synchronized boolean addRemoteLive(ClipItem item, long hubTimeMs) {
+        if (item == null || item.isOtp()) return false;
+        Long deletedAt = tombstones.get(item.key());
+        if (deletedAt != null && hubTimeMs <= deletedAt) return false;
+        if (deletedAt == null && item.clipId > 0 && item.clipId <= clearedThroughId) return false;
+        addHistory(item);
+        return true;
+    }
+
+    private boolean isTombstoned(ClipItem r) {
+        if (tombstones.containsKey(r.key())) return true;
+        return r.clipId > 0 && r.clipId <= clearedThroughId;
+    }
+
+    private void tombstone(ClipItem it, long now) {
+        tombstones.remove(it.key());
+        tombstones.put(it.key(), now);
+        while (tombstones.size() > MAX_TOMBSTONES) {
+            String oldest = tombstones.keySet().iterator().next();
+            tombstones.remove(oldest);
+        }
+    }
+
+    /** The hub restarted (new {@code instance_id}): its clip ids start again, so ids learned before mean nothing. */
+    public synchronized void forgetHubIds() {
+        clearedThroughId = 0;
+        for (int i = 0; i < history.size(); i++) {
+            ClipItem it = history.get(i);
+            if (it.clipId != 0) history.set(i, it.withClipId(0));
+        }
+        for (int i = 0; i < pins.size(); i++) {
+            Pin p = pins.get(i);
+            if (p.item.clipId != 0) pins.set(i, new Pin(p.id, p.groupId, p.title, p.pinnedAt, p.item.withClipId(0)));
+        }
+        dirty = true;
+    }
+
+    public synchronized int tombstoneCount() { return tombstones.size(); }
+
     private int indexOfKey(String key) {
         for (int i = 0; i < history.size(); i++) if (history.get(i).key().equals(key)) return i;
         return -1;
@@ -153,12 +215,18 @@ public final class PinboardStore {
         int idx = indexOfKey(item.key());
         if (idx < 0) return false;
         history.remove(idx);
+        tombstone(item, System.currentTimeMillis());
         dirty = true;
         return true;
     }
 
     public synchronized void clearHistory() {
         if (history.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        for (ClipItem it : history) {
+            tombstone(it, now);
+            if (it.clipId > clearedThroughId) clearedThroughId = it.clipId;
+        }
         history.clear();
         dirty = true;
     }
@@ -315,14 +383,16 @@ public final class PinboardStore {
             File dir = file.getParentFile();
             if (dir != null && !dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) return false;
             File tmp = new File(file.getPath() + ".tmp");
+            byte[] plain = toJson().getBytes(StandardCharsets.UTF_8);
+            byte[] bytes = box == null ? plain : box.seal(plain);
             try (FileOutputStream out = new FileOutputStream(tmp)) {
-                out.write(toJson().getBytes(StandardCharsets.UTF_8));
+                out.write(bytes);
                 out.getFD().sync();
             }
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
             dirty = false;
             return true;
-        } catch (IOException | RuntimeException e) {
+        } catch (Exception e) {
             return false;
         }
     }
@@ -358,18 +428,42 @@ public final class PinboardStore {
             p.add(m);
         }
         root.put("pins", p);
+        long now = System.currentTimeMillis();
+        List<Object> t = new ArrayList<>();
+        for (Map.Entry<String, Long> e : tombstones.entrySet()) {
+            if (now - e.getValue() > TOMBSTONE_TTL_MS) continue;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("k", e.getKey());
+            m.put("at", e.getValue());
+            t.add(m);
+        }
+        root.put("tombstones", t);
+        root.put("cleared_through_id", clearedThroughId);
         root.put("seq", seq);
         return MiniJson.stringify(root);
     }
 
     private void load() {
+        boolean migrate = false;
         try {
             byte[] raw = Files.readAllBytes(file.toPath());
+            if (SecretBox.isSealed(raw)) {
+                if (box == null) return;                  // sealed but no key: never parse ciphertext as JSON
+                raw = box.open(raw);
+            } else if (box != null) {
+                migrate = true;                           // legacy plaintext board: re-write it sealed
+            }
             fromJson(new String(raw, StandardCharsets.UTF_8));
-        } catch (IOException | RuntimeException ignored) {
-            // corrupt / unreadable file: start with an empty (but working) board
+        } catch (Exception ignored) {
+            // corrupt / unreadable / undecryptable file: start with an empty (but working) board
         }
-        dirty = false;
+        dirty = migrate;
+    }
+
+    /** True when the on-disk file is AES-GCM sealed (tests / diagnostics). */
+    public boolean isFileSealed() {
+        try { return file != null && file.isFile() && SecretBox.isSealed(Files.readAllBytes(file.toPath())); }
+        catch (IOException e) { return false; }
     }
 
     synchronized void fromJson(String json) {
@@ -400,5 +494,11 @@ public final class PinboardStore {
             pins.add(new Pin(MiniJson.str(m, "id", "p" + (++seq)), gid, MiniJson.str(m, "title", ""),
                     MiniJson.lng(m, "at", 0), it));
         }
+        for (Object o : MiniJson.asArray(root.get("tombstones"))) {
+            Map<String, Object> m = MiniJson.asObject(o);
+            String k = MiniJson.str(m, "k", "");
+            if (!k.isEmpty() && tombstones.size() < MAX_TOMBSTONES) tombstones.put(k, MiniJson.lng(m, "at", 0));
+        }
+        clearedThroughId = Math.max(clearedThroughId, MiniJson.lng(root, "cleared_through_id", 0));
     }
 }

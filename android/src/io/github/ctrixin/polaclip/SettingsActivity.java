@@ -33,6 +33,8 @@ import java.util.List;
  */
 public final class SettingsActivity extends Activity {
     private static final int REQ_QR_SCAN = 301;
+    /** How long 「显示」 reveals the pairing code / token before it is masked again. */
+    static final long REVEAL_MS = 10_000L;
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private Ui ui;
@@ -52,6 +54,11 @@ public final class SettingsActivity extends Activity {
     private TextView lanHint;
     private Switch nonClobberSwitch;
     private Switch otpSwitch;
+    private Switch secretsSwitch;
+    private TextView pairCodeView;
+    private Button pairRevealBtn;
+    private boolean pairRevealed = false;
+    private final Runnable remaskPairing = this::maskPairing;
     private TextView otpStatus;
     private Button otpAccessBtn;
     private LinearLayout permBody;
@@ -84,6 +91,7 @@ public final class SettingsActivity extends Activity {
 
     @Override
     protected void onPause() {
+        maskPairing();                   // never leave the code revealed behind the recents screen
         SyncEngine.get().removeListener(syncListener);
         stopDiscovery();
         super.onPause();
@@ -100,7 +108,7 @@ public final class SettingsActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK && data != null) {
             String qr = data.getStringExtra(QrScanActivity.EXTRA_QR_TEXT);
-            if (SyncPrefs.parsePairing(qr) == null) {
+            if (SyncPrefs.parsePairing(qr) == null && !PairingParser.isE2eeInvite(qr)) {
                 Toast.makeText(this, "未识别到有效的 PolaClip 配对二维码", Toast.LENGTH_LONG).show();
             } else {
                 PairingUi.confirmPairing(this, qr, "扫码配对成功，正在连接…", this::refreshUi);
@@ -256,6 +264,19 @@ public final class SettingsActivity extends Activity {
         TextView policyNote = ui.label("开启（默认）：别的设备复制的内容只出现在首页照片栏，点一下才复制，避免双机互相覆盖。关闭：收到即写入本机剪贴板。", 12, ui.muted(), false);
         policyNote.setPadding(0, ui.dp(6), 0, 0);
         policy.addView(policyNote);
+        secretsSwitch = new Switch(this);
+        secretsSwitch.setText("同步密钥类内容（密码 / API Key / Token）");
+        secretsSwitch.setTextSize(14.5f);
+        secretsSwitch.setTextColor(ui.text());
+        secretsSwitch.setOnCheckedChangeListener((b, checked) -> {
+            if (updatingUi) return;
+            SyncPrefs.setSyncSecrets(this, checked);
+        });
+        LinearLayout.LayoutParams sl = ui.fullWidth(14);
+        policy.addView(secretsSwitch, sl);
+        TextView secretsNote = ui.label("关闭（默认）：识别为密钥的内容只留在本机（遮罩显示、不落盘），不会推送到其它设备。", 12, ui.muted(), false);
+        secretsNote.setPadding(0, ui.dp(6), 0, 0);
+        policy.addView(secretsNote);
         root.addView(policy);
 
         // ---- OTP
@@ -339,16 +360,31 @@ public final class SettingsActivity extends Activity {
         deviceInput.setHintTextColor(ui.muted());
         cfgBody.addView(deviceInput);
         Button btnSave = ui.button("保存并重连", 1);
-        btnSave.setOnClickListener(v -> {
-            SyncPrefs.setHubUrl(this, hubInput.getText().toString());
-            SyncPrefs.setToken(this, tokenInput.getText().toString());
-            SyncPrefs.setDeviceName(this, deviceInput.getText().toString());
-            SyncPrefs.setEnabled(this, true);
-            ClipSyncService.startOrStop(this);
-            Toast.makeText(this, "已保存并重连", Toast.LENGTH_SHORT).show();
-            refreshUi();
-        });
+        btnSave.setOnClickListener(v -> saveManual());
         cfgBody.addView(btnSave, ui.fullWidth(8));
+
+        // This phone's pairing code (to pair another phone to the same hub): masked by default, timed reveal.
+        TextView pcTitle = ui.label("本机配对码（含 Token，仅发给自己的设备）", 12, ui.muted(), true);
+        pcTitle.setPadding(0, ui.dp(14), 0, ui.dp(4));
+        cfgBody.addView(pcTitle);
+        pairCodeView = ui.label(SecretDetector.FULL_MASK, 12.5f, ui.text(), false);
+        pairCodeView.setTypeface(Typeface.MONOSPACE);
+        cfgBody.addView(pairCodeView);
+        LinearLayout pcRow = new LinearLayout(this);
+        pairRevealBtn = ui.button("显示 10 秒", 0);
+        pairRevealBtn.setOnClickListener(v -> { if (pairRevealed) maskPairing(); else revealPairing(); });
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(0, -2, 1f);
+        pl.rightMargin = ui.dp(10);
+        pcRow.addView(pairRevealBtn, pl);
+        Button pairCopy = ui.button("复制配对码", 0);
+        pairCopy.setOnClickListener(v -> {
+            String code = currentPairingCode();
+            if (code.isEmpty()) { Toast.makeText(this, "尚未配对", Toast.LENGTH_SHORT).show(); return; }
+            ClipActions.copyPairingSecret(this, code);
+            Toast.makeText(this, "已复制（不进历史、不同步，60 秒后自动清除）", Toast.LENGTH_SHORT).show();
+        });
+        pcRow.addView(pairCopy, new LinearLayout.LayoutParams(0, -2, 1f));
+        cfgBody.addView(pcRow, ui.fullWidth(6));
         Button btnDiag = ui.button("复制诊断日志（不含 Token）", 0);
         btnDiag.setOnClickListener(v -> {
             SyncEngine.get().writeClipboardText(SyncEngine.get().getDiagnosticReport(this));
@@ -386,6 +422,53 @@ public final class SettingsActivity extends Activity {
         setContentView(scroll);
     }
 
+    private static String currentPairingCode(android.content.Context c) {
+        return PairingParser.buildPairingCode(SyncPrefs.getHubUrl(c), SyncPrefs.getToken(c));
+    }
+
+    private String currentPairingCode() { return currentPairingCode(this); }
+
+    /** Reveal: FLAG_SECURE first (no screenshots / screen recording / recents thumbnail), then the real code. */
+    private void revealPairing() {
+        String code = currentPairingCode();
+        if (code.isEmpty()) { Toast.makeText(this, "尚未配对", Toast.LENGTH_SHORT).show(); return; }
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        pairRevealed = true;
+        pairCodeView.setText(code);
+        tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        pairRevealBtn.setText("隐藏");
+        h.removeCallbacks(remaskPairing);
+        h.postDelayed(remaskPairing, REVEAL_MS);
+    }
+
+    private void maskPairing() {
+        h.removeCallbacks(remaskPairing);
+        pairRevealed = false;
+        if (pairCodeView != null) pairCodeView.setText(SecretDetector.FULL_MASK);
+        if (tokenInput != null) tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        if (pairRevealBtn != null) pairRevealBtn.setText("显示 10 秒");
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    /** Manual hub / token edit: a changed pairing goes through the same confirmation as every other entry point. */
+    private void saveManual() {
+        SyncPrefs.setDeviceName(this, deviceInput.getText().toString());
+        String hubs = PairingParser.normalizeHubs(hubInput.getText().toString());
+        String tok = PairingParser.cleanToken(tokenInput.getText().toString());
+        if (hubs == null || tok == null) {
+            Toast.makeText(this, "Hub 地址或 Token 无效（需 http(s)://，Token 不能含空格）", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (hubs.equals(SyncPrefs.getHubUrl(this)) && tok.equals(SyncPrefs.getToken(this))) {
+            SyncPrefs.setEnabled(this, true);
+            ClipSyncService.startOrStop(this);
+            Toast.makeText(this, "已保存并重连", Toast.LENGTH_SHORT).show();
+            refreshUi();
+            return;
+        }
+        PairingUi.confirmApply(this, "确认更换同步主机？", hubs, tok, "已保存并重连", this::refreshUi);
+    }
+
     private void pastePairingCode() {
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (cm == null || !cm.hasPrimaryClip()) {
@@ -394,7 +477,7 @@ public final class SettingsActivity extends Activity {
         }
         ClipData clip = cm.getPrimaryClip();
         CharSequence cs = (clip != null && clip.getItemCount() > 0) ? clip.getItemAt(0).coerceToText(this) : null;
-        if (cs != null && SyncPrefs.parsePairing(cs.toString()) != null) {
+        if (cs != null && (SyncPrefs.parsePairing(cs.toString()) != null || PairingParser.isE2eeInvite(cs.toString()))) {
             PairingUi.confirmPairing(this, cs.toString(), "配对成功，正在连接…", this::refreshUi);
         } else {
             Toast.makeText(this, "剪贴板中无有效配对码，建议点「扫码配对」或用下方局域网发现", Toast.LENGTH_SHORT).show();
@@ -435,6 +518,7 @@ public final class SettingsActivity extends Activity {
         enableSwitch.setChecked(SyncPrefs.isEnabled(this));
         nonClobberSwitch.setChecked(!SyncPrefs.isRemoteOverwrite(this));
         otpSwitch.setChecked(SyncPrefs.isOtpPushEnabled(this));
+        secretsSwitch.setChecked(SyncPrefs.isSyncSecrets(this));
         if (!hubInput.hasFocus()) hubInput.setText(SyncPrefs.getHubUrl(this));
         if (!tokenInput.hasFocus()) tokenInput.setText(SyncPrefs.getToken(this));
         if (!deviceInput.hasFocus()) deviceInput.setText(SyncPrefs.getDeviceName(this));
