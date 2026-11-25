@@ -538,20 +538,25 @@ struct EdgeTriggerTab: View {
 
 // MARK: Sync
 
-/// Protocol v3 sync settings: single-owner E2EE group, 120 s 「添加设备」
-/// window with a 6-digit SAS typed here, nearby / link joining, devices.
+/// Protocol v3 sync settings: clear 3-card onboarding (Cloud E2EE + LAN Hub,
+/// LAN-only Hub, Join), explicit built-in relay visibility, Polaroid QR +
+/// 2-step SAS pairing wizard, and collapsed Advanced custom-relay controls.
 struct SyncTab: View {
     @ObservedObject var sync: CrossSync
     @ObservedObject var settings: PolaSettings
     @ObservedObject var lan: LanDiscovery
     @ObservedObject private var reveal = PairingRevealState.shared
     @State private var adminToken = ""
-    @State private var creating = false
+    @State private var creatingMode: CreateMode?
     @State private var pasteCode = ""
     @State private var pasteResult: String?
+    @State private var pasteIsError = false
     @State private var sasInput = ""
     @State private var confirmKick: CrossSync.RemoteDevice?
     @State private var confirmLeave = false
+    @State private var advancedRelayOpen: Bool
+
+    private enum CreateMode { case cloudE2EE, lanOnly }
 
     /// 隐私与中继说明: the E2EE blind-relay disclaimer (§16.2).
     static let relayDisclaimer = "中继只转发端到端加密的密文：看不到剪贴内容、设备名或局域网地址，也无法判断两条内容是否相同；clip 只在中继内存中短暂停留。组密钥只保存在本机（Keychain），同一 Wi-Fi 下的设备优先局域网直连，不经中继。"
@@ -560,13 +565,29 @@ struct SyncTab: View {
         self.sync = sync
         self.settings = settings
         self.lan = sync.lanDiscovery
+        _advancedRelayOpen = State(initialValue: !sync.relayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    private var customRelayTrimmed: String {
+        sync.relayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var activeRelayURL: String {
+        if let g = sync.group { return g.relay }
+        return sync.effectiveRelay
+    }
+
+    private func relayHostLabel(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "未配置" }
+        if let host = URL(string: raw)?.host, !host.isEmpty { return host }
+        return raw
     }
 
     var body: some View {
         Form {
             statusSection
             if !sync.isPaired {
-                createSection
+                setupCardsSection
                 joinSection
             } else if sync.isOwner {
                 addDeviceSection
@@ -574,9 +595,10 @@ struct SyncTab: View {
                 memberSection
             }
             if sync.isPaired { devicesSection }
-            relaySection
+            advancedRelaySection
             Section("偏好") {
                 TextField("本机名称", text: $sync.deviceName)
+                    .textFieldStyle(.roundedBorder)
                 Toggle("远端内容自动写入本机剪贴板", isOn: $settings.remoteAutoWriteClipboard)
                 Text("默认关闭：其它设备的内容只进抽屉，不覆盖本机剪贴板，避免双机互冲。验证码始终直达剪贴板，60 秒后自动清除且不进历史。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -609,7 +631,7 @@ struct SyncTab: View {
             Button(sync.isOwner ? "解散并删除本机组数据" : "退出并删除本机密钥", role: .destructive) { sync.leaveSyncGroup() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text(sync.isOwner ? "本机是组主机：解散后无法再添加或断开设备，其它设备需要加入新的组。" : "本机的组密钥与凭据会被删除，需要重新配对才能加入。")
+            Text(sync.isOwner ? "本机是组主机（内置局域网 Hub）：解散后无法再添加或断开设备，其它设备需要加入新的组。" : "本机的组密钥与凭据会被删除，需要重新配对才能加入。")
         }
     }
 
@@ -617,66 +639,194 @@ struct SyncTab: View {
 
     private var statusSection: some View {
         Section {
-            HStack(spacing: 8) {
-                SyncDot(state: sync.state)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(sync.state.label).font(.headline)
-                    Text(statusSubtitle).font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    SyncDot(state: sync.state)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(statusHeadline).font(.headline)
+                        Text(statusSubtitle).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("开启跨设备同步", isOn: $sync.isEnabled)
+                        .toggleStyle(.switch).labelsHidden()
+                        .disabled(!sync.isPaired && !sync.isEnabled)
                 }
-                Spacer()
-                Toggle("开启跨设备同步", isOn: $sync.isEnabled)
-                    .toggleStyle(.switch).labelsHidden()
-                    .disabled(!sync.isPaired && !sync.isEnabled)
+
+                if let g = sync.group {
+                    // Paired capability pills: make E2EE, LAN Hub & relay domain unmistakable.
+                    HStack(spacing: 6) {
+                        SyncBadge(icon: "lock.fill", text: "E2EE 端到端加密", tint: Paper.accent)
+                        if g.relay.isEmpty || sync.lastRoute == .lanDirect || !sync.lanListenURL.isEmpty {
+                            SyncBadge(
+                                icon: "bolt.fill",
+                                text: sync.lastRoute == .lanDirect ? "局域网 Hub 直连中" : (g.isOwner ? "本机局域网 Hub 已开启" : "支持局域网直连"),
+                                tint: .green
+                            )
+                        }
+                        if !g.relay.isEmpty {
+                            SyncBadge(
+                                icon: sync.crossNetworkUnavailable ? "exclamationmark.icloud" : "icloud.fill",
+                                text: relayHostLabel(g.relay),
+                                tint: sync.crossNetworkUnavailable ? .orange : .secondary
+                            )
+                        }
+                        Spacer(minLength: 0)
+                    }
+                } else if !sync.effectiveRelay.isEmpty {
+                    // Unpaired: reassure user the built-in public E2EE relay domain is already live.
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.green)
+                        Text("已内置 E2EE 公共中继：\(relayHostLabel(sync.effectiveRelay))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let l = sync.relayLimits {
+                            Text("· \(l.profile) · 文本 ≤ \(CrossSync.formatSize(l.maxText)) · 图片 ≤ \(CrossSync.formatSize(l.maxImage))")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                ForEach([sync.upgradeNotice, sync.clockSkewNotice, sync.lastActionMessage].compactMap { $0 }, id: \.self) { msg in
+                    let isError = msg.contains("失败") || msg.contains("HTTP") || msg.contains("错误") || msg.contains("过旧") || msg.contains("口令")
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(isError ? Color.orange : Color.secondary)
+                            .padding(.top, 1)
+                        Text(msg)
+                            .font(.caption)
+                            .foregroundStyle(isError ? Color.primary : Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(isError ? Color.orange.opacity(0.12) : Color.primary.opacity(0.05))
+                    )
+                }
             }
-            ForEach([sync.upgradeNotice, sync.clockSkewNotice, sync.lastActionMessage].compactMap { $0 }, id: \.self) { msg in
-                Text(msg).font(.caption).foregroundStyle(.secondary)
-            }
+            .padding(.vertical, 2)
         }
+    }
+
+    private var statusHeadline: String {
+        guard let g = sync.group else { return "跨设备 E2EE 同步（未绑定）" }
+        if !sync.isEnabled { return "同步已暂停" }
+        if sync.state == .connected {
+            return g.relay.isEmpty ? "纯局域网 Hub · 已连接" : "E2EE 同步已连接"
+        }
+        return sync.state.label
     }
 
     private var statusSubtitle: String {
-        guard let g = sync.group else { return "尚未加入同步组：创建一个端到端加密的组，或加入附近的组" }
+        guard let g = sync.group else {
+            return "全模式默认端到端加密（Protocol v3）：在下方选一种方式，30 秒配通多台设备"
+        }
         let others = sync.otherDevices.count
-        let role = g.isOwner ? "本机是组主机" : "已加入同步组"
-        let path = g.relay.isEmpty ? "⚡ 局域网" : sync.relayStatusLine
-        return "\(role) · \(path) · \(sync.lastRoute.label)" + (others > 0 ? " · \(others) 台在线" : "")
+        let role = g.isOwner ? "本机是组主机（内置局域网 Hub）" : "已加入「\(g.name(of: g.ownerDeviceID) ?? "主设备")」的同步组"
+        let onlineText = others > 0 ? " · \(others) 台其他设备在线" : " · 等待其它设备上线"
+        return role + onlineText
     }
 
-    // MARK: Create (owner)
+    // MARK: Setup cards (unpaired)
 
-    private var createSection: some View {
-        Section("创建同步组（本机作为组主机）") {
-            Text("本机生成组密钥并作为唯一的组主机；之后在这里「添加设备」，新设备上显示的 6 位校验码在本机输入即可加入。")
-                .font(.caption).foregroundStyle(.secondary)
-            if !sync.effectiveRelay.isEmpty {
-                SecureField("中继管理口令（private 中继建组时需要，可留空）", text: $adminToken)
+    private var setupCardsSection: some View {
+        Section {
+            HStack(alignment: .top, spacing: 10) {
+                SetupCard(
+                    symbol: "lock.icloud.fill",
+                    title: "云端 E2EE + 局域网",
+                    badge: "推荐",
+                    detail: "经内置 \(relayHostLabel(sync.effectiveRelay)) 转发密文，同 Wi-Fi 自动走本机局域网 Hub 直连，免配置。",
+                    highlighted: true
+                ) {
+                    Button {
+                        create(relay: sync.effectiveRelay, mode: .cloudE2EE)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if creatingMode == .cloudE2EE {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text(creatingMode == .cloudE2EE ? "创建中…" : "一键创建 E2EE 组")
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .disabled(creatingMode != nil || sync.effectiveRelay.isEmpty)
+                }
+
+                SetupCard(
+                    symbol: "desktopcomputer",
+                    title: "纯局域网 Hub",
+                    detail: "仅由本机内置局域网 Hub 端到端加密同步，不连任何公网服务器，离线可用。"
+                ) {
+                    Button {
+                        create(relay: "", mode: .lanOnly)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if creatingMode == .lanOnly {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text(creatingMode == .lanOnly ? "开启中…" : "开启本机 Hub")
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .disabled(creatingMode != nil)
+                }
+
+                SetupCard(
+                    symbol: "link.badge.plus",
+                    title: "加入已有同步组",
+                    detail: "已有主力设备建组？导入它的配对链接，或直接在下方点击同网主机加入。"
+                ) {
+                    Button {
+                        importFromClipboard()
+                    } label: {
+                        Text("从剪贴板导入链接")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .disabled(creatingMode != nil)
+                }
             }
-            HStack {
-                Button("创建局域网同步组") { create(relay: "") }
-                Button("创建中继 + 局域网同步组") { create(relay: sync.effectiveRelay) }
-                    .disabled(sync.effectiveRelay.isEmpty)
-                if creating { ProgressView().controlSize(.small) }
-            }
-            .disabled(creating)
-            if sync.effectiveRelay.isEmpty {
-                Text("跨网络同步：\(RelayConfig.missingRelayNotice)（见下方「中继」）").font(.caption).foregroundStyle(.orange)
-            }
+            .padding(.vertical, 2)
+        } header: {
+            Text("选择绑定方式")
         }
     }
 
-    private func create(relay: String) {
-        creating = true
+    private func create(relay: String, mode: CreateMode) {
+        creatingMode = mode
+        sync.lastActionMessage = nil
         Task {
             let r = await sync.createGroup(relay: relay, adminToken: adminToken)
-            creating = false
+            creatingMode = nil
             adminToken = ""
             switch r {
-            case .ok: break
-            case .needsRelay: sync.lastActionMessage = RelayConfig.missingRelayNotice
-            case .adminRequired: sync.lastActionMessage = "该中继需要管理口令才能建组（private 档位）"
-            case .quota: break
-            case .protocolMismatch: sync.lastActionMessage = "中继版本过旧（需要 Protocol v3），请升级 polaclip-relay"
-            case .failed(let s): sync.lastActionMessage = "建组失败：\(s)"
+            case .ok:
+                break
+            case .needsRelay:
+                sync.lastActionMessage = RelayConfig.missingRelayNotice
+                advancedRelayOpen = true
+            case .adminRequired:
+                sync.lastActionMessage = "该私有中继需要填写管理口令才能建组（已在下方展开「高级设置」）"
+                advancedRelayOpen = true
+            case .quota:
+                break
+            case .protocolMismatch:
+                sync.lastActionMessage = "中继版本过旧（需要 Protocol v3），请升级 polaclip-relay"
+            case .failed(let s):
+                sync.lastActionMessage = "建组失败：\(s)"
             }
         }
     }
@@ -684,35 +834,100 @@ struct SyncTab: View {
     // MARK: Join (member)
 
     private var joinSection: some View {
-        Section("加入已有同步组") {
+        Section("加入附近局域网主机或粘贴链接") {
             if let sas = sync.joinerSAS {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("请在组主机上输入校验码").font(.caption).foregroundStyle(.secondary)
-                    Text(V3.formatSAS(sas)).font(.system(size: 34, weight: .semibold, design: .monospaced))
-                    Button("取消配对") { sync.cancelJoin() }.controlSize(.small)
+                VStack(spacing: 8) {
+                    Text("请在组主机（主力设备）上输入下方 6 位校验码")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text(V3.formatSAS(sas))
+                        .font(.system(size: 36, weight: .bold, design: .monospaced))
+                        .kerning(3)
+                        .foregroundStyle(Paper.accent)
+                    Text("核对一致后主机会自动放行，本机随即完成加密绑定。")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                    Button("取消配对") { sync.cancelJoin() }
+                        .controlSize(.small)
                 }
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Paper.accent.opacity(0.08))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Paper.accent.opacity(0.32), lineWidth: 1)
+                )
             } else if let s = sync.joinStatus {
-                Text(s).font(.caption).foregroundStyle(.secondary)
-            }
-            let hosts = lan.hosts.filter(\.pairOpen)
-            if hosts.isEmpty {
-                Text(lan.isBrowsing ? "附近没有打开「添加设备」窗口的主机" : "未在搜索附近主机").font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(hosts) { host in
-                HStack {
-                    Image(systemName: "desktopcomputer")
-                    Text(host.name)
-                    Text("（名称未验证）").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("加入") { joinLan(host) }.disabled(sync.joinerSAS != nil || host.baseURLs.isEmpty)
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(s).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            HStack {
-                TextField("粘贴配对链接 polaclip://v3/pair?…", text: $pasteCode)
-                Button("加入") { joinPasted() }.disabled(pasteCode.trimmingCharacters(in: .whitespaces).isEmpty)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text("附近局域网主机（同一 Wi-Fi）").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    if lan.isBrowsing { ProgressView().controlSize(.mini) }
+                }
+                let hosts = lan.hosts.filter(\.pairOpen)
+                if hosts.isEmpty {
+                    Text(lan.isBrowsing
+                         ? "正在发现附近已点开「添加新设备」的 PolaClip 主机…"
+                         : "未在搜索附近主机")
+                        .font(.caption).foregroundStyle(.tertiary)
+                } else {
+                    ForEach(hosts) { host in
+                        HStack(spacing: 8) {
+                            Image(systemName: "desktopcomputer").foregroundStyle(Paper.accent)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(host.name).font(.callout.weight(.medium))
+                                Text("⚡ 局域网发现 · 配对窗口已开启").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("加入") { joinLan(host) }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(sync.joinerSAS != nil || host.baseURLs.isEmpty)
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
             }
-            if let r = pasteResult { Text(r).font(.caption).foregroundStyle(.secondary) }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("或粘贴配对链接").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    TextField("", text: $pasteCode, prompt: Text("polaclip://v3/pair?…"))
+                        .textFieldStyle(.roundedBorder)
+                        .labelsHidden()
+                        .onSubmit { joinRaw(pasteCode) }
+                    Button("加入") { joinRaw(pasteCode) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(pasteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("粘贴") { importFromClipboard() }
+                        .buttonStyle(.bordered)
+                }
+                if let r = pasteResult {
+                    Text(r)
+                        .font(.caption)
+                        .foregroundStyle(pasteIsError ? Color.orange : Color.secondary)
+                }
+            }
         }
+    }
+
+    private func importFromClipboard() {
+        let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if clip.isEmpty {
+            pasteIsError = true
+            pasteResult = "剪贴板里没有文字：请先在组主机点「添加新设备 → 复制配对链接」"
+            return
+        }
+        pasteCode = clip
+        joinRaw(clip)
     }
 
     private func joinLan(_ host: LanHost) {
@@ -728,48 +943,128 @@ struct SyncTab: View {
         sync.join(.lanHost(base: base, name: host.name))
     }
 
-    private func joinPasted() {
-        let raw = pasteCode.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func joinRaw(_ rawInput: String) {
+        let raw = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
         switch CrossSync.checkPairingLink(raw) {
-        case .legacy: pasteResult = PairingConfirmationSummary.legacyNotice
-        case .invalid: pasteResult = "无法识别的配对链接"
+        case .legacy:
+            pasteIsError = true
+            pasteResult = PairingConfirmationSummary.legacyNotice
+        case .invalid:
+            pasteIsError = true
+            pasteResult = "无法识别的配对链接（需要 polaclip://v3/pair?… 格式）"
         case .v3(let uri):
             guard let summary = PairingConfirmationSummary(raw: raw, alreadyConfigured: sync.isPaired),
-                  PairingConfirmation.confirm(summary) else { pasteResult = "已取消"; return }
+                  PairingConfirmation.confirm(summary) else {
+                pasteIsError = false
+                pasteResult = "已取消"
+                return
+            }
             pasteCode = ""
+            pasteIsError = false
             pasteResult = nil
             sync.join(.uri(uri))
         }
     }
 
-    // MARK: Owner: add device
+    // MARK: Owner: add device (2-step guided wizard)
 
     private var addDeviceSection: some View {
-        Section("添加设备") {
+        Section("绑定新设备") {
             let w = sync.pairingWindow
             if w.open, let exp = w.expiresAt {
-                TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    Text("添加窗口剩余 \(max(0, Int(exp.timeIntervalSince(ctx.date)))) 秒").font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 12) {
+                    // Window live header + countdown
+                    HStack(spacing: 8) {
+                        Circle().fill(Paper.accent).frame(width: 8, height: 8)
+                        Text("配对窗口已开启").font(.callout.weight(.semibold))
+                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                            let left = max(0, Int(exp.timeIntervalSince(ctx.date)))
+                            Text("剩余 \(left) 秒")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .padding(.horizontal, 8).padding(.vertical, 2)
+                                .background(Capsule().fill(Paper.accent.opacity(0.14)))
+                                .foregroundStyle(Paper.accent)
+                        }
+                        Spacer()
+                        Button("关闭窗口") { sync.closePairingWindow() }
+                            .controlSize(.small)
+                    }
+
+                    // Step 1: QR + Link + LAN discovery hint
+                    VStack(alignment: .leading, spacing: 8) {
+                        StepLabel(number: "1", title: "在新设备上发起加入（手机扫码 / 电脑贴链接或点附近主机）")
+                        if !w.inviteURI.isEmpty {
+                            PairingCard(sync: sync)
+                        } else {
+                            Text("同一 Wi-Fi 下的 Mac / Windows 可直接在「加入附近局域网主机」列表中点击本机。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Divider()
+
+                    // Step 2: Enter 6-digit SAS shown on the new device
+                    VStack(alignment: .leading, spacing: 8) {
+                        StepLabel(number: "2", title: "输入新设备上显示的 6 位校验码完成绑定")
+                        if !w.pending.isEmpty {
+                            HStack(spacing: 6) {
+                                Image(systemName: "person.badge.clock.fill").foregroundStyle(Paper.accent)
+                                Text("等待核对：" + w.pending.joined(separator: "、"))
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Paper.accent.opacity(0.12)))
+                        }
+                        HStack(spacing: 8) {
+                            TextField("", text: $sasInput, prompt: Text("输入 6 位数字，如 482 916"))
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                .labelsHidden()
+                                .onSubmit { submitSAS() }
+                            Button("确认加入") { submitSAS() }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(V3.normalizeSAS(sasInput) == nil)
+                            Text("剩余 \(w.remainingAttempts) 次")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if let m = w.message {
+                        Text(m).font(.caption).foregroundStyle(.orange)
+                    }
                 }
-                if !w.inviteURI.isEmpty { PairingCard(sync: sync) }
-                if !w.pending.isEmpty {
-                    Text("请求加入：" + w.pending.joined(separator: "、")).font(.caption)
-                }
-                HStack {
-                    TextField("输入新设备上显示的 6 位校验码", text: $sasInput)
-                        .font(.system(.body, design: .monospaced))
-                        .onSubmit { submitSAS() }
-                    Button("确认") { submitSAS() }.disabled(V3.normalizeSAS(sasInput) == nil)
-                }
-                Text("还可尝试 \(w.remainingAttempts) 次").font(.caption).foregroundStyle(.secondary)
-                Button("关闭添加窗口") { sync.closePairingWindow() }.controlSize(.small)
+                .padding(.vertical, 4)
             } else {
-                Text("打开 2 分钟的添加窗口：同一 Wi-Fi 的新设备可在附近列表中找到本机，其它网络可扫描二维码 / 打开链接。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("添加设备") { Task { await sync.openPairingWindow() } }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("点下方按钮打开 2 分钟配对窗口：手机扫二维码、Windows 粘贴链接、同一 Wi-Fi 下的设备也可自动发现本机；核对新设备的 6 位校验码即可加密入组。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 10) {
+                        Button {
+                            Task {
+                                await sync.openPairingWindow()
+                                if sync.pairingWindow.open { reveal.reveal() }
+                            }
+                        } label: {
+                            Label("添加新设备", systemImage: "plus.circle.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Spacer()
+
+                        Button(role: .destructive) { confirmLeave = true } label: {
+                            Text("解散同步组")
+                        }
+                        .controlSize(.small)
+                    }
+                    if let m = w.message {
+                        Text(m).font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                .padding(.vertical, 2)
             }
-            if let m = w.message { Text(m).font(.caption).foregroundStyle(.orange) }
-            Button(role: .destructive) { confirmLeave = true } label: { Text("解散此组") }.controlSize(.small)
         }
     }
 
@@ -779,79 +1074,308 @@ struct SyncTab: View {
         Task { await sync.enterSAS(input) }
     }
 
+    // MARK: Member summary
+
     private var memberSection: some View {
-        Section("同步组") {
+        Section("已加入同步组") {
             if let g = sync.group {
-                Text("组主机：\(g.name(of: g.ownerDeviceID) ?? "未知")").font(.caption)
-                Text("密钥轮次 epoch \(g.epoch) · 名册版本 \(g.rosterRev)").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.shield.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Paper.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("组主机：\(g.name(of: g.ownerDeviceID) ?? "主设备")").font(.callout.weight(.semibold))
+                        Text("端到端加密密钥轮次 epoch \(g.epoch) · 名册 v\(g.rosterRev)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(role: .destructive) { confirmLeave = true } label: { Text("退出同步组") }
+                        .controlSize(.small)
+                }
+                .padding(.vertical, 2)
+                Text("如需新增其它设备，请在组主机（\(g.name(of: g.ownerDeviceID) ?? "主设备")）上点击「添加新设备」。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            Button(role: .destructive) { confirmLeave = true } label: { Text("退出同步") }
         }
     }
 
     // MARK: Devices
 
     private var devicesSection: some View {
-        Section("组内设备") {
+        Section("组内设备（\(sync.group?.roster.count ?? 0)）") {
             if let g = sync.group {
                 ForEach(g.roster, id: \.deviceID) { r in
                     let online = sync.onlineDevices.first { $0.deviceID == r.deviceID }
-                    HStack {
-                        Circle().fill(online != nil || r.deviceID == g.deviceID ? Color.green : Color.secondary.opacity(0.4)).frame(width: 7, height: 7)
-                        Text(r.name)
-                        Text(r.role == "owner" ? "组主机" : r.platform).font(.caption).foregroundStyle(.secondary)
-                        if r.deviceID == g.deviceID { Text("本机").font(.caption).foregroundStyle(.secondary) }
-                        if online?.lanURL != nil { Text("⚡").font(.caption) }
+                    let isSelf = r.deviceID == g.deviceID
+                    let isOnline = online != nil || isSelf
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(isOnline ? Color.green : Color.secondary.opacity(0.35))
+                            .frame(width: 7, height: 7)
+                        Image(systemName: platformSymbol(r.platform))
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16)
+                        Text(r.name).font(.callout.weight(isSelf ? .semibold : .regular))
+                        if r.role == "owner" {
+                            SyncBadge(icon: "crown.fill", text: "组主机 · Hub", tint: Paper.accent)
+                        }
+                        if isSelf {
+                            SyncBadge(icon: nil, text: "本机", tint: .secondary)
+                        }
+                        if online?.lanURL != nil {
+                            SyncBadge(icon: "bolt.fill", text: "局域网", tint: .green)
+                        }
                         Spacer()
                         if g.isOwner && r.role != "owner" {
                             Button("断开") {
                                 confirmKick = CrossSync.RemoteDevice(deviceID: r.deviceID, name: r.name, platform: r.platform)
-                            }.controlSize(.small)
+                            }
+                            .controlSize(.small)
                         }
                     }
+                    .padding(.vertical, 2)
                 }
             }
         }
     }
 
-    // MARK: Relay
+    private func platformSymbol(_ platform: String) -> String {
+        switch platform.lowercased() {
+        case "macos": return "laptopcomputer"
+        case "windows": return "pc"
+        case "ios": return "iphone"
+        case "android": return "smartphone"
+        default: return "desktopcomputer"
+        }
+    }
 
-    private var relaySection: some View {
-        Section("中继（跨网络同步）") {
-            TextField("中继地址，例如 \(RelayConfig.exampleRelayURL)", text: $sync.relayURL)
-            if let g = sync.group {
-                Text(g.relay.isEmpty ? "本组为纯局域网组" : "本组中继：\(g.relay) · \(sync.relayStatusLine)")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if sync.effectiveRelay.isEmpty {
-                Text(RelayConfig.missingRelayNotice).font(.caption).foregroundStyle(.orange)
-            }
-            if let l = sync.relayLimits {
-                Text("中继档位 \(l.profile) · 文本 ≤ \(CrossSync.formatSize(l.maxText)) · 图片 ≤ \(CrossSync.formatSize(l.maxImage))")
-                    .font(.caption).foregroundStyle(.secondary)
+    // MARK: Advanced relay (collapsed by default)
+
+    private var advancedRelaySection: some View {
+        Section {
+            DisclosureGroup(isExpanded: $advancedRelayOpen) {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("中继服务器地址").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            TextField("", text: $sync.relayURL, prompt: Text("留空即使用默认：\(RelayConfig.defaultRelayURL)"))
+                                .textFieldStyle(.roundedBorder)
+                                .labelsHidden()
+                            if !customRelayTrimmed.isEmpty {
+                                Button("恢复默认") { sync.relayURL = "" }
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+
+                    if !sync.isPaired {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("私有中继管理口令（仅自建 -profile private 需要）")
+                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            SecureField("", text: $adminToken, prompt: Text("使用默认公共中继请留空"))
+                                .textFieldStyle(.roundedBorder)
+                                .labelsHidden()
+                        }
+                    }
+
+                    if let g = sync.group {
+                        Text(g.relay.isEmpty ? "当前为纯局域网 Hub 组（不使用公网中继）" : "当前组绑定中继：\(g.relay) · \(sync.relayStatusLine)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if let l = sync.relayLimits {
+                        Text("已探测中继：\(sync.effectiveRelay) · \(l.profile) 档（文本 ≤ \(CrossSync.formatSize(l.maxText)) · 图片 ≤ \(CrossSync.formatSize(l.maxImage))）")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if sync.effectiveRelay.isEmpty {
+                        Text(RelayConfig.missingRelayNotice).font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                .padding(.top, 8)
+            } label: {
+                HStack(spacing: 6) {
+                    Text("高级设置 · 中继服务器与自建私有中继")
+                    Spacer()
+                    Text(activeRelayURL.isEmpty ? "纯局域网" : relayHostLabel(activeRelayURL))
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
 }
 
-/// The masked invite QR + link while the 「添加设备」 window is open (§8).
+/// A crisp role-picker card for initial Sync setup.
+struct SetupCard<Action: View>: View {
+    let symbol: String
+    let title: String
+    var badge: String? = nil
+    let detail: String
+    var highlighted: Bool = false
+    @ViewBuilder var action: () -> Action
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(highlighted ? Paper.accent : Color.secondary)
+                Spacer(minLength: 4)
+                if let badge {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Paper.accent.opacity(0.16)))
+                        .foregroundStyle(Paper.accent)
+                }
+            }
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(2)
+            Text(detail)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            action()
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, minHeight: 162, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(highlighted ? Paper.accent.opacity(0.06) : Color.primary.opacity(0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(highlighted ? Paper.accent.opacity(0.35) : Color.primary.opacity(0.09), lineWidth: 1)
+        )
+    }
+}
+
+/// Compact capsule badge for E2EE / LAN Hub / relay host / device roles.
+private struct SyncBadge: View {
+    let icon: String?
+    let text: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let icon {
+                Image(systemName: icon).font(.system(size: 9.5, weight: .semibold))
+            }
+            Text(text).font(.system(size: 10.5, weight: .medium))
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(tint.opacity(0.13)))
+        .foregroundStyle(tint)
+    }
+}
+
+/// Numbered step header inside the 2-step pairing wizard.
+private struct StepLabel: View {
+    let number: String
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(number)
+                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(Paper.accent))
+                .foregroundStyle(.white)
+            Text(title)
+                .font(.caption.weight(.semibold))
+        }
+    }
+}
+
+/// Polaroid-framed invite QR + copyable link while the 「添加新设备」 window is open (§8).
 struct PairingCard: View {
     @ObservedObject var sync: CrossSync
     @ObservedObject private var reveal = PairingRevealState.shared
 
     var body: some View {
         let uri = sync.pairingWindow.inviteURI
-        VStack(alignment: .leading, spacing: 8) {
-            if uri.isEmpty {
-                Text(sync.isOwner ? "在设置 → 同步中点「添加设备」后显示二维码" : "在组主机上打开「添加设备」，然后扫描它显示的二维码")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if reveal.isRevealed, let qr = CrossSync.makeQRCode(for: uri, size: 160) {
-                Image(nsImage: qr).interpolation(.none).resizable().frame(width: 160, height: 160)
-                Text(uri).font(.system(size: 10, design: .monospaced)).textSelection(.disabled).lineLimit(3)
-                Button("复制配对链接（60 秒后自动清除）") { CrossSync.copySensitivePairing(uri) }.controlSize(.small)
-            } else {
-                Text(PairingRevealState.maskedPayload).font(.caption).foregroundStyle(.secondary)
+        if uri.isEmpty {
+            Text(sync.isOwner ? "在设置 → 跨设备同步中点「添加新设备」后显示二维码" : "在组主机上打开「添加新设备」，然后扫描它显示的二维码")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            HStack(alignment: .top, spacing: 14) {
+                // Polaroid paper card framing the QR code
+                VStack(spacing: 7) {
+                    if reveal.isRevealed, let qr = CrossSync.makeQRCode(for: uri, size: 156) {
+                        Image(nsImage: qr)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: 156, height: 156)
+                            .clipShape(RoundedRectangle(cornerRadius: 2))
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(Color.black.opacity(0.08))
+                                .frame(width: 156, height: 156)
+                            VStack(spacing: 6) {
+                                Image(systemName: "eye.slash")
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(Paper.inkLight.opacity(0.55))
+                                Text("已遮挡保护")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(Paper.inkLight.opacity(0.65))
+                            }
+                        }
+                    }
+                    HStack {
+                        Text("POLACLIP · V3")
+                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Paper.inkLight.opacity(0.55))
+                        Spacer()
+                        Capsule()
+                            .fill(Paper.accent)
+                            .frame(width: 16, height: 2.5)
+                    }
+                    .frame(width: 156)
+                }
+                .padding(.top, 8)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Paper.light)
+                        .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
+                )
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("扫码或复制配对链接")
+                        .font(.callout.weight(.semibold))
+                    Text("iPhone / Android 扫描左侧二维码；Windows 或另一台 Mac 可复制链接粘贴，或同一 Wi-Fi 下直接在附近列表中加入。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if reveal.isRevealed {
+                        Text(uri)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.disabled)
+                            .lineLimit(2)
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.05)))
+                    } else {
+                        Text(PairingRevealState.maskedPayload)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 8) {
+                        Button {
+                            CrossSync.copySensitivePairing(uri)
+                        } label: {
+                            Label("复制配对链接（60s 清除）", systemImage: "doc.on.doc")
+                        }
+                        .controlSize(.small)
+                        PairingRevealButton(reveal: reveal)
+                    }
+                }
+                Spacer(minLength: 0)
             }
-            if !uri.isEmpty { PairingRevealButton(reveal: reveal) }
+            .padding(.vertical, 4)
         }
     }
 }

@@ -509,7 +509,7 @@ struct PairingStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("3 · 跨设备扫码配对").font(.system(size: 15, weight: .semibold))
-            Text("让这台 Mac 创建一个端到端加密的同步组（局域网或自建中继），再在设置中「添加设备」：新设备显示 6 位校验码，在这台 Mac 上输入即可加入。")
+            Text("在设置 → 跨设备同步里一键创建 E2EE 同步组（默认内置公共中继，同 Wi-Fi 自动局域网 Hub 直连），点「添加新设备」核对 6 位校验码即可绑定多台设备。")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
             PairingCard(sync: sync)
             Spacer()
