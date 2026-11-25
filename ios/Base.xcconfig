@@ -1,0 +1,3 @@
+// Shared Xcode configuration for PolaClip iOS.
+// Local developer signing overrides (gitignored) are loaded if present.
+#include? "Local.xcconfig"
