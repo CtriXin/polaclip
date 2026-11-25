@@ -306,9 +306,20 @@ func (s *server) handlePair(q *req, sid, step string) {
 	case r := <-p.ch:
 		writeRaw(q.w, r.status, r.body)
 	case <-closed:
-		writeErr(q.w, 404, "not_found")
+		// If the owner delivered the grant just before closing the slot, never drop it.
+		select {
+		case r := <-p.ch:
+			writeRaw(q.w, r.status, r.body)
+		default:
+			writeErr(q.w, 404, "not_found")
+		}
 	case <-timer.C:
-		writeErr(q.w, 504, "owner_timeout")
+		select {
+		case r := <-p.ch:
+			writeRaw(q.w, r.status, r.body)
+		default:
+			writeErr(q.w, 504, "owner_timeout")
+		}
 	case <-q.r.Context().Done():
 	}
 }

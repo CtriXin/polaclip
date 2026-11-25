@@ -179,6 +179,8 @@ final class CrossSync: ObservableObject {
     private var authFailures = 0
     /// Relay pair requests waiting for the owner's decision: session → req_id.
     private var relayWaits: [String: String] = [:]
+    private var deliveredGrantSessions: Set<String> = []
+    private var pendingSlotDeleteTask: Task<Void, Never>?
     private var diagLogs: [String] = []
     private var lastQuotaNotice: [String: Date] = [:]
 
@@ -987,6 +989,9 @@ final class CrossSync: ObservableObject {
             uri = V3.PairURI(via: .lan, hub: lanListenURL, sid: sid, inviteToken: invite, exp: exp, name: Self.clean(deviceName)).string
         }
         relayWaits.removeAll()
+        deliveredGrantSessions.removeAll()
+        pendingSlotDeleteTask?.cancel()
+        pendingSlotDeleteTask = nil
         pairBox.open(w, sid: V3.b64u(sid))
         pairingWindow = PairingWindowUI(open: true, expiresAt: w.expiresAt, inviteURI: uri, pending: [], remainingAttempts: V3.sasAttempts,
                                         message: nil)
@@ -1006,18 +1011,34 @@ final class CrossSync: ObservableObject {
         finishPairingWindow()
     }
 
-    private func finishPairingWindow() {
+    private func finishPairingWindow(approvedSession: String? = nil) {
         pairTimer?.invalidate()
         pairTimer = nil
         pairingWindow.open = false
         pairingWindow.inviteURI = ""
         lanAdvertiser?.update(rt: lanDiscovery.ownTag, pairOpen: false)
+        pendingSlotDeleteTask?.cancel()
+        pendingSlotDeleteTask = nil
         if let g = group, !g.relay.isEmpty, let ep = relayEndpoint(g) {
             let sid = pairBox.inviteSID
-            // answer any parked relay waits, then close the slot
-            Task { [weak self] in
-                await self?.flushRelayWaits(ep)
-                if !sid.isEmpty { _ = try? await ep.call("DELETE", "pair/slots/\(sid)", owner: true) }
+            // Answer parked relay waits; when a device was just approved, keep the
+            // closed-for-commit slot alive briefly so an in-flight/reconnecting /wait
+            // still receives the 200 grant before DELETE pair/slots/<sid>.
+            pendingSlotDeleteTask = Task { [weak self] in
+                guard let self else { return }
+                await self.flushRelayWaits(ep)
+                if let approved = approvedSession {
+                    let deadline = Date().addingTimeInterval(12)
+                    while !self.deliveredGrantSessions.contains(approved), Date() < deadline, !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        await self.flushRelayWaits(ep)
+                    }
+                    // Give the relay a short margin to flush HTTP 200 before closing the slot.
+                    if !Task.isCancelled { try? await Task.sleep(nanoseconds: 2_000_000_000) }
+                }
+                if !Task.isCancelled, !sid.isEmpty, self.pairBox.inviteSID == sid {
+                    _ = try? await ep.call("DELETE", "pair/slots/\(sid)", owner: true)
+                }
             }
         }
     }
@@ -1047,8 +1068,12 @@ final class CrossSync: ObservableObject {
             }
             return false
         }
+        // Stop the 1s expiry timer BEFORE awaiting network enroll so it never
+        // deletes the relay slot while devices/enroll & mailbox are in flight!
+        pairTimer?.invalidate()
+        pairTimer = nil
         let ok = await enroll(sessionID: sid)
-        finishPairingWindow()
+        finishPairingWindow(approvedSession: ok ? sid : nil)
         return ok
     }
 
@@ -1147,6 +1172,11 @@ final class CrossSync: ObservableObject {
                 return w.waitAnswer(sessionID: session, now: now)
             }
             if answer == nil { relayWaits[session] = reqID; return }   // park until the SAS decision
+            if let (st, b) = answer {
+                await respond(ep, sid: sid, reqID: reqID, status: st, body: b)
+                if st == 200 { deliveredGrantSessions.insert(session) }
+                return
+            }
         default: return
         }
         if let (st, b) = answer { await respond(ep, sid: sid, reqID: reqID, status: st, body: b) }
@@ -1158,6 +1188,7 @@ final class CrossSync: ObservableObject {
             if let (st, b) = pairBox.read({ $0?.waitAnswer(sessionID: session, now: Date()) }) {
                 relayWaits[session] = nil
                 await respond(ep, sid: sid, reqID: reqID, status: st, body: b)
+                if st == 200 { deliveredGrantSessions.insert(session) }
             }
         }
     }

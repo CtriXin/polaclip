@@ -99,6 +99,7 @@ namespace PolaClip
         readonly Dictionary<string, DateTime> lastQuotaNotice = new Dictionary<string, DateTime>();
         /// Relay pair requests parked until the owner's SAS decision: session → req_id.
         readonly Dictionary<string, string> relayWaits = new Dictionary<string, string>();
+        readonly HashSet<string> deliveredGrantSessions = new HashSet<string>();
         readonly List<PendingClip> staged = new List<PendingClip>();
         Timer pairTimer, netDebounce;
         Thread joinThread;
@@ -1356,7 +1357,7 @@ namespace PolaClip
             }
             if (uri.Length == 0 && LanListenUrl.Length > 0)
                 uri = new V3.PairUri { Via = "lan", Hub = LanListenUrl, Sid = sid, InviteToken = invite, Exp = exp, Name = name }.ToString();
-            lock (gate) relayWaits.Clear();
+            lock (gate) { relayWaits.Clear(); deliveredGrantSessions.Clear(); }
             pairBox.Open(w, V3.B64u(sid));
             PairingWindow = new PairingWindowUI { Open = true, ExpiresAt = w.ExpiresAt, InviteUri = uri, RemainingAttempts = V3.SasAttempts };
             lock (gate)
@@ -1379,7 +1380,7 @@ namespace PolaClip
             FinishPairingWindow();
         }
 
-        void FinishPairingWindow()
+        void FinishPairingWindow(string approvedSession = null)
         {
             lock (gate)
             {
@@ -1390,13 +1391,27 @@ namespace PolaClip
             PairingWindow.InviteUri = "";
             Notify();
             var g = Group;
-            if (!wasOpen || g == null || g.Relay.Length == 0 || g.RelayClosed) return;
+            if ((!wasOpen && approvedSession == null) || g == null || g.Relay.Length == 0 || g.RelayClosed) return;
             var ep = RelayEndpoint(g);
             string sid = pairBox.InviteSid;
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                FlushRelayWaits(ep);   // answer any parked relay waits, then close the slot
-                if (sid.Length > 0) try { ep.Call("DELETE", "pair/slots/" + sid, null, true); } catch (Exception) { }
+                FlushRelayWaits(ep);   // answer any parked relay waits
+                if (!string.IsNullOrEmpty(approvedSession))
+                {
+                    var deadline = DateTime.UtcNow.AddSeconds(12);
+                    while (DateTime.UtcNow < deadline && pairBox.InviteSid == sid)
+                    {
+                        bool delivered;
+                        lock (gate) delivered = deliveredGrantSessions.Contains(approvedSession);
+                        if (delivered) break;
+                        Thread.Sleep(200);
+                        FlushRelayWaits(ep);
+                    }
+                    if (pairBox.InviteSid == sid) Thread.Sleep(2000);
+                }
+                if (sid.Length > 0 && pairBox.InviteSid == sid)
+                    try { ep.Call("DELETE", "pair/slots/" + sid, null, true); } catch (Exception) { }
             });
         }
 
@@ -1430,8 +1445,11 @@ namespace PolaClip
                 Notify();
                 return false;
             }
+            // Stop the 1s expiry timer BEFORE network enroll so it never deletes
+            // the relay slot while devices/enroll & mailbox are in flight.
+            lock (gate) { if (pairTimer != null) { pairTimer.Dispose(); pairTimer = null; } }
             bool ok = Enroll(r.Matched);
-            FinishPairingWindow();
+            FinishPairingWindow(ok ? r.Matched : null);
             return ok;
         }
 
@@ -1573,7 +1591,9 @@ namespace PolaClip
                         return c;
                     });
                     if (st == 0) { lock (gate) relayWaits[session] = reqId; return; }   // park until the SAS decision
-                    break;
+                    Respond(ep, sid, reqId, st, answer);
+                    if (st == 200) { lock (gate) deliveredGrantSessions.Add(session); }
+                    return;
                 default: return;
             }
             if (st != 0) Respond(ep, sid, reqId, st, answer);
@@ -1598,6 +1618,7 @@ namespace PolaClip
                 if (st == 0) continue;
                 lock (gate) relayWaits.Remove(w.Key);
                 Respond(ep, sid, w.Value, st, a);
+                if (st == 200) { lock (gate) deliveredGrantSessions.Add(w.Key); }
             }
         }
 
