@@ -70,19 +70,24 @@ namespace PolaClip
             });
         }
 
-        public void Breathe(Forms.Screen screen, double barWidthDip)
+        public void Breathe(Forms.Screen screen, double barWidthDip, double lineWidthDip = 3.2, double centerPct = 50)
         {
             int gen = ++generation;
             double sc = Screens.ScaleOf(screen);
             double wDip = Math.Max(80, Math.Min(360, barWidthDip));
+            double hDip = Math.Max(1.5, Math.Min(6.0, lineWidthDip));
             double winWDip = wDip + 36;
-            double winHDip = 22;
+            double winHDip = Math.Max(22, hDip + 18);
 
             bar.Width = wDip;
+            bar.Height = hDip;
+            bar.CornerRadius = new CornerRadius(hDip / 2.0);
             int wPx = (int)Math.Round(winWDip * sc);
             int hPx = (int)Math.Round(winHDip * sc);
             var b = screen.Bounds;
-            int x = b.Left + (b.Width - wPx) / 2;
+            double c = Math.Max(0.15, Math.Min(0.85, centerPct / 100.0));
+            int cx = b.Left + (int)Math.Round(b.Width * c);
+            int x = Math.Max(b.Left, Math.Min(b.Right - wPx, cx - wPx / 2));
             int y = b.Top;
             Place(new System.Drawing.Rectangle(x, y, wPx, hPx));
 
@@ -118,7 +123,7 @@ namespace PolaClip
     {
         readonly List<TopGlowWindow> pool = new List<TopGlowWindow>();
 
-        public void Trigger(GlowScreenScope scope, double barWidthDip)
+        public void Trigger(GlowScreenScope scope, double barWidthDip, double lineWidthDip = 3.2, double centerPct = 50)
         {
             var targets = scope == GlowScreenScope.All
                 ? Forms.Screen.AllScreens
@@ -128,7 +133,7 @@ namespace PolaClip
                 pool.Add(new TopGlowWindow());
 
             for (int i = 0; i < targets.Length; i++)
-                pool[i].Breathe(targets[i], barWidthDip);
+                pool[i].Breathe(targets[i], barWidthDip, lineWidthDip, centerPct);
         }
 
         public void Shutdown()

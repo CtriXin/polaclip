@@ -189,7 +189,10 @@ namespace PolaClip
             {
                 double cw, ch;
                 GetCardSizeDip(out cw, out ch);
-                double trayWDip = Math.Min(980, Math.Max(580, (wa.Width / scale) - 48));
+                var cfg = GetConfig == null ? new EdgeConfig() : GetConfig();
+                double screenWDip = wa.Width / scale;
+                double ratio = EdgeConfig.Clamp(cfg.TrayWidthPct, 40, 90) / 100.0;
+                double trayWDip = Math.Max(460, Math.Min(screenWDip - 32, screenWDip * ratio));
                 double trayHDip = ch + 78;
                 int wPx = (int)Math.Round((trayWDip + 2 * ShadowPad) * scale);
                 int hPx = (int)Math.Round((trayHDip + 2 * ShadowPad) * scale);

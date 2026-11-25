@@ -139,6 +139,8 @@ namespace PolaClip
         public System.Drawing.Rectangle Hit;
         public System.Drawing.Rectangle Visual;
         public double Scale = 1;
+        public double GlowBarWidthDip = 148;
+        public double GlowLineWidthDip = 3.2;
     }
 
     /// Trigger placement & geometry settings: Top-center (default) or Left / Right / Both edges.
@@ -162,9 +164,11 @@ namespace PolaClip
         public double TriggerDip = 56;     // 30..140 dip (zipper pull distance)
         public bool InnerEdges = false;
 
-        // Tray card size & top glow length
+        // Tray geometry & top glow bar appearance
         public TrayCardSize CardSize = TrayCardSize.Medium;
+        public double TrayWidthPct = 68;     // 40..90 (% screen width)
         public double GlowBarWidthDip = 148; // 80..360 dip
+        public double GlowLineWidthDip = 3.2; // 1.5..6.0 dip
 
         public const double VisualDip = 6;
         public const double TopVisualHeightDip = 4;
@@ -218,7 +222,9 @@ namespace PolaClip
 
             string cs = (Settings.GetString("tray.cardSize") ?? "medium").Trim().ToLowerInvariant();
             c.CardSize = cs == "small" ? TrayCardSize.Small : (cs == "large" ? TrayCardSize.Large : TrayCardSize.Medium);
+            c.TrayWidthPct = Clamp(Settings.GetDouble("tray.widthPct", 68), 40, 90);
             c.GlowBarWidthDip = Clamp(Settings.GetDouble("glow.barWidthDip", 148), 80, 360);
+            c.GlowLineWidthDip = Clamp(Settings.GetDouble("glow.lineWidthDip", 3.2), 1.5, 6.0);
             return c;
         }
 
@@ -238,7 +244,9 @@ namespace PolaClip
             Settings.Set("edge.inner", InnerEdges);
 
             Settings.SetString("tray.cardSize", CardSize == TrayCardSize.Small ? "small" : (CardSize == TrayCardSize.Large ? "large" : "medium"));
+            Settings.SetDouble("tray.widthPct", TrayWidthPct);
             Settings.SetDouble("glow.barWidthDip", GlowBarWidthDip);
+            Settings.SetDouble("glow.lineWidthDip", GlowLineWidthDip);
         }
 
         public void ResetDefaults()
@@ -247,7 +255,7 @@ namespace PolaClip
             SideMode = SideTriggerMode.Hover;
             TopCenterPct = 50; TopWidthPct = 28; DwellMs = 160; TopHitHeightDip = 8;
             CenterPct = 50; LengthPct = 50; HitWidthDip = 16; TriggerDip = 56; InnerEdges = false;
-            CardSize = TrayCardSize.Medium; GlowBarWidthDip = 148;
+            CardSize = TrayCardSize.Medium; TrayWidthPct = 68; GlowBarWidthDip = 148; GlowLineWidthDip = 3.2;
         }
 
         public static double Clamp(double v, double lo, double hi) { return Math.Max(lo, Math.Min(hi, v)); }
@@ -300,7 +308,7 @@ namespace PolaClip
         public EdgeZone MakeZone(Forms.Screen s, EdgeSide side, double scale)
         {
             var bd = s.Bounds;
-            var z = new EdgeZone { Screen = s, Side = side, Scale = scale };
+            var z = new EdgeZone { Screen = s, Side = side, Scale = scale, GlowBarWidthDip = GlowBarWidthDip, GlowLineWidthDip = GlowLineWidthDip };
             if (side == EdgeSide.Top)
             {
                 double l, r;

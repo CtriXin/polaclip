@@ -39,6 +39,7 @@ namespace PolaClip
         ZipperState state = ZipperState.Idle;
         double progress;
         double wdip = 100, hdip = 100;
+        double topGlowDip = 148;
         IntPtr hwnd;
         Storyboard breathe;
 
@@ -96,42 +97,55 @@ namespace PolaClip
             double scale = zone.Scale;
             if (zone.Side == EdgeSide.Top)
             {
-                int hPx = Math.Max(zone.Hit.Height, (int)Math.Round(12 * scale));
-                Place(new System.Drawing.Rectangle(zone.Hit.Left, zone.Hit.Top, zone.Hit.Width, hPx));
-                wdip = zone.Hit.Width / scale;
+                double hitWDip = zone.Hit.Width / scale;
+                topGlowDip = Math.Max(80, Math.Min(360, zone.GlowBarWidthDip));
+                double lineH = Math.Max(1.5, Math.Min(6.0, zone.GlowLineWidthDip));
+                double winWDip = Math.Max(hitWDip, topGlowDip + 24);
+                int winWPx = (int)Math.Round(winWDip * scale);
+                int hPx = Math.Max(zone.Hit.Height, (int)Math.Round(Math.Max(14, lineH + 10) * scale));
+                int cx = zone.Hit.Left + zone.Hit.Width / 2;
+                int leftPx = Math.Max(zone.Screen.Bounds.Left, Math.Min(zone.Screen.Bounds.Right - winWPx, cx - winWPx / 2));
+                Place(new System.Drawing.Rectangle(leftPx, zone.Hit.Top, winWPx, hPx));
+                wdip = winWPx / scale;
                 hdip = hPx / scale;
 
+                double radius = lineH / 2.0;
                 line.HorizontalAlignment = HorizontalAlignment.Center;
                 line.VerticalAlignment = VerticalAlignment.Top;
-                line.Width = wdip;
-                line.Height = EdgeConfig.TopVisualHeightDip;
+                line.Width = topGlowDip;
+                line.Height = lineH;
+                line.CornerRadius = new CornerRadius(radius);
 
                 glow.HorizontalAlignment = HorizontalAlignment.Center;
                 glow.VerticalAlignment = VerticalAlignment.Top;
-                glow.Width = wdip;
-                glow.Height = EdgeConfig.TopVisualHeightDip;
+                glow.Width = topGlowDip;
+                glow.Height = lineH;
+                glow.CornerRadius = new CornerRadius(radius);
 
                 progressBar.HorizontalAlignment = HorizontalAlignment.Center;
                 progressBar.VerticalAlignment = VerticalAlignment.Top;
-                progressBar.Height = EdgeConfig.TopVisualHeightDip;
+                progressBar.Height = lineH;
+                progressBar.CornerRadius = new CornerRadius(radius);
                 progressBar.Width = 0;
 
                 band.HorizontalAlignment = HorizontalAlignment.Center;
                 band.VerticalAlignment = VerticalAlignment.Top;
-                band.Width = wdip;
-                band.Height = 6;
+                band.Width = topGlowDip;
+                band.Height = Math.Max(3.5, lineH + 1.5);
+                band.CornerRadius = new CornerRadius(band.Height / 2.0);
 
                 hitPreview.HorizontalAlignment = HorizontalAlignment.Center;
                 hitPreview.VerticalAlignment = VerticalAlignment.Top;
-                hitPreview.Width = wdip;
+                hitPreview.Width = Math.Min(wdip, hitWDip);
                 hitPreview.Height = Math.Min(hdip, zone.Hit.Height / scale);
 
                 dot.HorizontalAlignment = HorizontalAlignment.Center;
                 dot.VerticalAlignment = VerticalAlignment.Top;
                 dot.Margin = new Thickness(0, 1, 0, 0);
 
-                ticks.Width = wdip; ticks.Height = hdip;
-                RebuildTopTicks(wdip);
+                ticks.Width = hitPreview.Width; ticks.Height = hdip;
+                ticks.HorizontalAlignment = HorizontalAlignment.Center;
+                RebuildTopTicks(hitPreview.Width);
             }
             else
             {
@@ -346,17 +360,17 @@ namespace PolaClip
 
             if (isTop)
             {
-                // Top mode: completely invisible at rest; only draw the blue dwell ribbon while actively dwelling.
+                // Top mode: completely invisible at rest; draw the vermilion dwell ribbon matching GlowBarWidthDip while actively dwelling.
                 line.Opacity = 0;
                 switch (state)
                 {
                     case ZipperState.Pulling:
-                        progressBar.Opacity = 0.92;
-                        progressBar.Width = Math.Max(12, wdip * progress);
+                        progressBar.Opacity = 0.94;
+                        progressBar.Width = Math.Max(14, topGlowDip * progress);
                         break;
                     case ZipperState.Triggered:
                         progressBar.Opacity = 1;
-                        progressBar.Width = wdip;
+                        progressBar.Width = topGlowDip;
                         break;
                     default:
                         progressBar.Opacity = 0;

@@ -303,14 +303,231 @@ namespace PolaClip
 
         // ------------------------------------------------------------------ Tab 1: 触发区域
 
+        TextBlock SliderHint(string text)
+        {
+            return new TextBlock
+            {
+                Text = text,
+                FontSize = 11,
+                Foreground = ModernTheme.B(mt.TextMuted),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, -2, 0, 8)
+            };
+        }
+
         UIElement BuildTriggerTab()
         {
             var root = new StackPanel();
+            Action refreshMini = delegate { };
 
+            // Card 1: Interactive Mini Monitor Preview + Placement + Enable
             var c1 = new StackPanel();
-            c1.Children.Add(mt.SectionHeader("暗盒停靠与触发位置"));
-            c1.Children.Add(mt.SubText("调节本页参数时，屏幕边缘会同步亮起蓝色光带与虚线命中区，所见即所得。"));
+            c1.Children.Add(mt.SectionHeader("触发区域实时预览（与真实屏幕同步）"));
+            c1.Children.Add(mt.SubText("打开本页时，真实屏幕边缘会同步亮起朱红光条与虚线热区；拖动下方任意滑杆立即生效。点击迷你屏的顶边 / 左边 / 右边可直接切换停靠位置。"));
 
+            // Mini Monitor Canvas (16:10)
+            const double monW = 340, monH = 196;
+            var monCanvas = new Canvas { Width = monW, Height = monH, ClipToBounds = true, Background = Brushes.Transparent };
+            var monScreen = new Border
+            {
+                Width = monW, Height = monH,
+                CornerRadius = new CornerRadius(9),
+                Background = new LinearGradientBrush(
+                    mt.Dark ? Color.FromRgb(0x1E, 0x22, 0x2B) : Color.FromRgb(0xE8, 0xEE, 0xF4),
+                    mt.Dark ? Color.FromRgb(0x13, 0x16, 0x1D) : Color.FromRgb(0xD8, 0xE2, 0xEC), 90),
+                BorderBrush = ModernTheme.B(mt.Dark ? Color.FromRgb(0x3D, 0x42, 0x4E) : Color.FromRgb(0xB8, 0xC2, 0xCE)),
+                BorderThickness = new Thickness(3),
+                Cursor = Cursors.Hand,
+                Child = monCanvas
+            };
+            monScreen.MouseLeftButtonDown += (s, e) =>
+            {
+                var p = e.GetPosition(monCanvas);
+                if (p.Y <= 44) cfg.Placement = PlacementMode.Top;
+                else if (p.X <= 62) cfg.Placement = (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? PlacementMode.Both : PlacementMode.Left;
+                else if (p.X >= monW - 62) cfg.Placement = (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? PlacementMode.Both : PlacementMode.Right;
+                else return;
+                CommitTrigger();
+                pageHost.Content = BuildTriggerTab();
+            };
+
+            refreshMini = delegate
+            {
+                monCanvas.Children.Clear();
+                double cw = monW - 6, ch = monH - 6;
+
+                // Left vertical browser tabs silhouette
+                var rail = new Border
+                {
+                    Width = 22, Height = ch - 18,
+                    Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x10, 0x18, 0x28)),
+                    BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x10, 0x18, 0x28)),
+                    BorderThickness = new Thickness(0, 0, 1, 0)
+                };
+                Canvas.SetLeft(rail, 0); Canvas.SetTop(rail, 0);
+                monCanvas.Children.Add(rail);
+
+                // Bottom Windows 11 taskbar silhouette
+                var taskbar = new Border
+                {
+                    Width = cw, Height = 16,
+                    Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x88, 0x0E, 0x10, 0x15) : Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF))
+                };
+                Canvas.SetLeft(taskbar, 0); Canvas.SetTop(taskbar, ch - 16);
+                monCanvas.Children.Add(taskbar);
+                var tbIcons = new Border
+                {
+                    Width = 54, Height = 6, CornerRadius = new CornerRadius(3),
+                    Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x36, 0x10, 0x18, 0x28))
+                };
+                Canvas.SetLeft(tbIcons, (cw - 54) / 2); Canvas.SetTop(tbIcons, ch - 11);
+                monCanvas.Children.Add(tbIcons);
+
+                if (cfg.Placement == PlacementMode.Top)
+                {
+                    double l, r;
+                    cfg.TopSpan(out l, out r);
+                    double hitX = cw * l;
+                    double hitW = Math.Max(20, cw * (r - l));
+                    double hitH = Math.Max(10, Math.Min(28, cfg.TopHitHeightDip * 1.45));
+                    double centerX = hitX + hitW / 2.0;
+
+                    // 1. Dashed mouse trigger hit zone
+                    var hitRect = new Rectangle
+                    {
+                        Width = hitW, Height = hitH,
+                        Stroke = ModernTheme.B(Color.FromArgb(0xDD, 0xFF, 0x5A, 0x36)),
+                        StrokeThickness = 1.2,
+                        StrokeDashArray = new DoubleCollection(new[] { 3.0, 2.5 }),
+                        Fill = ModernTheme.B(Color.FromArgb(0x26, 0xFF, 0x5A, 0x36)),
+                        RadiusX = 3, RadiusY = 3
+                    };
+                    Canvas.SetLeft(hitRect, hitX); Canvas.SetTop(hitRect, 0);
+                    monCanvas.Children.Add(hitRect);
+
+                    // 2. Vermilion glow bar (scaled proportionally from 80..360pt onto mini monitor)
+                    double barW = Math.Max(22, Math.Min(cw - 16, cw * (cfg.GlowBarWidthDip / 1280.0) * 1.45));
+                    double barH = Math.Max(2.2, Math.Min(7.0, cfg.GlowLineWidthDip * 1.05));
+                    var glowBar = new Border
+                    {
+                        Width = barW, Height = barH,
+                        CornerRadius = new CornerRadius(barH / 2.0),
+                        Background = ModernTheme.B(mt.Brand)
+                    };
+                    Canvas.SetLeft(glowBar, Math.Max(4, Math.Min(cw - barW - 4, centerX - barW / 2.0)));
+                    Canvas.SetTop(glowBar, 1);
+                    monCanvas.Children.Add(glowBar);
+
+                    // 3. Semi-transparent floating Polaroid tray outline
+                    double trayW = Math.Max(100, cw * (cfg.TrayWidthPct / 100.0));
+                    double trayH = cfg.CardSize == TrayCardSize.Small ? 56 : (cfg.CardSize == TrayCardSize.Large ? 74 : 65);
+                    var trayGrid = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                    int cardCount = Math.Max(3, Math.Min(6, (int)(trayW / 44)));
+                    double miniCardW = cfg.CardSize == TrayCardSize.Small ? 26 : (cfg.CardSize == TrayCardSize.Large ? 34 : 30);
+                    double miniCardH = trayH - 18;
+                    for (int i = 0; i < cardCount; i++)
+                    {
+                        var mc = new Border
+                        {
+                            Width = miniCardW, Height = miniCardH, CornerRadius = new CornerRadius(2),
+                            Margin = new Thickness(3, 0, 3, 0),
+                            Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x55, 0xF9, 0xF6, 0xF0) : Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF)),
+                            BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x2A, 0x00, 0x00, 0x00)),
+                            BorderThickness = new Thickness(0.8)
+                        };
+                        trayGrid.Children.Add(mc);
+                    }
+                    var trayBox = new Border
+                    {
+                        Width = trayW, Height = trayH,
+                        CornerRadius = new CornerRadius(8),
+                        Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x78, 0x26, 0x2B, 0x36) : Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)),
+                        BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x70, 0x60, 0x6A, 0x78)),
+                        BorderThickness = new Thickness(1),
+                        Child = trayGrid
+                    };
+                    Canvas.SetLeft(trayBox, (cw - trayW) / 2.0);
+                    Canvas.SetTop(trayBox, Math.Max(12, hitH + 5));
+                    monCanvas.Children.Add(trayBox);
+                }
+                else
+                {
+                    double t, b;
+                    cfg.Span(out t, out b);
+                    double availH = ch - 18;
+                    double hitY = availH * t;
+                    double hitH = Math.Max(16, availH * (b - t));
+                    double hitW = Math.Max(10, Math.Min(28, cfg.HitWidthDip * 0.7));
+                    bool drawL = cfg.Placement == PlacementMode.Left || cfg.Placement == PlacementMode.Both;
+                    bool drawR = cfg.Placement == PlacementMode.Right || cfg.Placement == PlacementMode.Both;
+                    if (drawL)
+                    {
+                        var hr = new Rectangle { Width = hitW, Height = hitH, Stroke = ModernTheme.B(mt.Brand), StrokeThickness = 1.2, StrokeDashArray = new DoubleCollection(new[] { 3.0, 2.5 }), Fill = ModernTheme.B(Color.FromArgb(0x26, 0xFF, 0x5A, 0x36)) };
+                        Canvas.SetLeft(hr, 0); Canvas.SetTop(hr, hitY); monCanvas.Children.Add(hr);
+                        var bar = new Border { Width = 3.5, Height = hitH, CornerRadius = new CornerRadius(2), Background = ModernTheme.B(mt.Brand) };
+                        Canvas.SetLeft(bar, 1); Canvas.SetTop(bar, hitY); monCanvas.Children.Add(bar);
+                    }
+                    if (drawR)
+                    {
+                        var hr = new Rectangle { Width = hitW, Height = hitH, Stroke = ModernTheme.B(mt.Brand), StrokeThickness = 1.2, StrokeDashArray = new DoubleCollection(new[] { 3.0, 2.5 }), Fill = ModernTheme.B(Color.FromArgb(0x26, 0xFF, 0x5A, 0x36)) };
+                        Canvas.SetLeft(hr, cw - hitW); Canvas.SetTop(hr, hitY); monCanvas.Children.Add(hr);
+                        var bar = new Border { Width = 3.5, Height = hitH, CornerRadius = new CornerRadius(2), Background = ModernTheme.B(mt.Brand) };
+                        Canvas.SetLeft(bar, cw - 4.5); Canvas.SetTop(bar, hitY); monCanvas.Children.Add(bar);
+                    }
+                    // Side drawer silhouette
+                    double drW = 66, drH = availH - 20;
+                    var dr = new Border
+                    {
+                        Width = drW, Height = drH, CornerRadius = new CornerRadius(7),
+                        Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x78, 0x26, 0x2B, 0x36) : Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)),
+                        BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x70, 0x60, 0x6A, 0x78)),
+                        BorderThickness = new Thickness(1)
+                    };
+                    Canvas.SetLeft(dr, drawL ? hitW + 6 : cw - hitW - drW - 6);
+                    Canvas.SetTop(dr, 10);
+                    monCanvas.Children.Add(dr);
+                }
+            };
+            refreshMini();
+
+            var monitorWrap = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 8) };
+            monitorWrap.Children.Add(monScreen);
+            // Minimal monitor stand
+            monitorWrap.Children.Add(new Border { Width = 34, Height = 8, Background = ModernTheme.B(mt.Dark ? Color.FromRgb(0x3D, 0x42, 0x4E) : Color.FromRgb(0xB8, 0xC2, 0xCE)), HorizontalAlignment = HorizontalAlignment.Center });
+            monitorWrap.Children.Add(new Border { Width = 84, Height = 4, CornerRadius = new CornerRadius(2), Background = ModernTheme.B(mt.Dark ? Color.FromRgb(0x4B, 0x51, 0x5E) : Color.FromRgb(0xA6, 0xB2, 0xC0)), HorizontalAlignment = HorizontalAlignment.Center });
+            c1.Children.Add(monitorWrap);
+
+            // Visual legend so every control is self-explanatory
+            var legend = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 10) };
+            Action<string, Color> addLegend = (txt, col) =>
+            {
+                var p = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 6, 2) };
+                p.Children.Add(new Border { Width = 10, Height = 4, CornerRadius = new CornerRadius(2), Background = ModernTheme.B(col), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) });
+                p.Children.Add(new TextBlock { Text = txt, FontSize = 11, Foreground = ModernTheme.B(mt.TextSecondary) });
+                legend.Children.Add(p);
+            };
+            addLegend("朱红实线 = 光条长度与粗细", mt.Brand);
+            addLegend("虚线框 = 鼠标感应热区", Color.FromRgb(0xFF, 0x8A, 0x65));
+            addLegend("半透明框 = 展开后的暗盒", mt.TextMuted);
+            c1.Children.Add(legend);
+
+            // Quick preview action bar
+            var previewBar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 12) };
+            var glowTestBtn = mt.SecondaryButton("预览顶边光条呼吸", () => ctl.PreviewTopGlow(), 30);
+            glowTestBtn.Margin = new Thickness(0, 0, 8, 0);
+            previewBar.Children.Add(glowTestBtn);
+            var trayTestBtn = mt.PrimaryButton("试呼出暗盒", () => ctl.OpenDrawerDemo(), 30);
+            trayTestBtn.Margin = new Thickness(0, 0, 8, 0);
+            previewBar.Children.Add(trayTestBtn);
+            previewBar.Children.Add(mt.SecondaryButton("恢复默认", () =>
+            {
+                cfg.ResetDefaults();
+                CommitTrigger();
+                pageHost.Content = BuildTriggerTab();
+            }, 30));
+            c1.Children.Add(previewBar);
+
+            c1.Children.Add(mt.Hairline());
             CheckBox tEnable;
             c1.Children.Add(mt.ToggleRow("启用屏幕边缘触发条", "关闭后仍可通过 Ctrl+Alt+P 或系统托盘图标呼出暗盒", Settings.Get("edge.enabled", true), v =>
             {
@@ -326,48 +543,72 @@ namespace PolaClip
                 CommitTrigger();
                 pageHost.Content = BuildTriggerTab();
             });
-            placeSeg.Margin = new Thickness(0, 2, 0, 12);
+            placeSeg.Margin = new Thickness(0, 2, 0, 4);
             c1.Children.Add(placeSeg);
-
-            // Dwell duration slider (50ms - 600ms, default 0.16 s) + quick presets
-            Slider dwellSlider;
-            TextBlock dwellBadge;
-            c1.Children.Add(mt.SliderRow("悬停停留时长", 50, 600, cfg.DwellMs, 10,
-                v => (v / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " s",
-                v => { if (!loading) { cfg.DwellMs = v; CommitTrigger(); } }, out dwellSlider, out dwellBadge));
-
-            var presetRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 8) };
-            Action<string, double> addPreset = (label, ms) =>
-            {
-                var b = mt.SecondaryButton(label, () => { dwellSlider.Value = ms; }, 26);
-                b.FontSize = 11;
-                b.Padding = new Thickness(10, 0, 10, 0);
-                b.Margin = new Thickness(0, 0, 6, 0);
-                presetRow.Children.Add(b);
-            };
-            addPreset("极速 0.08 s", 80);
-            addPreset("跟手 0.16 s", 160);
-            addPreset("稳妥 0.35 s", 350);
-            c1.Children.Add(presetRow);
             root.Children.Add(mt.CardBox(c1));
 
-            // Card 2: Placement-specific geometry sliders
+            // Card 2: Placement-specific geometry & light-bar sliders with clear explanations
             var c2 = new StackPanel();
-            Slider s1, s2, s3, s4;
-            TextBlock b1, b2, b3, b4;
+            Slider s1, s2, s3, s4, sGlowLen, sGlowThick, dwellSlider;
+            TextBlock b1, b2, b3, b4, bGlowLen, bGlowThick, dwellBadge;
             if (cfg.Placement == PlacementMode.Top)
             {
-                c2.Children.Add(mt.SectionHeader("顶边居中触发条几何"));
-                c2.Children.Add(mt.SubText("鼠标移到屏幕最顶边居中热区并停顿片刻，60fps 蓝色进度光带充满即滑出横向拍立得暗盒。"));
-                c2.Children.Add(mt.SliderRow("热区宽度（% 屏宽）", 15, 60, cfg.TopWidthPct, 1,
-                    v => string.Format(CultureInfo.InvariantCulture, "{0:0}%", v),
-                    v => { if (!loading) { cfg.TopWidthPct = v; CommitTrigger(); } }, out s1, out b1));
-                c2.Children.Add(mt.SliderRow("水平中心位置（% 屏宽）", 25, 75, cfg.TopCenterPct, 1,
-                    v => string.Format(CultureInfo.InvariantCulture, "{0:0}%", v),
-                    v => { if (!loading) { cfg.TopCenterPct = v; CommitTrigger(); } }, out s2, out b2));
-                c2.Children.Add(mt.SliderRow("顶边命中深度", 4, 18, cfg.TopHitHeightDip, 1,
+                c2.Children.Add(mt.SectionHeader("顶边触发带与光条外观"));
+
+                c2.Children.Add(mt.SliderRow("顶边发光条长度", 80, 360, cfg.GlowBarWidthDip, 4,
                     v => string.Format(CultureInfo.InvariantCulture, "{0:0} pt", v),
-                    v => { if (!loading) { cfg.TopHitHeightDip = v; CommitTrigger(); } }, out s3, out b3));
+                    v => { if (!loading) { cfg.GlowBarWidthDip = v; CommitTrigger(); refreshMini(); } }, out sGlowLen, out bGlowLen));
+                var glowLenPills = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+                Action<string, double> addGlowPreset = (lbl, val) =>
+                {
+                    var b = mt.SecondaryButton(lbl, () => { sGlowLen.Value = val; }, 24);
+                    b.FontSize = 11; b.Padding = new Thickness(9, 0, 9, 0); b.Margin = new Thickness(0, 0, 6, 0);
+                    glowLenPills.Children.Add(b);
+                };
+                addGlowPreset("紧凑 110pt", 110);
+                addGlowPreset("默认 148pt", 148);
+                addGlowPreset("长条 220pt", 220);
+                addGlowPreset("超宽 300pt", 300);
+                c2.Children.Add(glowLenPills);
+                c2.Children.Add(SliderHint("鼠标悬停时的朱红进度条与复制时的呼吸微光共用这一长度（不影响可触发的范围）。"));
+
+                c2.Children.Add(mt.SliderRow("发光条粗细", 1.5, 6.0, cfg.GlowLineWidthDip, 0.2,
+                    v => string.Format(CultureInfo.InvariantCulture, "{0:0.0} pt", v),
+                    v => { if (!loading) { cfg.GlowLineWidthDip = v; CommitTrigger(); refreshMini(); } }, out sGlowThick, out bGlowThick));
+                c2.Children.Add(SliderHint("顶边朱红光条的描边粗细，拖动时屏幕最顶边同步变粗/变细。"));
+
+                c2.Children.Add(mt.Hairline());
+
+                c2.Children.Add(mt.SliderRow("鼠标触发区宽度（% 屏宽）", 15, 60, cfg.TopWidthPct, 1,
+                    v => string.Format(CultureInfo.InvariantCulture, "{0:0}% 屏宽", v),
+                    v => { if (!loading) { cfg.TopWidthPct = v; CommitTrigger(); refreshMini(); } }, out s1, out b1));
+                c2.Children.Add(SliderHint("迷你屏里的虚线框宽度：鼠标贴到顶边这一段水平范围内，就会开始感应唤出暗盒。"));
+
+                c2.Children.Add(mt.SliderRow("水平位置（% 屏宽）", 25, 75, cfg.TopCenterPct, 1,
+                    v => string.Format(CultureInfo.InvariantCulture, "{0:0}%", v),
+                    v => { if (!loading) { cfg.TopCenterPct = v; CommitTrigger(); refreshMini(); } }, out s2, out b2));
+                c2.Children.Add(SliderHint("触发区与光条的左右中心位置，默认 50% 居中，避开左上角标签和右上角关闭按钮。"));
+
+                c2.Children.Add(mt.SliderRow("顶边感应厚度", 4, 18, cfg.TopHitHeightDip, 1,
+                    v => string.Format(CultureInfo.InvariantCulture, "{0:0} pt", v),
+                    v => { if (!loading) { cfg.TopHitHeightDip = v; CommitTrigger(); refreshMini(); } }, out s3, out b3));
+                c2.Children.Add(SliderHint("从屏幕最顶边往下多少像素算碰到触发区：调小防误碰浏览器标签，调大更好触发。"));
+
+                c2.Children.Add(mt.SliderRow("悬停停留时长", 50, 600, cfg.DwellMs, 10,
+                    v => (v / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " s",
+                    v => { if (!loading) { cfg.DwellMs = v; CommitTrigger(); } }, out dwellSlider, out dwellBadge));
+                var dwellPills = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+                Action<string, double> addDwellPreset = (lbl, ms) =>
+                {
+                    var b = mt.SecondaryButton(lbl, () => { dwellSlider.Value = ms; }, 24);
+                    b.FontSize = 11; b.Padding = new Thickness(9, 0, 9, 0); b.Margin = new Thickness(0, 0, 6, 0);
+                    dwellPills.Children.Add(b);
+                };
+                addDwellPreset("极速 0.08 s", 80);
+                addDwellPreset("跟手 0.16 s", 160);
+                addDwellPreset("稳妥 0.35 s", 350);
+                c2.Children.Add(dwellPills);
+                c2.Children.Add(SliderHint("鼠标贴住顶边停稳多久后展开暗盒；快速斜穿或拖动窗口标题栏不会误触。"));
             }
             else
             {
@@ -382,15 +623,24 @@ namespace PolaClip
                 smSeg.Margin = new Thickness(0, 2, 0, 10);
                 c2.Children.Add(smSeg);
 
+                if (cfg.SideMode == SideTriggerMode.Hover)
+                {
+                    c2.Children.Add(mt.SliderRow("悬停停留时长", 50, 600, cfg.DwellMs, 10,
+                        v => (v / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " s",
+                        v => { if (!loading) { cfg.DwellMs = v; CommitTrigger(); } }, out dwellSlider, out dwellBadge));
+                    c2.Children.Add(SliderHint("鼠标贴住侧边光条停稳多久后展开抽屉。"));
+                }
+
                 c2.Children.Add(mt.SliderRow("垂直位置（% 屏高）", 10, 90, cfg.CenterPct, 1,
                     v => string.Format(CultureInfo.InvariantCulture, "{0:0}%", v),
-                    v => { if (!loading) { cfg.CenterPct = v; CommitTrigger(); } }, out s1, out b1));
+                    v => { if (!loading) { cfg.CenterPct = v; CommitTrigger(); refreshMini(); } }, out s1, out b1));
                 c2.Children.Add(mt.SliderRow("触发条长度（% 屏高）", 10, 100, cfg.LengthPct, 1,
                     v => string.Format(CultureInfo.InvariantCulture, "{0:0}%", v),
-                    v => { if (!loading) { cfg.LengthPct = v; CommitTrigger(); } }, out s2, out b2));
-                c2.Children.Add(mt.SliderRow("有效命中宽度", 6, 40, cfg.HitWidthDip, 1,
+                    v => { if (!loading) { cfg.LengthPct = v; CommitTrigger(); refreshMini(); } }, out s2, out b2));
+                c2.Children.Add(mt.SliderRow("侧边感应厚度", 6, 40, cfg.HitWidthDip, 1,
                     v => string.Format(CultureInfo.InvariantCulture, "{0:0} pt", v),
-                    v => { if (!loading) { cfg.HitWidthDip = v; CommitTrigger(); } }, out s3, out b3));
+                    v => { if (!loading) { cfg.HitWidthDip = v; CommitTrigger(); refreshMini(); } }, out s3, out b3));
+                c2.Children.Add(SliderHint("从屏幕最左/最右边往内多少像素内算碰到触发条。"));
                 if (cfg.SideMode == SideTriggerMode.Zipper)
                 {
                     c2.Children.Add(mt.SliderRow("拉链下拉触发距离", 30, 140, cfg.TriggerDip, 2,
@@ -404,19 +654,44 @@ namespace PolaClip
                     if (!loading) { cfg.InnerEdges = v; CommitTrigger(); }
                 }, out innerToggle));
             }
-
-            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-            var testBtn = mt.PrimaryButton("试呼出暗盒", () => ctl.OpenDrawerDemo(), 32);
-            testBtn.Margin = new Thickness(0, 0, 8, 0);
-            btnRow.Children.Add(testBtn);
-            btnRow.Children.Add(mt.SecondaryButton("恢复默认几何", () =>
-            {
-                cfg.ResetDefaults();
-                CommitTrigger();
-                pageHost.Content = BuildTriggerTab();
-            }, 32));
-            c2.Children.Add(btnRow);
             root.Children.Add(mt.CardBox(c2));
+
+            // Card 3: Tray size (matching Mac's 暗盒尺寸 section)
+            if (cfg.Placement == PlacementMode.Top)
+            {
+                var c3 = new StackPanel();
+                c3.Children.Add(mt.SectionHeader("暗盒尺寸"));
+                Slider sTrayW;
+                TextBlock bTrayW;
+                c3.Children.Add(mt.SliderRow("暗盒宽度（% 屏宽）", 40, 90, cfg.TrayWidthPct, 1,
+                    v => string.Format(CultureInfo.InvariantCulture, "{0:0}% 屏宽", v),
+                    v => { if (!loading) { cfg.TrayWidthPct = v; CommitTrigger(); refreshMini(); } }, out sTrayW, out bTrayW));
+                var trayPills = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+                Action<string, double> addTrayPreset = (lbl, pct) =>
+                {
+                    var b = mt.SecondaryButton(lbl, () => { sTrayW.Value = pct; }, 24);
+                    b.FontSize = 11; b.Padding = new Thickness(9, 0, 9, 0); b.Margin = new Thickness(0, 0, 6, 0);
+                    trayPills.Children.Add(b);
+                };
+                addTrayPreset("紧凑 52%", 52);
+                addTrayPreset("均衡 68%", 68);
+                addTrayPreset("宽幅 82%", 82);
+                c3.Children.Add(trayPills);
+
+                c3.Children.Add(new TextBlock { Text = "拍立得卡片尺寸", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextSecondary), Margin = new Thickness(0, 2, 0, 6) });
+                int szIdx = cfg.CardSize == TrayCardSize.Small ? 0 : (cfg.CardSize == TrayCardSize.Large ? 2 : 1);
+                var sizeSeg = mt.SegmentedControl(new[] { "小 · 紧凑", "中 · 推荐", "大 · 舒展" }, szIdx, idx =>
+                {
+                    cfg.CardSize = idx == 0 ? TrayCardSize.Small : (idx == 2 ? TrayCardSize.Large : TrayCardSize.Medium);
+                    CommitTrigger();
+                    refreshMini();
+                });
+                sizeSeg.Margin = new Thickness(0, 0, 0, 4);
+                c3.Children.Add(sizeSeg);
+                c3.Children.Add(SliderHint("上方迷你屏里的半透明框会实时反映暗盒宽度与卡片大小，点「试呼出暗盒」可看真实效果。"));
+                root.Children.Add(mt.CardBox(c3));
+            }
+
             return root;
         }
 
@@ -1090,9 +1365,9 @@ namespace PolaClip
 
             Slider glowWidthSlider;
             TextBlock glowWidthBadge;
-            c1.Children.Add(mt.SliderRow("顶边微光条长度", 80, 360, cfg.GlowBarWidthDip, 4,
+            c1.Children.Add(mt.SliderRow("顶边微光条长度（与「触发区域」同步）", 80, 360, cfg.GlowBarWidthDip, 4,
                 v => string.Format(CultureInfo.InvariantCulture, "{0:0} pt", v),
-                v => { cfg.GlowBarWidthDip = v; cfg.Save(); }, out glowWidthSlider, out glowWidthBadge));
+                v => { cfg.GlowBarWidthDip = v; CommitTrigger(); }, out glowWidthSlider, out glowWidthBadge));
 
             var previewGlow = mt.SecondaryButton("预览顶边微光呼吸", () => ctl.PreviewTopGlow(), 30);
             previewGlow.HorizontalAlignment = HorizontalAlignment.Left;

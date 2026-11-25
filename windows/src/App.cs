@@ -86,7 +86,7 @@ namespace PolaClip
                 if (Privacy.Mode == SyncFeedbackMode.Capsule)
                     capsule.Present(PreferredZone(), status, 2600);
                 else if (Privacy.Mode == SyncFeedbackMode.BreathOnly)
-                    topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
+                    topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip, cfg.GlowLineWidthDip, cfg.TopCenterPct);
             });
             sync.OnNotice = msg => Dispatch(() =>
             {
@@ -189,7 +189,7 @@ namespace PolaClip
 
         public void PreviewTopGlow()
         {
-            topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
+            topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip, cfg.GlowLineWidthDip, cfg.TopCenterPct);
         }
 
         public void RefreshCaptureProtection()
@@ -511,7 +511,7 @@ namespace PolaClip
         {
             var mode = Privacy.Mode;
             if (mode == SyncFeedbackMode.Silent) return;
-            topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
+            topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip, cfg.GlowLineWidthDip, cfg.TopCenterPct);
             foreach (var h in handles) h.PulseAbsorb();
             if (showCapsuleIfEnabled && mode == SyncFeedbackMode.Capsule && !drawer.IsOpen)
                 capsule.Present(PreferredZone(), Feedback.LocalCapsule, Feedback.LocalCapsuleMs);
@@ -522,7 +522,7 @@ namespace PolaClip
             var mode = Privacy.Mode;
             if (mode == SyncFeedbackMode.Silent) return;
             if (Privacy.GlowOnRemoteArrival)
-                topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
+                topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip, cfg.GlowLineWidthDip, cfg.TopCenterPct);
             if (!drawer.IsOpen)
             {
                 foreach (var h in handles) h.SetUnread(true);
@@ -679,7 +679,7 @@ namespace PolaClip
             if (mode == SyncFeedbackMode.Capsule)
             {
                 toast.Present(PreferredZone(), code, c.Device, ttl, otpCopied, Privacy.ShowPlaintextOtpInToast);
-                topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
+                topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip, cfg.GlowLineWidthDip, cfg.TopCenterPct);
                 Sounds.Tink();
             }
             else
@@ -687,7 +687,7 @@ namespace PolaClip
                 toast.Dismiss();
                 if (mode == SyncFeedbackMode.BreathOnly)
                 {
-                    topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
+                    topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip, cfg.GlowLineWidthDip, cfg.TopCenterPct);
                     if (!drawer.IsOpen)
                     {
                         foreach (var h in handles) h.SetUnread(true);
