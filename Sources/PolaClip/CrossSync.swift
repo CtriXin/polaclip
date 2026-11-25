@@ -377,8 +377,22 @@ final class CrossSync: ObservableObject {
     }
 
     static func parsePairing(_ raw: String) -> (hub: String, token: String)? {
-        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.lowercased().hasPrefix("\(AppIdentity.urlScheme)://") {
+        let s = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'<>`")))
+        guard !s.isEmpty else { return nil }
+        func decodeBase64Pair(_ b64Raw: String) -> (hub: String, token: String)? {
+            var b64 = b64Raw
+                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "/")))
+                .replacingOccurrences(of: "-", with: "+")
+                .replacingOccurrences(of: "_", with: "/")
+            let rem = b64.count % 4
+            if rem != 0 { b64 += String(repeating: "=", count: 4 - rem) }
+            guard let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
+                  let pair = try? JSONDecoder().decode(PairPayload.self, from: data),
+                  !pair.hub.isEmpty, !pair.token.isEmpty else { return nil }
+            return (pair.hub.trimmingCharacters(in: CharacterSet(charactersIn: "/")), pair.token)
+        }
+        let lower = s.lowercased()
+        if lower.hasPrefix("\(AppIdentity.urlScheme)://") {
             if let comps = URLComponents(string: s) {
                 let items = comps.queryItems ?? []
                 if let hub = items.first(where: { $0.name == "hub" })?.value,
@@ -386,18 +400,17 @@ final class CrossSync: ObservableObject {
                     return (hub.trimmingCharacters(in: CharacterSet(charactersIn: "/")), tok)
                 }
             }
-            // polaclip://<base64 json>
             let b64 = String(s.dropFirst("\(AppIdentity.urlScheme)://".count))
-            if let data = Data(base64Encoded: b64), let pair = try? JSONDecoder().decode(PairPayload.self, from: data),
-               !pair.hub.isEmpty, !pair.token.isEmpty { return (pair.hub, pair.token) }
-            return nil
+            return decodeBase64Pair(b64)
         }
-        if s.hasPrefix("clipsync://") {
+        if lower.hasPrefix("clipsync://") {
             let b64 = String(s.dropFirst("clipsync://".count))
-            guard let data = Data(base64Encoded: b64),
-                  let pair = try? JSONDecoder().decode(PairPayload.self, from: data),
-                  !pair.hub.isEmpty, !pair.token.isEmpty else { return nil }
-            return (pair.hub, pair.token)
+            return decodeBase64Pair(b64)
+        }
+        if s.hasPrefix("{"), let data = s.data(using: .utf8),
+           let pair = try? JSONDecoder().decode(PairPayload.self, from: data),
+           !pair.hub.isEmpty, !pair.token.isEmpty {
+            return (pair.hub.trimmingCharacters(in: CharacterSet(charactersIn: "/")), pair.token)
         }
         if let comps = URLComponents(string: s), let scheme = comps.scheme, let host = comps.host {
             var pairToken: String?

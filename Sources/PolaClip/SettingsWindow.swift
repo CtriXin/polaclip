@@ -558,16 +558,53 @@ struct SyncTab: View {
                     }
                     Text("默认 8766，与 Clipline 的 8765 互不冲突。修改后请关闭再开启同步。").font(.caption).foregroundStyle(.secondary)
                 } else {
-                    TextField("Hub 地址（可用逗号分隔多个备用）", text: $sync.hubURL)
-                    SecureField("Token", text: $sync.token)
-                    HStack {
-                        TextField("粘贴配对码 polaclip:// / clipsync:// / 链接", text: $pasteCode)
-                        Button("导入") {
-                            pasteResult = sync.importPairing(pasteCode) ? "已导入并连接" : "无法识别的配对码"
-                            if pasteResult == "已导入并连接" { pasteCode = "" }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Hub 地址（可用逗号分隔多个备用）").font(.caption).foregroundStyle(.secondary)
+                        TextField("", text: $sync.hubURL, prompt: Text("例如 http://100.x.y.z:8766 或 https://example.com"))
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Token").font(.caption).foregroundStyle(.secondary)
+                        SecureField("", text: $sync.token, prompt: Text("输入或通过下方配对码导入"))
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("快速导入配对码").font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            TextField("", text: $pasteCode, prompt: Text("粘贴 polaclip://、clipsync:// 或网页配对链接"))
+                                .textFieldStyle(.roundedBorder)
+                                .labelsHidden()
+                            Button("导入") {
+                                let trimmed = pasteCode.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if trimmed.isEmpty {
+                                    pasteResult = "请先在左侧输入框粘贴配对码，或直接点「从剪贴板导入」"
+                                } else if sync.importPairing(trimmed) {
+                                    pasteResult = "已导入并连接"
+                                    pasteCode = ""
+                                } else {
+                                    pasteResult = "无法识别的配对码（支持 polaclip://、clipsync://、/#pair= 链接或 JSON）"
+                                }
+                            }
+                            Button("从剪贴板导入") {
+                                let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                                if clip.isEmpty {
+                                    pasteResult = "剪贴板里没有文字"
+                                } else if sync.importPairing(clip) {
+                                    pasteResult = "已从剪贴板导入并连接"
+                                    pasteCode = ""
+                                } else {
+                                    pasteResult = "剪贴板内容不是有效配对码"
+                                }
+                            }
+                        }
+                        if let pasteResult {
+                            Text(pasteResult)
+                                .font(.caption)
+                                .foregroundStyle(pasteResult.contains("已") ? Color.green : Color.orange)
                         }
                     }
-                    if let pasteResult { Text(pasteResult).font(.caption).foregroundStyle(.secondary) }
                 }
             }
             Section("扫码配对") {
