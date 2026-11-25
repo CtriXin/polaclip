@@ -1,10 +1,17 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+final class SettingsTabState: ObservableObject {
+    @Published var selected: SettingsTab
+    init(_ initial: SettingsTab) { self.selected = initial }
+}
+
 /// The four-tab Settings window.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
+    private let tabState = SettingsTabState(.general)
     private let edge: EdgeTriggerController
     var onRerunOnboarding: (() -> Void)?
     var onShortcutChanged: (() -> Void)?
@@ -19,14 +26,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// screen under the pointer, never blindly on the first display.
     func show(tab: SettingsTab = .general, screen: NSScreen? = nil) {
         let isNew = window == nil
+        tabState.selected = tab
         if window == nil {
-            let root = SettingsView(settings: .shared, sync: .shared, edge: edge, initialTab: tab,
+            let root = SettingsView(settings: .shared, sync: .shared, tabState: tabState, edge: edge,
                                     onRerunOnboarding: { [weak self] in self?.onRerunOnboarding?() },
                                     onShortcutChanged: { [weak self] in self?.onShortcutChanged?() },
                                     onEdgeChanged: { [weak self] in self?.onEdgeSettingsChanged?() },
                                     onTestShutter: { [weak self] in self?.onTestShutter?() })
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 660),
-                             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                             styleMask: [.titled, .closable, .miniaturizable],
                              backing: .buffered, defer: false)
             w.title = "PolaClip 设置"
             w.contentViewController = NSHostingController(rootView: root)
@@ -48,32 +56,84 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-enum SettingsTab: Hashable {
+enum SettingsTab: String, CaseIterable, Hashable, Identifiable {
     case general, edge, sync, privacy
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .general: return "通用"
+        case .edge: return "触发区域"
+        case .sync: return "跨设备同步"
+        case .privacy: return "隐私与分组"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .general: return "gearshape"
+        case .edge: return "rectangle.tophalf.inset.filled"
+        case .sync: return "arrow.triangle.2.circlepath"
+        case .privacy: return "lock.shield"
+        }
+    }
 }
 
 struct SettingsView: View {
     @ObservedObject var settings: PolaSettings
     @ObservedObject var sync: CrossSync
+    @ObservedObject var tabState: SettingsTabState
     let edge: EdgeTriggerController
-    @State var initialTab: SettingsTab
     var onRerunOnboarding: () -> Void
     var onShortcutChanged: () -> Void
     var onEdgeChanged: () -> Void
     var onTestShutter: () -> Void = {}
 
     var body: some View {
-        TabView(selection: $initialTab) {
-            GeneralTab(settings: settings, onRerunOnboarding: onRerunOnboarding, onShortcutChanged: onShortcutChanged)
-                .tabItem { Label("通用", systemImage: "gearshape") }.tag(SettingsTab.general)
-            EdgeTriggerTab(settings: settings, edge: edge, onChanged: onEdgeChanged, onTestShutter: onTestShutter)
-                .tabItem { Label("触发区域", systemImage: "rectangle.tophalf.inset.filled") }.tag(SettingsTab.edge)
-            SyncTab(sync: sync, settings: settings)
-                .tabItem { Label("跨设备同步", systemImage: "arrow.triangle.2.circlepath") }.tag(SettingsTab.sync)
-            PrivacyTab(settings: settings, sync: sync)
-                .tabItem { Label("隐私与分组", systemImage: "lock.shield") }.tag(SettingsTab.privacy)
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                ForEach(SettingsTab.allCases) { tab in
+                    let active = tabState.selected == tab
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = tab }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: tab.symbol)
+                                .font(.system(size: 12, weight: active ? .semibold : .regular))
+                            Text(tab.title)
+                                .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(active ? Color.accentColor.opacity(0.14) : Color.clear)
+                        )
+                        .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor))
+
+            Divider()
+
+            Group {
+                switch tabState.selected {
+                case .general:
+                    GeneralTab(settings: settings, onRerunOnboarding: onRerunOnboarding, onShortcutChanged: onShortcutChanged)
+                case .edge:
+                    EdgeTriggerTab(settings: settings, edge: edge, onChanged: onEdgeChanged, onTestShutter: onTestShutter)
+                case .sync:
+                    SyncTab(sync: sync, settings: settings)
+                case .privacy:
+                    PrivacyTab(settings: settings, sync: sync)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.top, 28)
         .frame(width: 640, height: 660)
     }
 }
