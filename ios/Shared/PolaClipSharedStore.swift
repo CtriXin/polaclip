@@ -2,7 +2,8 @@ import Foundation
 
 /// App Group storage shared by the app, keyboard, share extension and intents.
 /// Only plain text / link cards live here, so the keyboard can offer them.
-/// One-time codes (`otp` / `ephemeral`) are never written to disk.
+/// One-time codes (`otp` / `ephemeral`) and detected secrets are never written here (the container is readable by
+/// the keyboard extension and ends up in device backups). The sync token lives in the Keychain, not here.
 enum PolaClipSharedStore {
     static let groupID = "group.io.github.ctrixin.polaclip"
     static var defaults: UserDefaults { UserDefaults(suiteName: groupID) ?? .standard }
@@ -17,13 +18,17 @@ enum PolaClipSharedStore {
     private static let recentKey = "recentTextClips"
     private static let recentLimit = 20
 
+    /// Recent text cards, secrets filtered out (also purges any written by an older version).
     static func recent() -> [RecentClip] {
         guard let data = defaults.data(forKey: recentKey) else { return [] }
-        return (try? JSONDecoder().decode([RecentClip].self, from: data)) ?? []
+        let all = (try? JSONDecoder().decode([RecentClip].self, from: data)) ?? []
+        let safe = all.filter { !PolaClipSecurity.looksSecret($0.text) }
+        if safe.count != all.count, let d = try? JSONEncoder().encode(safe) { defaults.set(d, forKey: recentKey) }
+        return safe
     }
 
     static func remember(_ clip: RecentClip) {
-        guard clip.kind == "text" || clip.kind == "link" else { return }
+        guard clip.kind == "text" || clip.kind == "link", !PolaClipSecurity.looksSecret(clip.text) else { return }
         var list = recent().filter { $0.id != clip.id && $0.text != clip.text }
         list.insert(clip, at: 0)
         if let data = try? JSONEncoder().encode(Array(list.prefix(recentLimit))) { defaults.set(data, forKey: recentKey) }

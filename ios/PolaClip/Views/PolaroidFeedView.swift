@@ -25,6 +25,12 @@ struct PolaroidFeedView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         header
+                        if let problem = sync.authProblem {
+                            Label(problem, systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.red)
+                                .padding(12)
+                                .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                        }
                         if sync.lastOTP != nil { OTPBanner() }
                         devicePorts
                         if visibleClips.isEmpty { emptyState }
@@ -41,7 +47,7 @@ struct PolaroidFeedView: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text("拍立贴").font(.system(size: 34, weight: .black, design: .rounded))
-                Text(sync.connected ? "在线 · 你的边缘暗袋" : (sync.isPaired ? "连接中 · 等待设备口" : "未配对 · 点右侧扫码"))
+                Text(sync.authProblem != nil ? "已停止 · 请重新配对" : (sync.connected ? "在线 · 你的边缘暗袋" : (sync.isPaired ? "连接中 · 等待设备口" : "未配对 · 点右侧扫码")))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -109,7 +115,8 @@ struct PolaroidFeedView: View {
                         Text(clip.platform ?? "device").font(.caption2).foregroundStyle(.secondary)
                     }
                     if hidden {
-                        Text("CONFIDENTIAL").font(.caption.weight(.black)).tracking(2).foregroundStyle(Color.accentColor)
+                        // Fixed mask: no characters, prefix / suffix or length of the secret.
+                        Text(PolaClipSecurity.fullMask).font(.caption.weight(.black)).tracking(2).foregroundStyle(Color.accentColor)
                         Text("点按 Face ID / Touch ID 解锁").font(.caption).foregroundStyle(.secondary)
                     } else if clip.isImage {
                         LazyImageView(clip: clip)
@@ -178,14 +185,8 @@ struct PolaroidFeedView: View {
         }
     }
 
-    /// Heuristic for key / token style text: private-key blocks, well-known prefixes, or long whitespace-free blobs.
-    static func looksSecret(_ text: String?) -> Bool {
-        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return false }
-        if t.contains("-----BEGIN") { return true }
-        if ["sk-", "ghp_", "gho_", "AKIA", "xoxb-", "eyJ"].contains(where: { t.hasPrefix($0) }) { return true }
-        return t.count >= 32 && t.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
-            && t.rangeOfCharacter(from: .decimalDigits) != nil && t.rangeOfCharacter(from: .letters) != nil && !t.contains("://")
-    }
+    /// Shared with the keyboard / App Group filter, so the same clip is a secret everywhere.
+    static func looksSecret(_ text: String?) -> Bool { PolaClipSecurity.looksSecret(text) }
 }
 
 /// Loads image cards on demand via `/api/history/{id}/raw` (hub sends no bytes with `meta=1`).

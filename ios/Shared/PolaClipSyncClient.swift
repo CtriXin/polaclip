@@ -1,6 +1,8 @@
 import Foundation
 import Combine
+import CryptoKit
 import UIKit
+import UniformTypeIdentifiers
 
 /// PolaClip iOS sync client — Protocol v2 / v2.1 over SSE + REST.
 ///
@@ -10,6 +12,9 @@ import UIKit
 /// - `POST /api/clip` sends text / link / image, optionally with `target_device_id` / `target_device`.
 /// - `kind == "otp"` (or `ephemeral: true` / `ttl_seconds`) is a one-time code: it goes to the
 ///   pasteboard with an expiry, is shown in a banner for ≤ 60 s and is never put into history.
+/// - Security: the token is in the Keychain; `event: revoked` / HTTP 401 stop the reconnect loop for good;
+///   `ready.instance_id` changes reset the clip cursor; every pasteboard write is `localOnly` (no Universal
+///   Clipboard echo); detected secrets are never sent unless `syncSecrets` is on and never reach the App Group.
 @MainActor
 final class PolaClipSyncClient: ObservableObject {
     struct Device: Codable, Identifiable, Hashable {
@@ -45,7 +50,25 @@ final class PolaClipSyncClient: ObservableObject {
         let clients: Int?
         let devices: [Device]?
         let latest_id: Int64?
+        let instance_id: String?
     }
+
+    private struct RevokedPayload: Codable {
+        let device_id: String?
+        let reason: String?
+    }
+
+    enum SyncError: LocalizedError {
+        case secretBlocked, unauthorized
+        var errorDescription: String? {
+            switch self {
+            case .secretBlocked: return "密钥类内容默认不同步（可在配对页开启「同步密钥」）"
+            case .unauthorized: return "Token 无效或已被撤销，请重新配对"
+            }
+        }
+    }
+
+    private enum StreamResult { case established, failed, unauthorized }
 
     typealias Pairing = PolaClipPairing
 
@@ -58,18 +81,46 @@ final class PolaClipSyncClient: ObservableObject {
     /// Active one-time code, auto-burned after `ttl_seconds` (default 60 s). Never persisted.
     @Published private(set) var lastOTP: String?
     @Published private(set) var otpExpiry: Date?
+    /// Why sync stopped for good (kicked / token revoked / HTTP 401). Cleared by a new pairing.
+    @Published private(set) var authProblem: String?
 
     private let defaults = PolaClipSharedStore.defaults
     private var streamTask: Task<Void, Never>?
     private var otpBurnTask: Task<Void, Never>?
-    private var recentHashes: [String: Date] = [:]
+    private var echo = PolaClipSecurity.EchoGuard()
     private var activeHub: String?
-    private let imageCache = NSCache<NSNumber, NSData>()
+    /// Keyed by the clip's content hash, never the hub's volatile numeric id (a restarted hub renumbers from 1).
+    private let imageCache = NSCache<NSString, NSData>()
+    private var tokenCache: String?
 
     var isPaired: Bool { !hubCandidates.isEmpty && !token.isEmpty }
     var hubCandidates: [String] { (defaults.string(forKey: "hubURL") ?? "").split(separator: ",").map(String.init) }
     var hubURL: URL? { URL(string: activeHub ?? hubCandidates.first ?? "") }
-    var token: String { defaults.string(forKey: "token") ?? "" }
+    /// Keychain-backed. A legacy plaintext App Group `token` is moved into the Keychain (and erased) on first read.
+    var token: String {
+        if let t = tokenCache { return t }
+        if let legacy = defaults.string(forKey: "token"), !legacy.isEmpty, PolaClipKeychain.write(legacy) {
+            defaults.removeObject(forKey: "token")
+        }
+        let t = PolaClipKeychain.read() ?? defaults.string(forKey: "token") ?? ""
+        tokenCache = t
+        return t
+    }
+    /// Detected secrets are sent to other devices only when this is on (default off, like macOS `syncSecrets`).
+    var syncSecrets: Bool {
+        get { defaults.bool(forKey: Self.syncSecretsKey) }
+        set { defaults.set(newValue, forKey: Self.syncSecretsKey) }
+    }
+    static let syncSecretsKey = "syncSecrets"
+    /// The canonical `polaclip://pair?hub=…&token=…` code, for pairing another device to the same hub.
+    var pairingCode: String {
+        guard isPaired else { return "" }
+        var c = URLComponents()
+        c.scheme = "polaclip"
+        c.host = "pair"
+        c.queryItems = [URLQueryItem(name: "hub", value: hubCandidates.joined(separator: ",")), URLQueryItem(name: "token", value: token)]
+        return c.string ?? ""
+    }
     var deviceID: String {
         if let v = defaults.string(forKey: "deviceID") { return v }
         let v = UUID().uuidString.lowercased()
@@ -83,20 +134,27 @@ final class PolaClipSyncClient: ObservableObject {
 
     // MARK: Pairing
 
+    /// Stores a pairing the user CONFIRMED (see `PairingConfirmation`). Everything tied to the old hub is dropped.
     @discardableResult
     func configure(hub: String, token: String) -> Bool {
         guard let p = PolaClipPairing.make(hub: hub, token: token) else { return false }
         defaults.set(p.hub, forKey: "hubURL")
-        defaults.set(p.token, forKey: "token")
+        if PolaClipKeychain.write(p.token) { defaults.removeObject(forKey: "token") } else { defaults.set(p.token, forKey: "token") }
+        tokenCache = nil
         defaults.removeObject(forKey: "lastClipID")
+        defaults.removeObject(forKey: "hubInstanceID")
         activeHub = nil
+        echo.reset()
+        imageCache.removeAllObjects()
+        authProblem = nil
         return true
     }
 
+    /// Applies a raw pairing payload. UI code calls this only after the confirmation alert was accepted.
     @discardableResult
     func pair(from raw: String) -> Bool {
         guard let p = PolaClipPairing.parse(raw), configure(hub: p.hub, token: p.token) else { return false }
-        if streamTask != nil { start() }
+        start()
         return true
     }
 
@@ -106,7 +164,14 @@ final class PolaClipSyncClient: ObservableObject {
 
     func start() {
         streamTask?.cancel()
+        guard authProblem == nil else { streamTask = nil; return }      // dead pairing: wait for a re-pair
         streamTask = Task { [weak self] in await self?.runLoop() }
+    }
+
+    /// Kicked / revoked / 401: stop reconnecting for good and tell the user to re-pair.
+    private func stopForGood(_ reason: String) {
+        authProblem = reason
+        stop()
     }
 
     func stop() {
@@ -127,7 +192,13 @@ final class PolaClipSyncClient: ObservableObject {
             }
             let base = candidates[idx % candidates.count]
             idx += 1
-            if await streamOnce(base: base) { backoff = 1 }
+            switch await streamOnce(base: base) {
+            case .established: backoff = 1
+            case .failed: break
+            case .unauthorized:
+                stopForGood(SyncError.unauthorized.errorDescription ?? "")
+                return
+            }
             connected = false
             if Task.isCancelled { break }
             try? await Task.sleep(for: .seconds(candidates.count > 1 && idx % candidates.count != 0 ? 0.5 : backoff))
@@ -135,9 +206,9 @@ final class PolaClipSyncClient: ObservableObject {
         }
     }
 
-    /// Returns `true` when the stream was established (so the caller resets its backoff).
-    private func streamOnce(base: String) async -> Bool {
-        guard var c = URLComponents(string: base + "/api/events") else { return false }
+    /// `.established` when the stream was up (so the caller resets its backoff); `.unauthorized` on HTTP 401.
+    private func streamOnce(base: String) async -> StreamResult {
+        guard var c = URLComponents(string: base + "/api/events") else { return .failed }
         var items = [
             URLQueryItem(name: "device", value: Self.deviceName),
             URLQueryItem(name: "device_id", value: deviceID),
@@ -146,14 +217,16 @@ final class PolaClipSyncClient: ObservableObject {
         ]
         if lastClipID > 0 { items.append(URLQueryItem(name: "since", value: String(lastClipID))) }
         c.queryItems = items
-        guard let url = c.url else { return false }
+        guard let url = c.url else { return .failed }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         req.timeoutInterval = 3600
         do {
             let (bytes, response) = try await URLSession.shared.bytes(for: req)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if PolaClipSecurity.isAuthFailure(status: status) { return .unauthorized }
+            guard status == 200 else { return .failed }
             activeHub = base
             connected = true
             var event = ""
@@ -166,9 +239,9 @@ final class PolaClipSyncClient: ObservableObject {
                     event = ""
                 }
             }
-            return true
+            return .established
         } catch {
-            return false
+            return .failed
         }
     }
 
@@ -180,8 +253,21 @@ final class PolaClipSyncClient: ObservableObject {
         case "ready":
             if let r = try? JSONDecoder().decode(ReadyPayload.self, from: data) {
                 if let d = r.devices { devices = d }
-                if let id = r.latest_id, id > lastClipID { lastClipID = id }
+                let known = defaults.string(forKey: "hubInstanceID")
+                if PolaClipSecurity.instanceChanged(known: known, received: r.instance_id) {
+                    // Hub restarted: its ids start again, so the old cursor / id-keyed state means nothing.
+                    lastClipID = r.latest_id ?? 0
+                    echo.reset()
+                    imageCache.removeAllObjects()
+                } else if let id = r.latest_id, id > lastClipID {
+                    lastClipID = id
+                }
+                if let inst = r.instance_id, !inst.isEmpty { defaults.set(inst, forKey: "hubInstanceID") }
             }
+        case "revoked":
+            let r = try? JSONDecoder().decode(RevokedPayload.self, from: data)
+            if let target = r?.device_id, !target.isEmpty, target.caseInsensitiveCompare(deviceID) != .orderedSame { return }
+            stopForGood(r?.reason == "token_reset" ? "已被主机断开连接（Token 已重置），请重新配对" : "已被主机断开连接，请重新配对")
         case "devices":
             if let d = try? JSONDecoder().decode([Device].self, from: data) { devices = d }
         case "clip":
@@ -203,15 +289,13 @@ final class PolaClipSyncClient: ObservableObject {
             receiveOTP(clip)
             return
         }
-        if let h = clip.hash {
-            let now = Date()
-            recentHashes = recentHashes.filter { now.timeIntervalSince($0.value) < 20 }
-            if let seen = recentHashes[h], now.timeIntervalSince(seen) < 15 { return }
-            recentHashes[h] = now
-        }
+        guard echo.acceptInbound(clip.hash) else { return }          // replay / our own echo, not A → B → A
         clips.insert(clip, at: 0)
         clips = Array(clips.prefix(80))
-        if let text = clip.text { PolaClipSharedStore.remember(.init(id: clip.id, kind: clip.kind, text: text, device: clip.device)) }
+        // Secrets never reach the App Group container (keyboard / intents / backups).
+        if let text = clip.text, !PolaClipSecurity.looksSecret(text) {
+            PolaClipSharedStore.remember(.init(id: clip.id, kind: clip.kind, text: text, device: clip.device))
+        }
     }
 
     private func receiveOTP(_ clip: Clip) {
@@ -220,8 +304,7 @@ final class PolaClipSyncClient: ObservableObject {
         let ttl = min(max(clip.ttl_seconds ?? Self.otpDefaultTTL, 5), Self.otpDefaultTTL)
         lastOTP = code
         otpExpiry = Date().addingTimeInterval(ttl)
-        UIPasteboard.general.setItems([["public.utf8-plain-text": code]],
-                                      options: [.expirationDate: Date().addingTimeInterval(ttl), .localOnly: true])
+        Self.writePasteboard(text: code, expiresAfter: ttl)
         otpBurnTask?.cancel()
         otpBurnTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(ttl))
@@ -243,6 +326,8 @@ final class PolaClipSyncClient: ObservableObject {
     // MARK: Outbound
 
     func send(text: String, kind: String = "text", targetDevice: Device? = nil, data: Data? = nil) async throws {
+        if kind != "image", PolaClipSecurity.looksSecret(text), !syncSecrets { throw SyncError.secretBlocked }
+        guard authProblem == nil else { throw SyncError.unauthorized }
         guard let base = hubURL else { throw URLError(.badURL) }
         var body: [String: Any] = ["kind": kind, "device": Self.deviceName, "device_id": deviceID, "platform": "ios"]
         if kind == "image" {
@@ -262,7 +347,23 @@ final class PolaClipSyncClient: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (_, response) = try await URLSession.shared.data(for: req)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
+        if let http = response as? HTTPURLResponse {
+            if PolaClipSecurity.isAuthFailure(status: http.statusCode) {
+                stopForGood(SyncError.unauthorized.errorDescription ?? "")
+                throw SyncError.unauthorized
+            }
+            if !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
+        }
+        if kind == "image", let data { echo.noteOwn(Self.contentHash(kind: "image", data)) }
+        else { echo.noteOwn(Self.contentHash(kind: kind, Data(text.utf8))) }
+    }
+
+    /// SHA-256 of `kind \0 raw` — the hash every PolaClip hub assigns to a clip.
+    nonisolated static func contentHash(kind: String, _ raw: Data) -> String {
+        var h = SHA256()
+        h.update(data: Data((kind + "\u{0}").utf8))
+        h.update(data: raw)
+        return h.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: Images (lazy) & pasteboard
@@ -270,22 +371,42 @@ final class PolaClipSyncClient: ObservableObject {
     /// Inline `data_base64` if present, otherwise `GET /api/history/{id}/raw`, cached in memory.
     func imageData(for clip: Clip) async -> Data? {
         if let raw = clip.data_base64, let d = Data(base64Encoded: raw) { return d }
-        let key = NSNumber(value: clip.id)
-        if let cached = imageCache.object(forKey: key) { return cached as Data }
+        let key = clip.hash.flatMap { $0.isEmpty ? nil : $0 as NSString }
+        if let key, let cached = imageCache.object(forKey: key) { return cached as Data }
         guard let base = hubURL else { return nil }
         var req = URLRequest(url: base.appendingPathComponent("api/history/\(clip.id)/raw"))
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         guard let (data, response) = try? await URLSession.shared.data(for: req),
               (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }
-        imageCache.setObject(data as NSData, forKey: key)
+        // The id may now name another clip (hub restarted): never show the wrong picture.
+        if let h = clip.hash, !h.isEmpty, h.lowercased() != Self.contentHash(kind: "image", data) { return nil }
+        if let key { imageCache.setObject(data as NSData, forKey: key) }
         return data
     }
 
+    /// Every write is `localOnly` (never handed to Universal Clipboard, so a remote clip cannot echo back out);
+    /// secrets additionally expire after 60 s.
     func copyToPasteboard(_ clip: Clip) async {
         if let text = clip.text {
-            UIPasteboard.general.string = text
+            Self.writePasteboard(text: text, expiresAfter: PolaClipSecurity.looksSecret(text) ? PolaClipSecurity.sensitivePasteboardTTL : nil)
+            echo.noteOwn(Self.contentHash(kind: clip.kind, Data(text.utf8)))
         } else if clip.isImage, let data = await imageData(for: clip) {
-            UIPasteboard.general.setData(data, forPasteboardType: clip.mime ?? "public.png")
+            UIPasteboard.general.setItems([[clip.mime ?? UTType.png.identifier: data]], options: [.localOnly: true])
         }
+    }
+
+    /// Pairing code copy: local-only and gone from the pasteboard after 60 s.
+    @discardableResult
+    func copyPairingCode() -> Bool {
+        let code = pairingCode
+        guard !code.isEmpty else { return false }
+        Self.writePasteboard(text: code, expiresAfter: PolaClipSecurity.sensitivePasteboardTTL)
+        return true
+    }
+
+    nonisolated static func writePasteboard(text: String, expiresAfter ttl: TimeInterval?) {
+        var options: [UIPasteboard.OptionsKey: Any] = [.localOnly: true]
+        if let ttl { options[.expirationDate] = Date().addingTimeInterval(ttl) }
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: options)
     }
 }

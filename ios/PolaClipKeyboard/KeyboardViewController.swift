@@ -1,7 +1,8 @@
 import UIKit
 
 /// Offers the latest text / link cards (read from the App Group) for one-tap insertion.
-/// One-time codes are never stored there, so they are never offered by the keyboard.
+/// One-time codes and secrets are never stored there, and the keyboard filters secrets again before showing
+/// anything, so it can never display or type a password / key.
 final class KeyboardViewController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -16,7 +17,7 @@ final class KeyboardViewController: UIInputViewController {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.showsHorizontalScrollIndicator = false
 
-        let recent = PolaClipSharedStore.recent().prefix(12)
+        let recent = PolaClipSharedStore.recent().filter { !PolaClipSecurity.looksSecret($0.text) }.prefix(12)
         if recent.isEmpty { row.addArrangedSubview(chip(title: "PolaClip · no cards yet", action: nil)) }
         for clip in recent {
             row.addArrangedSubview(chip(title: String(clip.text.prefix(28)), action: UIAction { [weak self] _ in
