@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="polaclip_quick_history"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_quick_short"
+        android:shortcutLongLabel="@string/shortcut_quick_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.github.ctrixin.polaclip"
+            android:targetClass="io.github.ctrixin.polaclip.QuickHistoryActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="polaclip_settings"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_settings_short"
+        android:shortcutLongLabel="@string/shortcut_settings_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.github.ctrixin.polaclip"
+            android:targetClass="io.github.ctrixin.polaclip.SettingsActivity" />
+    </shortcut>
+</shortcuts>

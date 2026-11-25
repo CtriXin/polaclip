@@ -1,0 +1,148 @@
+package io.github.ctrixin.polaclip;
+
+import android.content.Context;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Browses {@code _polaclip._tcp.} with the platform {@link NsdManager} (no extra library, no Play Services) so a
+ * phone on the same Wi-Fi sees nearby Mac PolaClip hosts. The sync token is never advertised — the TXT record only
+ * carries the display name and host id; pairing goes through the 6-digit PIN ({@link LanPairing}).
+ */
+final class LanDiscovery {
+    interface Listener { void onHostsChanged(List<LanPairing.Host> hosts, boolean browsing); }
+
+    private final Context app;
+    private final String ownDeviceId;
+    private final Listener listener;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Map<String, LanPairing.Host> found = new LinkedHashMap<>();
+    private final Deque<NsdServiceInfo> queue = new ArrayDeque<>();
+    private NsdManager nsd;
+    private NsdManager.DiscoveryListener discovery;
+    private boolean resolving = false;
+    private boolean browsing = false;
+
+    LanDiscovery(Context ctx, String ownDeviceId, Listener l) {
+        this.app = ctx.getApplicationContext();
+        this.ownDeviceId = ownDeviceId == null ? "" : ownDeviceId;
+        this.listener = l;
+    }
+
+    void start() {
+        if (discovery != null) return;
+        try {
+            nsd = (NsdManager) app.getSystemService(Context.NSD_SERVICE);
+            if (nsd == null) return;
+            discovery = new NsdManager.DiscoveryListener() {
+                @Override public void onDiscoveryStarted(String serviceType) { main.post(() -> { browsing = true; publish(); }); }
+                @Override public void onStartDiscoveryFailed(String serviceType, int errorCode) {
+                    main.post(() -> { browsing = false; discovery = null; publish(); });
+                }
+                @Override public void onStopDiscoveryFailed(String serviceType, int errorCode) {}
+                @Override public void onDiscoveryStopped(String serviceType) { main.post(() -> { browsing = false; publish(); }); }
+                @Override public void onServiceFound(NsdServiceInfo info) {
+                    if (info == null || info.getServiceType() == null || !info.getServiceType().contains("_polaclip._tcp")) return;
+                    main.post(() -> { queue.add(info); resolveNext(); });
+                }
+                @Override public void onServiceLost(NsdServiceInfo info) {
+                    if (info == null) return;
+                    main.post(() -> { found.remove(info.getServiceName()); publish(); });
+                }
+            };
+            nsd.discoverServices(LanPairing.SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery);
+        } catch (Exception e) {
+            discovery = null;
+            browsing = false;
+            publish();
+        }
+    }
+
+    void stop() {
+        NsdManager.DiscoveryListener d = discovery;
+        discovery = null;
+        queue.clear();
+        resolving = false;
+        browsing = false;
+        if (nsd != null && d != null) {
+            try { nsd.stopServiceDiscovery(d); } catch (Exception ignored) {}
+        }
+    }
+
+    // NsdManager (before API 34's service-info callbacks) can resolve one service at a time.
+    private void resolveNext() {
+        if (resolving || queue.isEmpty() || nsd == null) return;
+        final NsdServiceInfo next = queue.poll();
+        resolving = true;
+        try {
+            nsd.resolveService(next, new NsdManager.ResolveListener() {
+                @Override public void onResolveFailed(NsdServiceInfo info, int errorCode) {
+                    main.post(() -> {
+                        resolving = false;
+                        if (errorCode == NsdManager.FAILURE_ALREADY_ACTIVE) {
+                            queue.add(next);
+                            main.postDelayed(LanDiscovery.this::resolveNext, 600);
+                        } else {
+                            resolveNext();
+                        }
+                    });
+                }
+                @Override public void onServiceResolved(NsdServiceInfo info) {
+                    final LanPairing.Host host = toHost(info);
+                    main.post(() -> {
+                        resolving = false;
+                        if (host != null && (host.hostId.isEmpty() || !host.hostId.equalsIgnoreCase(ownDeviceId))) {
+                            found.put(host.serviceName, host);
+                            publish();
+                        }
+                        resolveNext();
+                    });
+                }
+            });
+        } catch (Exception e) {
+            resolving = false;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static LanPairing.Host toHost(NsdServiceInfo info) {
+        if (info == null) return null;
+        List<String> ipv4 = new ArrayList<>();
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                for (InetAddress a : info.getHostAddresses()) if (a instanceof Inet4Address) ipv4.add(a.getHostAddress());
+            }
+            InetAddress a = info.getHost();
+            if (a instanceof Inet4Address && !ipv4.contains(a.getHostAddress())) ipv4.add(a.getHostAddress());
+        } catch (Throwable ignored) {}
+        String name = txt(info, "name");
+        String id = txt(info, "id");
+        return new LanPairing.Host(info.getServiceName(), name, id, "", info.getPort(), ipv4);
+    }
+
+    private static String txt(NsdServiceInfo info, String key) {
+        try {
+            Map<String, byte[]> attrs = info.getAttributes();
+            byte[] v = attrs == null ? null : attrs.get(key);
+            return v == null ? "" : new String(v, StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private void publish() {
+        if (listener != null) listener.onHostsChanged(new ArrayList<>(found.values()), browsing);
+    }
+}

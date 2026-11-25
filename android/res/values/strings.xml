@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_quick_short">剪贴板历史</string>
+    <string name="shortcut_quick_long">PolaClip 剪贴板历史</string>
+    <string name="shortcut_settings_short">同步设置</string>
+    <string name="shortcut_settings_long">PolaClip 同步设置</string>
+</resources>

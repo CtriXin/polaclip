@@ -46,6 +46,12 @@ public final class ImageCache {
         return null;
     }
 
+    /** Like {@link #get} but without refreshing the LRU timestamp (cheap existence check for thumbnails). */
+    public synchronized File peek(String name) {
+        File f = new File(dir, safeName(name));
+        return (f.isFile() && f.length() > 0) ? f : null;
+    }
+
     public synchronized File put(String name, byte[] data) throws IOException {
         if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("cannot create " + dir);
         File f = new File(dir, safeName(name));

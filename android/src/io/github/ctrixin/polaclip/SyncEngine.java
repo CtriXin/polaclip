@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+import java.io.File;
 
 public final class SyncEngine {
     public static final class DeviceInfo {
@@ -34,31 +35,6 @@ public final class SyncEngine {
             this.id = id;
             this.name = name;
             this.platform = platform;
-        }
-    }
-
-    public static final class ClipRecord {
-        public final String kind;
-        public final String text;
-        public final String device;
-        public final String time;
-        public final String platform;
-        public final String deviceId;
-        public final long timeMs;
-        /** Hub-side id (remote image placeholders): the raw bytes are fetched on demand via /api/history/{id}/raw. */
-        public final long clipId;
-        public ClipRecord(String kind, String text, String device, String time, String platform, String deviceId) {
-            this(kind, text, device, time, platform, deviceId, 0);
-        }
-        public ClipRecord(String kind, String text, String device, String time, String platform, String deviceId, long clipId) {
-            this.clipId = clipId;
-            this.kind = kind;
-            this.text = text;
-            this.device = device;
-            this.time = time;
-            this.platform = platform == null ? "" : platform;
-            this.deviceId = deviceId == null ? "" : deviceId;
-            this.timeMs = System.currentTimeMillis();
         }
     }
 
@@ -98,7 +74,6 @@ public final class SyncEngine {
     private final Map<String, Long> recentHashes = new HashMap<>();
     private final List<Listener> listeners = new ArrayList<>();
     private final List<DeviceInfo> onlineDevices = new ArrayList<>();
-    private final List<ClipRecord> history = new ArrayList<>();
     private final List<PendingItem> pendingOutbound = new ArrayList<>();
     private final List<String> diagLogs = new ArrayList<>();
 
@@ -108,6 +83,9 @@ public final class SyncEngine {
     private volatile boolean connected = false;
     private volatile String activeHub = "";
     private volatile long lastClipId = 0;
+    private volatile long lastPullAt = 0;
+    private volatile PinboardStore store;
+    private final Runnable saveTask = () -> io.execute(() -> { PinboardStore st = store; if (st != null) st.save(); });
     private volatile HttpURLConnection currentConn = null;
     private volatile Thread sseThread = null;
     private Context appCtx;
@@ -165,19 +143,70 @@ public final class SyncEngine {
         });
     }
 
-    public String getStatus() { return status; }
+    public String getStatus() {
+        if (!running && appCtx != null && !SyncPrefs.isEnabled(appCtx)) {
+            String note = SyncPrefs.getRevokedNote(appCtx);
+            if (!note.isEmpty()) return note;
+        }
+        return status;
+    }
     public boolean isConnected() { return connected; }
 
     public List<DeviceInfo> getOnlineDevices() {
         synchronized (onlineDevices) { return new ArrayList<>(onlineDevices); }
     }
 
-    public List<ClipRecord> getHistory() {
-        synchronized (history) { return new ArrayList<>(history); }
+    /**
+     * Idempotent: remembers the application context and loads the persisted pinboard / recent history
+     * ({@code files/polaclip_board.json}, private app storage). Call from every entry point (activities, services).
+     */
+    public synchronized void init(Context ctx) {
+        if (appCtx == null) appCtx = ctx.getApplicationContext();
+        if (store == null) store = new PinboardStore(new File(appCtx.getFilesDir(), "polaclip_board.json"));
     }
 
+    public PinboardStore store() {
+        PinboardStore s = store;
+        if (s == null) throw new IllegalStateException("SyncEngine.init(ctx) not called");
+        return s;
+    }
+
+    public boolean isSelf(Context ctx, DeviceInfo d) {
+        String selfId = SyncPrefs.getDeviceId(ctx);
+        String selfName = SyncPrefs.getDeviceName(ctx);
+        return !d.id.isEmpty() ? d.id.equalsIgnoreCase(selfId) : d.name.equalsIgnoreCase(selfName);
+    }
+
+    /** Online devices other than this phone. */
+    public List<DeviceInfo> getRemoteDevices(Context ctx) {
+        List<DeviceInfo> out = new ArrayList<>();
+        for (DeviceInfo d : getOnlineDevices()) if (!isSelf(ctx, d)) out.add(d);
+        return out;
+    }
+
+    /** Recent history, newest first (max 120, no one-time codes). */
+    public List<ClipItem> getHistory() {
+        PinboardStore s = store;
+        return s == null ? new ArrayList<ClipItem>() : s.history();
+    }
+
+    /** Coalesced background save after any change to history / pins / groups. */
+    public void scheduleSave() {
+        main.removeCallbacks(saveTask);
+        main.postDelayed(saveTask, 700);
+    }
+
+    /** Synchronous save for lifecycle points (activity pause, service stop). */
+    public void flushStore() {
+        main.removeCallbacks(saveTask);
+        PinboardStore st = store;
+        if (st != null && st.isDirty()) st.save();
+    }
+
+    public static String hashOf(String kind, byte[] raw) { return computeHash(kind, raw); }
+
     public synchronized void start(Context ctx) {
-        this.appCtx = ctx.getApplicationContext();
+        init(ctx);
         stop();
         if (!SyncPrefs.isEnabled(appCtx)) {
             status = "未开启";
@@ -232,16 +261,25 @@ public final class SyncEngine {
 
     /** Targeted push: only the device matching targetId / targetName receives it (empty = everyone). */
     public void pushText(Context ctx, String text, String targetId, String targetName) {
-        if (text == null || text.trim().isEmpty()) return;
+        pushText(ctx, text, targetId, targetName, false);
+    }
+
+    /**
+     * {@code force}: an explicit user action (send-to-device button) skips the echo guard that otherwise swallows a
+     * text this phone just copied / received. @return false when nothing was sent (empty, too big, sync off, echo).
+     */
+    public boolean pushText(Context ctx, String text, String targetId, String targetName, boolean force) {
+        if (text == null || text.trim().isEmpty()) return false;
         Context c = ctx.getApplicationContext();
-        if (!SyncPrefs.isEnabled(c)) return;
+        if (!SyncPrefs.isEnabled(c)) return false;
         byte[] raw = text.getBytes(StandardCharsets.UTF_8);
-        if (raw.length > 10 * 1024 * 1024) return;
+        if (raw.length > 10 * 1024 * 1024) return false;
         String hash = computeHash("text", raw);
-        if (seenRecently(hash)) return;
+        if (!force && seenRecently(hash)) return false;
         markHash(hash);
 
         io.execute(() -> sendPayload(c, "text", text, null, null, targetId, targetName, 0, true));
+        return true;
     }
 
     /**
@@ -257,15 +295,20 @@ public final class SyncEngine {
     }
 
     public void pushImage(Context ctx, byte[] bytes, String mime) {
-        if (bytes == null || bytes.length == 0 || bytes.length > 10 * 1024 * 1024) return;
         Context c = ctx.getApplicationContext();
-        if (!SyncPrefs.isEnabled(c)) return;
+        pushImage(ctx, bytes, mime, SyncPrefs.getTargetId(c), SyncPrefs.getTargetName(c), false);
+    }
+
+    public boolean pushImage(Context ctx, byte[] bytes, String mime, String tid, String tname, boolean force) {
+        if (bytes == null || bytes.length == 0 || bytes.length > 10 * 1024 * 1024) return false;
+        Context c = ctx.getApplicationContext();
+        if (!SyncPrefs.isEnabled(c)) return false;
         String hash = computeHash("image", bytes);
-        if (seenRecently(hash)) return;
+        if (!force && seenRecently(hash)) return false;
         markHash(hash);
         String finalMime = (mime == null || mime.isEmpty()) ? "image/png" : mime;
-        String tid = SyncPrefs.getTargetId(c), tname = SyncPrefs.getTargetName(c);
         io.execute(() -> sendPayload(c, "image", null, bytes, finalMime, tid, tname, 0, true));
+        return true;
     }
 
     private List<String> orderedHubs(Context ctx) {
@@ -296,6 +339,7 @@ public final class SyncEngine {
 
     private void sendPayload(Context ctx, String kind, String text, byte[] imgBytes, String mime,
                              String targetId, String targetName, int ttlSeconds, boolean enqueueOnFail) {
+        init(ctx);   // entry points like the accessibility service / OTP listener may run before any activity
         List<String> targets = new ArrayList<>();
         if (!activeHub.isEmpty()) targets.add(activeHub);
         for (String h : orderedHubs(ctx)) {
@@ -348,9 +392,7 @@ public final class SyncEngine {
                     if (code >= 200 && code < 300) {
                         activeHub = base;
                         SyncPrefs.setLastWorkingHub(ctx, base);
-                        if (!"otp".equals(kind)) {
-                            addHistory(new ClipRecord(kind, "text".equals(kind) ? text : "[图片]", dev, "刚刚", "android", devId));
-                        }
+                        if (!"otp".equals(kind)) recordOwnPush(ctx, kind, text, imgBytes, mime, dev, devId);
                         return;
                     }
                     logDiag("push " + kind + " to " + base + " HTTP " + code);
@@ -415,6 +457,8 @@ public final class SyncEngine {
                 logDiag("SSE connected " + base);
                 notifyListeners();
                 if (appCtx != null) flushPendingOutbound(appCtx);
+                lastPullAt = System.currentTimeMillis();
+                io.execute(() -> { if (isCurrent(gen)) pullHistoryNow(); });
 
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
                     String evType = "";
@@ -462,6 +506,12 @@ public final class SyncEngine {
                 lastClipId = obj.optLong("latest_id", 0);
             } else if ("devices".equals(type)) {
                 updateDevices(new JSONArray(data));
+            } else if ("revoked".equals(type)) {
+                JSONObject obj = new JSONObject(data);
+                String target = obj.optString("device_id", "");
+                // A frame addressed to another device is not ours to obey.
+                if (!target.isEmpty() && !target.equalsIgnoreCase(localDevId)) return;
+                handleRevoked(gen, obj.optString("reason", "kicked_by_host"));
             } else if ("clip".equals(type)) {
                 JSONObject obj = new JSONObject(data);
                 long cid = obj.optLong("id", 0);
@@ -484,11 +534,12 @@ public final class SyncEngine {
                     if (!text.isEmpty()) {
                         // P0 non-clobbering: by default the remote clip only enters the drawer.
                         if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx)) writeClipboardText(text);
-                        addHistory(new ClipRecord("text", text, dev, "刚刚", plat, devId));
+                        addHistory(new ClipItem("text", text, dev, devId, plat, hash, System.currentTimeMillis(), cid, 0));
                     }
                 } else if ("image".equals(kind)) {
-                    long kb = Math.max(1, obj.optLong("size_bytes", 0) / 1024);
-                    addHistory(new ClipRecord("image", "[图片 " + kb + "KB，点按取图]", dev, "刚刚", plat, devId, cid));
+                    int size = (int) Math.min(Integer.MAX_VALUE, obj.optLong("size_bytes", 0));
+                    addHistory(new ClipItem("image", ClipItem.imagePlaceholder(size), dev, devId, plat, hash,
+                            System.currentTimeMillis(), cid, size));
                     // Optional "remote overwrites local clipboard" mode: pull the picture lazily and paste-ready it.
                     if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx) && cid > 0) {
                         fetchImage(appCtx, cid, uri -> { if (uri != null) writeClipboardImage(appCtx, uri); });
@@ -513,12 +564,131 @@ public final class SyncEngine {
         notifyListeners();
     }
 
-    private void addHistory(ClipRecord rec) {
-        synchronized (history) {
-            history.add(0, rec);
-            if (history.size() > 30) history.remove(history.size() - 1);
-        }
+    private void addHistory(ClipItem item) {
+        PinboardStore st = store;
+        if (st == null || item == null || item.isOtp()) return;
+        st.addHistory(item);
+        scheduleSave();
         notifyListeners();
+    }
+
+    /** What this phone just sent: recorded in history (never one-time codes); an image keeps a local preview copy. */
+    private void recordOwnPush(Context ctx, String kind, String text, byte[] img, String mime, String dev, String devId) {
+        long now = System.currentTimeMillis();
+        if ("text".equals(kind)) {
+            addHistory(new ClipItem("text", text, dev, devId, "android",
+                    computeHash("text", text.getBytes(StandardCharsets.UTF_8)), now, 0, 0));
+        } else if ("image".equals(kind) && img != null) {
+            String hash = computeHash("image", img);
+            try {
+                String ext = mime != null && (mime.contains("jpeg") || mime.contains("jpg")) ? ".jpg" : ".png";
+                imageCache(ctx).put("local-" + hash.substring(0, 16) + ext, img);
+            } catch (Exception ignored) {}
+            addHistory(new ClipItem("image", ClipItem.imagePlaceholder(img.length), dev, devId, "android", hash, now, 0, img.length));
+        }
+    }
+
+    /**
+     * Saves a note typed by hand into the local recent list; {@code send} also pushes it to the paired devices.
+     * @return the stored item, or null when the text is blank.
+     */
+    public ClipItem addLocalNote(Context ctx, String text, boolean send) {
+        if (text == null || text.trim().isEmpty()) return null;
+        init(ctx);
+        String body = text.trim();
+        ClipItem it = new ClipItem("text", body, SyncPrefs.getDeviceName(ctx), SyncPrefs.getDeviceId(ctx), "android",
+                computeHash("text", body.getBytes(StandardCharsets.UTF_8)), System.currentTimeMillis(), 0, 0);
+        addHistory(it);
+        if (send) pushText(ctx, body, SyncPrefs.getTargetId(ctx), SyncPrefs.getTargetName(ctx), true);
+        return it;
+    }
+
+    // ------------------------------------------------------------------ revoked / kick / leave / history pull
+
+    /** Hub told THIS device it was kicked or the token was reset: stop for good (no reconnect loop) and say why. */
+    private void handleRevoked(long gen, String reason) {
+        Context c = appCtx;
+        String note = "token_reset".equals(reason) ? "已被主机断开连接（Token 已重置，请重新配对）" : "已被主机断开连接";
+        logDiag("revoked by hub: " + reason);
+        if (c != null) {
+            SyncPrefs.setEnabled(c, false);
+            SyncPrefs.setRevokedNote(c, note);
+        }
+        // Retire this loop's generation FIRST so the read loop ends and nothing reconnects.
+        generation.incrementAndGet();
+        running = false;
+        connected = false;
+        status = note;
+        synchronized (onlineDevices) { onlineDevices.clear(); }
+        HttpURLConnection cur = currentConn;
+        if (cur != null) io.execute(() -> { try { cur.disconnect(); } catch (Exception ignored) {} });
+        notifyListeners();
+        if (c != null) main.post(() -> ClipSyncService.startOrStop(c));   // enabled=false -> stops the service
+    }
+
+    /** 「退出同步并清除配对」: forget hub + token + sticky target, stop sync. Local history / pins are kept. */
+    public void leaveSync(Context ctx) {
+        Context c = ctx.getApplicationContext();
+        SyncPrefs.clearPairing(c);
+        stop();
+        ClipSyncService.startOrStop(c);
+        logDiag("left sync group");
+        notifyListeners();
+    }
+
+    public interface MessageCallback { void onMessage(boolean ok, String message); }
+
+    /** Remote device: asks the hub to disconnect it ({@code POST /api/devices/kick}). Callback on the main thread. */
+    public void kickDevice(Context ctx, DeviceInfo d, MessageCallback cb) {
+        final Context c = ctx.getApplicationContext();
+        io.execute(() -> {
+            int n = HubApi.kick(hubCandidates(c), SyncPrefs.getToken(c), d.id, d.name, 6000);
+            final boolean ok = n > 0;
+            final String msg;
+            if (n > 0) msg = "已断开 " + d.name;
+            else if (n == 0) msg = d.name + " 已不在线或不能断开";
+            else if (n == HubApi.KICK_UNSUPPORTED) msg = "该 Hub 版本不支持断开设备";
+            else if (n == HubApi.KICK_UNAUTHORIZED) msg = "Token 无效，无法断开";
+            else if (n == HubApi.KICK_UNREACHABLE) msg = "未连接到 Hub，无法断开";
+            else msg = "断开 " + d.name + " 失败";
+            logDiag("kick " + d.name + " -> " + n);
+            main.post(() -> cb.onMessage(ok, msg));
+        });
+    }
+
+    private List<String> hubCandidates(Context c) {
+        List<String> hubs = new ArrayList<>();
+        if (!activeHub.isEmpty()) hubs.add(activeHub);
+        for (String h : orderedHubs(c)) if (!hubs.contains(h)) hubs.add(h);
+        return hubs;
+    }
+
+    /** Pulls {@code GET /api/history} and merges it into the local list (metadata only; pictures stay lazy). */
+    public void refreshHistory(Context ctx, boolean force) {
+        final Context c = ctx.getApplicationContext();
+        init(c);
+        if (!SyncPrefs.isEnabled(c) || (!force && System.currentTimeMillis() - lastPullAt < 20_000L)) return;
+        lastPullAt = System.currentTimeMillis();
+        io.execute(this::pullHistoryNow);
+    }
+
+    private void pullHistoryNow() {
+        Context c = appCtx;
+        PinboardStore st = store;
+        if (c == null || st == null) return;
+        List<String> hubs = hubCandidates(c);
+        String tok = SyncPrefs.getToken(c);
+        if (hubs.isEmpty() || tok.isEmpty()) return;
+        try {
+            List<ClipItem> items = HubApi.fetchHistory(hubs, tok, 8000);
+            int added = st.mergeRemote(items);
+            lastPullAt = System.currentTimeMillis();
+            logDiag("history pull: " + items.size() + " clips, " + added + " new");
+            scheduleSave();
+            notifyListeners();
+        } catch (Exception e) {
+            logDiag("history pull failed: " + e.getClass().getSimpleName());
+        }
     }
 
     private ImageCache imageCache(Context ctx) {
@@ -543,6 +713,41 @@ public final class SyncEngine {
      * Lazily fetches a remote image: GET /api/history/{id}/raw (nothing is downloaded until the user asks),
      * stores it in the bounded LRU cache and hands back a FileProvider content:// URI on the main thread.
      */
+    /** Preview file already on disk (own push or an earlier fetch); never touches the network. */
+    public File cachedImageFile(Context ctx, ClipItem it) {
+        try {
+            ImageCache cache = imageCache(ctx);
+            File f = null;
+            if (!it.hash.isEmpty()) {
+                String h = it.hash.length() >= 16 ? it.hash.substring(0, 16) : it.hash;
+                f = cache.peek("local-" + h + ".png");
+                if (f == null) f = cache.peek("local-" + h + ".jpg");
+            }
+            if (f == null && it.clipId > 0) {
+                f = cache.peek("clip-" + it.clipId + ".png");
+                if (f == null) f = cache.peek("clip-" + it.clipId + ".jpg");
+            }
+            return f;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Image item -> content:// URI: local copy if we have it, else a lazy download by hub id. */
+    public void fetchImage(Context ctx, ClipItem it, ImageCallback cb) {
+        final Context c = ctx.getApplicationContext();
+        File local = cachedImageFile(c, it);
+        if (local != null) {
+            android.net.Uri u = null;
+            try { u = FileProvider.uriFor(c, local); } catch (Exception ignored) {}
+            final android.net.Uri uu = u;
+            main.post(() -> cb.onImage(uu));
+            return;
+        }
+        if (it.clipId <= 0) { main.post(() -> cb.onImage(null)); return; }
+        fetchImage(c, it.clipId, cb);
+    }
+
     public void fetchImage(Context ctx, long clipId, ImageCallback cb) {
         final Context c = ctx.getApplicationContext();
         io.execute(() -> {
@@ -617,8 +822,14 @@ public final class SyncEngine {
         });
     }
 
+    /** Programmatic copies must not bounce back out as a "new" clip: remember the hash so the watcher ignores it. */
+    public void suppressEcho(String text) {
+        if (text != null) markHash(computeHash("text", text.getBytes(StandardCharsets.UTF_8)));
+    }
+
     public void writeClipboardText(String text) {
         if (appCtx == null || text == null) return;
+        suppressEcho(text);
         main.post(() -> {
             try {
                 ClipboardManager cm = (ClipboardManager) appCtx.getSystemService(Context.CLIPBOARD_SERVICE);

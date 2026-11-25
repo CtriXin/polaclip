@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.ctrixin.polaclip"
-    android:versionCode="1"
-    android:versionName="0.1.0">
+    android:versionCode="2"
+    android:versionName="0.2.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -27,11 +27,17 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:resizeableActivity="true">
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize|stateHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- App shortcuts (long-press the launcher icon): quick history + sync settings -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -45,6 +51,26 @@
                 <data android:scheme="clipsync" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".SettingsActivity"
+            android:label="PolaClip 设置"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+
+        <!-- Floating quick-history popup (notification / Quick Settings tile / app shortcut): a translucent
+             bottom sheet over the app in front, in its own task so dismissing it returns to that app. -->
+        <activity
+            android:name=".QuickHistoryActivity"
+            android:label="PolaClip 剪贴历史"
+            android:exported="false"
+            android:theme="@style/PolaQuick"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
 
         <activity
             android:name=".QrScanActivity"

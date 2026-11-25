@@ -1,0 +1,135 @@
+package io.github.ctrixin.polaclip;
+
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.PersistableBundle;
+import android.widget.Toast;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+
+/** Copy / share / send actions on a {@link ClipItem}, shared by the card, the detail sheet and the quick overlay. */
+final class ClipActions {
+    private ClipActions() {}
+
+    interface Done { void done(boolean ok); }
+
+    /** Text -> system clipboard. {@code sensitive} tags it IS_SENSITIVE (API 33+) so previews hide it and no sync watcher reads it. */
+    static void copyText(Context ctx, String text, boolean sensitive) {
+        try {
+            SyncEngine.get().suppressEcho(text);
+            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return;
+            ClipData cd = ClipData.newPlainText("PolaClip", text);
+            if (sensitive && Build.VERSION.SDK_INT >= 33) {
+                PersistableBundle b = new PersistableBundle();
+                b.putBoolean(ClipPrivacy.EXTRA_IS_SENSITIVE, true);
+                cd.getDescription().setExtras(b);
+            }
+            cm.setPrimaryClip(cd);
+        } catch (Exception e) {
+            Toast.makeText(ctx, "复制失败", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Text: copy now. Image: fetch (local cache or {@code /api/history/{id}/raw}) then copy via FileProvider. */
+    static void copyItem(Context ctx, ClipItem it, Done cb) {
+        if (!it.isImage()) {
+            copyText(ctx, it.text, it.isSecret());
+            if (cb != null) cb.done(true);
+            return;
+        }
+        Toast.makeText(ctx, "正在取图…", Toast.LENGTH_SHORT).show();
+        SyncEngine.get().fetchImage(ctx, it, uri -> {
+            if (uri == null) {
+                Toast.makeText(ctx, "取图失败（Hub 已清理或无法连接）", Toast.LENGTH_SHORT).show();
+                if (cb != null) cb.done(false);
+                return;
+            }
+            SyncEngine.get().writeClipboardImage(ctx, uri);
+            Toast.makeText(ctx, "图片已复制，可直接粘贴", Toast.LENGTH_SHORT).show();
+            if (cb != null) cb.done(true);
+        });
+    }
+
+    /** Android share sheet (ACTION_SEND): text, or the image through the app's read-only FileProvider. */
+    static void share(Context ctx, ClipItem it) {
+        if (!it.isImage()) {
+            Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it.text);
+            launchChooser(ctx, send);
+            return;
+        }
+        SyncEngine.get().fetchImage(ctx, it, uri -> {
+            if (uri == null) {
+                Toast.makeText(ctx, "图片暂时无法获取，无法分享", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String type = ctx.getContentResolver().getType(uri);
+            Intent send = new Intent(Intent.ACTION_SEND).setType(type == null ? "image/png" : type)
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(ClipData.newUri(ctx.getContentResolver(), "PolaClip", uri));
+            launchChooser(ctx, send);
+        });
+    }
+
+    private static void launchChooser(Context ctx, Intent send) {
+        Intent chooser = Intent.createChooser(send, "分享");
+        if (!(ctx instanceof android.app.Activity)) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { ctx.startActivity(chooser); } catch (Exception e) { Toast.makeText(ctx, "没有可用的分享目标", Toast.LENGTH_SHORT).show(); }
+    }
+
+    /** {@code target == null}: everyone. Always an explicit action, so the echo guard is bypassed. */
+    static void sendTo(Context ctx, ClipItem it, SyncEngine.DeviceInfo target, Done cb) {
+        final String tid = target == null ? "" : target.id;
+        final String tname = target == null ? "" : target.name;
+        final String where = target == null ? "所有设备" : target.name;
+        if (!SyncPrefs.isEnabled(ctx)) {
+            Toast.makeText(ctx, "同步未开启，请先在设置里配对", Toast.LENGTH_SHORT).show();
+            if (cb != null) cb.done(false);
+            return;
+        }
+        if (!it.isImage()) {
+            boolean ok = SyncEngine.get().pushText(ctx, it.text, tid, tname, true);
+            Toast.makeText(ctx, ok ? "已发送给 " + where : "无法发送", Toast.LENGTH_SHORT).show();
+            if (cb != null) cb.done(ok);
+            return;
+        }
+        Toast.makeText(ctx, "正在准备图片…", Toast.LENGTH_SHORT).show();
+        SyncEngine.get().fetchImage(ctx, it, uri -> {
+            File f = uri == null ? null : SyncEngine.get().cachedImageFile(ctx, it);
+            if (f == null && uri != null && it.clipId > 0) {   // freshly downloaded: now in the cache by clip id
+                f = SyncEngine.get().cachedImageFile(ctx, it);
+            }
+            if (f == null) {
+                Toast.makeText(ctx, "图片暂时无法获取，无法转发", Toast.LENGTH_SHORT).show();
+                if (cb != null) cb.done(false);
+                return;
+            }
+            byte[] bytes = readAll(f);
+            String mime = f.getName().endsWith(".jpg") ? "image/jpeg" : "image/png";
+            boolean ok = bytes != null && SyncEngine.get().pushImage(ctx, bytes, mime, tid, tname, true);
+            Toast.makeText(ctx, ok ? "图片已发送给 " + where : "无法发送图片", Toast.LENGTH_SHORT).show();
+            if (cb != null) cb.done(ok);
+        });
+    }
+
+    static byte[] readAll(File f) {
+        if (f == null || f.length() > 10L * 1024 * 1024) return null;
+        try (InputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return bos.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+}

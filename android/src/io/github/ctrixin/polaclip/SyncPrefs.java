@@ -17,7 +17,9 @@ public final class SyncPrefs {
     }
 
     public static void setEnabled(Context ctx, boolean v) {
-        prefs(ctx).edit().putBoolean("enabled", v).apply();
+        SharedPreferences.Editor e = prefs(ctx).edit().putBoolean("enabled", v);
+        if (v) e.putString("revoked_note", "");
+        e.apply();
     }
 
     public static String getHubUrl(Context ctx) {
@@ -102,11 +104,36 @@ public final class SyncPrefs {
     public static boolean importPairing(Context ctx, String raw) {
         String[] parsed = parsePairing(raw);
         if (parsed == null) return false;
-        setHubUrl(ctx, parsed[0]);
-        setToken(ctx, parsed[1]);
-        setLastWorkingHub(ctx, "");       // a different hub: forget the old hub's address and sticky target
-        setTarget(ctx, "", "");
-        setEnabled(ctx, true);
+        applyPairing(ctx, parsed[0], parsed[1]);
         return true;
     }
+
+    /** Stores a hub list + token the user has confirmed (deep link / QR / paste dialog, or the LAN PIN exchange). */
+    public static void applyPairing(Context ctx, String hubs, String token) {
+        setHubUrl(ctx, hubs);
+        setToken(ctx, token);
+        setLastWorkingHub(ctx, "");       // a different hub: forget the old hub's address and sticky target
+        setTarget(ctx, "", "");
+        setRevokedNote(ctx, "");
+        setEnabled(ctx, true);
+    }
+
+    /** 「退出同步并清除配对」: no hub, no token, sync off. */
+    public static void clearPairing(Context ctx) {
+        setEnabled(ctx, false);
+        setHubUrl(ctx, "");
+        setToken(ctx, "");
+        setLastWorkingHub(ctx, "");
+        setTarget(ctx, "", "");
+        setRevokedNote(ctx, "");
+    }
+
+    /** Why sync was switched off by the hub ("已被主机断开连接"); empty when it was not. */
+    public static String getRevokedNote(Context ctx) { return prefs(ctx).getString("revoked_note", ""); }
+
+    public static void setRevokedNote(Context ctx, String v) {
+        prefs(ctx).edit().putString("revoked_note", v == null ? "" : v).apply();
+    }
+
+    public static boolean isPaired(Context ctx) { return !getHubUrl(ctx).isEmpty() && !getToken(ctx).isEmpty(); }
 }

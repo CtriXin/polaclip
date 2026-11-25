@@ -59,6 +59,7 @@ public final class ClipSyncService extends Service {
         if (clipboard != null) {
             try { clipboard.addPrimaryClipChangedListener(clipListener); } catch (Exception ignored) {}
         }
+        SyncEngine.get().init(this);
         SyncEngine.get().clearImageCache(this);   // startup sweep of lazily fetched remote images
         SyncEngine.get().addListener(syncListener);
         registerNetworkWatcher();
@@ -120,6 +121,7 @@ public final class ClipSyncService extends Service {
         }
         SyncEngine.get().removeListener(syncListener);
         SyncEngine.get().stop();
+        SyncEngine.get().flushStore();
         if (clipboard != null) {
             try { clipboard.removePrimaryClipChangedListener(clipListener); } catch (Exception ignored) {}
         }
@@ -136,7 +138,12 @@ public final class ClipSyncService extends Service {
 
     private Notification buildNotification(String text) {
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
-        PendingIntent openPi = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), piFlags);
+        // Tapping the notification pops the quick-history sheet over whatever app is in front.
+        Intent quick = new Intent(this, QuickHistoryActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent openPi = PendingIntent.getActivity(this, 0, quick, piFlags);
+        PendingIntent homePi = PendingIntent.getActivity(this, 2,
+                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), piFlags);
         Intent pushIntent = new Intent(this, ClipSyncService.class).setAction(ACTION_PUSH_NOW);
         PendingIntent pushPi = PendingIntent.getService(this, 1, pushIntent, piFlags);
 
@@ -149,6 +156,7 @@ public final class ClipSyncService extends Service {
                 .setOngoing(true)
                 .setContentIntent(openPi)
                 .addAction(new Notification.Action.Builder(null, "发送剪贴板", pushPi).build())
+                .addAction(new Notification.Action.Builder(null, "打开 PolaClip", homePi).build())
                 .build();
     }
 
