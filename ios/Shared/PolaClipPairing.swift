@@ -7,6 +7,9 @@ import Foundation
 ///   - `clipsync://<base64 JSON>` (Clipline-era)
 ///   - `http(s)://host:port/#pair=<token>` (hub mini web page) and legacy `?pair=<token>`
 ///   - raw JSON `{"hub":"…","token":"…"}`
+///   - a bare hub URL plus the token after whitespace / on the next line
+/// `polaclip://e2ee?…` relay invites are recognised (`isE2EEInvite`) but are not a hub pairing: `parse` returns nil.
+/// The canonical vectors in `android/tests/pairing_vectors.tsv` are checked by `ios/tests/run-tests.sh`.
 struct PolaClipPairing: Codable, Equatable {
     let hub: String
     let token: String
@@ -14,13 +17,29 @@ struct PolaClipPairing: Codable, Equatable {
     /// Hub URLs to try in order (a pairing code may carry several, comma-separated).
     var hubCandidates: [String] { hub.split(separator: ",").map { String($0) } }
 
+    private static let stripSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'<>`"))
+
+    /// `polaclip://e2ee?relay=…&room=…&auth=…&key=…` — needs an E2EE-capable client; never applied as a hub pairing.
+    static func isE2EEInvite(_ raw: String?) -> Bool {
+        guard let raw else { return false }
+        let s = raw.trimmingCharacters(in: stripSet).lowercased()
+        return s.hasPrefix("polaclip://e2ee?") || s.hasPrefix("polaclip://e2ee/?") || s == "polaclip://e2ee"
+    }
+
     static func parse(_ raw: String?) -> PolaClipPairing? {
         guard let raw else { return nil }
-        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
+        let s = raw.trimmingCharacters(in: stripSet)
+        guard !s.isEmpty, s.count <= 4096, !isE2EEInvite(s) else { return nil }
         let lower = s.lowercased()
 
         if s.hasPrefix("{") { return decodeJSON(Data(s.utf8)) }
+
+        // "http://host:8765 TOKEN" / two lines: a bare hub URL plus its token.
+        let parts = s.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" || $0 == "\r" }).map(String.init)
+        if parts.count == 2, parts[0].lowercased().hasPrefix("http://") || parts[0].lowercased().hasPrefix("https://") {
+            return make(hub: parts[0], token: parts[1])
+        }
+        guard parts.count == 1 else { return nil }
 
         for scheme in ["polaclip://", "clipsync://"] where lower.hasPrefix(scheme) {
             let rest = String(s.dropFirst(scheme.count))
