@@ -255,11 +255,11 @@ public final class SettingsActivity extends Activity {
         TextView title = ui.label("配对与设置", 22f, ui.text(), true);
         title.setLetterSpacing(-0.02f);
         bar.addView(title);
-        View stripe = ui.polaColorStripe(8, 3f, 2f);
-        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(-2, -2);
+        View dash = ui.vermilionDash(18, 3f);
+        LinearLayout.LayoutParams stLp = (LinearLayout.LayoutParams) dash.getLayoutParams();
         stLp.leftMargin = ui.dp(10);
         stLp.topMargin = ui.dp(2);
-        bar.addView(stripe, stLp);
+        bar.addView(dash);
         outer.addView(bar);
 
         // 3-segment grouped tab switcher

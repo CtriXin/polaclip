@@ -119,11 +119,11 @@ final class ClipCards {
         // Flexible spacer
         chin.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        // Iconic 3-color Polaroid micro-stripe
-        View stripe = ui.polaColorStripe(8, 2.5f, 2);
-        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(-2, -2);
+        // Iconic single #FF5A36 Polaroid Vermilion dash
+        View dash = ui.vermilionDash(18, 2.8f);
+        LinearLayout.LayoutParams stLp = (LinearLayout.LayoutParams) dash.getLayoutParams();
         stLp.rightMargin = ui.dp(compact ? 4 : 8);
-        chin.addView(stripe, stLp);
+        chin.addView(dash);
 
         if (!compact) {
             // Tactile pin toggle button

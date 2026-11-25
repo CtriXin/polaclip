@@ -250,11 +250,11 @@ public final class MainActivity extends Activity {
         title.setLetterSpacing(-0.02f);
         titleRow.addView(title);
 
-        View stripe = ui.polaColorStripe(10, 3.5f, 2.5f);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+        View dash = ui.vermilionDash(22, 3.5f);
+        LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) dash.getLayoutParams();
         slp.leftMargin = ui.dp(10);
         slp.topMargin = ui.dp(4);
-        titleRow.addView(stripe, slp);
+        titleRow.addView(dash);
         left.addView(titleRow);
 
         LinearLayout pill = new LinearLayout(this);
@@ -880,7 +880,7 @@ public final class MainActivity extends Activity {
         sub.setPadding(0, ui.dp(3), 0, 0);
         chinLeft.addView(sub);
         chin.addView(chinLeft, new LinearLayout.LayoutParams(0, -2, 1f));
-        chin.addView(ui.polaColorStripe(12, 4, 2.5f));
+        chin.addView(ui.vermilionDash(24, 4f));
         heroCard.addView(chin);
 
         wrap.addView(heroCard, new LinearLayout.LayoutParams(-1, -2));

@@ -416,20 +416,14 @@ final class Ui {
         sw.setTrackTintList(new ColorStateList(states, new int[]{trackOn, trackOff}));
     }
 
-    /** R2-01 iconic Polaroid three-color capsule micro-stripe (matches iOS PolaColorStripe). */
-    View polaColorStripe(float segW, float hDp, float gapDp) {
-        LinearLayout bar = new LinearLayout(ctx);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        int[] cols = {CORAL, OCHRE, COBALT};
-        for (int i = 0; i < 3; i++) {
-            View seg = new View(ctx);
-            seg.setBackground(round(cols[i], hDp / 2f, 0, 0));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(segW), Math.max(2, dp(hDp)));
-            if (i < 2) lp.rightMargin = dp(gapDp);
-            bar.addView(seg, lp);
-        }
-        return bar;
+    /** Iconic single Polaroid Vermilion (#FF5A36) capsule dash (new unified brand mark). */
+    View vermilionDash(float widthDp, float heightDp) {
+        View dash = new View(ctx);
+        dash.setBackground(round(CORAL, heightDp / 2f, 0, 0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(widthDp), Math.max(2, dp(heightDp)));
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        dash.setLayoutParams(lp);
+        return dash;
     }
 
     /** Tactile Polaroid film sprocket perforations along the left edge of a print well (matches iOS FilmPerforations). */
