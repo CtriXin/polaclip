@@ -36,7 +36,7 @@ final class OnboardingController: NSObject, NSWindowDelegate {
                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             w.titlebarAppearsTransparent = true
             w.title = "欢迎使用 PolaClip"
-            w.contentViewController = NSHostingController(rootView: root)
+            w.contentViewController = NSHostingController(rootView: root.polaTint())
             w.isReleasedWhenClosed = false
             w.delegate = self
             window = w

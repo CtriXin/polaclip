@@ -132,7 +132,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                                     onEdgeChanged: { [weak self] in self?.onEdgeSettingsChanged?() },
                                     onTestShutter: { [weak self] in self?.onTestShutter?() })
             let w = Self.makeWindow(hide: settings.hideFromScreenCapture)
-            w.contentViewController = NSHostingController(rootView: root)
+            w.contentViewController = NSHostingController(rootView: root.polaTint())
             w.isReleasedWhenClosed = false
             w.delegate = self
             window = w
@@ -205,9 +205,9 @@ struct SettingsView: View {
                         .padding(.vertical, 6)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(active ? Color.accentColor.opacity(0.14) : Color.clear)
+                                .fill(active ? Paper.accent.opacity(0.14) : Color.clear)
                         )
-                        .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(active ? Paper.accent : Color.secondary)
                         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)

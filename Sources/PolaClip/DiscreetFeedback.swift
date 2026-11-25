@@ -166,8 +166,8 @@ struct DiscreetCapsuleView: View {
         .padding(.vertical, 6)
         .frame(minWidth: DiscreetFeedback.capsuleWidth, maxWidth: DiscreetFeedback.capsuleWidth + 60)
         .fixedSize()
-        .background(Capsule().fill(.regularMaterial))
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+        .background(Capsule().fill(.thinMaterial))
+        .glassRim(Capsule())
         .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
         .padding(8)
     }

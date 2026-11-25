@@ -13,9 +13,16 @@ enum Paper {
     static let stampRed = Color(red: 0.78, green: 0.16, blue: 0.14)
     static let lineBlue = Color(red: 0.55, green: 0.70, blue: 0.90)
     static let sepia = Color(red: 0.44, green: 0.32, blue: 0.20)
-    static let accent = Color(nsColor: EdgeHandleView.adjustBlue)
+    /// The one PolaClip accent: vermilion #FF5A36, the shutter LED, the COPIED
+    /// stamp and the logo's chin dash. Settings, popups, drawer pills, toggles,
+    /// sliders and primary buttons all tint with it instead of system blue.
+    static let accent = vermilion
+    /// The AppKit twin, for NSAlert / NSButton bezels.
+    static let accentNS = NSColor(srgbRed: 1.0, green: 0x5A / 255.0, blue: 0x36 / 255.0, alpha: 1)
+    /// The accent as a 24-bit hex, shared with the logo, Windows and Android.
+    static let accentHex: UInt32 = 0xFF5A36
     /// Shutter LED / COPIED stamp vermilion #FF5A36.
-    static let vermilion = Color(red: 1.0, green: 0x5A / 255, blue: 0x36 / 255)
+    static let vermilion = Color(.sRGB, red: 1.0, green: 0x5A / 255, blue: 0x36 / 255, opacity: 1)
     static let filmRed = Color(nsColor: .filmRed)
     static let filmAmber = Color(nsColor: .filmAmber)
     static let filmBlue = Color(nsColor: .filmBlue)
@@ -76,7 +83,7 @@ final class FrameBox {
 
 /// A clean archival Polaroid print (DESIGN_SPEC §3.2): true 1:1.2 chassis,
 /// 7 pt paper border on top and sides, the signature 32 pt chin carrying a
-/// 6 pt platform dot, the device and the time over the 2 px tricolour micro-stripe,
+/// 6 pt platform dot, the device and the time over the single vermilion chin dash,
 /// a recessed photo window with a diagonal glass sheen, the vermilion
 /// #FF5A36 corner that peels back on hover, and a ✓ COPIED rubber stamp.
 /// No film sprockets: text, code and links read as paper, not a camera app.
@@ -362,7 +369,7 @@ struct PolaroidCardView: View {
     }
 
     /// The thick chin: platform dot, device and time on the first line; the
-    /// 2 px tricolour micro-stripe and the count / shortcut on the second. The
+    /// single vermilion chin dash and the count / shortcut on the second. The
     /// bottom-right corner stays clear for the vermilion peel.
     private var chin: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -379,7 +386,7 @@ struct PolaroidCardView: View {
                     .fixedSize()
             }
             HStack(alignment: .center, spacing: 4) {
-                FilmStripeMark(ink: ink)
+                ChinDashMark()
                 Spacer(minLength: 2)
                 if item.kind == .text || (item.kind == .secret && revealed), let t = item.text {
                     Text("\(t.count) 字").font(.system(size: 7.5, weight: .medium, design: .monospaced)).foregroundStyle(ink.opacity(0.38))
@@ -405,16 +412,15 @@ struct PolaroidCardView: View {
     }
 }
 
-/// The subtle 2 px red / amber / blue micro-stripe: the chin's only mark.
-struct FilmStripeMark: View {
-    let ink: Color
+/// The chin's only mark: one short #FF5A36 vermilion dash, the same dash
+/// as the logo, README, docs, Windows and Android.
+struct ChinDashMark: View {
+    static let size = CGSize(width: 12, height: 2)
     var body: some View {
-        HStack(spacing: 1) {
-            Rectangle().fill(Paper.filmRed).frame(width: 6, height: 2)
-            Rectangle().fill(Paper.filmAmber).frame(width: 6, height: 2)
-            Rectangle().fill(Paper.filmBlue).frame(width: 6, height: 2)
-        }
-        .accessibilityHidden(true)
+        Capsule()
+            .fill(Paper.vermilion)
+            .frame(width: Self.size.width, height: Self.size.height)
+            .accessibilityHidden(true)
     }
 }
 

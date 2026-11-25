@@ -243,10 +243,13 @@ struct DrawerRootView: View {
     var cardSize: CGSize = PolaroidCardView.traySize
 
     var body: some View {
-        switch model.layout {
-        case .top: TopTrayView(model: model, store: store, sync: sync, size: size, cardSize: cardSize)
-        case .side: DrawerView(model: model, store: store, sync: sync, width: size.width)
+        Group {
+            switch model.layout {
+            case .top: TopTrayView(model: model, store: store, sync: sync, size: size, cardSize: cardSize)
+            case .side: DrawerView(model: model, store: store, sync: sync, width: size.width)
+            }
         }
+        .polaTint()
     }
 }
 
@@ -276,12 +279,8 @@ struct DrawerView: View {
             footer
         }
         .frame(width: width)
-        .overlay {
-            // The hairline edge, drawn inside the glass instead of on the layer.
-            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .circular)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
-                .allowsHitTesting(false)
-        }
+        // Specular highlight + luminous hairline, drawn inside the glass instead of on the layer.
+        .glassRim(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .circular))
         .overlay {
             if model.drawerDropTargeted {
                 RoundedRectangle(cornerRadius: 22)
@@ -479,19 +478,24 @@ struct DevicePortsBar: View {
     }
 }
 
-/// The small polaroid mark at the top of the drawer, what the breathing dot
-/// grows into.
+/// The small PolaClip mark at the top of the drawer, what the breathing dot
+/// grows into: the final brand glyph (eyelet clip over a square card, three
+/// lines) on a paper face, with the single vermilion chin dash.
 struct BrandMark: View {
     var body: some View {
         Canvas { ctx, size in
-            let w = size.width, h = size.height
-            let back = CGRect(x: w * 0.30, y: h * 0.02, width: w * 0.62, height: h * 0.72)
-            ctx.stroke(Path(roundedRect: back, cornerRadius: 2), with: .color(.secondary), lineWidth: 1.2)
-            let front = CGRect(x: w * 0.08, y: h * 0.2, width: w * 0.62, height: h * 0.76)
-            ctx.fill(Path(roundedRect: front, cornerRadius: 2), with: .color(Paper.light))
-            ctx.stroke(Path(roundedRect: front, cornerRadius: 2), with: .color(.primary), lineWidth: 1.3)
-            let photo = CGRect(x: front.minX + 2.2, y: front.minY + 2.2, width: front.width - 4.4, height: front.height * 0.6)
-            ctx.fill(Path(photo), with: .color(Paper.accent))
+            let k = min(size.width, size.height) / MenuBarIcon.size.width
+            ctx.scaleBy(x: k, y: k)
+            let face = CGRect(x: 2.35, y: 4.0, width: 13.3, height: 12.6)
+            ctx.fill(Path(roundedRect: face, cornerRadius: 1), with: .color(Paper.light))
+            ctx.stroke(Path(MenuBarIcon.card().cgPath), with: .color(.primary),
+                       style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
+            for line in MenuBarIcon.lines {
+                ctx.fill(Path(roundedRect: line, cornerRadius: line.height / 2), with: .color(Paper.inkLight))
+            }
+            ctx.fill(Path(MenuBarIcon.clip().cgPath), with: .color(.primary), style: FillStyle(eoFill: true))
+            let dash = MenuBarIcon.chinDash
+            ctx.fill(Path(roundedRect: dash, cornerRadius: dash.height / 2), with: .color(Paper.vermilion))
         }
     }
 }
@@ -539,8 +543,8 @@ struct PreviewView: View {
         .padding(12)
         .frame(width: item.kind == .image ? nil : 360)
         .fixedSize(horizontal: item.kind == .image, vertical: true)
-        .background(RoundedRectangle(cornerRadius: 14).fill(.regularMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.thinMaterial))
+        .glassRim(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -563,8 +567,8 @@ struct ToastView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(Capsule().fill(.regularMaterial))
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+        .background(Capsule().fill(.thinMaterial))
+        .glassRim(Capsule())
         .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
         .fixedSize()
     }

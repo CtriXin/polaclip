@@ -25,19 +25,9 @@ struct TopTrayView: View {
             stripView
         }
         .frame(width: size.width, height: size.height)
-        .overlay(alignment: .top) {
-            // Top micro-highlight along the glass edge.
-            LinearGradient(colors: [.white.opacity(0.16), .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: 10)
-                .allowsHitTesting(false)
-        }
         .clipShape(RoundedRectangle(cornerRadius: TrayLayout.cornerRadius, style: .circular))
-        .overlay {
-            // The hairline edge, drawn inside the glass instead of on the layer.
-            RoundedRectangle(cornerRadius: TrayLayout.cornerRadius, style: .circular)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
-                .allowsHitTesting(false)
-        }
+        // Specular highlight + luminous hairline, drawn inside the glass instead of on the layer.
+        .glassRim(RoundedRectangle(cornerRadius: TrayLayout.cornerRadius, style: .circular))
         .overlay {
             if model.drawerDropTargeted {
                 RoundedRectangle(cornerRadius: 20)
