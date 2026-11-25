@@ -194,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setUpStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = MenuBarIcon.make()
-        statusItem.button?.toolTip = "PolaClip 拍立贴"
+        statusItem.button?.toolTip = "PolaClip 拍立贴 \(AppIdentity.versionDisplay)"
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -234,6 +234,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
         menu.addItem(.separator())
+        let ver = NSMenuItem(title: "PolaClip \(AppIdentity.versionDisplay)", action: nil, keyEquivalent: "")
+        ver.isEnabled = false
+        menu.addItem(ver)
         let quit = NSMenuItem(title: "退出 PolaClip", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
     }

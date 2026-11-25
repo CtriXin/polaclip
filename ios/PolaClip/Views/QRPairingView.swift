@@ -15,19 +15,27 @@ struct QRPairingView: View {
         case privacy = "剪贴与隐私"
         case advanced = "高级与设备"
         var id: String { rawValue }
+        func title(isPaired: Bool) -> String {
+            self == .pairing && isPaired ? "同步状态" : rawValue
+        }
     }
 
     @EnvironmentObject private var sync: PolaClipSyncClient
     @StateObject private var lan = LanHostBrowser()
     @State private var tab: Tab = .pairing
     @State private var code = ""
-    @State private var status = "在电脑上打开「添加设备」，扫描二维码或选择附近的主机"
+    @State private var status = "在电脑上打开「添加设备」，点击下方按钮扫码或选择附近的主机"
     @State private var pending: PendingPairing?
+    /// Queued from the on-demand camera sheet so the confirmation alert presents cleanly after sheet dismissal.
+    @State private var pendingAfterScan: PendingPairing?
+    @State private var showScanner = false
+    @State private var showRepairTools = false
     /// Bumped to re-arm the single-shot scanner after a cancelled confirmation.
     @State private var scanGeneration = 0
     @State private var deviceNameDraft = ""
     @State private var relayDraft = ""
     @State private var showUnpairConfirm = false
+    @State private var copiedVersion = false
 
     @AppStorage(PolaClipSyncClient.syncSecretsKey, store: PolaClipSharedStore.defaults) private var syncSecrets = false
     @AppStorage(PolaClipSyncClient.stripMarkdownKey, store: PolaClipSharedStore.defaults) private var stripMarkdown = true
@@ -55,12 +63,13 @@ struct QRPairingView: View {
                         case .pairing:
                             if sync.isPaired {
                                 currentGroupCard
+                                repairDisclosureCard
                             } else {
                                 unpairedIntroCard
+                                scanEntryCard
+                                nearbyHostsCard
+                                manualPairingCard
                             }
-                            nearbyHostsCard
-                            viewfinderCard
-                            manualPairingCard
                         case .privacy:
                             clipboardPrivacyCard
                             keyboardGuideCard
@@ -68,6 +77,7 @@ struct QRPairingView: View {
                             deviceIdentityCard
                             relayCard
                             supportedFormatsCard
+                            aboutCard
                             if sync.isPaired { disconnectCard }
                         }
                     }
@@ -78,14 +88,27 @@ struct QRPairingView: View {
                 .scrollDismissesKeyboard(.interactively)
             }
         }
-        .navigationTitle("配对与设置")
+        .navigationTitle(sync.isPaired ? "同步与设置" : "配对与设置")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             deviceNameDraft = sync.displayDeviceName
             relayDraft = sync.userRelay
-            lan.start()
+            updateLanBrowsing()
         }
         .onDisappear { lan.stop() }
+        .onChange(of: showRepairTools) { _, _ in updateLanBrowsing() }
+        .onChange(of: sync.isPaired) { _, paired in
+            if paired { showRepairTools = false }
+            updateLanBrowsing()
+        }
+        .sheet(isPresented: $showScanner, onDismiss: {
+            if let next = pendingAfterScan {
+                pendingAfterScan = nil
+                pending = next
+            }
+        }) {
+            scannerSheet
+        }
         .pairingConfirmation($pending, sync: sync) { ok, target in
             if ok { status = "正在与 \(target) 配对，请在电脑上输入本机显示的校验码" } else { status = "已取消，未更改配对"; scanGeneration += 1 }
         }
@@ -100,6 +123,14 @@ struct QRPairingView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("退出后将停止同步，并从本机 Keychain 删除该组的全部密钥。之后需要在电脑上重新「添加设备」才能再次加入。")
+        }
+    }
+
+    private func updateLanBrowsing() {
+        if !sync.isPaired || showRepairTools {
+            lan.start()
+        } else {
+            lan.stop()
         }
     }
 
@@ -122,7 +153,7 @@ struct QRPairingView: View {
                 Button {
                     withAnimation(.snappy(duration: 0.2)) { tab = item }
                 } label: {
-                    Text(item.rawValue)
+                    Text(item.title(isPaired: sync.isPaired))
                         .font(.caption.weight(.bold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
@@ -162,11 +193,12 @@ struct QRPairingView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text("① 在主力电脑上点击「添加新设备」 → ② 用下方取景框扫码或点附近主机 → ③ 在电脑输入本机显示的 6 位校验码即可加密入组。")
+            Text("① 在主力电脑上点击「添加新设备」 → ② 点击下方「打开相机扫码」或选附近主机 → ③ 在电脑输入本机显示的 6 位校验码即可加密入组。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineSpacing(3)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.coral.opacity(0.28), lineWidth: 1))
@@ -255,6 +287,7 @@ struct QRPairingView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
@@ -320,34 +353,69 @@ struct QRPairingView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
     }
 
-    private var viewfinderCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ZStack {
-                QRScannerView(generation: scanGeneration) { raw in intake(raw) }
-                    .frame(height: 210)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                ViewfinderOverlay()
-                    .padding(32)
-                    .allowsHitTesting(false)
-
-                VStack {
-                    Spacer()
-                    Text("扫描电脑「添加设备」窗口里的二维码")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.black.opacity(0.55), in: Capsule())
-                        .padding(.bottom, 12)
-                }
-                .allowsHitTesting(false)
+    /// Collapsed re-pairing drawer shown when the phone is already paired:
+    /// keeps the paired screen clean and avoids activating the camera or LAN browser unless needed.
+    private var repairDisclosureCard: some View {
+        DisclosureGroup(isExpanded: $showRepairTools) {
+            VStack(alignment: .leading, spacing: 12) {
+                scanEntryCard
+                nearbyHostsCard
+                manualPairingCard
             }
+            .padding(.top, 12)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "qrcode.viewfinder")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(PolaTheme.coral)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("更换或重新配对同步组")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(PolaTheme.ink)
+                    Text("扫码加入新电脑、选择附近主机或粘贴配对链接")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .tint(PolaTheme.coral)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+    }
+
+    /// On-demand QR entry card — the camera is NEVER opened until the user explicitly taps the button.
+    private var scanEntryCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("扫码加入同步组", systemImage: "qrcode.viewfinder")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(PolaTheme.ink)
+
+            Text("在电脑上打开「添加设备」后，点下方按钮开启相机扫描二维码即可安全入组。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineSpacing(2)
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                scanGeneration += 1
+                showScanner = true
+            } label: {
+                Label(sync.isPaired ? "打开相机扫码重新配对" : "打开相机扫码加入", systemImage: "camera.viewfinder")
+                    .font(.subheadline.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(PolaTheme.coral, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
 
             HStack(spacing: 6) {
                 Image(systemName: "info.circle")
@@ -359,10 +427,47 @@ struct QRPairingView: View {
                     .lineLimit(3)
             }
         }
-        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
-        .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
+    }
+
+    private var scannerSheet: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+
+                QRScannerView(generation: scanGeneration) { raw in
+                    intake(raw, fromScanner: true)
+                }
+                .ignoresSafeArea()
+
+                ViewfinderOverlay()
+                    .frame(width: 240, height: 240)
+                    .allowsHitTesting(false)
+
+                VStack {
+                    Spacer()
+                    Text("对准电脑「添加设备」窗口里的二维码")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.black.opacity(0.62), in: Capsule())
+                        .padding(.bottom, 34)
+                }
+                .allowsHitTesting(false)
+            }
+            .navigationTitle("扫描配对二维码")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showScanner = false }
+                }
+            }
+            .toolbarBackground(.visible, for: .navigationBar)
+        }
     }
 
     private var manualPairingCard: some View {
@@ -412,6 +517,7 @@ struct QRPairingView: View {
                 .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
@@ -451,6 +557,7 @@ struct QRPairingView: View {
             }
             .tint(PolaTheme.coral)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
@@ -467,6 +574,7 @@ struct QRPairingView: View {
                 .foregroundStyle(.secondary)
                 .lineSpacing(3)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
@@ -506,6 +614,7 @@ struct QRPairingView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
@@ -566,6 +675,7 @@ struct QRPairingView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
@@ -581,6 +691,56 @@ struct QRPairingView: View {
                 .foregroundStyle(.secondary)
                 .lineSpacing(3)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+    }
+
+    private var appVersionDisplay: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
+        return "v\(short) (Build \(build))"
+    }
+
+    private var aboutCard: some View {
+        let bundleID = Bundle.main.bundleIdentifier ?? "io.github.ctrixin.polaclip"
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Label("关于 PolaClip", systemImage: "info.circle.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(PolaTheme.ink)
+                Spacer()
+                Text(appVersionDisplay)
+                    .font(.system(.caption2, design: .monospaced).weight(.bold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(PolaTheme.coral.opacity(0.12), in: Capsule())
+                    .overlay(Capsule().strokeBorder(PolaTheme.coral.opacity(0.28), lineWidth: 0.6))
+                    .foregroundStyle(PolaTheme.coral)
+            }
+
+            Text("Protocol v3 · 端到端加密 · \(bundleID)")
+                .font(.system(.caption2, design: .monospaced))
+                .foregroundStyle(.secondary)
+
+            Button {
+                UIPasteboard.general.string = "PolaClip \(appVersionDisplay) · Protocol v3 E2EE · iOS · \(bundleID)"
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                copiedVersion = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copiedVersion = false }
+            } label: {
+                Label(copiedVersion ? "已复制版本信息 ✓" : "复制版本信息", systemImage: copiedVersion ? "checkmark" : "doc.on.doc")
+                    .font(.caption.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+                    .foregroundStyle(PolaTheme.ink)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
@@ -603,13 +763,19 @@ struct QRPairingView: View {
     // MARK: - Pairing intake (single-shot scanner: true stops the camera)
 
     @discardableResult
-    private func intake(_ raw: String) -> Bool {
+    private func intake(_ raw: String, fromScanner: Bool = false) -> Bool {
         switch PairingIntake.evaluate(raw) {
         case .pending(let p):
-            pending = p
+            if fromScanner {
+                pendingAfterScan = p
+                showScanner = false
+            } else {
+                pending = p
+            }
             return true
         case .notice(let n):
             status = n
+            if fromScanner { showScanner = false }
             return false
         case .ignore:
             status = "无法识别的配对内容"

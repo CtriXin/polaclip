@@ -244,6 +244,7 @@ struct GeneralTab: View {
     @ObservedObject var settings: PolaSettings
     var onRerunOnboarding: () -> Void
     var onShortcutChanged: () -> Void
+    @State private var copiedVersion = false
 
     var body: some View {
         Form {
@@ -279,6 +280,33 @@ struct GeneralTab: View {
             Section("反馈") {
                 Toggle("触发时播放轻提示音", isOn: $settings.sound)
                 FeedbackModePicker(settings: settings)
+            }
+            Section("关于 PolaClip") {
+                LabeledContent("当前版本") {
+                    Text(AppIdentity.versionDisplay)
+                        .font(.system(.body, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+                LabeledContent("同步协议") {
+                    Text("Protocol v3 · 端到端加密")
+                        .foregroundStyle(.secondary)
+                }
+                LabeledContent("应用标识") {
+                    Text(AppIdentity.bundleID)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                HStack {
+                    Spacer()
+                    Button(copiedVersion ? "已复制版本信息 ✓" : "复制版本信息") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(AppIdentity.aboutCopyText, forType: .string)
+                        copiedVersion = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copiedVersion = false }
+                    }
+                    .controlSize(.small)
+                }
             }
         }
         .formStyle(.grouped)

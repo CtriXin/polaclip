@@ -5,6 +5,17 @@ using Forms = System.Windows.Forms;
 
 namespace PolaClip
 {
+    static class AppVersionInfo
+    {
+        public const string AppName = "PolaClip";
+        public const string Version = "1.0.0";
+        public const string Build = "6";
+        public const string BundleId = "io.github.ctrixin.polaclip";
+        public const string Protocol = "Protocol v3 · 端到端加密";
+        public static string VersionDisplay { get { return "v" + Version + " (Build " + Build + ")"; } }
+        public static string AboutCopyText { get { return AppName + " " + VersionDisplay + " · Protocol v3 E2EE · Windows · " + BundleId; } }
+    }
+
     enum ClipKind { Text, Image }
 
     enum PlacementMode { Top, Left, Right, Both }

@@ -728,7 +728,7 @@ namespace PolaClip
         void SetUpTray()
         {
             tray.Icon = TrayIcon;
-            tray.Text = "PolaClip 拍立贴";
+            tray.Text = "PolaClip 拍立贴 " + AppVersionInfo.VersionDisplay;
             tray.Visible = true;
             tray.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) ToggleDrawer(); };
 
@@ -771,6 +771,7 @@ namespace PolaClip
                 captureItem.Checked = Privacy.ExcludeFromCapture;
             };
             menu.Items.Add(new Forms.ToolStripSeparator());
+            menu.Items.Add(new Forms.ToolStripMenuItem("PolaClip " + AppVersionInfo.VersionDisplay) { Enabled = false });
             add("退出 PolaClip", () => Application.Current.Shutdown());
             tray.ContextMenuStrip = menu;
         }

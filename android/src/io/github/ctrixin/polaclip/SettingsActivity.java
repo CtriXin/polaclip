@@ -885,12 +885,47 @@ public final class SettingsActivity extends Activity {
         hist.addView(clear, ui.fullWidth(8));
         col.addView(hist);
 
-        TextView about = ui.label("PolaClip · 拍立得暗袋 · io.github.ctrixin.polaclip", 11.5f, ui.faint(), false);
-        about.setGravity(Gravity.CENTER);
-        about.setPadding(0, ui.dp(8), 0, 0);
-        col.addView(about);
+        col.addView(sectionLabel("关于 PolaClip", 4));
+        LinearLayout aboutCard = ui.panel();
+        final String versionLabel = appVersionDisplay();
+        LinearLayout verHeader = new LinearLayout(this);
+        verHeader.setOrientation(LinearLayout.HORIZONTAL);
+        verHeader.setGravity(Gravity.CENTER_VERTICAL);
+        verHeader.addView(ui.label("PolaClip 拍立贴（Android）", 14.5f, ui.text(), true),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView verPill = ui.label(versionLabel, 11.5f, Ui.CORAL, true);
+        verPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        verPill.setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3));
+        verPill.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 26), 8, Ui.withAlpha(Ui.CORAL, 72), 1));
+        verHeader.addView(verPill);
+        aboutCard.addView(verHeader);
+
+        TextView aboutMeta = ui.label("Protocol v3 · 端到端加密 · " + getPackageName(), 11.5f, ui.muted(), false);
+        aboutMeta.setPadding(0, ui.dp(6), 0, ui.dp(10));
+        aboutCard.addView(aboutMeta);
+
+        LinearLayout btnCopyVer = ui.actionButton(R.drawable.ic_copy, "复制版本信息", 0);
+        btnCopyVer.setOnClickListener(v -> {
+            String info = "PolaClip " + versionLabel + " · Protocol v3 E2EE · Android · " + getPackageName();
+            SyncEngine.get().writeClipboardText(info);
+            Toast.makeText(this, "已复制版本信息", Toast.LENGTH_SHORT).show();
+        });
+        aboutCard.addView(btnCopyVer);
+        col.addView(aboutCard);
 
         return col;
+    }
+
+    @SuppressWarnings("deprecation")
+    private String appVersionDisplay() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            long code = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            String name = pi.versionName != null ? pi.versionName : "dev";
+            return "v" + name + " (Build " + code + ")";
+        } catch (Exception e) {
+            return "v1.0.0";
+        }
     }
 
     private EditText styledInput(String hint, int inputType) {
@@ -1097,10 +1132,12 @@ public final class SettingsActivity extends Activity {
         statusView.setText("状态：" + eng.getStatus());
         statusView.setTextColor(eng.isConnected() ? ui.green() : ui.muted());
 
-        // Tab indicator dots: emerald when connected on Tab 0, coral when permissions pending on Tab 1
+        String revoked = SyncPrefs.getRevokedNote(this);
+
+        // Tab indicator dots: only badge Tab 0 when auth is revoked (never a misleading green dot when online)
         if (tabDots != null && tabDots.length >= 2) {
-            tabDots[TAB_CONNECT].setBackground(ui.dot(eng.isConnected() ? Ui.EMERALD : Ui.OCHRE));
-            tabDots[TAB_CONNECT].setVisibility(paired ? View.VISIBLE : View.GONE);
+            tabDots[TAB_CONNECT].setBackground(ui.dot(Ui.DANGER));
+            tabDots[TAB_CONNECT].setVisibility(!revoked.isEmpty() ? View.VISIBLE : View.GONE);
         }
 
         if (paired) {
@@ -1114,7 +1151,6 @@ public final class SettingsActivity extends Activity {
             routeBadge.setVisibility(View.GONE);
         }
 
-        String revoked = SyncPrefs.getRevokedNote(this);
         revokedView.setVisibility(revoked.isEmpty() ? View.GONE : View.VISIBLE);
         revokedView.setText(revoked + (paired ? "" : " · 请重新配对"));
         leaveBtn.setVisibility(paired ? View.VISIBLE : View.GONE);

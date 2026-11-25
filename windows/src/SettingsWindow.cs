@@ -300,6 +300,56 @@ namespace PolaClip
 
             c2.Children.Add(mt.SubText("全局快捷键：Ctrl + Alt + P 随时呼出 / 收起暗盒；Esc 立即收起。\n配置与加密常驻库位置：%APPDATA%\\PolaClip。", new Thickness(0, 4, 0, 0)));
             root.Children.Add(mt.CardBox(c2));
+
+            // Card 3: About / Version info
+            var c3 = new StackPanel();
+            c3.Children.Add(mt.SectionHeader("关于 PolaClip"));
+            var verRow = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
+            var verBadge = new Border
+            {
+                Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x28, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x18, 0xFF, 0x5A, 0x36)),
+                BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x66, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x44, 0xFF, 0x5A, 0x36)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 3, 8, 3),
+                Child = new TextBlock
+                {
+                    Text = AppVersionInfo.VersionDisplay,
+                    FontFamily = ModernTheme.MonoFont,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ModernTheme.B(mt.Brand)
+                }
+            };
+            DockPanel.SetDock(verBadge, Dock.Right);
+            verRow.Children.Add(verBadge);
+            verRow.Children.Add(new TextBlock
+            {
+                Text = "PolaClip 拍立贴（Windows）",
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            c3.Children.Add(verRow);
+            c3.Children.Add(mt.SubText(AppVersionInfo.Protocol + "  ·  " + AppVersionInfo.BundleId, new Thickness(0, 0, 0, 10)));
+            Button copyVerBtn = null;
+            copyVerBtn = mt.SecondaryButton("复制版本信息", () =>
+            {
+                try
+                {
+                    ClipboardWatcher.IgnoreNext();
+                    Clipboard.SetText(AppVersionInfo.AboutCopyText);
+                    if (copyVerBtn != null) copyVerBtn.Content = "已复制版本信息 ✓";
+                    var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.6) };
+                    t.Tick += delegate { t.Stop(); if (copyVerBtn != null) copyVerBtn.Content = "复制版本信息"; };
+                    t.Start();
+                }
+                catch (Exception) { }
+            }, 32);
+            copyVerBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            c3.Children.Add(copyVerBtn);
+            root.Children.Add(mt.CardBox(c3));
             return root;
         }
 

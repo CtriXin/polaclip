@@ -547,15 +547,19 @@ public final class MainActivity extends Activity {
         statusText.setText(text);
         statusText.setTextColor(revoked ? Ui.DANGER : ui.muted());
 
-        // Update floating circular settings button + live top-right connection dot
+        // Update floating circular settings button — only badge on actionable auth errors (never a misleading green dot)
         Object[] refs = (Object[]) topCircleBtn.getTag();
         if (refs != null) {
             ImageView iv = (ImageView) refs[0];
             View dot = (View) refs[1];
             iv.setImageResource(R.drawable.ic_settings);
             iv.setColorFilter(ui.text(), PorterDuff.Mode.SRC_IN);
-            dot.setBackground(ui.oval(dotColor, ui.bg(), 2));
-            dot.setVisibility(View.VISIBLE);
+            if (revoked) {
+                dot.setBackground(ui.oval(Ui.DANGER, ui.bg(), 2));
+                dot.setVisibility(View.VISIBLE);
+            } else {
+                dot.setVisibility(View.GONE);
+            }
         }
     }
 

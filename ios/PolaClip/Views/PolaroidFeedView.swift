@@ -366,11 +366,13 @@ struct PolaroidFeedView: View {
                         .overlay(Circle().strokeBorder(PolaTheme.hairline, lineWidth: 1))
                         .shadow(color: .black.opacity(0.07), radius: 8, y: 3)
 
-                    Circle()
-                        .fill(statusDotColor)
-                        .frame(width: 10, height: 10)
-                        .overlay(Circle().stroke(PolaTheme.paper, lineWidth: 2))
-                        .offset(x: 1, y: -1)
+                    if sync.authProblem != nil {
+                        Circle()
+                            .fill(Color.red)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(PolaTheme.paper, lineWidth: 2))
+                            .offset(x: 1, y: -1)
+                    }
                 }
             }
             .buttonStyle(.plain)

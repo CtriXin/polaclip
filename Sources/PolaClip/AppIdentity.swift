@@ -16,6 +16,23 @@ enum AppIdentity {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
 
+    static var build: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
+    }
+
+    static var gitCommit: String {
+        Bundle.main.object(forInfoDictionaryKey: "PolaClipGitCommit") as? String ?? ""
+    }
+
+    static var versionDisplay: String {
+        let base = "v\(version) (Build \(build))"
+        return gitCommit.isEmpty ? base : "\(base) · \(gitCommit)"
+    }
+
+    static var aboutCopyText: String {
+        "\(appName) \(versionDisplay) · Protocol v3 E2EE · macOS · \(bundleID)"
+    }
+
     /// The app's own preferences domain. Inside the bundle that is simply
     /// `.standard`; run from `swift run` it still writes to the PolaClip
     /// domain instead of a domain named after the bare executable.
