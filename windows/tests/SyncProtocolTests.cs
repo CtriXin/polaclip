@@ -131,8 +131,8 @@ static class SyncProtocolTests
         Check(c != null && c.Hub == "http://192.168.1.5:8765" && c.Token == "t0k/en", "pair: polaclip://pair?hub=..&token=.. (macOS 2.1 format)");
         var d = SyncProtocol.ParsePairing("https://hub.example.com/#pair=secretTok");
         Check(d != null && d.Hub == "https://hub.example.com" && d.Token == "secretTok", "pair: /#pair=<token> web link");
-        var d2 = SyncProtocol.ParsePairing("http://192.168.1.5:8765/sub/#pair=a%20b&x=1");
-        Check(d2 != null && d2.Hub == "http://192.168.1.5:8765/sub" && d2.Token == "a b", "pair: /#pair= with port, path and escapes");
+        var d2 = SyncProtocol.ParsePairing("http://192.168.1.5:8765/sub/#pair=a%2Bb&x=1");
+        Check(d2 != null && d2.Hub == "http://192.168.1.5:8765/sub" && d2.Token == "a+b", "pair: /#pair= with port, path and escapes");
         var d3 = SyncProtocol.ParsePairing("http://h.example:8765/?pair=qTok");
         Check(d3 != null && d3.Token == "qTok" && d3.Hub == "http://h.example:8765", "pair: ?pair=<token> query");
         var e = SyncProtocol.ParsePairing(json);

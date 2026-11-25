@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Runs the platform-independent logic tests (zipper, discreet feedback, SyncTemp LRU, hub outbox,
-# Protocol v2.1, E2EE RelayCrypto, MarkdownStripper, PinboardStore) with a .NET SDK on macOS/Linux.
+# Protocol v2.1, E2EE RelayCrypto, MarkdownStripper, PinboardStore, 29 shared pairing vectors,
+# and Falbe security audit tests) with a .NET SDK on macOS/Linux.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DOTNET="${DOTNET_ROOT:+$DOTNET_ROOT/}dotnet"
+export PAIRING_VECTORS_TSV="$PWD/../android/tests/pairing_vectors.tsv"
 T="$(mktemp -d)"
 cleanup() {
   local ts
@@ -28,6 +30,8 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/tests/PrivacyTests.cs" />
   <Compile Include="$PWD/tests/SyncProtocolTests.cs" />
   <Compile Include="$PWD/tests/FeatureTests.cs" />
+  <Compile Include="$PWD/tests/PairingVectorsTests.cs" />
+  <Compile Include="$PWD/tests/SecurityAuditTests.cs" />
 </ItemGroup></Project>
 CS
 "$DOTNET" run --project "$T/t.csproj" -v q

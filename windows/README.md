@@ -15,7 +15,7 @@ Native Windows 10/11 client for **PolaClip（拍立贴）** — zero external SD
   - One-click Sydney public blind relay room (`https://polaclip.evilsngx.ccwu.cc`): relay forwards ciphertext only and never stores, decrypts, or intercepts data; keys live solely in local DPAPI.
   - Automatically prefers 250ms LAN direct delivery (`⚡ 局域网直连`) when peers share a LAN/Tailscale network, falling back seamlessly to `☁️ E2EE 加密中继`.
 - **Screen-Capture & Clipboard Privacy**:
-  - All windows enable `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`.
+  - Optional screen-capture exclusion (`SetWindowDisplayAffinity` / `WDA_EXCLUDEFROMCAPTURE`): off by default on Windows so remote-desktop tools remain visible, with a 1-click live toggle in the tray menu and Settings → 常驻与隐私.
   - Restrained `3 px` warm vermilion top-edge breathing glow (`BreathOnly` default) with 3 independent triggers and multi-screen scope.
   - Remote clips, secrets, pairing codes, and OTPs carry Windows clipboard history & cloud-clipboard exclusion flags; secrets are never synced by default and always display a fixed-length uniform mask.
 

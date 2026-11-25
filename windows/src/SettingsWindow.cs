@@ -830,7 +830,7 @@ namespace PolaClip
             // Card 1: Restrained Top-Edge Breathing Glow
             var c1 = new StackPanel();
             c1.Children.Add(mt.SectionHeader("防投屏提醒与顶边微光呼吸"));
-            c1.Children.Add(mt.SubText("全窗口均启用 Windows 防投屏保护（WDA_EXCLUDEFROMCAPTURE），录屏或会议共享屏幕时不会泄露任何暗盒与微光内容。"));
+            c1.Children.Add(mt.SubText("暗盒默认不自动弹出。需要会议共享屏幕或录屏时，可在下方或托盘菜单一键开启「防投屏隐藏窗口（WDA_EXCLUDEFROMCAPTURE）」（默认关闭以兼容 UU 远程等远控软件）。"));
 
             int fbIdx = Privacy.Mode == SyncFeedbackMode.BreathOnly ? 0 : (Privacy.Mode == SyncFeedbackMode.Capsule ? 1 : 2);
             var fbSeg = mt.SegmentedControl(new[] { "顶边微光呼吸（默认）", "微光 + 脱敏胶囊", "完全静音" }, fbIdx, idx =>

@@ -81,6 +81,11 @@ namespace PolaClip
                 else if (Privacy.Mode == SyncFeedbackMode.BreathOnly)
                     topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
             });
+            sync.OnNotice = msg => Dispatch(() =>
+            {
+                if (Privacy.Mode != SyncFeedbackMode.Silent)
+                    capsule.Present(PreferredZone(), msg, 2600);
+            });
             sync.StartIfEnabled();
 
             zipper.StateChanged += OnZipperState;
@@ -560,7 +565,7 @@ namespace PolaClip
         /// Falbe audit #3: remote clips and secrets ALWAYS carry the 3 Windows privacy exclusion formats.
         void WriteClipboard(ClipItem item, bool stripMarkdown)
         {
-            bool concealed = !item.IsLocal || item.Secret;
+            bool concealed = ClipboardPrivacy.ShouldConceal(item.IsLocal, item.Secret);
             if (item.Kind == ClipKind.Text)
             {
                 string payload = (stripMarkdown && !item.Secret) ? MarkdownStripper.Strip(item.Text) : item.Text;
@@ -587,8 +592,6 @@ namespace PolaClip
 
         void HandleExternalDrop(IDataObject data, RemoteDevice dev)
         {
-            string tid = dev == null ? sync.StickyTargetId : (dev.Id ?? "");
-            string tname = dev == null ? sync.StickyTargetName : (dev.Name ?? "");
             try
             {
                 if (data.GetDataPresent(DataFormats.FileDrop))
@@ -600,7 +603,9 @@ namespace PolaClip
                             byte[] png = TryLoadImageFile(f);
                             if (png == null) continue;
                             AddHistory(new ClipItem { Kind = ClipKind.Image, Png = png, IsLocal = true, Device = sync.DeviceName, DeviceId = sync.DeviceId, Platform = "windows" });
-                            sync.PushImage(png, tid, tname);
+                            // Falbe re-review #4: when dev == null, route through sync.PushImage(png) so offline sticky target stages & notifies!
+                            if (dev == null) sync.PushImage(png);
+                            else sync.PushImage(png, dev.Id ?? "", dev.Name ?? "");
                         }
                     return;
                 }
@@ -610,7 +615,8 @@ namespace PolaClip
                     if (!string.IsNullOrWhiteSpace(text))
                     {
                         AddHistory(new ClipItem { Kind = ClipKind.Text, Text = text, IsLocal = true, Device = sync.DeviceName, DeviceId = sync.DeviceId, Platform = "windows", Secret = SecretDetector.LooksSecret(text) });
-                        sync.PushText(text, tid, tname);
+                        if (dev == null) sync.PushText(text);
+                        else sync.PushText(text, dev.Id ?? "", dev.Name ?? "");
                     }
                     return;
                 }
@@ -619,7 +625,8 @@ namespace PolaClip
                 {
                     byte[] png = ClipboardWatcher.EncodePng(bmp);
                     AddHistory(new ClipItem { Kind = ClipKind.Image, Png = png, IsLocal = true, Device = sync.DeviceName, DeviceId = sync.DeviceId, Platform = "windows" });
-                    sync.PushImage(png, tid, tname);
+                    if (dev == null) sync.PushImage(png);
+                    else sync.PushImage(png, dev.Id ?? "", dev.Name ?? "");
                 }
             }
             catch (Exception ex) { Trace.Write("drop failed: " + ex.Message); }
@@ -815,8 +822,22 @@ namespace PolaClip
                 Controller controller = null;
                 app.Startup += delegate
                 {
-                    controller = new Controller();
-                    if (openSettingsOnStart) controller.ShowSettings(0);
+                    try
+                    {
+                        controller = new Controller();
+                        if (openSettingsOnStart) controller.ShowSettings(0);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log(ex);
+                        try
+                        {
+                            MessageBox.Show("PolaClip 启动失败：\n" + ex.Message + "\n\n详细日志已写入：%APPDATA%\\PolaClip\\error.log",
+                                "PolaClip 启动失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                        }
+                        catch (Exception) { }
+                        app.Shutdown(1);
+                    }
                 };
                 app.Exit += delegate { if (controller != null) controller.Shutdown(); };
                 app.Run();

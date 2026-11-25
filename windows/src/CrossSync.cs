@@ -46,8 +46,7 @@ namespace PolaClip
         const int MaxBytes = 10 * 1024 * 1024;
         const int LanDirectTimeoutMs = 250;
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 24 * 1024 * 1024 };
-        readonly object dedupLock = new object();
-        readonly Dictionary<string, DateTime> recentHashes = new Dictionary<string, DateTime>();
+        readonly SyncDedup dedup = new SyncDedup();
         readonly object stateLock = new object();
         readonly object lifecycleLock = new object();
 
@@ -56,6 +55,7 @@ namespace PolaClip
         LocalWindowsHub lanReceiver;    // Silent LAN-direct E2EE receiver (ports 8766..8774)
         int lanReceiverPort;
         string activeHubURL = "";
+        string lastHubInstanceId = "";
         long lastClipId = 0;
         readonly List<PendingClip> pendingOutbound = new List<PendingClip>();
         readonly List<string> diagLogs = new List<string>();
@@ -78,6 +78,8 @@ namespace PolaClip
         public bool HubSupportsTargets { get; private set; }
 
         public Action<string> OnRevoked;
+        /// Raised when sync has a user-visible notice while connected (e.g. sticky target is offline & staged).
+        public Action<string> OnNotice;
         public event Action Changed;
         public Action<RemoteClip> OnRemote;
 
@@ -812,85 +814,100 @@ namespace PolaClip
             Notify();
         }
 
-        /// Falbe audit #6: if sticky target is currently offline, fall back to broadcast and notify.
-        void ResolveStickyTarget(out string tid, out string tname)
+        /// Falbe re-review #4: when a sticky target is offline, DO NOT silently broadcast!
+        /// Stage the clip for that target and notify the user visibly when connected.
+        bool TryResolveStickyOrStage(string kind, string text, byte[] png, out string tid, out string tname)
         {
             tid = StickyTargetId;
             tname = StickyTargetName;
-            if (string.IsNullOrEmpty(tid) && string.IsNullOrEmpty(tname)) return;
             List<RemoteDevice> snap;
-            lock (stateLock) { snap = new List<RemoteDevice>(OnlineDevices); }
-            bool online = false;
-            for (int i = 0; i < snap.Count; i++)
+            bool connected;
+            lock (stateLock)
             {
-                var d = snap[i];
-                if (!string.IsNullOrEmpty(tid) && string.Equals(d.Id, tid, StringComparison.OrdinalIgnoreCase)) { online = true; break; }
-                if (string.IsNullOrEmpty(tid) && string.Equals(d.Name, tname, StringComparison.OrdinalIgnoreCase)) { online = true; break; }
+                snap = new List<RemoteDevice>(OnlineDevices);
+                connected = State == SyncState.Connected;
             }
-            if (!online)
+            var res = SyncProtocol.ResolveStickyState(tid, tname, snap);
+            if (res == StickyResolution.Broadcast)
             {
-                LogDiag("sticky target offline (" + tname + "), fallback to broadcast");
-                Notice = "定向目标「" + (string.IsNullOrEmpty(tname) ? tid : tname) + "」已离线，已回退广播发送";
                 tid = "";
                 tname = "";
-                Notify();
+                return true;
             }
+            if (res == StickyResolution.TargetOnline)
+                return true;
+
+            // TargetOffline: stage for target (never silently broadcast!) and alert user
+            string label = string.IsNullOrEmpty(tname) ? tid : tname;
+            EnqueuePending(kind, text, png, tid, tname);
+            string msg = "定向目标「" + label + "」当前离线，已暂存（上线后自动发送）";
+            LogDiag("sticky target offline (" + label + "), staged");
+            Notice = msg;
+            Notify();
+            if (connected)
+            {
+                var cb = OnNotice;
+                if (cb != null) { try { cb(msg); } catch (Exception) { } }
+            }
+            return false;
         }
 
         public void PushText(string text)
-        {
-            string tid, tname;
-            ResolveStickyTarget(out tid, out tname);
-            PushTextCore(text, tid, tname, true);
-        }
-
-        public void PushText(string text, string targetId, string targetName)
-        {
-            PushTextCore(text, targetId, targetName, false);
-        }
-
-        void PushTextCore(string text, string targetId, string targetName, bool dedupe)
         {
             if (!Enabled || string.IsNullOrEmpty(text)) return;
             byte[] raw = Encoding.UTF8.GetBytes(text);
             if (raw.Length > MaxBytes) return;
             string hash = ComputeHash("text", raw);
-            if (dedupe && SeenRecently(hash)) return;
-            MarkHash(hash);
+            if (!dedup.ShouldPushOutbound(hash)) return;
+            string tid, tname;
+            if (!TryResolveStickyOrStage("text", text, null, out tid, out tname)) return;
+            ThreadPool.QueueUserWorkItem(_ => SendClip("text", text, null, tid, tname, true));
+        }
+
+        public void PushText(string text, string targetId, string targetName)
+        {
+            if (!Enabled || string.IsNullOrEmpty(text)) return;
+            byte[] raw = Encoding.UTF8.GetBytes(text);
+            if (raw.Length > MaxBytes) return;
             ThreadPool.QueueUserWorkItem(_ => SendClip("text", text, null, targetId, targetName, true));
         }
 
         public void PushImage(byte[] png)
         {
+            if (!Enabled || !SyncImages || png == null || png.Length == 0 || png.Length > MaxBytes) return;
+            string hash = ComputeHash("image", png);
+            if (!dedup.ShouldPushOutbound(hash)) return;
             string tid, tname;
-            ResolveStickyTarget(out tid, out tname);
-            PushImageCore(png, tid, tname, true);
+            if (!TryResolveStickyOrStage("image", null, png, out tid, out tname)) return;
+            ThreadPool.QueueUserWorkItem(_ => SendClip("image", null, png, tid, tname, true));
         }
 
         public void PushImage(byte[] png, string targetId, string targetName)
         {
-            PushImageCore(png, targetId, targetName, false);
-        }
-
-        void PushImageCore(byte[] png, string targetId, string targetName, bool dedupe)
-        {
             if (!Enabled || !SyncImages || png == null || png.Length == 0 || png.Length > MaxBytes) return;
-            string hash = ComputeHash("image", png);
-            if (dedupe && SeenRecently(hash)) return;
-            MarkHash(hash);
             ThreadPool.QueueUserWorkItem(_ => SendClip("image", null, png, targetId, targetName, true));
         }
 
         void FlushPendingOutbound()
         {
-            List<PendingClip> batch;
+            List<RemoteDevice> snap;
+            lock (stateLock) { snap = new List<RemoteDevice>(OnlineDevices); }
+            var ready = new List<PendingClip>();
             lock (pendingOutbound)
             {
                 if (pendingOutbound.Count == 0) return;
-                batch = pendingOutbound.ToList();
+                var keep = new List<PendingClip>();
+                for (int i = 0; i < pendingOutbound.Count; i++)
+                {
+                    var p = pendingOutbound[i];
+                    var st = SyncProtocol.ResolveStickyState(p.TargetId, p.TargetName, snap);
+                    if (st == StickyResolution.TargetOffline) keep.Add(p);
+                    else ready.Add(p);
+                }
                 pendingOutbound.Clear();
+                pendingOutbound.AddRange(keep);
             }
-            foreach (var p in batch)
+            foreach (var p in ready)
                 ThreadPool.QueueUserWorkItem(_ => SendClip(p.Kind, p.Text, p.Png, p.TargetId, p.TargetName, false));
         }
 
@@ -983,7 +1000,7 @@ namespace PolaClip
             try { env = RelayCrypto.SealPayload(room.RoomId, key, inner); }
             catch (Exception ex) { LogDiag("e2ee seal fail: " + ex.Message); return; }
 
-            MarkHash(env.Hash);
+            dedup.RememberInboundHash(env.Hash);
 
             var outer = new Dictionary<string, object>
             {
@@ -1209,6 +1226,12 @@ namespace PolaClip
                     var obj = json.Deserialize<Dictionary<string, object>>(data);
                     if (obj != null)
                     {
+                        string inst = GetStr(obj, "instance_id");
+                        if (!string.IsNullOrEmpty(inst) && inst != lastHubInstanceId)
+                        {
+                            lastHubInstanceId = inst;
+                            Interlocked.Exchange(ref lastClipId, 0);
+                        }
                         if (obj.ContainsKey("devices"))
                             UpdateDevices(obj["devices"] as object[]);
                         Interlocked.Exchange(ref lastClipId, GetLong(obj, "latest_id"));
@@ -1248,8 +1271,7 @@ namespace PolaClip
                     bool isSelf = !string.IsNullOrEmpty(devId)
                         ? string.Equals(devId, localDevId, StringComparison.OrdinalIgnoreCase)
                         : string.Equals(dev, localDev, StringComparison.OrdinalIgnoreCase);
-                    if (isSelf || SeenRecently(hash)) return;
-                    MarkHash(hash);
+                    if (isSelf || !dedup.TryAcceptInbound(hash)) return;
 
                     var rc = new RemoteClip
                     {
@@ -1293,7 +1315,6 @@ namespace PolaClip
             if (isSelf) return;
 
             string wireHash = GetStr(obj, "hash");
-            if (!string.IsNullOrEmpty(wireHash) && SeenRecently(wireHash)) return;
 
             byte[] key = CurrentE2eeKeyBytes();
             if (key == null || key.Length != RelayCrypto.KeyBytes) return;
@@ -1312,9 +1333,16 @@ namespace PolaClip
                 return;
             }
 
-            if (SeenRecently(ptHash)) return;
-            if (!string.IsNullOrEmpty(wireHash)) MarkHash(wireHash);
-            MarkHash(ptHash);
+            // Dedup using plaintext hash (and wire hash) + record content hash so immediate echo back is suppressed
+            if (!dedup.TryAcceptInbound(ptHash)) return;
+            if (!string.IsNullOrEmpty(wireHash)) dedup.RememberInboundHash(wireHash);
+            if (inner.Kind == "text" && !string.IsNullOrEmpty(inner.Text))
+                dedup.TryAcceptInbound(ComputeHash("text", Encoding.UTF8.GetBytes(inner.Text)));
+            else if (inner.Kind == "image" && !string.IsNullOrEmpty(inner.DataBase64))
+            {
+                try { dedup.TryAcceptInbound(ComputeHash("image", Convert.FromBase64String(inner.DataBase64))); }
+                catch (FormatException) { }
+            }
 
             var nextTr = fromLanDirect ? SyncTransportMode.LanDirect : SyncTransportMode.CloudRelay;
             if (LastTransport != nextTr) { LastTransport = nextTr; Notify(); }
@@ -1437,6 +1465,7 @@ namespace PolaClip
             }
             lock (stateLock) { OnlineDevices = list; }
             Notify();
+            FlushPendingOutbound();
         }
 
         static string GetStr(Dictionary<string, object> d, string key)
@@ -1460,28 +1489,6 @@ namespace PolaClip
         static void WaitCancel(CancellationToken ct, int ms)
         {
             try { ct.WaitHandle.WaitOne(ms); } catch (Exception) { }
-        }
-
-        void MarkHash(string hash)
-        {
-            if (string.IsNullOrEmpty(hash)) return;
-            lock (dedupLock)
-            {
-                DateTime now = DateTime.UtcNow;
-                recentHashes[hash] = now;
-                var expired = recentHashes.Where(kv => (now - kv.Value).TotalSeconds > 20).Select(kv => kv.Key).ToList();
-                foreach (var k in expired) recentHashes.Remove(k);
-            }
-        }
-
-        bool SeenRecently(string hash)
-        {
-            if (string.IsNullOrEmpty(hash)) return false;
-            lock (dedupLock)
-            {
-                DateTime ts;
-                return recentHashes.TryGetValue(hash, out ts) && (DateTime.UtcNow - ts).TotalSeconds <= 15;
-            }
         }
 
         public static string ComputeHash(string kind, byte[] raw)
@@ -1592,9 +1599,12 @@ namespace PolaClip
         const long MaxBodyBytes = 16L * 1024 * 1024;
         const int MaxConnections = 64;
         const int HeaderReadTimeoutMs = 5000;
+        const int BodyReadTimeoutMs = 30000;
 
+        readonly string instanceId = RelayCrypto.RandomHex(8);
         long totalHistoryBytes;
         int activeConnections;
+        int boundPort;
         TcpListener listener;
         volatile bool running;
         long nextId;
@@ -1602,6 +1612,9 @@ namespace PolaClip
         DateTime pairPinExpires = DateTime.MinValue;
 
         public bool IsRunning { get { return running; } }
+        public int BoundPort { get { return boundPort > 0 ? boundPort : port; } }
+        public int ActiveConnections { get { return Thread.VolatileRead(ref activeConnections); } }
+        public string InstanceId { get { return instanceId; } }
         public string OwnerDeviceId = "";
         /// Optional callback for E2EE LAN-direct receiver mode.
         public Action<Dictionary<string, object>> OnE2eeEnvelope;
@@ -1632,6 +1645,7 @@ namespace PolaClip
             public string Platform;
             public string ConnectedAt;
             public bool MetaOnly;
+            public int Released;
             public readonly FrameQueue Queue = new FrameQueue(256, 64L * 1024 * 1024);
         }
 
@@ -1683,6 +1697,8 @@ namespace PolaClip
             {
                 listener = new TcpListener(IPAddress.Any, port);
                 listener.Start();
+                var ep = listener.LocalEndpoint as IPEndPoint;
+                boundPort = ep != null ? ep.Port : port;
                 running = true;
                 new Thread(AcceptLoop) { IsBackground = true, Name = "LocalWinHubAccept" }.Start();
                 new Thread(PingLoop) { IsBackground = true, Name = "LocalWinHubPing" }.Start();
@@ -1695,11 +1711,25 @@ namespace PolaClip
         {
             running = false;
             try { if (listener != null) listener.Stop(); } catch (Exception) { }
+            List<Sub> snap;
             lock (syncLock)
             {
-                foreach (var s in subs) { s.Queue.Close(); try { s.Client.Close(); } catch (Exception) { } }
+                snap = new List<Sub>(subs);
                 subs.Clear();
             }
+            for (int i = 0; i < snap.Count; i++)
+            {
+                var s = snap[i];
+                s.Queue.Close();
+                try { s.Client.Close(); } catch (Exception) { }
+                ReleaseSubConnection(s);
+            }
+        }
+
+        void ReleaseSubConnection(Sub s)
+        {
+            if (Interlocked.Exchange(ref s.Released, 1) == 0)
+                Interlocked.Decrement(ref activeConnections);
         }
 
         void AcceptLoop()
@@ -1756,6 +1786,14 @@ namespace PolaClip
                 {
                     int idx = lines[i].IndexOf(':');
                     if (idx > 0) headers[lines[i].Substring(0, idx).Trim()] = lines[i].Substring(idx + 1).Trim();
+                }
+
+                // Falbe re-review #2: validate Host header (IP / localhost / .local / .ts.net only) to block DNS rebinding.
+                string hostHdr;
+                if (!headers.TryGetValue("Host", out hostHdr) || !SyncProtocol.IsAllowedLocalHostHeader(hostHdr))
+                {
+                    WriteResp(stream, "403 Forbidden", "text/plain", Encoding.UTF8.GetBytes("forbidden host"));
+                    return;
                 }
 
                 string path = target;
@@ -1957,9 +1995,24 @@ namespace PolaClip
                 int copied = Math.Min(extra.Length, contentLen);
                 if (copied > 0) Buffer.BlockCopy(extra, 0, body, 0, copied);
                 int off = copied;
+                // Falbe re-review #2: enforce total deadline for body reads (30s)
+                var sw = Stopwatch.StartNew();
                 while (off < contentLen)
                 {
-                    int r = stream.Read(body, off, contentLen - off);
+                    int remaining = BodyReadTimeoutMs - (int)sw.ElapsedMilliseconds;
+                    if (remaining <= 0)
+                    {
+                        WriteResp(stream, "408 Request Timeout", "text/plain", Encoding.UTF8.GetBytes("body timeout"));
+                        return false;
+                    }
+                    try { stream.ReadTimeout = Math.Min(remaining, 10000); } catch (Exception) { }
+                    int r;
+                    try { r = stream.Read(body, off, contentLen - off); }
+                    catch (IOException)
+                    {
+                        WriteResp(stream, "408 Request Timeout", "text/plain", Encoding.UTF8.GetBytes("body timeout"));
+                        return false;
+                    }
                     if (r <= 0) break;
                     off += r;
                 }
@@ -2176,7 +2229,7 @@ namespace PolaClip
                     }
                 }
             }
-            string ready = json.Serialize(new Dictionary<string, object> { { "clients", devs.Count }, { "devices", devs }, { "latest_id", latestId } });
+            string ready = json.Serialize(new Dictionary<string, object> { { "clients", devs.Count }, { "devices", devs }, { "latest_id", latestId }, { "instance_id", instanceId } });
             string headStr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: ready\ndata: " + ready + "\n\n";
             if (!string.IsNullOrEmpty(catchUpJson)) headStr += "event: clip\ndata: " + catchUpJson + "\n\n";
             byte[] head = Encoding.UTF8.GetBytes(headStr);
@@ -2216,15 +2269,14 @@ namespace PolaClip
         void RemoveSub(Sub s)
         {
             List<Dictionary<string, string>> devs = null;
-            bool removed;
             lock (syncLock)
             {
-                removed = subs.Remove(s);
-                if (removed) devs = DevicesListLocked();
+                if (subs.Remove(s)) devs = DevicesListLocked();
             }
             s.Queue.Close();
             try { s.Client.Close(); } catch (Exception) { }
-            if (removed) Interlocked.Decrement(ref activeConnections);
+            // Falbe re-review #3: always decrement activeConnections exactly once (even if Kick already removed s from subs!)
+            ReleaseSubConnection(s);
             if (devs != null) SendAll("event: devices\ndata: " + json.Serialize(devs) + "\n\n");
         }
 
@@ -2284,21 +2336,12 @@ namespace PolaClip
 
         bool Authorized(Dictionary<string, string> headers, Dictionary<string, string> query)
         {
-            string got = "";
-            if (headers.ContainsKey("Authorization") && headers["Authorization"].StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-                got = headers["Authorization"].Substring(7).Trim();
-            else if (headers.ContainsKey("X-Token")) got = headers["X-Token"].Trim();
-            else if (query.ContainsKey("token")) got = query["token"].Trim();
-            return !string.IsNullOrEmpty(got) && FixedTimeEquals(got, token);
+            return SyncProtocol.IsHubRequestAuthorized(headers, query, token);
         }
 
         static bool FixedTimeEquals(string a, string b)
         {
-            byte[] x = Encoding.UTF8.GetBytes(a), y = Encoding.UTF8.GetBytes(b);
-            if (y.Length == 0) return false;
-            int diff = x.Length ^ y.Length;
-            for (int i = 0; i < x.Length; i++) diff |= x[i] ^ y[i % y.Length];
-            return diff == 0;
+            return SyncProtocol.FixedTimeEquals(a, b);
         }
 
         static bool ReadHeaders(Stream s, int totalTimeoutMs, out byte[] headerBytes, out byte[] extra)

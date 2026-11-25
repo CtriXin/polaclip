@@ -41,99 +41,50 @@ namespace PolaClip
     }
 
     /// Settings live in %APPDATA%\PolaClip\settings.ini.
-    /// Falbe audit #6: if reading an existing settings file fails, never overwrite the original file on disk.
+    /// Delegates to SettingsFileStore: if reading an existing file fails, never overwrites the original file on disk.
     static class Settings
     {
         public static readonly string Dir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PolaClip");
-        static readonly string file = Path.Combine(Dir, "settings.ini");
-        static readonly object ioLock = new object();
-        static Dictionary<string, string> values;
-        static bool loadFailed;
-
-        static Dictionary<string, string> ValuesLocked
-        {
-            get
-            {
-                if (values != null) return values;
-                values = new Dictionary<string, string>();
-                try
-                {
-                    if (File.Exists(file))
-                        foreach (var line in File.ReadAllLines(file))
-                        {
-                            int i = line.IndexOf('=');
-                            if (i > 0) values[line.Substring(0, i)] = line.Substring(i + 1);
-                        }
-                }
-                catch (IOException) { loadFailed = true; }
-                catch (UnauthorizedAccessException) { loadFailed = true; }
-                return values;
-            }
-        }
+        static readonly SettingsFileStore store = new SettingsFileStore(Path.Combine(Dir, "settings.ini"));
 
         public static bool Get(string key)
         {
-            lock (ioLock)
-            {
-                string v;
-                return ValuesLocked.TryGetValue(key, out v) && v == "1";
-            }
+            return store.GetString(key) == "1";
         }
 
         public static bool Get(string key, bool def)
         {
-            string v = GetString(key);
+            string v = store.GetString(key);
             return v == null ? def : v == "1";
         }
 
         public static double GetDouble(string key, double def)
         {
             double d;
-            string v = GetString(key);
+            string v = store.GetString(key);
             return v != null && double.TryParse(v, NumberStyles.Float,
                 CultureInfo.InvariantCulture, out d) ? d : def;
         }
 
         public static void SetDouble(string key, double value)
         {
-            SetString(key, value.ToString("0.###", CultureInfo.InvariantCulture));
+            store.SetString(key, value.ToString("0.###", CultureInfo.InvariantCulture));
         }
 
         public static void Set(string key, bool on)
         {
-            SetString(key, on ? "1" : "0");
+            store.SetString(key, on ? "1" : "0");
         }
 
         public static string GetString(string key)
         {
-            lock (ioLock)
-            {
-                string v;
-                return ValuesLocked.TryGetValue(key, out v) ? v : null;
-            }
+            return store.GetString(key);
         }
 
         public static void SetString(string key, string value)
         {
-            value = (value ?? "").Replace("\r", " ").Replace("\n", " ");
-            lock (ioLock)
-            {
-                ValuesLocked[key] = value;
-                if (loadFailed) return; // preserve unreadable file on disk rather than clobbering it
-                try
-                {
-                    Directory.CreateDirectory(Dir);
-                    var lines = new List<string>();
-                    foreach (var kv in ValuesLocked) lines.Add(kv.Key + "=" + kv.Value);
-                    string tmp = file + ".tmp";
-                    File.WriteAllLines(tmp, lines);
-                    if (File.Exists(file)) File.Replace(tmp, file, null);
-                    else File.Move(tmp, file);
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
+            store.SetString(key, value);
         }
 
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -247,9 +198,8 @@ namespace PolaClip
 
         static void AttachPrivacyFlags(DataObject data)
         {
-            data.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[] { 1, 0, 0, 0 }));
-            data.SetData("CanIncludeInClipboardHistory", new MemoryStream(new byte[] { 0, 0, 0, 0 }));
-            data.SetData("CanUploadToCloudClipboard", new MemoryStream(new byte[] { 0, 0, 0, 0 }));
+            foreach (var kv in ClipboardPrivacy.ExclusionFormats())
+                data.SetData(kv.Key, new MemoryStream(kv.Value));
         }
 
         /// Writes text to clipboard. If concealed=true, attaches all three Windows exclusion formats.
