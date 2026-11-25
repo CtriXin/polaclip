@@ -65,17 +65,19 @@ enum Secrets {
         return (out as String, true)
     }
 
-    /// Hides the middle of the whole string, whatever it looks like.
-    static func conceal(_ s: String) -> String {
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.contains("\n") ? hideMiddle(String(t.prefix(while: { $0 != "\n" }))) + " …" : hideMiddle(t)
-    }
+    /// What a whole secret shows as, always (A6): a constant, so the face
+    /// of a card says nothing about the first or last characters, nor the length.
+    static let concealedLabel = "CONFIDENTIAL · ••••••••"
+    /// What a secret found inside ordinary text is replaced with.
+    static let inlineMask = "••••••••"
 
+    /// The whole string as a secret: always `concealedLabel`.
+    static func conceal(_ s: String) -> String { concealedLabel }
+
+    /// A secret span inside a text: a fixed mask, no prefix, suffix or length.
     static func hideMiddle(_ s: String) -> String {
-        if s.hasPrefix("-----BEGIN") { return "-----BEGIN PRIVATE KEY----- •••••• -----END PRIVATE KEY-----" }
-        let c = Array(s)
-        if c.count >= 12 { return String(c.prefix(4)) + "••••••" + String(c.suffix(4)) }
-        return String(c.prefix(2)) + "••••"
+        if s.hasPrefix("-----BEGIN") { return "-----BEGIN PRIVATE KEY----- \(inlineMask) -----END PRIVATE KEY-----" }
+        return inlineMask
     }
 
     /// Mixed letters and digits with high entropy. Git hashes and UUIDs are

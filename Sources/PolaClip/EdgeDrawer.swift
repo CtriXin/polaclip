@@ -52,6 +52,8 @@ final class DrawerPanel: NSPanel {
         hidesOnDeactivate = false
         isMovable = false
         animationBehavior = .none
+        // Cards, secrets and codes never show up in screen sharing / recording (C2).
+        sharingType = .none
     }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -70,6 +72,8 @@ final class FloatingPanel: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         animationBehavior = .none
+        // Hover preview, toasts and the capsule stay out of screen sharing (C2).
+        sharingType = .none
     }
     override var canBecomeKey: Bool { false }
 }

@@ -11,6 +11,17 @@ final class SettingsTabState: ObservableObject {
 /// The four-tab Settings window.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
+    /// The Settings window shows PINs, QR codes, pairing links and Pinboard
+    /// secrets, so it is invisible to screen sharing and recording (C2).
+    static func makeWindow() -> NSWindow {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 660),
+                         styleMask: [.titled, .closable, .miniaturizable],
+                         backing: .buffered, defer: false)
+        w.title = "PolaClip 设置"
+        w.sharingType = .none
+        return w
+    }
+
     private var window: NSWindow?
     private let tabState = SettingsTabState(.general)
     private let edge: EdgeTriggerController
@@ -114,10 +125,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                                     onShortcutChanged: { [weak self] in self?.onShortcutChanged?() },
                                     onEdgeChanged: { [weak self] in self?.onEdgeSettingsChanged?() },
                                     onTestShutter: { [weak self] in self?.onTestShutter?() })
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 660),
-                             styleMask: [.titled, .closable, .miniaturizable],
-                             backing: .buffered, defer: false)
-            w.title = "PolaClip 设置"
+            let w = Self.makeWindow()
             w.contentViewController = NSHostingController(rootView: root)
             w.isReleasedWhenClosed = false
             w.delegate = self
@@ -537,6 +545,7 @@ struct SyncTab: View {
     @State private var pinError: String?
     @State private var confirmReset = false
     @State private var confirmLeave = false
+    @ObservedObject private var reveal = PairingRevealState.shared
 
     /// 隐私与中继说明 (shown calmly at the foot of the Sync tab).
     static let relayDisclaimer = "公共中继服务器（polaclip.evilsngx.ccwu.cc）仅做加密密文转发，不存储、不解密、不拦截任何数据；端到端加密密钥仅保存在你的设备本地，同局域网设备自动优先直连。"
@@ -603,6 +612,10 @@ struct SyncTab: View {
                 Text("默认关闭：其它设备的内容只进抽屉，不覆盖本机剪贴板，避免双机互冲。验证码始终直达剪贴板，60 秒后自动清除且不进历史。")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("同步图片", isOn: $sync.syncImages)
+                Toggle("自动同步本机截图到其他设备", isOn: $settings.syncScreenshots)
+                    .disabled(!sync.syncImages)
+                Text("默认关闭：新截图只进本机抽屉；需要时右键卡片单独发送。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section {
                 DisclosureGroup("高级设置 · 手动配置 / 自建服务器", isExpanded: $advancedOpen) {
@@ -622,7 +635,10 @@ struct SyncTab: View {
         }
         .formStyle(.grouped)
         .onAppear { updateBrowsing() }
-        .onDisappear { lan.stop() }
+        .onDisappear {
+            lan.stop()
+            reveal.hide()
+        }
         .onChange(of: sync.hostMode) { _, _ in updateBrowsing() }
         .sheet(item: $pinHost) { host in pinSheet(host) }
     }
@@ -722,19 +738,20 @@ struct SyncTab: View {
             if sync.isEnabled && !sync.pairPin.isEmpty {
                 VStack(spacing: 6) {
                     Text("在其它设备输入这 6 位配对码").font(.caption).foregroundStyle(.secondary)
-                    Text(CrossSync.formatPin(sync.pairPin))
+                    // Hidden until asked for, so opening Settings with someone
+                    // behind you never flashes the PIN (C2).
+                    Text(reveal.isRevealed ? CrossSync.formatPin(sync.pairPin) : PairingRevealState.maskedPin)
                         .font(.system(size: 40, weight: .bold, design: .monospaced))
                         .kerning(2)
-                        .textSelection(.enabled)
+                        .textSelection(.disabled)
+                        .foregroundStyle(reveal.isRevealed ? Color.primary : Color.secondary)
+                    PairingRevealButton(reveal: reveal)
                     HStack(spacing: 10) {
                         if let exp = sync.pairPinExpiresAt {
                             Text(exp, style: .relative).font(.caption).foregroundStyle(.secondary)
                             + Text(" 后自动更换").font(.caption).foregroundStyle(.secondary)
                         }
-                        Button("复制配对码") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(sync.pairPin, forType: .string)
-                        }
+                        Button("复制配对码") { CrossSync.copySensitivePairing(sync.pairPin) }
                         Button("换一个") { sync.rotatePairPin() }
                     }
                     .controlSize(.small)
@@ -982,6 +999,7 @@ struct SetupCard<Action: View>: View {
 /// QR code plus copyable codes for pairing phones and other computers.
 struct PairingCard: View {
     @ObservedObject var sync: CrossSync
+    @ObservedObject private var reveal = PairingRevealState.shared
     @State private var mode = 0
 
     private var payload: String {
@@ -1000,7 +1018,13 @@ struct PairingCard: View {
                 RoundedRectangle(cornerRadius: 6).fill(Paper.light)
                     .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
                 VStack(spacing: 6) {
-                    if ready, let qr = CrossSync.makeQRCode(for: payload, size: 150) {
+                    if ready, !reveal.isRevealed {
+                        Rectangle().fill(Color.gray.opacity(0.15)).frame(width: 150, height: 150)
+                            .overlay(VStack(spacing: 6) {
+                                Image(systemName: "eye.slash").font(.system(size: 22))
+                                Text("二维码已隐藏").font(.caption)
+                            }.foregroundStyle(.secondary))
+                    } else if ready, let qr = CrossSync.makeQRCode(for: payload, size: 150) {
                         Image(nsImage: qr).interpolation(.none).resizable().frame(width: 150, height: 150)
                     } else {
                         Rectangle().fill(Color.gray.opacity(0.15)).frame(width: 150, height: 150)
@@ -1029,12 +1053,13 @@ struct PairingCard: View {
                      : "兼容 Clipline 时代的 clipsync:// 配对码。")
                     .font(.caption).foregroundStyle(.secondary)
                 }
-                Text(ready ? payload : "—").font(.system(size: 10, design: .monospaced)).lineLimit(3).textSelection(.enabled)
-                Button(sync.e2eeActive ? "复制邀请链接" : "复制配对码") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(payload, forType: .string)
-                }
-                .disabled(!ready)
+                Text(!ready ? "—" : reveal.isRevealed ? payload : PairingRevealState.maskedPayload)
+                    .font(.system(size: 10, design: .monospaced)).lineLimit(3)
+                    .textSelection(.disabled)
+                if ready { PairingRevealButton(reveal: reveal) }
+                // Concealed + not captured by PolaClip + wiped after 60 s (A3).
+                Button(sync.e2eeActive ? "复制邀请链接" : "复制配对码") { CrossSync.copySensitivePairing(payload) }
+                    .disabled(!ready)
                 if !sync.isEnabled && !sync.e2eeActive {
                     Button("本机作为主机并开启同步") {
                         sync.hostMode = true

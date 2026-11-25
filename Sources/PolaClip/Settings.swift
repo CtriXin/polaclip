@@ -6,6 +6,9 @@ import ServiceManagement
 /// Every user preference, in the PolaClip preferences domain only.
 @MainActor
 final class PolaSettings: ObservableObject {
+    static let defaultLoadFavicons = false
+    static let defaultSyncScreenshots = false
+
     static let shared = PolaSettings()
 
     private let d: UserDefaults
@@ -41,6 +44,7 @@ final class PolaSettings: ObservableObject {
         static let maskSecrets = "privacy.maskSecrets"
         static let syncSecrets = "privacy.syncSecrets"
         static let loadFavicons = "privacy.loadFavicons"
+        static let syncScreenshots = "sync.syncScreenshots"
         static let excludedApps = "privacy.excludedApps"
         static let syncFeedbackMode = "privacy.syncFeedbackMode"
         static let showPlaintextOTP = "privacy.showPlaintextOTPInToast"
@@ -136,7 +140,11 @@ final class PolaSettings: ObservableObject {
     // Privacy & groups
     @Published var maskSecrets: Bool { didSet { d.set(maskSecrets, forKey: K.maskSecrets) } }
     @Published var syncSecrets: Bool { didSet { d.set(syncSecrets, forKey: K.syncSecrets) } }
+    /// Off by default (A13): expanding the drawer must not ping an intranet host.
     @Published var loadFavicons: Bool { didSet { d.set(loadFavicons, forKey: K.loadFavicons) } }
+    /// Off by default (A13): new screenshots land in this Mac's drawer only;
+    /// a card can still be sent by hand (right click).
+    @Published var syncScreenshots: Bool { didSet { d.set(syncScreenshots, forKey: K.syncScreenshots) } }
     @Published var excludedApps: [String] { didSet { d.set(excludedApps, forKey: K.excludedApps) } }
     /// How arrivals are announced while the drawer stays closed (DESIGN_SPEC §5).
     /// Default: the discreet capsule. Never a thumbnail, never an excerpt.
@@ -202,7 +210,8 @@ final class PolaSettings: ObservableObject {
         historyLimit = limit > 0 ? HistoryLimit.clamp(limit) : HistoryLimit.defaultValue
         maskSecrets = bool(K.maskSecrets, true)
         syncSecrets = bool(K.syncSecrets, false)
-        loadFavicons = bool(K.loadFavicons, true)
+        loadFavicons = bool(K.loadFavicons, Self.defaultLoadFavicons)
+        syncScreenshots = bool(K.syncScreenshots, Self.defaultSyncScreenshots)
         excludedApps = d.stringArray(forKey: K.excludedApps) ?? ["com.agilebits.onepassword7", "com.1password.1password", "com.apple.keychainaccess"]
         syncFeedbackMode = SyncFeedbackMode.resolve(d.string(forKey: K.syncFeedbackMode))
         showPlaintextOTPInToast = bool(K.showPlaintextOTP, DiscreetFeedback.showPlaintextOTPDefault)

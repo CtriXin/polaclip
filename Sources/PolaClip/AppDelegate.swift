@@ -281,7 +281,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard self.settings.watchScreenshots else { return true }
             guard let item = self.store.addImageFile(url, sender: me) else { return false }
             self.announce(.localCapture)
-            if let data = try? Data(contentsOf: url), let png = ClipboardWatcher.pngData(data) {
+            // Screenshots stay on this Mac unless the user opted in (A13).
+            if self.settings.syncScreenshots, let data = try? Data(contentsOf: url),
+               let png = ClipboardWatcher.pngData(data) {
                 self.pushLocal(text: nil, png: png, item: item)
             }
             return true
@@ -341,12 +343,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let tab = SettingsTab(rawValue: url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased())
                 settingsWindow.show(tab: tab ?? .general)
             default:
-                if sync.importPairing(raw) {
-                    toast.show(symbol: sync.e2eeActive ? "lock.icloud" : "link", title: "已导入配对码",
-                               detail: sync.e2eeActive ? "云端 E2EE 同步 · 局域网优先" : CrossSync.parsePairing(raw)?.hub)
-                    settingsWindow.show(tab: .sync)
+                // Never applied silently (A1): ask first, after the Apple
+                // event has been answered.
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated { self?.confirmAndImportPairing(raw) }
                 }
             }
+        }
+    }
+
+    /// Whether this Mac already has a pairing a link would replace.
+    private var hasExistingPairing: Bool {
+        sync.hostMode || sync.e2eeActive
+            || !sync.hubURL.trimmingCharacters(in: .whitespaces).isEmpty
+            || !sync.token.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private func confirmAndImportPairing(_ raw: String) {
+        guard let summary = PairingConfirmationSummary(raw: raw, alreadyConfigured: hasExistingPairing) else { return }
+        guard PairingConfirmation.confirm(summary) else {
+            toast.show(symbol: "xmark.circle", title: "已取消导入配对", detail: nil)
+            return
+        }
+        if sync.importPairing(raw) {
+            toast.show(symbol: sync.e2eeActive ? "lock.icloud" : "link", title: "已导入配对码",
+                       detail: sync.e2eeActive ? "云端 E2EE 同步 · 局域网优先" : CrossSync.parsePairing(raw)?.hub)
+            settingsWindow.show(tab: .sync)
         }
     }
 }

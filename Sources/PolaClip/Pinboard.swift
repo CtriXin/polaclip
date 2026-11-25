@@ -2,6 +2,8 @@ import AppKit
 import Combine
 import CryptoKit
 import Foundation
+import LocalAuthentication
+import Security
 import SwiftUI
 
 // MARK: - Model
@@ -100,16 +102,92 @@ struct PinboardSnapshot: Codable, Equatable {
 
 // MARK: - Encrypted vault
 
-/// AES-GCM sealed JSON on disk, keyed by a 256-bit random key file next to
-/// it. No Keychain access, so no SecurityAgent prompts ever appear.
+/// Where the 256-bit Pinboard key lives when it is not in the 0600 file.
+protocol PinboardKeyBackend {
+    /// The stored key, or nil when absent or unavailable (never prompts).
+    func read() -> Data?
+    /// True when the key is now stored and readable.
+    func store(_ key: Data) -> Bool
+}
+
+/// The Keychain (C1), used only by a Developer ID signed PolaClip.app: its
+/// designated requirement stays the same across updates, so the item's ACL
+/// keeps trusting it and no SecurityAgent dialog ever appears. Tries the
+/// data protection keychain first, then the login keychain; every query
+/// forbids user interaction, so the worst case is a silent fallback.
+struct KeychainPinboardKeyBackend: PinboardKeyBackend {
+    var service = AppIdentity.keychainService
+    var account = "pinboard-key"
+
+    private func query(dataProtection: Bool) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: service,
+                                kSecAttrAccount as String: account]
+        if dataProtection { q[kSecUseDataProtectionKeychain as String] = true }
+        let ctx = LAContext()
+        ctx.interactionNotAllowed = true
+        q[kSecUseAuthenticationContext as String] = ctx
+        return q
+    }
+
+    func read() -> Data? {
+        for dp in [true, false] {
+            var q = query(dataProtection: dp)
+            q[kSecReturnData as String] = true
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            var out: CFTypeRef?
+            if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data, data.count == 32 {
+                return data
+            }
+        }
+        return nil
+    }
+
+    func store(_ key: Data) -> Bool {
+        for dp in [true, false] {
+            SecItemDelete(query(dataProtection: dp) as CFDictionary)
+            var q = query(dataProtection: dp)
+            q[kSecValueData as String] = key
+            q[kSecAttrLabel as String] = "PolaClip Pinboard key"
+            if dp { q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }
+            if SecItemAdd(q as CFDictionary, nil) == errSecSuccess, read() == key { return true }
+        }
+        return false
+    }
+
+    /// True only inside PolaClip.app signed with a Team ID (Developer ID).
+    /// `swift test`, `swift run` and ad-hoc builds use the 0600 file, so
+    /// they never touch the keychain nor pop a password dialog.
+    static var isAvailableForThisProcess: Bool {
+        guard Bundle.main.bundleIdentifier == AppIdentity.bundleID else { return false }
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return false }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any] else { return false }
+        return (dict[kSecCodeInfoTeamIdentifier as String] as? String)?.isEmpty == false
+    }
+}
+
+/// AES-GCM sealed JSON on disk. The 256-bit key lives in the Keychain for
+/// a Developer ID signed app (C1; an existing key file is migrated there and
+/// removed), otherwise in a 0600 file next to the data (tests, dev builds).
 ///
 ///     ~/Library/Application Support/PolaClip/        0700
-///         pinboard.key   32 random bytes             0600
+///         pinboard.key   32 random bytes             0600 (only without Keychain)
 ///         pinboard.enc   AES.GCM combined box        0600 (atomic rename)
 struct PinboardVault {
     let directory: URL
+    /// nil = the 0600 key file only.
+    let keyBackend: PinboardKeyBackend?
     var keyURL: URL { directory.appendingPathComponent("pinboard.key") }
     var dataURL: URL { directory.appendingPathComponent("pinboard.enc") }
+
+    static var defaultKeyBackend: PinboardKeyBackend? {
+        KeychainPinboardKeyBackend.isAvailableForThisProcess ? KeychainPinboardKeyBackend() : nil
+    }
 
     static var defaultDirectory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -117,10 +195,14 @@ struct PinboardVault {
         return base.appendingPathComponent(AppIdentity.appName, isDirectory: true)
     }
 
-    enum VaultError: Error { case badKey, io(String) }
+    /// `keyUnavailable`: there is a vault but no key for it anywhere (e.g. a
+    /// dev build after the key moved to the Keychain). Never quarantined.
+    enum VaultError: Error { case badKey, keyUnavailable, io(String) }
 
-    init(directory: URL = PinboardVault.defaultDirectory) {
+    init(directory: URL = PinboardVault.defaultDirectory,
+         keyBackend: PinboardKeyBackend? = PinboardVault.defaultKeyBackend) {
         self.directory = directory
+        self.keyBackend = keyBackend
     }
 
     func ensureDirectory() throws {
@@ -131,17 +213,41 @@ struct PinboardVault {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
     }
 
-    /// The key, created on first use.
+    /// The key, created on first use, and migrated file → Keychain when a
+    /// backend is available. With a vault on disk, the key that opens it wins.
     func loadOrCreateKey() throws -> SymmetricKey {
         try ensureDirectory()
+        let fm = FileManager.default
+        var fileKey: Data?
         if let data = try? Data(contentsOf: keyURL) {
             guard data.count == 32 else { throw VaultError.badKey }
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keyURL.path)
-            return SymmetricKey(data: data)
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keyURL.path)
+            fileKey = data
         }
-        let key = SymmetricKey(size: .bits256)
-        try Self.writeSecure(key.withUnsafeBytes { Data($0) }, to: keyURL)
-        return key
+        let backendKey = keyBackend?.read()
+        let candidates = [backendKey, fileKey].compactMap { $0 }
+
+        let chosen: Data
+        if let sealed = try? Data(contentsOf: dataURL) {
+            guard !candidates.isEmpty else { throw VaultError.keyUnavailable }
+            guard let box = try? AES.GCM.SealedBox(combined: sealed),
+                  let opener = candidates.first(where: { (try? AES.GCM.open(box, using: SymmetricKey(data: $0))) != nil })
+            else { throw VaultError.badKey }
+            chosen = opener
+        } else {
+            chosen = candidates.first ?? SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        }
+
+        if let keyBackend {
+            let inBackend = backendKey == chosen || keyBackend.store(chosen)
+            if inBackend {
+                // Migrated: the key no longer sits next to the ciphertext.
+                if fileKey != nil { try? fm.removeItem(at: keyURL) }
+                return SymmetricKey(data: chosen)
+            }
+        }
+        if fileKey != chosen { try Self.writeSecure(chosen, to: keyURL) }
+        return SymmetricKey(data: chosen)
     }
 
     func save(_ snapshot: PinboardSnapshot) throws {
@@ -216,6 +322,8 @@ final class Pinboard: ObservableObject {
     @Published private(set) var items: [PinnedItem] = []
 
     let vault: PinboardVault?
+    /// The vault exists but its key is not reachable from this build: never saved over.
+    private(set) var isLocked = false
     private var cache: [UUID: (PinnedItem, ClipItem)] = [:]
 
     static var defaultGroups: [PinGroup] {
@@ -232,7 +340,12 @@ final class Pinboard: ObservableObject {
     private func load() {
         var snap: PinboardSnapshot?
         if let vault {
-            do { snap = try vault.load() } catch {
+            do { snap = try vault.load() } catch PinboardVault.VaultError.keyUnavailable {
+                // Keep the vault untouched (no new key, no overwrite) until a
+                // build that can reach the key runs again.
+                log.error("pinboard key unavailable in this build; pinboard is read-only and empty")
+                isLocked = true
+            } catch {
                 log.error("pinboard unreadable, starting fresh: \(String(describing: error), privacy: .public)")
                 vault.quarantine()
             }
@@ -255,7 +368,7 @@ final class Pinboard: ObservableObject {
 
     private func persist() {
         cache = cache.filter { id, _ in items.contains { $0.id == id } }
-        guard let vault else { return }
+        guard let vault, !isLocked else { return }
         do { try vault.save(PinboardSnapshot(groups: groups, items: items)) } catch {
             log.error("pinboard save failed: \(String(describing: error), privacy: .public)")
         }
@@ -375,6 +488,9 @@ final class Pinboard: ObservableObject {
 
     func isSecret(_ item: PinnedItem) -> Bool { isSecret(text: item.text, group: item.groupName) }
 
+    /// The default title of a secret entry: carries no part of the secret.
+    static let secretTitle = "密钥条目"
+
     static func cleanTitle(_ s: String) -> String {
         let one = s.components(separatedBy: .newlines).first ?? ""
         return String(one.trimmingCharacters(in: .whitespaces).prefix(maxTitleLength))
@@ -388,10 +504,9 @@ final class Pinboard: ObservableObject {
             return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
         if secret {
-            let masked = Secrets.conceal(trimmed)
-            let preview = String(masked.prefix(14))
-            if let source, !source.isEmpty { return cleanTitle("\(source) · \(preview)") }
-            return cleanTitle("密钥 · \(preview)")
+            // Nothing of the secret itself, not even its length (A6).
+            if let source, !source.isEmpty { return cleanTitle("\(source) · \(secretTitle)") }
+            return secretTitle
         }
         let first = trimmed.components(separatedBy: .newlines).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? trimmed
         let line = String(Secrets.mask(first).0.prefix(24))

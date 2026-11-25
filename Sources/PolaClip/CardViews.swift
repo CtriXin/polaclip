@@ -381,7 +381,7 @@ struct PolaroidCardView: View {
             HStack(alignment: .center, spacing: 4) {
                 FilmStripeMark(ink: ink)
                 Spacer(minLength: 2)
-                if item.kind == .text || item.kind == .secret, let t = item.text {
+                if item.kind == .text || (item.kind == .secret && revealed), let t = item.text {
                     Text("\(t.count) 字").font(.system(size: 7.5, weight: .medium, design: .monospaced)).foregroundStyle(ink.opacity(0.38))
                 } else if index < 9 {
                     Text("⌘\(index + 1)").font(.system(size: 7.5, weight: .semibold, design: .monospaced)).foregroundStyle(ink.opacity(0.34))

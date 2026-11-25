@@ -515,7 +515,8 @@ struct PreviewView: View {
                 if item.kind == .image, item.imageSize.width > 0 {
                     Text("· \(Int(item.imageSize.width))×\(Int(item.imageSize.height))")
                 }
-                if let t = item.text, item.kind != .image { Text("· \(t.count) 字") }
+                // A secret's length is part of what it hides (A6).
+                if let t = item.text, item.kind != .image, item.kind != .secret || revealed { Text("· \(t.count) 字") }
             }
             .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(.secondary)
