@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PolaClip Icon Round 2 (#05 ↔ #06 Copy × Polaroid)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .top-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand-title {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .brand-title h1 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .brand-title span {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    font-weight: 500;
+  }
+  .legend {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--foreground);
+    font-family: var(--font-mono, ui-monospace, monospace);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .dot-gpt { background: #10a37f; }
+  .dot-mm  { background: #f59e0b; }
+  .dot-nb  { background: #6366f1; }
+
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+  .sec-title { font-size: 13px; font-weight: 700; }
+  .sec-sub { font-size: 11px; color: var(--muted-foreground); }
+
+  /* 3x2 Large Finalist Grid */
+  .grid-6 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 11px;
+  }
+  @media (max-width: 520px) {
+    .grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 12px);
+    padding: 12px 11px 10px;
+    cursor: pointer;
+    transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .card:hover {
+    transform: translateY(-2px);
+    border-color: var(--ring);
+  }
+  .card.active {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--ring);
+  }
+  .card-top {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 9px;
+  }
+  .num {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+  }
+  .card.active .num {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .mtag {
+    font-size: 10px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--muted-foreground);
+  }
+  .sq {
+    width: 114px;
+    height: 114px;
+    border-radius: 22.37%;
+    overflow: hidden;
+    box-shadow: 0 10px 22px rgba(0,0,0,0.28), 0 1px 4px rgba(0,0,0,0.16), inset 0 0 0 0.5px rgba(255,255,255,0.16);
+    margin-bottom: 9px;
+    background: #14171f;
+    flex-shrink: 0;
+  }
+  .sq img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cname { font-size: 12.5px; font-weight: 700; line-height: 1.25; margin-bottom: 3px; }
+  .cdesc { font-size: 10.5px; line-height: 1.38; color: var(--muted-foreground); }
+  .chip-row {
+    margin-top: 7px;
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .chip {
+    font-size: 9.5px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--secondary);
+    color: var(--muted-foreground);
+  }
+
+  /* Live OS Context Preview */
+  .preview-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 12px);
+    padding: 15px 16px;
+  }
+  .os-grid {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 580px) {
+    .os-grid { grid-template-columns: 1fr; }
+  }
+  .dock-stack { display: flex; flex-direction: column; gap: 10px; }
+  .dock-scene { border-radius: 10px; padding: 9px 12px 11px; }
+  .dock-scene.light {
+    background: linear-gradient(135deg, #c9dff5 0%, #e8eef6 50%, #f3d7cf 100%);
+    color: #1f2937;
+  }
+  .dock-scene.dark {
+    background: linear-gradient(135deg, #0b1020 0%, #172038 55%, #23182b 100%);
+    color: #e5e7eb;
+  }
+  .slabel {
+    font-size: 10px; font-weight: 650; opacity: 0.82;
+    margin-bottom: 7px; display: flex; justify-content: space-between;
+  }
+  .dock-pill {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    padding: 6px 12px; border-radius: 16px; width: fit-content; margin: 0 auto;
+  }
+  .dock-scene.light .dock-pill {
+    background: rgba(255,255,255,0.58);
+    border: 1px solid rgba(255,255,255,0.75);
+    box-shadow: 0 8px 18px rgba(15,23,42,0.14);
+  }
+  .dock-scene.dark .dock-pill {
+    background: rgba(22,26,36,0.68);
+    border: 1px solid rgba(255,255,255,0.14);
+    box-shadow: 0 10px 24px rgba(0,0,0,0.45);
+  }
+  .dico {
+    width: 38px; height: 38px; border-radius: 22.37%; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.22);
+  }
+  .dico.hero { width: 46px; height: 46px; box-shadow: 0 8px 18px rgba(0,0,0,0.34); }
+  .dico img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .slot { position: relative; display: flex; flex-direction: column; align-items: center; }
+  .adot { width: 4px; height: 4px; border-radius: 50%; position: absolute; bottom: -5px; }
+  .dock-scene.light .adot { background: rgba(15,23,42,0.68); }
+  .dock-scene.dark .adot { background: rgba(255,255,255,0.88); }
+
+  .ico-finder { background: linear-gradient(180deg, #54b2ff, #1f78f0); color: #fff; font-weight: 700; }
+  .ico-safari { background: linear-gradient(180deg, #3cc4ff, #1b6ff3); color: #fff; }
+  .ico-notes  { background: linear-gradient(180deg, #ffd447 0%, #f5b700 28%, #ffffff 28%, #f4f5f7 100%); color: #374151; }
+  .ico-term   { background: linear-gradient(180deg, #2b2f38, #14171d); color: #a7f3d0; font-family: monospace; font-size: 12px; font-weight: 700; }
+
+  .mobile-panel {
+    border-radius: 10px;
+    padding: 11px 12px;
+    background: linear-gradient(160deg, #101526 0%, #1d2642 60%, #2a2138 100%);
+    color: #f3f4f6;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 9px;
+  }
+  .ios-row { display: flex; align-items: center; justify-content: space-around; gap: 8px; }
+  .acell { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  .acell span { font-size: 10px; color: rgba(255,255,255,0.86); font-weight: 500; }
+  .isq { width: 54px; height: 54px; border-radius: 22.37%; overflow: hidden; box-shadow: 0 8px 18px rgba(0,0,0,0.4); }
+  .aci { width: 54px; height: 54px; border-radius: 50%; overflow: hidden; box-shadow: 0 8px 18px rgba(0,0,0,0.4); }
+  .isq img, .aci img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .ladder {
+    display: flex; align-items: flex-end; justify-content: space-between;
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px; padding: 7px 10px;
+  }
+  .litem { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .litem small { font-size: 9px; opacity: 0.72; font-family: var(--font-mono, monospace); }
+  .sz32 { width: 32px; height: 32px; border-radius: 22.37%; overflow: hidden; }
+  .sz20 { width: 20px; height: 20px; border-radius: 22.37%; overflow: hidden; }
+  .sz16 { width: 16px; height: 16px; border-radius: 22.37%; overflow: hidden; }
+  .sz32 img, .sz20 img, .sz16 img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  /* Reference comparison strip (#05 & #06 from Round 1) */
+  .ref-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    background: var(--secondary);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 12px;
+  }
+  .ref-left { font-size: 11px; color: var(--muted-foreground); line-height: 1.4; }
+  .ref-left strong { color: var(--foreground); }
+  .ref-thumbs { display: flex; gap: 8px; align-items: center; }
+  .ref-btn {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 8px 4px 4px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--foreground);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .ref-btn:hover { border-color: var(--ring); }
+  .ref-btn img { width: 26px; height: 26px; border-radius: 22.37%; object-fit: cover; display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top-row">
+    <div class="brand-title">
+      <h1>PolaClip · Round 2 定向迭代</h1>
+      <span>#05 ↔ #06 融合 · 去镜头圆圈 · 强化「复制 / 剪贴板 × 拍立得」</span>
+    </div>
+    <div class="legend">
+      <span class="pill"><i class="dot dot-gpt"></i>GPT Image 2</span>
+      <span class="pill"><i class="dot dot-mm"></i>MiniMax H3</span>
+      <span class="pill"><i class="dot dot-nb"></i>Nano Banana</span>
+    </div>
+  </div>
+
+  <div>
+    <div class="sec-head">
+      <div class="sec-title">① 6 款 Round 2 精修候选（点击任意一张，下方实时切换四端真机 &amp; 16px 预览）</div>
+      <div class="sec-sub">全员满出血 · 零相机圆圈 · 一眼剪贴板语义</div>
+    </div>
+
+    <div class="grid-6">
+      <div class="card" data-id="R2-01" data-label="R2-01 冷白双卡复制 · 朱红卷角（GPT Image 2）">
+        <div class="card-top"><span class="num">R2-01</span><span class="mtag"><i class="dot dot-gpt"></i>GPT Image 2</span></div>
+        <div class="sq"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/round2/_thumbs/r2-01-gpt-braun-copy-polaroid.jpg" alt="R2-01" /></div>
+        <div class="cname">冷白双卡复制 · 朱红卷角</div>
+        <div class="cdesc">#05 去镜头进化版：通用双页复制 ❐ + 极细三色微条</div>
+        <div class="chip-row"><span class="chip">浅底极简</span><span class="chip">双卡复制 ❐</span></div>
+      </div>
+
+      <div class="card active" data-id="R2-02" data-label="R2-02 枪灰出片槽 · 双叠复制卡（GPT Image 2）">
+        <div class="card-top"><span class="num">R2-02</span><span class="mtag"><i class="dot dot-gpt"></i>GPT Image 2</span></div>
+        <div class="sq"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/round2/_thumbs/r2-02-gpt-gunmetal-slot-copy-stack.jpg" alt="R2-02" /></div>
+        <div class="cname">枪灰出片槽 · 双叠复制卡</div>
+        <div class="cdesc">#06 终极进化版：满出血枪灰槽 + 双叠拍立得 + 红折角</div>
+        <div class="chip-row"><span class="chip">#06 精修</span><span class="chip">嵌入式三色条</span></div>
+      </div>
+
+      <div class="card" data-id="R2-03" data-label="R2-03 钛灰金属夹 · 拍立得剪贴板（GPT Image 2）">
+        <div class="card-top"><span class="num">R2-03</span><span class="mtag"><i class="dot dot-gpt"></i>GPT Image 2</span></div>
+        <div class="sq"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/round2/_thumbs/r2-03-gpt-titanium-polaroid-clipboard.jpg" alt="R2-03" /></div>
+        <div class="cname">钛灰金属夹 · 拍立得剪贴板</div>
+        <div class="cdesc">直译 Pola+Clip：拉丝金属纸夹 + 双层拍立得相纸</div>
+        <div class="chip-row"><span class="chip">剪贴板直觉</span><span class="chip">金属质感</span></div>
+      </div>
+
+      <div class="card" data-id="R2-04" data-label="R2-04 枪灰宽槽 · 通栏三色复制叠片（MiniMax H3）">
+        <div class="card-top"><span class="num">R2-04</span><span class="mtag"><i class="dot dot-mm"></i>MiniMax H3</span></div>
+        <div class="sq"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/round2/_thumbs/r2-04-minimax-gunmetal-slot-copy-stack.jpg" alt="R2-04" /></div>
+        <div class="cname">枪灰宽槽 · 通栏三色叠片</div>
+        <div class="cdesc">#06 同题对照：大画幅双层相纸 + 经典通栏复古三色条</div>
+        <div class="chip-row"><span class="chip">#06 对照</span><span class="chip">复古高对比</span></div>
+      </div>
+
+      <div class="card" data-id="R2-05" data-label="R2-05 极简冷白 · 镂空双卡复制（MiniMax H3）">
+        <div class="card-top"><span class="num">R2-05</span><span class="mtag"><i class="dot dot-mm"></i>MiniMax H3</span></div>
+        <div class="sq"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/round2/_thumbs/r2-05-minimax-braun-copy-polaroid.jpg" alt="R2-05" /></div>
+        <div class="cname">极简冷白 · 镂空双卡复制</div>
+        <div class="cdesc">#05 同题对照：高留白几何复制框架 + CMY 三色微条</div>
+        <div class="chip-row"><span class="chip">#05 对照</span><span class="chip">高留白</span></div>
+      </div>
+
+      <div class="card" data-id="R2-06" data-label="R2-06 钛灰磨砂双卡 · 朱红卷角（Nano Banana）">
+        <div class="card-top"><span class="num">R2-06</span><span class="mtag"><i class="dot dot-nb"></i>Nano Banana</span></div>
+        <div class="sq"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/round2/_thumbs/r2-06-nanobanana-glass-copy-polaroid.jpg" alt="R2-06" /></div>
+        <div class="cname">钛灰磨砂双卡 · 朱红卷角</div>
+        <div class="cdesc">融 #03/#05/#06：烟熏玻璃后卡 + 纯白拍立得 + 三色条</div>
+        <div class="chip-row"><span class="chip">三强融合</span><span class="chip">微玻璃质感</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live OS Context Preview -->
+  <div class="preview-box">
+    <div class="sec-head" style="margin-bottom: 9px;">
+      <div class="sec-title" id="liveTitle">② 多端真机预览 · 当前查看 R2-02 枪灰出片槽 · 双叠复制卡（GPT Image 2）</div>
+      <div class="sec-sub">macOS 浅/深 Dock · iOS · Android · 16px 辨识度</div>
+    </div>
+    <div class="os-grid">
+      <div class="dock-stack">
+        <div class="dock-scene light">
+          <div class="slabel"><span>macOS 浅色壁纸 · Dock 停靠</span><span>46px</span></div>
+          <div class="dock-pill">
+            <div class="dico ico-finder">☺</div>
+            <div class="dico ico-safari">◎</div>
+            <div class="slot">
+              <div class="dico hero"><img id="dLight" alt="Light Dock" /></div>
+              <span class="adot"></span>
+            </div>
+            <div class="dico ico-notes">≡</div>
+            <div class="dico ico-term">&gt;_</div>
+          </div>
+        </div>
+        <div class="dock-scene dark">
+          <div class="slabel"><span>macOS 深色壁纸 · Dock 停靠</span><span>46px</span></div>
+          <div class="dock-pill">
+            <div class="dico ico-finder">☺</div>
+            <div class="dico ico-safari">◎</div>
+            <div class="slot">
+              <div class="dico hero"><img id="dDark" alt="Dark Dock" /></div>
+              <span class="adot"></span>
+            </div>
+            <div class="dico ico-notes">≡</div>
+            <div class="dico ico-term">&gt;_</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mobile-panel">
+        <div class="slabel" style="margin-bottom:0;"><span>iOS TestFlight &amp; Android Z Fold 8</span><span>独立并存</span></div>
+        <div class="ios-row">
+          <div class="acell">
+            <div class="isq"><img id="dIos" alt="iOS" /></div>
+            <span>PolaClip (iOS)</span>
+          </div>
+          <div class="acell">
+            <div class="aci"><img id="dAnd" alt="Android" /></div>
+            <span>PolaClip (APK)</span>
+          </div>
+        </div>
+        <div class="ladder">
+          <div class="litem"><div class="sz32"><img id="s32" alt="32px" /></div><small>32px</small></div>
+          <div class="litem"><div class="sz20"><img id="s20" alt="20px" /></div><small>20px</small></div>
+          <div class="litem"><div class="sz16"><img id="s16" alt="16px" /></div><small>16px</small></div>
+          <div style="font-size:9.5px;line-height:1.35;color:rgba(255,255,255,0.74);max-width:112px;">
+            小尺寸直觉核查：无相机镜头干扰，一眼识出剪贴/复制工具
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Round 1 Baseline Reference Strip -->
+  <div class="ref-strip">
+    <div class="ref-left">
+      <strong>Round 1 原版参照（点击也可切入上方预览横评）：</strong><br/>
+      已按你的要求剔除 #05 的相机圆圈镜头、补全 #06 的满出血与复制双层语义。
+    </div>
+    <div class="ref-thumbs">
+      <button class="ref-btn" data-label="Round 1 #05（旧版参考 · 含镜头圆圈）">
+        <img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/round2/_thumbs/r1-05.jpg" alt="#05" />
+        <span>R1 #05</span>
+      </button>
+      <button class="ref-btn" data-label="Round 1 #06（旧版参考 · 单片出片口）">
+        <img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/round2/_thumbs/r1-06.jpg" alt="#06" />
+        <span>R1 #06</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+const targets = ["dLight", "dDark", "dIos", "dAnd", "s32", "s20", "s16"];
+const cards = document.querySelectorAll(".card");
+
+function applyPreview(src, label) {
+  document.getElementById("liveTitle").textContent = "② 多端真机预览 · 当前查看 " + label;
+  targets.forEach(id => { document.getElementById(id).src = src; });
+}
+
+cards.forEach(c => {
+  c.addEventListener("click", () => {
+    cards.forEach(x => x.classList.remove("active"));
+    c.classList.add("active");
+    applyPreview(c.querySelector("img").src, c.dataset.label);
+  });
+});
+
+document.querySelectorAll(".ref-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    cards.forEach(x => x.classList.remove("active"));
+    applyPreview(btn.querySelector("img").src, btn.dataset.label);
+  });
+});
+
+// Initialize default live preview from active card's already-inlined image
+const initCard = document.querySelector(".card.active");
+if (initCard) applyPreview(initCard.querySelector("img").src, initCard.dataset.label);
+</script>
+</body>
+</html>

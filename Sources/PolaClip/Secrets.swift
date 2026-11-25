@@ -1,0 +1,147 @@
+import Foundation
+
+/// Spots keys, tokens and passwords. Masks them for display, and decides
+/// when a copied text is a secret as a whole and gets the face-down
+/// CONFIDENTIAL card. Copying a card always gives the real text.
+enum Secrets {
+    private static func rx(_ p: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: p, options: [.caseInsensitive])
+    }
+
+    /// Whole private key blocks.
+    private static let pem = rx(#"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)"#)
+    /// password=…, "token": "…", Authorization: Bearer …; the value is group 1.
+    private static let keyed = rx(
+        #"(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth(?:orization)?|credential|bearer|cookie|session|密码|口令|密钥)[\w-]*["']?\s*[:=：]\s*["']?(?:bearer\s+)?([^\s"',;]{4,})"#)
+    private static let bearer = rx(#"\bbearer\s+([^\s"',;]{8,})"#)
+    /// Well-known token shapes.
+    private static let known = rx(
+        #"\b(sk-[\w-]{16,}|sk_(?:live|test)_\w{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|ya29\.[\w-]{20,}|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,})"#)
+    /// Long random-looking strings, judged by entropy below.
+    private static let generic = rx(#"(?<![\w/.-])[A-Za-z0-9+_=-]{24,}(?![\w/.-])"#)
+
+    /// True when the whole clip is a secret: a private key, a well-known
+    /// token, a `password=…` line, or a single random-looking string.
+    /// Prose that merely mentions a key stays a text card (masked).
+    static func isSecret(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.utf8.count <= 16 * 1024 else { return false }
+        let all = NSRange(t.startIndex..., in: t)
+        if pem.firstMatch(in: t, range: all) != nil { return true }
+        guard t.utf8.count <= 512, !t.contains("\n") || t.components(separatedBy: "\n").count <= 3 else { return false }
+        let ns = t as NSString
+        if let m = known.firstMatch(in: t, range: all), Double(m.range.length) >= Double(ns.length) * 0.6 { return true }
+        if let m = keyed.firstMatch(in: t, range: all), m.range(at: 1).location != NSNotFound,
+           Double(m.range.length) >= Double(ns.length) * 0.6 { return true }
+        if let m = bearer.firstMatch(in: t, range: all), Double(m.range.length) >= Double(ns.length) * 0.6 { return true }
+        if !t.contains(where: \.isWhitespace), t.count >= 16, looksRandom(t) { return true }
+        return false
+    }
+
+    /// Returns the text with secrets masked, and whether anything was masked.
+    static func mask(_ text: String) -> (String, Bool) {
+        var ranges: [NSRange] = []
+        let all = NSRange(text.startIndex..., in: text)
+        for m in pem.matches(in: text, range: all) { ranges.append(m.range) }
+        for re in [keyed, bearer] {
+            for m in re.matches(in: text, range: all) where m.range(at: 1).location != NSNotFound {
+                ranges.append(m.range(at: 1))
+            }
+        }
+        for m in known.matches(in: text, range: all) { ranges.append(m.range) }
+        let ns = text as NSString
+        for m in generic.matches(in: text, range: all) where looksRandom(ns.substring(with: m.range)) {
+            ranges.append(m.range)
+        }
+        guard !ranges.isEmpty else { return (text, false) }
+
+        // Replace from the end so earlier ranges stay valid; skip overlaps.
+        let out = NSMutableString(string: text)
+        var lastStart = Int.max
+        for r in ranges.sorted(by: { $0.location > $1.location }) where NSMaxRange(r) <= lastStart {
+            out.replaceCharacters(in: r, with: hideMiddle(ns.substring(with: r)))
+            lastStart = r.location
+        }
+        return (out as String, true)
+    }
+
+    /// Hides the middle of the whole string, whatever it looks like.
+    static func conceal(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.contains("\n") ? hideMiddle(String(t.prefix(while: { $0 != "\n" }))) + " …" : hideMiddle(t)
+    }
+
+    static func hideMiddle(_ s: String) -> String {
+        if s.hasPrefix("-----BEGIN") { return "-----BEGIN PRIVATE KEY----- •••••• -----END PRIVATE KEY-----" }
+        let c = Array(s)
+        if c.count >= 12 { return String(c.prefix(4)) + "••••••" + String(c.suffix(4)) }
+        return String(c.prefix(2)) + "••••"
+    }
+
+    /// Mixed letters and digits with high entropy. Git hashes and UUIDs are
+    /// copied all the time and are not secret, so pure hex is left alone.
+    static func looksRandom(_ s: String) -> Bool {
+        if s.allSatisfy(\.isHexDigit) || s.allSatisfy({ $0.isHexDigit || $0 == "-" }) { return false }
+        guard s.contains(where: \.isNumber), s.contains(where: \.isLetter) else { return false }
+        if s.contains("://") || s.contains("/") { return false }
+        var counts: [Character: Int] = [:]
+        for ch in s { counts[ch, default: 0] += 1 }
+        let n = Double(s.count)
+        let entropy = counts.values.reduce(0.0) { e, k in
+            let p = Double(k) / n
+            return e - p * log2(p)
+        }
+        return entropy >= (s.count >= 24 ? 3.6 : 3.3)
+    }
+}
+
+// MARK: - One-time codes
+
+/// Pulls a verification code out of an SMS or notification text.
+enum OTPParser {
+    /// CJK keywords match anywhere; Latin ones only as whole words, so
+    /// "shopping" never counts as "pin".
+    private static let keyword = try! NSRegularExpression(
+        pattern: #"(验证码|校验码|动态码|确认码|安全码|动态密码|驗證碼|認證碼|認証|인증|\b(?:verification|code|otp|passcode|pin|one-time|security code)\b)"#,
+        options: [.caseInsensitive])
+    /// 4–8 digits, optionally split once by a space or hyphen ("123 456").
+    private static let candidate = try! NSRegularExpression(
+        pattern: #"(?<![\d])(\d{3,4}[ -]\d{3,4}|\d{4,8})(?![\d])"#)
+    private static let bareCode = try! NSRegularExpression(pattern: #"^[A-Za-z0-9]{4,8}$"#)
+
+    /// The code, or nil when the text does not look like it carries one.
+    static func extractCode(from text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.count <= 1000 else { return nil }
+        let all = NSRange(t.startIndex..., in: t)
+
+        // The text is the code itself.
+        if bareCode.firstMatch(in: t, range: all) != nil,
+           t.filter(\.isNumber).count >= 4 || t.allSatisfy(\.isNumber) {
+            return t
+        }
+
+        let keywordLocations = keyword.matches(in: t, range: all).map { $0.range.location + $0.range.length / 2 }
+        guard !keywordLocations.isEmpty else { return nil }
+
+        let ns = t as NSString
+        var best: (code: String, distance: Int)?
+        for m in candidate.matches(in: t, range: all) {
+            let raw = ns.substring(with: m.range)
+            let code = raw.filter(\.isNumber)
+            guard (4...8).contains(code.count) else { continue }
+            // Years and times are rarely the code when a better one exists.
+            let mid = m.range.location + m.range.length / 2
+            let distance = keywordLocations.map { abs($0 - mid) }.min() ?? Int.max
+            let penalty = looksLikeYear(code) ? 400 : 0
+            let score = distance + penalty
+            if best == nil || score < best!.distance { best = (code, score) }
+        }
+        return best?.code
+    }
+
+    private static func looksLikeYear(_ code: String) -> Bool {
+        guard code.count == 4, let n = Int(code) else { return false }
+        return (1990...2099).contains(n)
+    }
+}

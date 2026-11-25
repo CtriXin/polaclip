@@ -1,0 +1,338 @@
+import AppKit
+import Combine
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let settings = PolaSettings.shared
+    private let store = ClipStore.shared
+    private let sync = CrossSync.shared
+
+    private var statusItem: NSStatusItem!
+    private var edge: EdgeTriggerController!
+    private var drawer: DrawerController!
+    private var settingsWindow: SettingsWindowController!
+    private var onboarding: OnboardingController!
+    private let toast = ToastController()
+    private let capsule = DiscreetCapsuleController()
+    private let shutter = NotchShutterOverlay()
+    private var lastLocalCaptureFeedback: TimeInterval = 0
+    private var clipboard: ClipboardWatcher!
+    private var screenshots: ScreenshotWatcher?
+    private var hotKey: HotKey?
+    private var otp: EphemeralOTPClipboard!
+    private var bag = Set<AnyCancellable>()
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass),
+                                                     andEventID: AEEventID(kAEGetURL))
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        ClipStore.wipeCache()
+        setUpMainMenu()
+        otp = EphemeralOTPClipboard(pasteboard: SystemEphemeralPasteboard())
+
+        edge = EdgeTriggerController(settings: settings)
+        drawer = DrawerController(store: store, sync: sync, settings: settings)
+        settingsWindow = SettingsWindowController(edge: edge)
+        onboarding = OnboardingController()
+
+        toast.side = { [weak self] in self?.drawer.model.side ?? .left }
+        capsule.anchor = { [weak self] in self?.edge.activeAnchor }
+        capsule.fallbackSide = { [weak self] in self?.drawer.model.side ?? .left }
+        capsule.topAnchor = { [weak self] in self?.edge.topAnchor }
+        toast.topAnchor = { [weak self] in self?.edge.topAnchor }
+        drawer.toast = { [weak self] symbol, title, detail in self?.toast.show(symbol: symbol, title: title, detail: detail) }
+        drawer.onOpenSettings = { [weak self] in
+            // Settings opens centred on the display the tray is on.
+            let screen = self?.drawer.screen
+            self?.drawer.close()
+            self?.settingsWindow.show(screen: screen)
+        }
+        drawer.onClosed = { [weak self] in self?.edge.resetGesture() }
+        drawer.onOpened = { [weak self] in self?.edge.breathing = false; self?.updateStatusIcon() }
+
+        edge.isSuspended = { [weak self] in self?.drawer.isOpen ?? false }
+        edge.onTrigger = { [weak self] zone, y in self?.drawer.open(zone: zone, anchorY: y, reason: .gesture) }
+        edge.onDragPeek = { [weak self] zone, y in self?.drawer.open(zone: zone, anchorY: y, reason: .dragPeek) }
+        edge.onStateChange = { [weak self] state, progress in self?.onboarding.realEdgeEvent(state: state, progress: progress) }
+        edge.onTopTrigger = { [weak self] zone, x, dragged in
+            self?.drawer.openTop(zone: zone, anchorX: x, reason: dragged ? .dragPeek : .gesture)
+        }
+        edge.onTopStateChange = { [weak self] state, progress in self?.onboarding.realTopEvent(state: state, progress: progress) }
+        edge.start()
+
+        settingsWindow.onShortcutChanged = { [weak self] in self?.registerHotKey() }
+        settingsWindow.onEdgeSettingsChanged = { [weak self] in self?.edge.rebuild() }
+        settingsWindow.onRerunOnboarding = { [weak self] in self?.onboarding.show() }
+        settingsWindow.onTestShutter = { [weak self] in self?.playShutter(.shutter) }
+        shutter.geometryFor = { [weak self] screen in
+            let style = self?.settings.topGlowStyle ?? .auto
+            let zoneMidX = self?.edge.topZones.first(where: { $0.screenFrame == screen.frame })?.midX
+            return TopGlowGeometry.resolve(style: style, screen: screen, zoneMidX: zoneMidX)
+        }
+
+        // Any edge-related preference change redraws the real handle at once.
+        settings.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.edge.rebuild() }
+            .store(in: &bag)
+        store.$unreadRemote
+            .receive(on: RunLoop.main)
+            .sink { [weak self] n in
+                guard let self else { return }
+                self.edge.breathing = n > 0 && !self.drawer.isOpen
+                self.updateStatusIcon()
+            }
+            .store(in: &bag)
+
+        setUpStatusItem()
+        registerHotKey()
+        setUpClipboard()
+        setUpScreenshots()
+        setUpSync()
+
+        if !settings.onboardingDone {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.onboarding.show() }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        sync.stop()
+        ClipStore.wipeCache()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        settingsWindow.show()
+        return true
+    }
+
+    // MARK: Main menu
+
+    /// An accessory app has no visible menu bar, but key equivalents still
+    /// go through `NSApp.mainMenu`: without an Edit menu, ⌘V/⌘C/⌘X/⌘A/⌘Z
+    /// do nothing in Settings' text fields (pasting a pairing code).
+    private func setUpMainMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu(title: "PolaClip")
+        appMenu.addItem(NSMenuItem(title: "退出 PolaClip", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "编辑")
+        edit.addItem(NSMenuItem(title: "撤销", action: Selector(("undo:")), keyEquivalent: "z"))
+        let redo = NSMenuItem(title: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(redo)
+        edit.addItem(.separator())
+        edit.addItem(NSMenuItem(title: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        edit.addItem(NSMenuItem(title: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        edit.addItem(NSMenuItem(title: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        edit.addItem(NSMenuItem(title: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editItem.submenu = edit
+        main.addItem(editItem)
+        NSApp.mainMenu = main
+    }
+
+    // MARK: Discreet feedback (DESIGN_SPEC §5: never auto-open the drawer)
+
+    private func announce(_ event: DiscreetEvent) {
+        if event == .localCapture {
+            // A screenshot often arrives both as a file and on the clipboard.
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastLocalCaptureFeedback > 1.0 else { return }
+            lastLocalCaptureFeedback = now
+        }
+        let plan = DiscreetFeedback.plan(for: event, mode: settings.syncFeedbackMode,
+                                         showPlaintextOTP: settings.showPlaintextOTPInToast,
+                                         drawerOpen: drawer.isOpen)
+        if plan.absorbPulse { edge.absorbPulse() }
+        let kind = NotchFeedback.kind(for: event, mode: settings.syncFeedbackMode, drawerOpen: drawer.isOpen)
+        if let kind { playShutter(kind) }
+        guard let c = plan.capsule else { return }
+        if kind == .shutter && settings.placement == .top {
+            // Under the notch the capsule waits until the blank card has been sucked in.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.capsule.show(c) }
+        } else {
+            capsule.show(c)
+        }
+    }
+
+    /// The notch / Dynamic Island animation with its Print LED. Sanitized: a
+    /// blank mini polaroid, never the real capture. The menu bar status item
+    /// never flashes (it must not look like a system privacy indicator).
+    private func playShutter(_ kind: NotchAnimationKind) {
+        shutter.play(kind)
+    }
+
+    private func displayName(_ sender: ClipSender) -> String {
+        settings.deviceAliases[sender.key] ?? sender.name
+    }
+
+    // MARK: Status item
+
+    private func setUpStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = MenuBarIcon.make()
+        statusItem.button?.toolTip = "PolaClip 拍立贴"
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+    }
+
+    private func updateStatusIcon() {
+        statusItem?.button?.image = MenuBarIcon.make(unread: store.unreadRemote > 0 && !drawer.isOpen)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let open = NSMenuItem(title: "打开抽屉", action: #selector(openDrawer), keyEquivalent: settings.shortcut.key.lowercased())
+        open.keyEquivalentModifierMask = settings.shortcut.menuModifiers
+        open.target = self
+        menu.addItem(open)
+        let pin = NSMenuItem(title: "锁钉抽屉", action: #selector(togglePin), keyEquivalent: "")
+        pin.state = drawer.model.pinned ? .on : .off
+        pin.target = self
+        menu.addItem(pin)
+        menu.addItem(.separator())
+        let status = NSMenuItem(title: "同步：\(sync.state.label)\(sync.otherDevices.isEmpty ? "" : " · \(sync.otherDevices.count) 台在线")",
+                                action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        menu.addItem(status)
+        let clear = NSMenuItem(title: "清空抽屉（\(store.items.count)）", action: #selector(clearDrawer), keyEquivalent: "")
+        clear.target = self
+        clear.isEnabled = !store.items.isEmpty
+        menu.addItem(clear)
+        menu.addItem(.separator())
+        for (title, sel) in [("设置…", #selector(openSettings)), ("新手引导…", #selector(openOnboarding))] {
+            let item = NSMenuItem(title: title, action: sel, keyEquivalent: title == "设置…" ? "," : "")
+            item.target = self
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "退出 PolaClip", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quit)
+    }
+
+    @objc private func openDrawer() { drawer.openAtPointer(reason: .menu) }
+    @objc private func togglePin() {
+        drawer.model.pinned.toggle()
+        drawer.model.onPinChanged?(drawer.model.pinned)
+        if drawer.model.pinned && !drawer.isOpen { drawer.openAtPointer(reason: .menu) }
+    }
+    @objc private func clearDrawer() { store.clear() }
+    @objc private func openSettings() { settingsWindow.show() }
+    @objc private func openOnboarding() { onboarding.show() }
+
+    private func registerHotKey() {
+        hotKey = nil
+        let s = settings.shortcut
+        hotKey = HotKey(keyCode: s.keyCode, modifiers: s.modifiers) { [weak self] in
+            MainActor.assumeIsolated { self?.drawer.toggle(reason: .hotkey) }
+        }
+        if hotKey?.isRegistered == false {
+            toast.show(symbol: "keyboard", title: "快捷键 \(s.display) 已被占用", detail: "可在设置 → 通用中更换")
+        }
+    }
+
+    // MARK: Clipboard & screenshots
+
+    private func setUpClipboard() {
+        clipboard = ClipboardWatcher(store: store)
+        clipboard.isEnabled = { [weak self] in self?.settings.watchClipboard ?? false }
+        clipboard.excludedApps = { [weak self] in self?.settings.excludedApps ?? [] }
+        clipboard.onCaptured = { [weak self] text, png, item in
+            guard let self else { return }
+            if png != nil { self.announce(.localCapture) }
+            self.pushLocal(text: text, png: png, item: item)
+        }
+        clipboard.start()
+    }
+
+    private func pushLocal(text: String?, png: Data?, item: ClipItem?) {
+        guard sync.isEnabled else { return }
+        if let item, item.kind == .secret, !settings.syncSecrets { return }
+        item?.syncing = true
+        let done: (Bool) -> Void = { [weak item] _ in item?.syncing = false }
+        var started = false
+        if let text { started = sync.pushText(text, completion: done) }
+        else if let png { started = sync.pushImage(png, completion: done) }
+        if !started { item?.syncing = false }
+    }
+
+    private func setUpScreenshots() {
+        let me = ClipSender(name: sync.deviceName, id: sync.deviceID, platform: "macos")
+        let watcher = ScreenshotWatcher(onNew: { [weak self] url in
+            guard let self else { return false }
+            guard self.settings.watchScreenshots else { return true }
+            guard let item = self.store.addImageFile(url, sender: me) else { return false }
+            self.announce(.localCapture)
+            if let data = try? Data(contentsOf: url), let png = ClipboardWatcher.pngData(data) {
+                self.pushLocal(text: nil, png: png, item: item)
+            }
+            return true
+        }, onChange: {})
+        watcher.start()
+        screenshots = watcher
+    }
+
+    // MARK: Sync
+
+    private func setUpSync() {
+        sync.blockedDeviceIDs = { [weak self] in Set(self?.settings.blockedDevices ?? []) }
+        sync.onRemoteText = { [weak self] text, sender in
+            guard let self else { return }
+            let item = self.store.addText(text, sender: sender, isRemote: true)
+            if self.settings.remoteAutoWriteClipboard {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(text, forType: .string)
+                ClipboardWatcher.ownChangeCount = pb.changeCount
+            }
+            if item != nil { self.announce(.remoteArrival(device: self.displayName(sender), isImage: false)) }
+        }
+        sync.onRemoteImage = { [weak self] data, sender in
+            guard let self else { return }
+            let item = self.store.addImage(data: data, sender: sender, isRemote: true)
+            if self.settings.remoteAutoWriteClipboard {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setData(data, forType: .png)
+                ClipboardWatcher.ownChangeCount = pb.changeCount
+            }
+            if item != nil { self.announce(.remoteArrival(device: self.displayName(sender), isImage: true)) }
+        }
+        sync.onOTP = { [weak self] code, ttl, sender in
+            guard let self else { return }
+            // Straight to the clipboard, marked concealed, burnt after the TTL
+            // if unchanged; never into the drawer or history. The capsule
+            // shows no digits unless the user opted in.
+            self.otp.deliver(code: code, ttl: ttl)
+            self.announce(.otp(code: code, ttl: ttl, device: self.displayName(sender)))
+        }
+        sync.startIfEnabled()
+    }
+
+    // MARK: URL scheme
+
+    @objc private func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let raw = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
+              let url = URL(string: raw) else { return }
+        MainActor.assumeIsolated {
+            switch url.host?.lowercased() {
+            case "open", "drawer":
+                drawer.openAtPointer(reason: .menu)
+            case "settings":
+                settingsWindow.show()
+            default:
+                if sync.importPairing(raw) {
+                    toast.show(symbol: "link", title: "已导入配对码", detail: CrossSync.parsePairing(raw)?.hub)
+                    settingsWindow.show(tab: .sync)
+                }
+            }
+        }
+    }
+}

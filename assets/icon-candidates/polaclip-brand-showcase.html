@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PolaClip Brand &amp; Edge Film Pocket Showcase</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .top-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand-title {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .brand-title h1 {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .brand-title span {
+    font-size: 12px;
+    color: var(--muted-foreground);
+    font-weight: 500;
+  }
+  .model-legend {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--foreground);
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .dot-gpt { background: #10a37f; }
+  .dot-mm  { background: #f59e0b; }
+  .dot-nb  { background: #6366f1; }
+
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 9px;
+    flex-wrap: wrap;
+  }
+  .sec-title {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+  .sec-sub {
+    font-size: 11px;
+    color: var(--muted-foreground);
+  }
+
+  /* 8-icon Grid */
+  .icon-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 560px) {
+    .icon-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .icon-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 12px);
+    padding: 10px 9px 9px;
+    cursor: pointer;
+    transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .icon-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--ring);
+  }
+  .icon-card.active {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--ring);
+  }
+  .card-top {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+  .num-badge {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+  }
+  .icon-card.active .num-badge {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .model-tag {
+    font-size: 10px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--muted-foreground);
+  }
+  .squircle-wrap {
+    width: 92px;
+    height: 92px;
+    border-radius: 22.37%;
+    overflow: hidden;
+    box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.18), inset 0 0 0 0.5px rgba(255,255,255,0.16);
+    margin-bottom: 8px;
+    background: #111318;
+    flex-shrink: 0;
+  }
+  .squircle-wrap img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .zoom-edge img {
+    transform: scale(1.07);
+  }
+  .card-name {
+    font-size: 11.5px;
+    font-weight: 650;
+    line-height: 1.25;
+    margin-bottom: 2px;
+  }
+  .card-desc {
+    font-size: 10px;
+    line-height: 1.35;
+    color: var(--muted-foreground);
+  }
+  .dir-chip {
+    margin-top: 6px;
+    font-size: 9.5px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--secondary);
+    color: var(--muted-foreground);
+  }
+
+  /* Live OS Context Preview Box */
+  .preview-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 12px);
+    padding: 16px;
+  }
+  .os-grid {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 600px) {
+    .os-grid { grid-template-columns: 1fr; }
+  }
+  .dock-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .dock-scene {
+    border-radius: 10px;
+    padding: 9px 12px 11px;
+    position: relative;
+    overflow: hidden;
+  }
+  .dock-scene.light {
+    background: linear-gradient(135deg, #c9dff5 0%, #e8eef6 48%, #f3d7cf 100%);
+    color: #1f2937;
+  }
+  .dock-scene.dark {
+    background: linear-gradient(135deg, #0b1020 0%, #172038 55%, #23182b 100%);
+    color: #e5e7eb;
+  }
+  .scene-label {
+    font-size: 10px;
+    font-weight: 650;
+    opacity: 0.82;
+    margin-bottom: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .dock-pill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 6px 12px;
+    border-radius: 16px;
+    width: fit-content;
+    margin: 0 auto;
+  }
+  .dock-scene.light .dock-pill {
+    background: rgba(255, 255, 255, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.72);
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+  }
+  .dock-scene.dark .dock-pill {
+    background: rgba(22, 26, 36, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  }
+  .dock-ico {
+    width: 38px;
+    height: 38px;
+    border-radius: 22.37%;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.22);
+  }
+  .dock-ico.hero-ico {
+    width: 44px;
+    height: 44px;
+    box-shadow: 0 8px 18px rgba(0,0,0,0.34);
+  }
+  .dock-ico img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .dock-active-dot {
+    width: 4px; height: 4px; border-radius: 50%;
+    position: absolute; bottom: -5px; left: 50%; transform: translateX(-50%);
+  }
+  .dock-scene.light .dock-active-dot { background: rgba(15,23,42,0.68); }
+  .dock-scene.dark .dock-active-dot { background: rgba(255,255,255,0.88); }
+  .dock-ico-slot { position: relative; display: flex; flex-direction: column; align-items: center; }
+
+  .ico-finder { background: linear-gradient(180deg, #54b2ff, #1f78f0); color: #fff; font-weight: 700; }
+  .ico-safari { background: linear-gradient(180deg, #3cc4ff, #1b6ff3); color: #fff; }
+  .ico-notes  { background: linear-gradient(180deg, #ffd447 0%, #f5b700 28%, #ffffff 28%, #f4f5f7 100%); color: #374151; }
+  .ico-term   { background: linear-gradient(180deg, #2b2f38, #14171d); color: #a7f3d0; font-family: monospace; font-size: 12px; font-weight: 700; }
+
+  .mobile-panel {
+    border-radius: 10px;
+    padding: 11px 12px;
+    background: linear-gradient(160deg, #101526 0%, #1d2642 60%, #2a2138 100%);
+    color: #f3f4f6;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 9px;
+  }
+  .ios-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    gap: 8px;
+  }
+  .app-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+  }
+  .app-cell span {
+    font-size: 10px;
+    color: rgba(255,255,255,0.86);
+    font-weight: 500;
+  }
+  .ios-sq {
+    width: 52px; height: 52px; border-radius: 22.37%; overflow: hidden;
+    box-shadow: 0 8px 18px rgba(0,0,0,0.4);
+  }
+  .android-ci {
+    width: 52px; height: 52px; border-radius: 50%; overflow: hidden;
+    box-shadow: 0 8px 18px rgba(0,0,0,0.4);
+  }
+  .ios-sq img, .android-ci img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .size-ladder {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px;
+    padding: 7px 10px;
+  }
+  .ladder-item {
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+  }
+  .ladder-item small { font-size: 9px; opacity: 0.72; font-family: var(--font-mono, monospace); }
+  .sz-32 { width: 32px; height: 32px; border-radius: 22.37%; overflow: hidden; }
+  .sz-20 { width: 20px; height: 20px; border-radius: 22.37%; overflow: hidden; }
+  .sz-16 { width: 16px; height: 16px; border-radius: 22.37%; overflow: hidden; }
+  .sz-32 img, .sz-20 img, .sz-16 img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  /* Section 3: Edge Film Pocket Concept Board */
+  .concept-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 12px);
+    padding: 16px;
+  }
+  .state-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .state-btn {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .state-btn.active {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+  }
+
+  .desktop-stage {
+    position: relative;
+    height: 335px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: radial-gradient(circle at 75% 25%, #273459 0%, #13192b 58%, #0b0e18 100%);
+    border: 1px solid rgba(255,255,255,0.12);
+    color: #f3f4f6;
+  }
+  .mac-menubar {
+    height: 24px;
+    background: rgba(15, 19, 30, 0.78);
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    font-size: 10px;
+    color: rgba(255,255,255,0.82);
+  }
+  .menubar-badge {
+    font-size: 9.5px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(16, 185, 129, 0.16);
+    border: 1px solid rgba(16, 185, 129, 0.38);
+    color: #6ee7b7;
+  }
+  .fake-app-win {
+    position: absolute;
+    top: 38px;
+    left: 222px;
+    right: 16px;
+    bottom: 16px;
+    border-radius: 10px;
+    background: rgba(22, 27, 40, 0.86);
+    border: 1px solid rgba(255,255,255,0.1);
+    padding: 12px 14px;
+    transition: left 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .desktop-stage[data-state="rest"] .fake-app-win,
+  .desktop-stage[data-state="zip"] .fake-app-win { left: 42px; }
+  .desktop-stage[data-state="drop"] .fake-app-win { left: 165px; }
+  .win-dots { display: flex; gap: 5px; margin-bottom: 10px; }
+  .win-dots i { width: 8px; height: 8px; border-radius: 50%; display: block; }
+  .win-code {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    line-height: 1.58;
+    color: rgba(226, 232, 240, 0.72);
+  }
+
+  .edge-zone {
+    position: absolute;
+    left: 0;
+    top: 20%;
+    height: 60%;
+    width: 14px;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+  }
+  .breath-bar {
+    width: 3px;
+    height: 76px;
+    border-radius: 0 3px 3px 0;
+    background: linear-gradient(180deg, #60a5fa, #f59e0b, #fb7185);
+    box-shadow: 0 0 12px rgba(245, 158, 11, 0.75);
+    transition: all 0.25s ease;
+  }
+  .desktop-stage[data-state="open"] .breath-bar { opacity: 0.28; height: 100%; }
+
+  .zip-rail {
+    position: absolute;
+    left: 2px;
+    top: 24%;
+    height: 118px;
+    width: 210px;
+    z-index: 8;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+  }
+  .desktop-stage[data-state="zip"] .zip-rail { opacity: 1; }
+  .zip-track {
+    position: absolute;
+    left: 0; top: 0; bottom: 0; width: 4px;
+    border-radius: 4px;
+    background: rgba(255,255,255,0.16);
+  }
+  .zip-fill {
+    position: absolute;
+    left: 0; top: 0; height: 74px; width: 4px;
+    border-radius: 4px;
+    background: linear-gradient(180deg, #38bdf8, #fb923c);
+    box-shadow: 0 0 14px rgba(251, 146, 60, 0.9);
+  }
+  .zip-cursor {
+    position: absolute;
+    left: -1px; top: 68px;
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 0 4px rgba(251,146,60,0.35);
+  }
+  .zip-callout {
+    position: absolute;
+    left: 16px; top: 18px;
+    background: rgba(15, 23, 42, 0.92);
+    border: 1px solid rgba(251, 146, 60, 0.52);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 10.5px;
+    line-height: 1.45;
+    width: 205px;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.4);
+  }
+  .zip-callout b { color: #fdba74; }
+
+  .drop-peek {
+    position: absolute;
+    left: 0;
+    top: 20%;
+    height: 60%;
+    width: 148px;
+    z-index: 7;
+    background: rgba(19, 25, 42, 0.9);
+    border: 1px solid rgba(96, 165, 250, 0.55);
+    border-left: none;
+    border-radius: 0 14px 14px 0;
+    padding: 12px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+    transform: translateX(-160px);
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow: 12px 0 32px rgba(0,0,0,0.45);
+  }
+  .desktop-stage[data-state="drop"] .drop-peek { transform: translateX(0); }
+  .drop-dashed {
+    width: 100%;
+    border: 1.5px dashed rgba(96, 165, 250, 0.72);
+    border-radius: 10px;
+    padding: 14px 8px;
+    background: rgba(59, 130, 246, 0.14);
+    font-size: 10px;
+    line-height: 1.4;
+    color: #bfdbfe;
+  }
+
+  .film-pocket {
+    position: absolute;
+    left: 6px;
+    top: 32px;
+    bottom: 12px;
+    width: 202px;
+    z-index: 7;
+    background: rgba(20, 24, 35, 0.88);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 14px;
+    padding: 9px 9px 7px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    box-shadow: 14px 0 36px rgba(0,0,0,0.52);
+    transform: translateX(-224px);
+    transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .desktop-stage[data-state="open"] .film-pocket { transform: translateX(0); }
+  .pocket-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    color: rgba(255,255,255,0.72);
+    padding: 0 2px;
+  }
+  .pocket-tabs { display: flex; gap: 4px; }
+  .ptab {
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-size: 9.5px;
+    font-weight: 600;
+    background: rgba(255,255,255,0.08);
+    color: rgba(255,255,255,0.72);
+  }
+  .ptab.on { background: #f8fafc; color: #0f172a; }
+
+  .pola-card {
+    background: #f8f9fb;
+    color: #111827;
+    border-radius: 6px;
+    padding: 5px 5px 7px;
+    box-shadow: 0 6px 14px rgba(0,0,0,0.34);
+    transform: rotate(-1.2deg);
+  }
+  .pola-img {
+    height: 68px;
+    border-radius: 3px;
+    background: linear-gradient(135deg, #1d4ed8 0%, #7c3aed 45%, #f97316 100%);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: flex-end;
+    padding: 5px;
+  }
+  .pola-img::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(120deg, rgba(255,255,255,0.22) 0%, transparent 45%);
+  }
+  .pola-img span {
+    font-size: 8.5px;
+    color: rgba(255,255,255,0.92);
+    background: rgba(0,0,0,0.36);
+    padding: 1px 5px;
+    border-radius: 4px;
+    position: relative;
+    z-index: 1;
+  }
+  .pola-meta {
+    margin-top: 4px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 8.5px;
+    color: #64748b;
+  }
+  .dev-tag {
+    background: #e2e8f0;
+    color: #334155;
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-weight: 700;
+  }
+
+  .idx-card {
+    background: rgba(30, 36, 52, 0.95);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 7px;
+    padding: 6px 8px;
+    transform: rotate(0.9deg);
+  }
+  .idx-top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 8.5px;
+    color: #94a3b8;
+    margin-bottom: 3px;
+  }
+  .secret-mask {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 9.5px;
+    background: linear-gradient(90deg, rgba(251,146,60,0.18), rgba(148,163,184,0.24));
+    border: 1px dashed rgba(251,146,60,0.45);
+    color: #fed7aa;
+    padding: 2px 6px;
+    border-radius: 4px;
+    letter-spacing: 0.04em;
+  }
+  .link-txt {
+    font-size: 9.5px;
+    color: #e2e8f0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .spec-strip {
+    margin-top: 10px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 560px) {
+    .spec-strip { grid-template-columns: 1fr; }
+  }
+  .spec-item {
+    background: var(--secondary);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .spec-item strong {
+    display: block;
+    font-size: 11px;
+    margin-bottom: 2px;
+  }
+  .spec-item p {
+    margin: 0;
+    font-size: 10px;
+    line-height: 1.4;
+    color: var(--muted-foreground);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- Header -->
+  <div class="top-row">
+    <div class="brand-title">
+      <h1>PolaClip 拍立贴</h1>
+      <span>Icon 选品画廊（3 模型 × 4 方向） &amp; 侧边暗袋交互概念板</span>
+    </div>
+    <div class="model-legend">
+      <span class="pill"><i class="dot dot-gpt"></i>GPT Image 2</span>
+      <span class="pill"><i class="dot dot-mm"></i>MiniMax H3</span>
+      <span class="pill"><i class="dot dot-nb"></i>Nano Banana</span>
+    </div>
+  </div>
+
+  <!-- Section 1: Static 8-Icon Gallery (guaranteed absolute path inlining) -->
+  <div>
+    <div class="sec-head">
+      <div class="sec-title">① 8 款 App Icon 候选（点击任意一张，下方实时切换 macOS / iOS 真机预览）</div>
+      <div class="sec-sub">独立仓库 /Users/xin/auto-skills/polaclip</div>
+    </div>
+    <div class="icon-grid" id="iconGrid">
+      <div class="icon-card" data-id="01" data-label="#01 钛金属侧槽 · 拍立得叠层（GPT Image 2）">
+        <div class="card-top"><span class="num-badge">#01</span><span class="model-tag"><i class="dot dot-gpt"></i>GPT Image 2</span></div>
+        <div class="squircle-wrap"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/01-gpt-tactile-polaroid-stack.png" alt="#01" /></div>
+        <div class="card-name">钛金属侧槽 · 拍立得叠层</div>
+        <div class="card-desc">拉丝钛槽吐出微倾相纸与叠层阴影</div>
+        <span class="dir-chip">A · 微拟物卡槽</span>
+      </div>
+
+      <div class="icon-card" data-id="02" data-label="#02 深灰铝缝 · 星暮叠片（MiniMax H3）">
+        <div class="card-top"><span class="num-badge">#02</span><span class="model-tag"><i class="dot dot-mm"></i>MiniMax H3</span></div>
+        <div class="squircle-wrap"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/02-minimax-tactile-polaroid-stack.png" alt="#02" /></div>
+        <div class="card-name">深灰铝缝 · 星暮叠片</div>
+        <div class="card-desc">阳极金属侧缝 + 星点暮色拍立得</div>
+        <span class="dir-chip">A · 微拟物对照</span>
+      </div>
+
+      <div class="icon-card" data-id="03" data-label="#03 冰透磨砂暗袋 · 极光相纸（GPT Image 2）">
+        <div class="card-top"><span class="num-badge">#03</span><span class="model-tag"><i class="dot dot-gpt"></i>GPT Image 2</span></div>
+        <div class="squircle-wrap"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/03-gpt-frosted-edge-pocket.png" alt="#03" /></div>
+        <div class="card-name">冰透磨砂暗袋 · 极光相纸</div>
+        <div class="card-desc">Liquid Glass 高透暗袋滑出极光相片</div>
+        <span class="dir-chip">B · 液态玻璃</span>
+      </div>
+
+      <div class="icon-card active" data-id="04" data-label="#04 烟熏玻璃暗袋 · 暖冰光缝（Nano Banana）">
+        <div class="card-top"><span class="num-badge">#04</span><span class="model-tag"><i class="dot dot-nb"></i>Nano Banana</span></div>
+        <div class="squircle-wrap"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/04-nanobanana-frosted-edge-pocket.png" alt="#04" /></div>
+        <div class="card-name">烟熏玻璃暗袋 · 暖冰光缝</div>
+        <div class="card-desc">半透磨砂折射虚化相纸 + 暗袋光缝</div>
+        <span class="dir-chip">B · 侧边暗袋</span>
+      </div>
+
+      <div class="icon-card" data-id="05" data-label="#05 Braun 取景器 · 朱红折角（GPT Image 2）">
+        <div class="card-top"><span class="num-badge">#05</span><span class="model-tag"><i class="dot dot-gpt"></i>GPT Image 2</span></div>
+        <div class="squircle-wrap"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/05-gpt-braun-polaroid-viewfinder.png" alt="#05" /></div>
+        <div class="card-name">Braun 取景器 · 朱红折角</div>
+        <div class="card-desc">冷陶瓷白 + 宝石镜头 + 卷角点睛</div>
+        <span class="dir-chip">C · 工业极简</span>
+      </div>
+
+      <div class="icon-card" data-id="06" data-zoom="1" data-label="#06 枪灰吐片口 · 三色光谱条（MiniMax H3）">
+        <div class="card-top"><span class="num-badge">#06</span><span class="model-tag"><i class="dot dot-mm"></i>MiniMax H3</span></div>
+        <div class="squircle-wrap zoom-edge"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/06-minimax-leica-instant-frame.png" alt="#06" /></div>
+        <div class="card-name">枪灰吐片口 · 三色光谱条</div>
+        <div class="card-desc">机械出片槽 + 经典拍立得三色条</div>
+        <span class="dir-chip">C · 相机致敬</span>
+      </div>
+
+      <div class="icon-card" data-id="07" data-label="#07 暗房双相纸 · 跨端微光环（MiniMax H3）">
+        <div class="card-top"><span class="num-badge">#07</span><span class="model-tag"><i class="dot dot-mm"></i>MiniMax H3</span></div>
+        <div class="squircle-wrap"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/07-minimax-darkroom-glow-film.png" alt="#07" /></div>
+        <div class="card-name">暗房双相纸 · 跨端微光环</div>
+        <div class="card-desc">烟熏玻璃与白相纸由金蓝光轨串联</div>
+        <span class="dir-chip">D · 跨端光流</span>
+      </div>
+
+      <div class="icon-card" data-id="08" data-label="#08 陶瓷棱镜相纸 · 左侧光条（Nano Banana）">
+        <div class="card-top"><span class="num-badge">#08</span><span class="model-tag"><i class="dot dot-nb"></i>Nano Banana</span></div>
+        <div class="squircle-wrap"><img src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/08-nanobanana-prism-polaroid-sync.png" alt="#08" /></div>
+        <div class="card-name">陶瓷棱镜相纸 · 左侧光条</div>
+        <div class="card-desc">立体相纸 + 3px 呼吸光条直指暗袋</div>
+        <span class="dir-chip">D · 呼吸光条</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Section 2: Live OS Context Preview -->
+  <div class="preview-box">
+    <div class="sec-head" style="margin-bottom: 9px;">
+      <div class="sec-title" id="livePreviewTitle">② 多端真机预览 · 当前查看 #04 烟熏玻璃暗袋 · 暖冰光缝（Nano Banana）</div>
+      <div class="sec-sub">macOS 浅/深 Dock · iOS · Android · 16px 辨识度</div>
+    </div>
+    <div class="os-grid">
+      <div class="dock-stack">
+        <div class="dock-scene light">
+          <div class="scene-label"><span>macOS 浅色壁纸 · Dock 停靠实景</span><span>44px</span></div>
+          <div class="dock-pill">
+            <div class="dock-ico ico-finder">☺</div>
+            <div class="dock-ico ico-safari">◎</div>
+            <div class="dock-ico-slot">
+              <div class="dock-ico hero-ico" id="dockLightWrap"><img id="dockLightImg" src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/04-nanobanana-frosted-edge-pocket.png" alt="PolaClip" /></div>
+              <span class="dock-active-dot"></span>
+            </div>
+            <div class="dock-ico ico-notes">≡</div>
+            <div class="dock-ico ico-term">&gt;_</div>
+          </div>
+        </div>
+        <div class="dock-scene dark">
+          <div class="scene-label"><span>macOS 深色壁纸 · Dock 停靠实景</span><span>44px</span></div>
+          <div class="dock-pill">
+            <div class="dock-ico ico-finder">☺</div>
+            <div class="dock-ico ico-safari">◎</div>
+            <div class="dock-ico-slot">
+              <div class="dock-ico hero-ico" id="dockDarkWrap"><img id="dockDarkImg" src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/04-nanobanana-frosted-edge-pocket.png" alt="PolaClip" /></div>
+              <span class="dock-active-dot"></span>
+            </div>
+            <div class="dock-ico ico-notes">≡</div>
+            <div class="dock-ico ico-term">&gt;_</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mobile-panel">
+        <div class="scene-label" style="margin-bottom: 0;"><span>iOS TestFlight &amp; Android Z Fold 8</span><span>双端独立并存</span></div>
+        <div class="ios-row">
+          <div class="app-cell">
+            <div class="ios-sq" id="iosWrap"><img id="iosImg" src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/04-nanobanana-frosted-edge-pocket.png" alt="iOS Icon" /></div>
+            <span>PolaClip (iOS)</span>
+          </div>
+          <div class="app-cell">
+            <div class="android-ci" id="andWrap"><img id="andImg" src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/04-nanobanana-frosted-edge-pocket.png" alt="Android Icon" /></div>
+            <span>PolaClip (APK)</span>
+          </div>
+        </div>
+        <div class="size-ladder">
+          <div class="ladder-item"><div class="sz-32" id="sz32Wrap"><img id="sz32Img" src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/04-nanobanana-frosted-edge-pocket.png" alt="32px" /></div><small>32px</small></div>
+          <div class="ladder-item"><div class="sz-20" id="sz20Wrap"><img id="sz20Img" src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/04-nanobanana-frosted-edge-pocket.png" alt="20px" /></div><small>20px</small></div>
+          <div class="ladder-item"><div class="sz-16" id="sz16Wrap"><img id="sz16Img" src="/Users/xin/auto-skills/polaclip/assets/icon-candidates/04-nanobanana-frosted-edge-pocket.png" alt="16px" /></div><small>16px</small></div>
+          <div style="font-size: 9.5px; line-height: 1.35; color: rgba(255,255,255,0.74); max-width: 112px;">
+            小尺寸剪影核查：确认 16px 菜单/切换器一眼辨识
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Section 3: Interactive Edge Film Pocket Concept Board -->
+  <div class="concept-box">
+    <div class="sec-head">
+      <div class="sec-title">③ 拍立得 × 屏幕侧边暗袋（Edge Film Pocket）交互概念板</div>
+      <div class="sec-sub">默认主触发：左侧 20%~80% 贴边自上而下「拉链滑轨」唤出</div>
+    </div>
+    <div class="state-tabs" id="stateTabs">
+      <button class="state-btn active" data-target="open">弹簧展开态（拍立得暗袋）</button>
+      <button class="state-btn" data-target="zip">下拉导轨中（拉链手势跟手）</button>
+      <button class="state-btn" data-target="drop">拖入吸纳态（文件靠近探头）</button>
+      <button class="state-btn" data-target="rest">静默收起态（3px 呼吸光条）</button>
+    </div>
+
+    <div class="desktop-stage" id="desktopStage" data-state="open">
+      <div class="mac-menubar">
+        <div> &nbsp;<b>Xcode</b> &nbsp; File &nbsp; Edit &nbsp; View &nbsp; Window</div>
+        <div class="menubar-badge">顶部菜单栏零误触（默认不触发）</div>
+        <div>10:08</div>
+      </div>
+
+      <div class="edge-zone"><div class="breath-bar"></div></div>
+
+      <div class="zip-rail">
+        <div class="zip-track"></div>
+        <div class="zip-fill"></div>
+        <div class="zip-cursor"></div>
+        <div class="zip-callout">
+          <b>贴边下拉导轨激活</b><br/>
+          触发区：x ≤ 6pt · 20%~80% 高度<br/>
+          阈值：dy ≥ 100pt · ≤ 0.45s · 容差 18pt<br/>
+          <span style="color:#94a3b8">中途移开则无声收回，零误触</span>
+        </div>
+      </div>
+
+      <div class="drop-peek">
+        <div style="font-size:11px;font-weight:700;color:#e0f2fe;">PolaClip 暗袋探头</div>
+        <div class="drop-dashed">松手即吸入拍立得暗袋<br/>秒传 Mac / Win / iPhone / Fold 8</div>
+      </div>
+
+      <div class="film-pocket">
+        <div class="pocket-head">
+          <div class="pocket-tabs">
+            <span class="ptab on">最近</span>
+            <span class="ptab">常用</span>
+            <span class="ptab">密钥</span>
+          </div>
+          <span>⌘1-9</span>
+        </div>
+
+        <div class="pola-card">
+          <div class="pola-img"><span>Screenshot 10:04</span></div>
+          <div class="pola-meta"><span>刚刚 · 1440×900</span><span class="dev-tag">Mac</span></div>
+        </div>
+
+        <div class="idx-card">
+          <div class="idx-top"><span>🔐 OpenAI Key</span><span>iPhone · 2m</span></div>
+          <div class="secret-mask">sk-proj-••••••••9f2a</div>
+        </div>
+
+        <div class="idx-card" style="transform: rotate(-0.6deg);">
+          <div class="idx-top"><span>🔗 github.com</span><span>Fold 8 · 5m</span></div>
+          <div class="link-txt">github.com/ctrixin/polaclip</div>
+        </div>
+      </div>
+
+      <div class="fake-app-win">
+        <div class="win-dots">
+          <i style="background:#ff5f57"></i>
+          <i style="background:#febc2e"></i>
+          <i style="background:#28c840"></i>
+        </div>
+        <div class="win-code">
+          <span style="color:#93c5fd">struct</span> EdgeZipperTrigger {<br/>
+          &nbsp;&nbsp;<span style="color:#c4b5fd">let</span> edgeMargin: CGFloat = <span style="color:#fcd34d">6</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span style="color:#64748b">// 贴边触发带</span><br/>
+          &nbsp;&nbsp;<span style="color:#c4b5fd">let</span> bandY = <span style="color:#fcd34d">0.20...0.80</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span style="color:#64748b">// 避开顶栏与Dock</span><br/>
+          &nbsp;&nbsp;<span style="color:#c4b5fd">let</span> slideDistance: CGFloat = <span style="color:#fcd34d">100</span> <span style="color:#64748b">// 自上而下拉链阈值</span><br/>
+          &nbsp;&nbsp;<span style="color:#c4b5fd">let</span> maxDuration: TimeInterval = <span style="color:#fcd34d">0.45</span><br/>
+          &nbsp;&nbsp;<span style="color:#c4b5fd">let</span> maxDriftX: CGFloat = <span style="color:#fcd34d">18</span>&nbsp;&nbsp;&nbsp;&nbsp;<span style="color:#64748b">// 移开即无声取消</span><br/>
+          }
+        </div>
+      </div>
+    </div>
+
+    <div class="spec-strip">
+      <div class="spec-item">
+        <strong>1. 贴边下拉拉链唤出（默认）</strong>
+        <p>鼠标与触控板通用、零额外权限；悬停/路过/点窗口按钮/拖窗口边均绝不误触。</p>
+      </div>
+      <div class="spec-item">
+        <strong>2. 拍立得吐片 &amp; 实体索引卡</strong>
+        <p>图片采用 ±1.2° 微倾斜相纸画幅与来源设备徽章；密钥带磨砂刮层，按住 ⌥ 显原文。</p>
+      </div>
+      <div class="spec-item">
+        <strong>3. 双项目完全独立并存</strong>
+        <p>新仓库 /auto-skills/polaclip、独立 Bundle ID 与 APK 包名，与原 Clipline 同机互不干扰。</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const cards = document.querySelectorAll(".icon-card");
+const targetImgs = ["dockLightImg", "dockDarkImg", "iosImg", "andImg", "sz32Img", "sz20Img", "sz16Img"];
+const targetWraps = ["dockLightWrap", "dockDarkWrap", "iosWrap", "andWrap", "sz32Wrap", "sz20Wrap", "sz16Wrap"];
+
+cards.forEach(card => {
+  card.addEventListener("click", () => {
+    cards.forEach(c => c.classList.remove("active"));
+    card.classList.add("active");
+    const src = card.querySelector("img").src;
+    const zoom = card.dataset.zoom === "1";
+    document.getElementById("livePreviewTitle").textContent = "② 多端真机预览 · 当前查看 " + card.dataset.label;
+    targetImgs.forEach(id => { document.getElementById(id).src = src; });
+    targetWraps.forEach(id => { document.getElementById(id).classList.toggle("zoom-edge", zoom); });
+  });
+});
+
+const stage = document.getElementById("desktopStage");
+document.querySelectorAll(".state-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".state-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    stage.dataset.state = btn.dataset.target;
+  });
+});
+</script>
+</body>
+</html>

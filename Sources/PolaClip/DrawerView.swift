@@ -1,0 +1,555 @@
+import AppKit
+import Combine
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// State the drawer's SwiftUI content shares with its controller.
+@MainActor
+final class DrawerModel: ObservableObject {
+    /// nil = 全部; otherwise a sender key (device id or name).
+    @Published var filterKey: String?
+    @Published var selectedID: UUID?
+    @Published var hoveredID: UUID?
+    /// Drives the 40 ms staggered landing of the cards.
+    @Published var presented = false
+    @Published var pinned = false
+    @Published var revealedID: UUID?
+    @Published var side: EdgeSide = .left
+    /// The top floating film tray (default) or the side edge drawer.
+    @Published var layout: DrawerLayout = .top
+    /// The tray's group switcher: nil = every kind.
+    @Published var kindFilter: ClipKind?
+    @Published var dropTargetKey: String?
+    @Published var drawerDropTargeted = false
+
+    /// 最近 or one 常驻分组 (Paste-style shelves).
+    @Published var shelf: Shelf = .recent
+    /// The compact in-tray prompt (pin title / new group / rename / manual add).
+    @Published var pinPrompt: PinPrompt?
+    /// The group tab a card is hovering over while dragged.
+    @Published var shelfDropTarget: String?
+
+    /// The card being dragged out right now, if it started in the drawer.
+    var draggingItemID: UUID?
+    var pinboard: Pinboard { Pinboard.shared }
+    /// Drives the top tray's film strip for the ‹ › buttons and the mouse wheel.
+    let stripScroller = StripScroller()
+    var onToast: ((String, String, String?) -> Void)?
+
+    /// nil mode = the left-click default.
+    var onCopy: ((ClipItem, CopyMode?) -> Void)?
+    var onDragStart: ((ClipItem) -> Void)?
+    var onHover: ((ClipItem, Bool, CGRect) -> Void)?
+    var onSendToDevice: ((ClipItem, CrossSync.RemoteDevice) -> Void)?
+    var onDropProviders: (([NSItemProvider], CrossSync.RemoteDevice?) -> Void)?
+    var onPinChanged: ((Bool) -> Void)?
+    var onOpenSettings: (() -> Void)?
+
+    func visibleItems(_ store: ClipStore) -> [ClipItem] {
+        if case .group(let name) = shelf {
+            guard pinboard.group(named: name) != nil else { return [] }
+            return pinboard.clipItems(in: name)
+        }
+        guard filterKey != nil || kindFilter != nil else { return store.items }
+        return store.items.filter { item in
+            (filterKey == nil || item.sender.key == filterKey) && (kindFilter == nil || item.kind == kindFilter)
+        }
+    }
+
+    /// A card on any shelf: the in-memory strip first, then the pinboard.
+    func item(id: UUID, store: ClipStore) -> ClipItem? {
+        if let hit = store.item(id: id) { return hit }
+        return pinboard.item(id: id).map(pinboard.clipItem(for:))
+    }
+
+    // MARK: Shelves
+
+    var shelves: [Shelf] { [.recent] + pinboard.groups.map { .group($0.name) } }
+
+    func selectShelf(_ s: Shelf, store: ClipStore) {
+        guard s != shelf else { return }
+        let keyboard = selectedID != nil
+        shelf = s
+        revealedID = nil
+        selectedID = keyboard ? visibleItems(store).first?.id : nil
+    }
+
+    /// Tab / ⇧Tab, ⌘] / ⌘[.
+    func cycleShelf(back: Bool, store: ClipStore) {
+        let all = shelves
+        let idx = all.firstIndex(of: shelf) ?? 0
+        selectShelf(all[(idx + (back ? -1 : 1) + all.count) % all.count], store: store)
+    }
+
+    // MARK: Pinning
+
+    static func canPin(_ item: ClipItem) -> Bool { item.kind != .image && !(item.text ?? "").isEmpty }
+
+    /// Drag onto a group tab: straight in, with a suggested title.
+    func pinDirect(_ item: ClipItem, group: String) {
+        if item.isPinned {
+            guard item.pinGroup != group else { return }
+            if pinboard.move(item.id, to: group) { onToast?("folder", "已移动到「\(group)」", item.title) }
+            return
+        }
+        guard Self.canPin(item), let text = item.text else { return }
+        let title = Pinboard.suggestedTitle(for: item)
+        if pinboard.pin(text: text, title: title, group: group, source: item.isRemote ? item.sender.name : item.sourceApp) != nil {
+            onToast?("pin.fill", "已收入常驻「\(group)」", title)
+        }
+    }
+
+    func pinText(_ text: String, group: String) {
+        let title = Pinboard.suggestedTitle(text: text, source: nil, secret: pinboard.isSecret(text: text, group: group))
+        if pinboard.pin(text: text, title: title, group: group) != nil { onToast?("pin.fill", "已收入常驻「\(group)」", title) }
+    }
+
+    func beginPin(_ item: ClipItem, group: String) {
+        guard Self.canPin(item) else { return }
+        pinPrompt = PinPrompt(mode: .pin, clip: item, title: Pinboard.suggestedTitle(for: item), groupName: group)
+    }
+
+    func beginNewGroup(pending item: ClipItem? = nil) {
+        let used = Set(pinboard.groups.compactMap { PinColor(hex: $0.colorHex) })
+        let color = PinColor.allCases.first { !used.contains($0) } ?? .amber
+        pinPrompt = PinPrompt(mode: .newGroup, clip: item, title: item.map(Pinboard.suggestedTitle(for:)) ?? "",
+                              groupName: "", color: color)
+    }
+
+    func beginRename(_ item: ClipItem) {
+        guard item.isPinned else { return }
+        pinPrompt = PinPrompt(mode: .rename, clip: item, title: item.title ?? "", groupName: item.pinGroup ?? "")
+    }
+
+    func beginManualAdd(group: String) {
+        pinPrompt = PinPrompt(mode: .manual, clip: nil, title: "", groupName: group)
+    }
+
+    func move(_ item: ClipItem, to group: String) {
+        guard item.isPinned, pinboard.move(item.id, to: group) else { return }
+        onToast?("folder", "已移动到「\(group)」", item.title)
+    }
+
+    func unpin(_ item: ClipItem) {
+        guard item.isPinned else { return }
+        pinboard.remove(item.id)
+        if selectedID == item.id { selectedID = nil }
+        onToast?("pin.slash", "已移出常驻", item.title)
+    }
+
+    /// Return / 收入 in the prompt. Returns false (and keeps the prompt) when
+    /// something required is missing.
+    @discardableResult
+    func commitPrompt() -> Bool {
+        guard var p = pinPrompt else { return false }
+        switch p.mode {
+        case .pin:
+            guard let clip = p.clip, let text = clip.text,
+                  pinboard.pin(text: text, title: p.title, group: p.groupName,
+                               source: clip.isRemote ? clip.sender.name : clip.sourceApp) != nil else { return false }
+            onToast?("pin.fill", "已收入常驻「\(p.groupName)」", Pinboard.cleanTitle(p.title))
+        case .newGroup:
+            guard let g = pinboard.addGroup(name: p.newGroupName, color: p.color) else {
+                p.error = Pinboard.cleanName(p.newGroupName).isEmpty ? "请输入分组名" : "分组名已存在"
+                pinPrompt = p
+                return false
+            }
+            if let clip = p.clip, let text = clip.text {
+                pinboard.pin(text: text, title: p.title, group: g.name, source: clip.isRemote ? clip.sender.name : clip.sourceApp)
+                onToast?("pin.fill", "已新建「\(g.name)」并收入", Pinboard.cleanTitle(p.title))
+            } else {
+                onToast?("folder.badge.plus", "已新建分组「\(g.name)」", nil)
+            }
+            shelf = .group(g.name)
+        case .rename:
+            guard let clip = p.clip, pinboard.rename(clip.id, title: p.title) else {
+                p.error = "标签不能为空"
+                pinPrompt = p
+                return false
+            }
+        case .manual:
+            guard !p.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                p.error = "请输入内容"
+                pinPrompt = p
+                return false
+            }
+            guard pinboard.pin(text: p.text, title: p.title, group: p.groupName) != nil else { return false }
+            shelf = .group(p.groupName)
+        }
+        pinPrompt = nil
+        return true
+    }
+
+    func copy(_ item: ClipItem, mode: CopyMode? = nil) {
+        selectedID = item.id
+        onCopy?(item, mode)
+    }
+
+    /// `frame` is the card in the hosting view's (top-left) coordinates.
+    func hover(_ item: ClipItem, inside: Bool, frame: CGRect = .zero) {
+        if inside { hoveredID = item.id } else if hoveredID == item.id { hoveredID = nil }
+        onHover?(item, inside, frame)
+    }
+
+    func beginDrag(_ item: ClipItem) -> NSItemProvider {
+        draggingItemID = item.id
+        onDragStart?(item)
+        switch item.kind {
+        case .image:
+            if let url = item.imageURL, let p = NSItemProvider(contentsOf: url) {
+                p.suggestedName = url.deletingPathExtension().lastPathComponent
+                return p
+            }
+            return NSItemProvider()
+        case .text, .link, .secret:
+            return NSItemProvider(object: (item.text ?? "") as NSString)
+        }
+    }
+}
+
+enum DrawerLayout: Equatable {
+    case side, top
+}
+
+/// One tab in the shelf strip.
+enum Shelf: Hashable {
+    case recent
+    case group(String)
+
+    var groupName: String? { if case .group(let n) = self { return n } else { return nil } }
+}
+
+/// The in-tray prompt's state.
+struct PinPrompt {
+    enum Mode { case pin, newGroup, rename, manual }
+    var mode: Mode
+    /// The card being pinned / renamed.
+    var clip: ClipItem?
+    var title: String
+    var text = ""
+    var groupName: String
+    var newGroupName = ""
+    var color: PinColor = .amber
+    var error: String?
+}
+
+/// Picks the tray or the side drawer.
+struct DrawerRootView: View {
+    @ObservedObject var model: DrawerModel
+    @ObservedObject var store: ClipStore
+    @ObservedObject var sync: CrossSync
+    let size: CGSize
+    /// The top tray's print size (卡片尺寸).
+    var cardSize: CGSize = PolaroidCardView.traySize
+
+    var body: some View {
+        switch model.layout {
+        case .top: TopTrayView(model: model, store: store, sync: sync, size: size, cardSize: cardSize)
+        case .side: DrawerView(model: model, store: store, sync: sync, width: size.width)
+        }
+    }
+}
+
+struct DrawerView: View {
+    @ObservedObject var model: DrawerModel
+    @ObservedObject var store: ClipStore
+    @ObservedObject var sync: CrossSync
+    let width: CGFloat
+    @ObservedObject var pinboard: Pinboard = .shared
+
+    private var cardWidth: CGFloat { width - 32 }
+    /// The side drawer's outer corner radius at rest.
+    static let cornerRadius: CGFloat = 26
+    static let dropTypes: [UTType] = [.fileURL, .image, .png, .tiff, .plainText, .utf8PlainText, .url]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            ShelfTabs(model: model, store: store, pinboard: pinboard)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+            DevicePortsBar(model: model, sync: sync, store: store)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            Divider().opacity(0.5)
+            cards
+            footer
+        }
+        .frame(width: width)
+        .overlay {
+            // The hairline edge, drawn inside the glass instead of on the layer.
+            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .circular)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                .allowsHitTesting(false)
+        }
+        .overlay {
+            if model.drawerDropTargeted {
+                RoundedRectangle(cornerRadius: 22)
+                    .strokeBorder(Paper.accent, style: StrokeStyle(lineWidth: 2.5, dash: [7, 5]))
+                    .padding(6)
+                    .overlay(Text("松手放入并同步到全部设备").font(.system(size: 12, weight: .semibold))
+                        .padding(8).background(.ultraThinMaterial, in: Capsule()))
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if model.pinPrompt != nil {
+                PinPromptView(model: model, pinboard: pinboard).padding(12)
+            }
+        }
+        .onDrop(of: Self.dropTypes, isTargeted: $model.drawerDropTargeted) { providers in
+            guard model.draggingItemID == nil, model.shelf == .recent else { return false }
+            model.onDropProviders?(providers, nil)
+            return true
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            BrandMark().frame(width: 18, height: 18)
+            Text("PolaClip").font(.system(size: 13, weight: .bold, design: .rounded))
+            Text("拍立贴").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            Spacer()
+            SyncDot(state: sync.state)
+            Button { model.pinned.toggle(); model.onPinChanged?(model.pinned) } label: {
+                Image(systemName: model.pinned ? "pin.fill" : "pin")
+                    .rotationEffect(.degrees(model.pinned ? 0 : 35))
+                    .foregroundStyle(model.pinned ? Paper.accent : .secondary)
+            }
+            .buttonStyle(.plain)
+            .help(model.pinned ? "已锁钉：抽屉常驻" : "锁钉：保持抽屉展开")
+            Button { model.onOpenSettings?() } label: { Image(systemName: "gearshape").foregroundStyle(.secondary) }
+                .buttonStyle(.plain)
+                .help("设置")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+    }
+
+    private var cards: some View {
+        let items = model.visibleItems(store)
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(spacing: 16) {
+                    if let group = model.shelf.groupName {
+                        AddPinnedCard(width: cardWidth, height: 70) { model.beginManualAdd(group: group) }
+                    } else if items.isEmpty {
+                        EmptyDrawer().padding(.top, 40)
+                    }
+                    ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                        PolaroidCardView(item: item, model: model, index: idx, width: cardWidth)
+                            .id(item.id)
+                            .opacity(model.presented ? 1 : 0)
+                            .offset(x: model.presented ? 0 : (model.side == .left ? -18 : 18), y: model.presented ? 0 : -10)
+                            .animation(.spring(response: 0.34, dampingFraction: 0.76).delay(Double(min(idx, 10)) * 0.04),
+                                       value: model.presented)
+                            .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
+                                                    removal: .opacity))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: items.map(\.id))
+            }
+            .onChange(of: model.selectedID) { _, id in
+                guard let id else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+            }
+        }
+    }
+
+    private var footer: some View {
+        Text("⌘1–9 复制 · ↑↓ 选择 · Tab 切换分组 · ⌥ 翻看密钥 · Esc 收起")
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundStyle(.tertiary)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+struct EmptyDrawer: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            BrandMark().frame(width: 34, height: 34).opacity(0.85)
+            Text("还没有拍立贴").font(.system(size: 13, weight: .semibold))
+            Text("复制文字、截图，或把图片拖进来\n其它设备复制的内容也会出现在这里")
+                .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+    }
+}
+
+struct SyncDot: View {
+    let state: CrossSync.ConnectionState
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 6, height: 6)
+            .help("跨设备同步：\(state.label)")
+    }
+    private var color: Color {
+        switch state {
+        case .connected: return .green
+        case .connecting: return .orange
+        case .error: return .red
+        case .disabled: return .gray.opacity(0.5)
+        }
+    }
+}
+
+/// `全部` plus every other online device. Click to filter; drop a card on
+/// a device to send it to that device only.
+struct DevicePortsBar: View {
+    @ObservedObject var model: DrawerModel
+    @ObservedObject var sync: CrossSync
+    @ObservedObject var store: ClipStore
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                pill(key: nil, label: "全部", symbol: "square.stack", color: .secondary, device: nil)
+                ForEach(sync.otherDevices) { dev in
+                    let alias = PolaSettings.shared.deviceAliases[dev.id]
+                    pill(key: dev.id, label: alias ?? dev.sourcePlatform.label(deviceName: dev.name),
+                         symbol: dev.sourcePlatform.symbol, color: dev.sourcePlatform.sprocketColor, device: dev)
+                        .help("\(dev.name) · 点击筛选，拖卡片到这里定向发送")
+                }
+                if sync.otherDevices.isEmpty {
+                    Text(sync.isEnabled ? "暂无其它在线设备" : "未开启跨设备同步")
+                        .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                        .padding(.leading, 4)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    @ViewBuilder
+    private func pill(key: String?, label: String, symbol: String, color: Color, device: CrossSync.RemoteDevice?) -> some View {
+        let selected = model.filterKey == key
+        let targeted = device != nil && model.dropTargetKey == device?.id
+        HStack(spacing: 4) {
+            if device != nil {
+                Circle().fill(Color.green).frame(width: 5, height: 5)
+            }
+            Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+            Text(label).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .foregroundStyle(selected ? Color.white : Color.primary)
+        .background(
+            Capsule().fill(selected ? Paper.accent : Color.primary.opacity(0.07))
+        )
+        .overlay(Capsule().strokeBorder(targeted ? Paper.accent : (device != nil ? color.opacity(0.6) : .clear),
+                                        lineWidth: targeted ? 2 : 1))
+        .scaleEffect(targeted ? 1.12 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.6), value: targeted)
+        .contentShape(Capsule())
+        .onTapGesture { model.filterKey = key }
+        .onDrop(of: DrawerView.dropTypes, isTargeted: Binding(
+            get: { targeted },
+            set: { on in
+                guard let device else { return }
+                if on { model.dropTargetKey = device.id } else if model.dropTargetKey == device.id { model.dropTargetKey = nil }
+            })) { providers in
+            guard let device else { return false }
+            if let id = model.draggingItemID, let item = model.item(id: id, store: store) {
+                model.onSendToDevice?(item, device)
+            } else {
+                model.onDropProviders?(providers, device)
+            }
+            return true
+        }
+    }
+}
+
+/// The small polaroid mark at the top of the drawer, what the breathing dot
+/// grows into.
+struct BrandMark: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            let back = CGRect(x: w * 0.30, y: h * 0.02, width: w * 0.62, height: h * 0.72)
+            ctx.stroke(Path(roundedRect: back, cornerRadius: 2), with: .color(.secondary), lineWidth: 1.2)
+            let front = CGRect(x: w * 0.08, y: h * 0.2, width: w * 0.62, height: h * 0.76)
+            ctx.fill(Path(roundedRect: front, cornerRadius: 2), with: .color(Paper.light))
+            ctx.stroke(Path(roundedRect: front, cornerRadius: 2), with: .color(.primary), lineWidth: 1.3)
+            let photo = CGRect(x: front.minX + 2.2, y: front.minY + 2.2, width: front.width - 4.4, height: front.height * 0.6)
+            ctx.fill(Path(photo), with: .color(Paper.accent))
+        }
+    }
+}
+
+// MARK: - Hover preview
+
+struct PreviewView: View {
+    @ObservedObject var item: ClipItem
+    let revealed: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch item.kind {
+            case .image:
+                if let url = item.imageURL, let img = Thumbnails.image(for: url, maxPixel: 1400) {
+                    Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: 480, maxHeight: 420)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+            case .text, .link, .secret:
+                ScrollView {
+                    Text(item.kind == .secret && !revealed ? item.displayText
+                         : (PolaSettings.shared.maskSecrets ? item.displayText : (item.text ?? "")))
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(maxHeight: 340)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: item.sender.sourcePlatform.symbol)
+                Text(item.isRemote ? item.sender.name : (item.sourceApp ?? "本机"))
+                Text("·")
+                Text(PolaroidCardView.time(item.date))
+                if item.kind == .image, item.imageSize.width > 0 {
+                    Text("· \(Int(item.imageSize.width))×\(Int(item.imageSize.height))")
+                }
+                if let t = item.text, item.kind != .image { Text("· \(t.count) 字") }
+            }
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .frame(width: item.kind == .image ? nil : 360)
+        .fixedSize(horizontal: item.kind == .image, vertical: true)
+        .background(RoundedRectangle(cornerRadius: 14).fill(.regularMaterial))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.08)))
+    }
+}
+
+// MARK: - Edge toast
+
+struct ToastView: View {
+    let symbol: String
+    let title: String
+    let detail: String?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Paper.accent)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 12.5, weight: .semibold))
+                if let detail { Text(detail).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary) }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Capsule().fill(.regularMaterial))
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        .fixedSize()
+    }
+}

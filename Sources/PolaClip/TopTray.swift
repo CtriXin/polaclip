@@ -1,0 +1,567 @@
+import AppKit
+import SwiftUI
+
+// MARK: - The floating glass film tray (形态 1)
+
+/// The top-centre tray's content: a top bar with the online device ports,
+/// the group switcher, 📌 and ⚙, over a horizontally scrolling strip of
+/// Polaroids sized by 卡片尺寸 (小 138 × 166 / 中 164 × 198 / 大 192 × 232 pt).
+struct TopTrayView: View {
+    @ObservedObject var model: DrawerModel
+    @ObservedObject var store: ClipStore
+    @ObservedObject var sync: CrossSync
+    let size: CGSize
+    var cardSize: CGSize = PolaroidCardView.traySize
+    @ObservedObject var pinboard: Pinboard = .shared
+    /// The strip's scroll position, for the ‹ › buttons and the indicator.
+    @State private var strip = StripMetrics()
+    @State private var hoveringStrip = false
+    @State private var thumbDragStart: CGFloat?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5).padding(.horizontal, 14)
+            stripView
+        }
+        .frame(width: size.width, height: size.height)
+        .overlay(alignment: .top) {
+            // Top micro-highlight along the glass edge.
+            LinearGradient(colors: [.white.opacity(0.16), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 10)
+                .allowsHitTesting(false)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: TrayLayout.cornerRadius, style: .circular))
+        .overlay {
+            // The hairline edge, drawn inside the glass instead of on the layer.
+            RoundedRectangle(cornerRadius: TrayLayout.cornerRadius, style: .circular)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                .allowsHitTesting(false)
+        }
+        .overlay {
+            if model.drawerDropTargeted {
+                RoundedRectangle(cornerRadius: 20)
+                    .strokeBorder(Paper.accent, style: StrokeStyle(lineWidth: 2.5, dash: [7, 5]))
+                    .padding(5)
+                    .overlay(Text("松手放入并同步到全部设备").font(.system(size: 12, weight: .semibold))
+                        .padding(8).background(.ultraThinMaterial, in: Capsule()))
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if model.pinPrompt != nil {
+                PinPromptView(model: model, pinboard: pinboard)
+                    .padding(.top, TrayLayout.topBarHeight + 6)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 10)
+            }
+        }
+        .animation(.spring(response: 0.26, dampingFraction: 0.85), value: model.pinPrompt != nil)
+        .onDrop(of: DrawerView.dropTypes, isTargeted: $model.drawerDropTargeted) { providers in
+            guard model.draggingItemID == nil else { return false }
+            if let group = model.shelf.groupName { return model.pinProviders(providers, group: group) }
+            model.onDropProviders?(providers, nil)
+            return true
+        }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            BrandMark().frame(width: 16, height: 16)
+            ShelfTabs(model: model, store: store, pinboard: pinboard)
+                .layoutPriority(1)
+            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 0.75, height: 16)
+            DevicePortsBar(model: model, sync: sync, store: store)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if model.shelf == .recent { KindSwitcher(model: model) }
+            SyncDot(state: sync.state)
+            Button { model.pinned.toggle(); model.onPinChanged?(model.pinned) } label: {
+                Image(systemName: model.pinned ? "pin.fill" : "pin")
+                    .rotationEffect(.degrees(model.pinned ? 0 : 35))
+                    .foregroundStyle(model.pinned ? Paper.vermilion : .secondary)
+                    .frame(width: 18, height: 18)
+            }
+            .buttonStyle(.plain)
+            .help(model.pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开，便于连续复制")
+            Button { model.onOpenSettings?() } label: {
+                Image(systemName: "gearshape").foregroundStyle(.secondary).frame(width: 18, height: 18)
+            }
+            .buttonStyle(.plain)
+            .help("设置")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 7)
+        .frame(height: TrayLayout.topBarHeight - 0.5)
+    }
+
+    private var stripView: some View {
+        let items = model.visibleItems(store)
+        let card = cardSize
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .center, spacing: 18) {
+                    if let group = model.shelf.groupName {
+                        AddPinnedCard(width: card.width, height: card.height) { model.beginManualAdd(group: group) }
+                        if items.isEmpty {
+                            Text("右键「最近」里的卡片 › 收入常驻分组，\n或直接把卡片拖到上方的分组标签上")
+                                .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                                .frame(height: card.height)
+                        }
+                    } else if items.isEmpty {
+                        EmptyDrawer().frame(width: size.width - 40, height: card.height)
+                    }
+                    ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                        PolaroidCardView(item: item, model: model, index: idx, width: card.width, fixedHeight: card.height)
+                            .id(item.id)
+                            .opacity(model.presented ? 1 : 0)
+                            .offset(y: model.presented ? 0 : -16)
+                            .scaleEffect(model.presented ? 1 : 0.94, anchor: .top)
+                            .animation(.spring(response: 0.32, dampingFraction: 0.74).delay(Double(min(idx, 10)) * 0.035),
+                                       value: model.presented)
+                            .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity),
+                                                    removal: .opacity))
+                    }
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, TrayLayout.stripTopPadding)
+                .padding(.bottom, TrayLayout.stripBottomPadding)
+                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: items.map(\.id))
+                .background(GeometryReader { g in
+                    Color.clear.preference(key: StripFrameKey.self, value: g.frame(in: .named(StripFrameKey.space)))
+                })
+                .background(EnclosingScrollViewFinder { model.stripScroller.scrollView = $0 })
+            }
+            .coordinateSpace(name: StripFrameKey.space)
+            .onPreferenceChange(StripFrameKey.self) { frame in
+                let m = StripMetrics(offset: max(0, -frame.minX), contentWidth: frame.width, visibleWidth: size.width)
+                if m != strip { strip = m }
+            }
+            .overlay(alignment: .leading) {
+                if strip.canPageBack {
+                    TrayPageButton(systemName: "chevron.left", help: "向左翻页") { page(-1, items: items, proxy: proxy) }
+                        .padding(.leading, 8)
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if strip.canPageForward {
+                    TrayPageButton(systemName: "chevron.right", help: "向右翻页") { page(1, items: items, proxy: proxy) }
+                        .padding(.trailing, 8)
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
+            }
+            .overlay(alignment: .bottom) { scrollIndicator }
+            .animation(.easeOut(duration: 0.16), value: strip.canPageBack)
+            .animation(.easeOut(duration: 0.16), value: strip.canPageForward)
+            .onHover { hoveringStrip = $0 }
+            .onChange(of: model.selectedID) { _, id in
+                guard let id else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+            }
+        }
+        .help("⌘1–9 复制 · ←→ 选择 · Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组 · ⇧ 点击连续复制 · ⌥ 翻看密钥 · 右键收入常驻 · Esc 收起")
+    }
+}
+
+extension TopTrayView {
+    /// ‹ / ›: about 75% of the visible strip (3–4 prints), animated.
+    fileprivate func page(_ direction: Int, items: [ClipItem], proxy: ScrollViewProxy) {
+        if model.stripScroller.page(direction) { return }
+        // Fallback without the AppKit scroll view: jump by whole cards.
+        guard !items.isEmpty else { return }
+        let target = StripScroller.pagedOffset(from: strip.offset, direction: direction, metrics: strip)
+        let pitch = cardSize.width + 18
+        let idx = min(max(0, Int((target / pitch).rounded())), items.count - 1)
+        withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(items[idx].id, anchor: .leading) }
+    }
+
+    /// A thin capsule at the bottom of the strip that shows where you are;
+    /// visible while hovering, draggable for mouse users.
+    @ViewBuilder fileprivate var scrollIndicator: some View {
+        if strip.overflows {
+            GeometryReader { g in
+                let track = max(1, g.size.width)
+                let thumb = strip.thumbWidth(track: track)
+                let x = strip.thumbOffset(track: track)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.06))
+                    Capsule().fill(Color.primary.opacity(thumbDragStart == nil ? 0.28 : 0.42))
+                        .frame(width: thumb)
+                        .offset(x: x)
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { v in
+                                let start = thumbDragStart ?? strip.offset
+                                if thumbDragStart == nil { thumbDragStart = start }
+                                let travel = max(1, track - thumb)
+                                let perPoint = strip.maxOffset / travel
+                                model.stripScroller.scroll(to: start + v.translation.width * perPoint, duration: 0)
+                            }
+                            .onEnded { _ in thumbDragStart = nil })
+                }
+                .frame(height: thumbDragStart == nil ? 3 : 4)
+                .frame(maxHeight: .infinity, alignment: .center)
+            }
+            .frame(height: 10)
+            .padding(.horizontal, 48)
+            .padding(.bottom, 4)
+            .opacity(hoveringStrip || thumbDragStart != nil ? 1 : 0)
+            .animation(.easeOut(duration: 0.18), value: hoveringStrip)
+            .help("拖动滚动条横向浏览 · 鼠标滚轮也可左右翻看")
+        }
+    }
+}
+
+/// The strip document's frame inside the scroll view.
+struct StripFrameKey: PreferenceKey {
+    static let space = "PolaClip.trayStrip"
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
+/// Where the film strip is scrolled, in points.
+struct StripMetrics: Equatable {
+    var offset: CGFloat = 0
+    var contentWidth: CGFloat = 0
+    var visibleWidth: CGFloat = 0
+
+    /// Slack before the buttons appear, so rounding never flashes them.
+    static let slack: CGFloat = 4
+
+    var maxOffset: CGFloat { max(0, contentWidth - visibleWidth) }
+    var overflows: Bool { maxOffset > Self.slack }
+    var canPageBack: Bool { overflows && offset > Self.slack }
+    var canPageForward: Bool { overflows && offset < maxOffset - Self.slack }
+
+    func thumbWidth(track: CGFloat) -> CGFloat {
+        guard contentWidth > 0 else { return track }
+        return min(track, max(28, track * visibleWidth / contentWidth))
+    }
+
+    func thumbOffset(track: CGFloat) -> CGFloat {
+        guard maxOffset > 0 else { return 0 }
+        return (track - thumbWidth(track: track)) * min(1, max(0, offset / maxOffset))
+    }
+}
+
+/// Animates the top tray's AppKit scroll view directly: smooth paging for
+/// ‹ ›, smooth wheel ticks, and live thumb drags.
+@MainActor
+final class StripScroller {
+    weak var scrollView: NSScrollView?
+    /// Where an in-flight animation is heading, so quick wheel ticks add up
+    /// instead of restarting from wherever the animation happens to be.
+    private var target: CGFloat?
+    private var settlesAt: TimeInterval = 0
+
+    /// One page = 75% of the visible strip.
+    nonisolated static let pageFraction: CGFloat = 0.75
+    /// Points per wheel line: one notch ≈ a third of a print.
+    nonisolated static let pointsPerWheelLine: CGFloat = 56
+    /// How many lines one accelerated tick may count for.
+    nonisolated static let maxWheelLines: CGFloat = 8
+    nonisolated static let wheelDuration: TimeInterval = 0.16
+    nonisolated static let pageDuration: TimeInterval = 0.32
+
+    nonisolated static func pagedOffset(from offset: CGFloat, direction: Int, metrics: StripMetrics) -> CGFloat {
+        clamp(offset + CGFloat(direction.signum()) * metrics.visibleWidth * pageFraction, max: metrics.maxOffset)
+    }
+
+    /// Horizontal travel for a line-based (mouse wheel) delta: never a
+    /// dead tick, never a wild jump.
+    nonisolated static func wheelTravel(lines: CGFloat) -> CGFloat {
+        guard lines != 0 else { return 0 }
+        let n = min(max(abs(lines), 0.6), maxWheelLines)
+        return (lines > 0 ? -1 : 1) * n * pointsPerWheelLine
+    }
+
+    nonisolated static func clamp(_ x: CGFloat, max maxOffset: CGFloat) -> CGFloat { min(max(0, x), max(0, maxOffset)) }
+
+    private var maxOffset: CGFloat {
+        guard let sv = scrollView, let doc = sv.documentView else { return 0 }
+        return max(0, doc.frame.width - sv.contentView.bounds.width)
+    }
+
+    private var current: CGFloat {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let target, now < settlesAt { return target }
+        return scrollView?.contentView.bounds.origin.x ?? 0
+    }
+
+    /// Pages left (-1) or right (+1). False when there is no scroll view.
+    @discardableResult
+    func page(_ direction: Int) -> Bool {
+        guard let sv = scrollView else { return false }
+        let visible = sv.contentView.bounds.width
+        scroll(to: current + CGFloat(direction.signum()) * visible * Self.pageFraction, duration: Self.pageDuration)
+        return true
+    }
+
+    /// A mouse-wheel tick over the strip. False when not handled.
+    func wheel(lines: CGFloat) -> Bool {
+        guard scrollView != nil, maxOffset > 0 else { return false }
+        scroll(to: current + Self.wheelTravel(lines: lines), duration: Self.wheelDuration)
+        return true
+    }
+
+    /// Whether a window point lies over the strip.
+    func contains(windowPoint p: CGPoint) -> Bool {
+        guard let sv = scrollView, sv.window != nil else { return false }
+        return sv.bounds.contains(sv.convert(p, from: nil))
+    }
+
+    func scroll(to x: CGFloat, duration: TimeInterval) {
+        guard let sv = scrollView else { return }
+        let clip = sv.contentView
+        let goal = Self.clamp(x, max: maxOffset).rounded()
+        let origin = NSPoint(x: goal, y: clip.bounds.origin.y)
+        if duration <= 0 {
+            target = nil
+            clip.setBoundsOrigin(origin)
+            sv.reflectScrolledClipView(clip)
+            return
+        }
+        target = goal
+        settlesAt = ProcessInfo.processInfo.systemUptime + duration
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = duration
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ctx.allowsImplicitAnimation = true
+            clip.animator().setBoundsOrigin(origin)
+        } completionHandler: {
+            MainActor.assumeIsolated { sv.reflectScrolledClipView(clip) }
+        }
+    }
+}
+
+/// Finds the AppKit scroll view SwiftUI's `ScrollView` is hosted in.
+struct EnclosingScrollViewFinder: NSViewRepresentable {
+    let found: (NSScrollView?) -> Void
+
+    func makeNSView(context: Context) -> NSView { Probe(found: found) }
+    func updateNSView(_ view: NSView, context: Context) {
+        (view as? Probe)?.found = found
+        DispatchQueue.main.async { found(view.enclosingScrollView) }
+    }
+
+    final class Probe: NSView {
+        var found: (NSScrollView?) -> Void
+        init(found: @escaping (NSScrollView?) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil else { return }
+                self.found(self.enclosingScrollView)
+            }
+        }
+    }
+}
+
+/// The frosted ‹ / › paging button on the strip's inner edge.
+struct TrayPageButton: View {
+    let systemName: String
+    let help: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color.primary.opacity(hovering ? 0.85 : 0.62))
+                .frame(width: 30, height: 30)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6))
+                .shadow(color: .black.opacity(hovering ? 0.22 : 0.14), radius: hovering ? 6 : 3, y: 1.5)
+                .scaleEffect(hovering ? 1.06 : 1)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .help(help)
+    }
+}
+
+/// The group switcher: every kind, or just photos / text / links / secrets.
+struct KindSwitcher: View {
+    @ObservedObject var model: DrawerModel
+
+    private static let options: [(ClipKind?, String, String)] = [
+        (nil, "全部", "square.grid.2x2"),
+        (.image, "照片", "photo"),
+        (.text, "文字", "text.alignleft"),
+        (.link, "链接", "link"),
+        (.secret, "密钥", "key"),
+    ]
+
+    var body: some View {
+        let current = Self.options.first { $0.0 == model.kindFilter } ?? Self.options[0]
+        Menu {
+            ForEach(Self.options, id: \.1) { opt in
+                Button { model.kindFilter = opt.0 } label: { Label(opt.1, systemImage: opt.2) }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: current.2).font(.system(size: 10, weight: .semibold))
+                Text(current.1).font(.system(size: 11, weight: .semibold))
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .fixedSize()
+        .help("按类型分组查看")
+    }
+}
+
+// MARK: - The top-centre zone on the real screen
+
+/// The top zone, drawn on the real screen: invisible day to day except a
+/// thin dwell fill; in Settings a blue translucent bar, its dashed hit area,
+/// resize ticks and a breathing red/orange viewfinder dot.
+final class TopHandleView: NSView {
+    var zone: TopZone? { didSet { needsDisplay = true } }
+    /// The contour this screen's glow hugs (notch U / island ring / bar),
+    /// global coordinates.
+    var glow: TopGlowGeometry? { didSet { needsDisplay = true } }
+    var adjusting = false { didSet { needsDisplay = true } }
+    /// 0…1 while the pointer dwells.
+    var progress: Double = 0 { didSet { needsDisplay = true } }
+    var phase: CGFloat = 0 { didSet { if adjusting { needsDisplay = true } } }
+
+    override var isFlipped: Bool { false }
+    override var isOpaque: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let zone, let window else { return }
+        let wf = window.frame
+        func local(_ r: CGRect) -> CGRect { r.offsetBy(dx: -wf.minX, dy: -wf.minY) }
+        let ctx = NSGraphicsContext.current?.cgContext
+        let blue = EdgeHandleView.adjustBlue
+        let bar = local(zone.visualRect)
+
+        if adjusting {
+            let band = CGRect(x: bar.minX, y: bounds.maxY - 8, width: bar.width, height: 8)
+            ctx?.saveGState()
+            ctx?.setShadow(offset: .zero, blur: 14, color: blue.withAlphaComponent(0.9).cgColor)
+            blue.withAlphaComponent(0.42).setFill()
+            NSBezierPath(roundedRect: band, xRadius: 4, yRadius: 4).fill()
+            ctx?.restoreGState()
+            blue.withAlphaComponent(0.88).setFill()
+            NSBezierPath(roundedRect: band.insetBy(dx: 3, dy: 2.5), xRadius: 1.5, yRadius: 1.5).fill()
+
+            // Resize ticks at both ends.
+            blue.setStroke()
+            for x in [bar.minX, bar.maxX] {
+                let tick = NSBezierPath()
+                tick.lineWidth = 2
+                tick.lineCapStyle = .round
+                tick.move(to: NSPoint(x: x, y: bounds.maxY - 1))
+                tick.line(to: NSPoint(x: x, y: bounds.maxY - 22))
+                tick.stroke()
+            }
+            // Dashed hit area (plus the drag catch reach below it).
+            let hit = local(zone.hitRect).intersection(bounds)
+            let outline = NSBezierPath(rect: CGRect(x: hit.minX + 0.5, y: hit.minY - 22, width: hit.width - 1, height: hit.height + 21))
+            outline.lineWidth = 1
+            outline.setLineDash([3, 3], count: 2, phase: 0)
+            blue.withAlphaComponent(0.55).setStroke()
+            outline.stroke()
+
+            // Breathing red/orange viewfinder dot under the bar's centre.
+            let pulse = 0.5 + 0.5 * sin(phase)
+            let d: CGFloat = 5 + 2 * pulse
+            let c = CGPoint(x: bar.midX, y: bounds.maxY - 14)
+            let color = NSColor.shutterVermilion.blended(withFraction: pulse * 0.6, of: .filmAmber) ?? .shutterVermilion
+            ctx?.saveGState()
+            ctx?.setShadow(offset: .zero, blur: 5 + 5 * pulse, color: color.withAlphaComponent(0.9).cgColor)
+            color.setFill()
+            NSBezierPath(ovalIn: CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d)).fill()
+            ctx?.restoreGState()
+            // The resolved top-glow shape (notch U / island ring / bar), faint.
+            if let glow, let ctx {
+                TopGlowRenderer.drawOutline(ctx, glow.offsetBy(dx: -wf.minX, dy: -wf.minY),
+                                            color: TopGlowRenderer.traceBloom, alpha: 0.55 + 0.25 * pulse)
+            }
+        } else if progress > 0 {
+            if let glow, let ctx {
+                // The contour glow traces outward from the bottom centre.
+                TopGlowRenderer.drawTrace(ctx, glow.offsetBy(dx: -wf.minX, dy: -wf.minY), progress: progress)
+            } else {
+                // A whisper-thin fill growing out from the centre while dwelling.
+                let w = bar.width * CGFloat(progress)
+                let fill = CGRect(x: bar.midX - w / 2, y: bounds.maxY - 2.5, width: w, height: 2.5)
+                ctx?.saveGState()
+                ctx?.setShadow(offset: .zero, blur: 6, color: blue.withAlphaComponent(0.8).cgColor)
+                blue.withAlphaComponent(0.35 + 0.5 * CGFloat(progress)).setFill()
+                NSBezierPath(roundedRect: fill, xRadius: 1.25, yRadius: 1.25).fill()
+                ctx?.restoreGState()
+            }
+        }
+    }
+}
+
+/// A click-through strip over the top of one screen holding the zone view.
+/// Tall enough to reach below a notch with its bloom, at `.statusBar + 1`
+/// so it paints crisply over the menu bar beside the notch.
+final class TopHandlePanel: NSPanel {
+    /// Minimum strip height; notched screens get `safeAreaTop + 22`.
+    static let minStripHeight: CGFloat = 52
+    static let windowLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+    let handleView = TopHandleView()
+
+    init(zone: TopZone, glow: TopGlowGeometry? = nil, safeAreaTop: CGFloat = 0) {
+        super.init(contentRect: Self.frame(for: zone, glow: glow, safeAreaTop: safeAreaTop),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        ignoresMouseEvents = true
+        level = Self.windowLevel
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        animationBehavior = .none
+        handleView.frame = NSRect(origin: .zero, size: frame.size)
+        handleView.autoresizingMask = [.width, .height]
+        contentView = handleView
+        handleView.zone = zone
+        handleView.glow = glow
+    }
+
+    func update(zone: TopZone, glow: TopGlowGeometry? = nil, safeAreaTop: CGFloat = 0) {
+        setFrame(Self.frame(for: zone, glow: glow, safeAreaTop: safeAreaTop), display: false)
+        handleView.zone = zone
+        handleView.glow = glow
+    }
+
+    static func stripHeight(safeAreaTop: CGFloat) -> CGFloat {
+        max(minStripHeight, safeAreaTop + 22)
+    }
+
+    /// The zone span (±30 pt) united with the glow and its bloom, kept on
+    /// the screen, flush with its top.
+    static func frame(for zone: TopZone, glow: TopGlowGeometry? = nil, safeAreaTop: CGFloat = 0) -> NSRect {
+        let s = zone.screenFrame
+        var minX = zone.minX - 30
+        var maxX = zone.maxX + 30
+        var height = stripHeight(safeAreaTop: safeAreaTop)
+        if let glow {
+            let b = glow.paintBounds
+            minX = min(minX, b.minX)
+            maxX = max(maxX, b.maxX)
+            height = max(height, s.maxY - b.minY)
+        }
+        minX = max(s.minX, minX)
+        maxX = min(s.maxX, maxX)
+        return NSRect(x: minX, y: s.maxY - height, width: maxX - minX, height: height)
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}

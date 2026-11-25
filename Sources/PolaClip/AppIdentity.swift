@@ -1,0 +1,32 @@
+import Foundation
+import os
+
+/// Everything that keeps PolaClip fully separate from Clipline when both are
+/// installed: bundle ID, URL scheme, keychain service, preferences domain,
+/// scratch folder and default host port.
+enum AppIdentity {
+    static let bundleID = "io.github.ctrixin.polaclip"
+    static let appName = "PolaClip"
+    static let urlScheme = "polaclip"
+    static let keychainService = "io.github.ctrixin.polaclip"
+    /// Clipline hosts on 8765, so a PolaClip host never collides with it.
+    static let defaultHostPort = 8766
+
+    static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    }
+
+    /// The app's own preferences domain. Inside the bundle that is simply
+    /// `.standard`; run from `swift run` it still writes to the PolaClip
+    /// domain instead of a domain named after the bare executable.
+    static let defaults: UserDefaults = {
+        if Bundle.main.bundleIdentifier == bundleID { return .standard }
+        return UserDefaults(suiteName: bundleID) ?? .standard
+    }()
+
+    /// Scratch files for copied images. Wiped on launch and quit.
+    static let cacheDir: URL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("PolaClip", isDirectory: true)
+}
+
+let log = Logger(subsystem: AppIdentity.bundleID, category: "app")

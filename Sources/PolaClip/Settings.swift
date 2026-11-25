@@ -1,0 +1,248 @@
+import AppKit
+import Carbon
+import Combine
+import ServiceManagement
+
+/// Every user preference, in the PolaClip preferences domain only.
+@MainActor
+final class PolaSettings: ObservableObject {
+    static let shared = PolaSettings()
+
+    private let d: UserDefaults
+
+    private enum K {
+        static let side = "edge.side"
+        static let placement = "edge.placement"
+        static let topCenter = "edge.topCenter"
+        static let topWidth = "edge.topWidth"
+        /// v2: one continuous 0.05…0.60 s dwell shared by top and side hover
+        /// (the old 3-choice top dwell key is retired).
+        static let hoverDwell = "edge.hoverDwellDelay"
+        static let sideTrigger = "edge.sideTriggerBehavior"
+        static let topGlide = "edge.topGlide"
+        static let topGlowStyle = "edge.topGlowStyle"
+        static let trayWidthRatio = "tray.widthRatio"
+        static let cardSize = "tray.cardSize"
+        static let center = "edge.verticalCenter"
+        static let length = "edge.handleLength"
+        static let hitWidth = "edge.hitWidth"
+        static let pull = "edge.pullDistance"
+        static let excludeInner = "edge.excludeInnerEdges"
+        static let edgeEnabled = "edge.enabled"
+        static let remoteAutoWrite = "sync.remoteAutoWriteClipboard"
+        static let watchClipboard = "clip.watchClipboard"
+        static let watchScreenshots = "clip.watchScreenshots"
+        static let historyLimit = "clip.historyLimit"
+        static let stripMarkdown = "clip.stripMarkdownOnDefaultCopy"
+        static let maskSecrets = "privacy.maskSecrets"
+        static let syncSecrets = "privacy.syncSecrets"
+        static let loadFavicons = "privacy.loadFavicons"
+        static let excludedApps = "privacy.excludedApps"
+        static let syncFeedbackMode = "privacy.syncFeedbackMode"
+        static let showPlaintextOTP = "privacy.showPlaintextOTPInToast"
+        static let blockedDevices = "groups.blockedDevices"
+        static let deviceAliases = "groups.deviceAliases"
+        static let sound = "feedback.sound"
+        static let onboardingDone = "onboarding.done"
+        static let shortcutCode = "shortcut.keyCode"
+        static let shortcutMods = "shortcut.modifiers"
+        static let shortcutKey = "shortcut.key"
+    }
+
+    // Edge trigger
+    @Published var edgeEnabled: Bool { didSet { d.set(edgeEnabled, forKey: K.edgeEnabled) } }
+    /// Top-centre film tray (default) or the side zipper drawer.
+    @Published var placement: TriggerPlacement { didSet { d.set(placement.rawValue, forKey: K.placement) } }
+    @Published var topCenter: Double { didSet { d.set(topCenter, forKey: K.topCenter) } }
+    @Published var topWidth: Double { didSet { d.set(topWidth, forKey: K.topWidth) } }
+    /// 停留时长 (0.05…0.60 s, default 0.16 s), shared by the top-centre zone
+    /// and the side-edge hover mode.
+    @Published var hoverDwellDelay: Double {
+        didSet {
+            // Assigning inside didSet does not re-enter the observer.
+            let c = HoverDwell.clamp(hoverDwellDelay)
+            if c != hoverDwellDelay { hoverDwellDelay = c }
+            d.set(c, forKey: K.hoverDwell)
+        }
+    }
+    /// 侧边触发方式: zipper pull (default) or plain hover. Side placements only.
+    @Published var sideTriggerBehavior: SideTriggerBehavior { didSet { d.set(sideTriggerBehavior.rawValue, forKey: K.sideTrigger) } }
+    @Published var topGlide: Bool { didSet { d.set(topGlide, forKey: K.topGlide) } }
+    /// 顶部发光形态: 自动 (per screen) / 经典刘海 / 灵动岛 / 顶部光条.
+    @Published var topGlowStyle: TopGlowStyle { didSet { d.set(topGlowStyle.rawValue, forKey: K.topGlowStyle) } }
+    /// 暗盒宽度: the top tray's width as a share of the active screen (0.45…0.94).
+    @Published var trayWidthRatio: Double { didSet { d.set(trayWidthRatio, forKey: K.trayWidthRatio) } }
+    /// 卡片尺寸: 小 / 中 / 大 prints in the top tray.
+    @Published var cardSize: CardSizePreset { didSet { d.set(cardSize.rawValue, forKey: K.cardSize) } }
+    @Published var side: EdgeSideSetting { didSet { d.set(side.rawValue, forKey: K.side) } }
+    @Published var verticalCenter: Double { didSet { d.set(verticalCenter, forKey: K.center) } }
+    @Published var handleLength: Double { didSet { d.set(handleLength, forKey: K.length) } }
+    @Published var hitWidth: Double { didSet { d.set(hitWidth, forKey: K.hitWidth) } }
+    @Published var pullDistance: Double { didSet { d.set(pullDistance, forKey: K.pull) } }
+    @Published var excludeInnerEdges: Bool { didSet { d.set(excludeInnerEdges, forKey: K.excludeInner) } }
+
+    // Clipboard
+    /// Off by default: remote clips land in the drawer without overwriting
+    /// this Mac's clipboard, so two machines never fight over it.
+    @Published var remoteAutoWriteClipboard: Bool { didSet { d.set(remoteAutoWriteClipboard, forKey: K.remoteAutoWrite) } }
+    @Published var watchClipboard: Bool { didSet { d.set(watchClipboard, forKey: K.watchClipboard) } }
+    @Published var watchScreenshots: Bool { didSet { d.set(watchScreenshots, forKey: K.watchScreenshots) } }
+    /// Off by default: a left click copies text exactly as it was copied.
+    @Published var stripMarkdownOnDefaultCopy: Bool { didSet { d.set(stripMarkdownOnDefaultCopy, forKey: K.stripMarkdown) } }
+    @Published var historyLimit: Int {
+        didSet {
+            let c = HistoryLimit.clamp(historyLimit)
+            if c != historyLimit { historyLimit = c }
+            d.set(c, forKey: K.historyLimit)
+            ClipStore.shared.limit = c
+        }
+    }
+
+    // Privacy & groups
+    @Published var maskSecrets: Bool { didSet { d.set(maskSecrets, forKey: K.maskSecrets) } }
+    @Published var syncSecrets: Bool { didSet { d.set(syncSecrets, forKey: K.syncSecrets) } }
+    @Published var loadFavicons: Bool { didSet { d.set(loadFavicons, forKey: K.loadFavicons) } }
+    @Published var excludedApps: [String] { didSet { d.set(excludedApps, forKey: K.excludedApps) } }
+    /// How arrivals are announced while the drawer stays closed (DESIGN_SPEC §5).
+    /// Default: the discreet capsule. Never a thumbnail, never an excerpt.
+    @Published var syncFeedbackMode: SyncFeedbackMode { didSet { d.set(syncFeedbackMode.rawValue, forKey: K.syncFeedbackMode) } }
+    /// Off by default: the OTP capsule never shows the digits on screen.
+    @Published var showPlaintextOTPInToast: Bool { didSet { d.set(showPlaintextOTPInToast, forKey: K.showPlaintextOTP) } }
+    @Published var blockedDevices: [String] { didSet { d.set(blockedDevices, forKey: K.blockedDevices) } }
+    @Published var deviceAliases: [String: String] { didSet { d.set(deviceAliases, forKey: K.deviceAliases) } }
+
+    @Published var sound: Bool { didSet { d.set(sound, forKey: K.sound) } }
+    @Published var onboardingDone: Bool { didSet { d.set(onboardingDone, forKey: K.onboardingDone) } }
+    @Published var shortcut: Shortcut {
+        didSet {
+            d.set(shortcut.keyCode, forKey: K.shortcutCode)
+            d.set(shortcut.modifiers, forKey: K.shortcutMods)
+            d.set(shortcut.key, forKey: K.shortcutKey)
+        }
+    }
+
+    /// `defaults` is injectable so tests use a throwaway suite, never the
+    /// app's real preferences.
+    init(defaults: UserDefaults = AppIdentity.defaults) {
+        self.d = defaults
+        let d = defaults
+        func double(_ k: String, _ def: Double, _ range: ClosedRange<Double>) -> Double {
+            guard d.object(forKey: k) != nil else { return def }
+            return min(max(d.double(forKey: k), range.lowerBound), range.upperBound)
+        }
+        func bool(_ k: String, _ def: Bool) -> Bool { d.object(forKey: k) == nil ? def : d.bool(forKey: k) }
+
+        edgeEnabled = bool(K.edgeEnabled, true)
+        side = EdgeSideSetting(rawValue: d.string(forKey: K.side) ?? "") ?? .left
+        placement = TriggerPlacement(rawValue: d.string(forKey: K.placement) ?? "") ?? .default
+        let top = TopTriggerConfig.default
+        topCenter = double(K.topCenter, top.center, TopTriggerConfig.centerRange)
+        topWidth = double(K.topWidth, top.width, TopTriggerConfig.widthRange)
+        hoverDwellDelay = double(K.hoverDwell, HoverDwell.defaultDelay, HoverDwell.range)
+        sideTriggerBehavior = SideTriggerBehavior(rawValue: d.string(forKey: K.sideTrigger) ?? "") ?? .default
+        topGlide = bool(K.topGlide, top.glide)
+        topGlowStyle = TopGlowStyle.resolve(d.string(forKey: K.topGlowStyle))
+        trayWidthRatio = double(K.trayWidthRatio, TrayLayout.defaultWidthRatio, TrayLayout.widthRatioRange)
+        cardSize = CardSizePreset(rawValue: d.string(forKey: K.cardSize) ?? "") ?? .default
+        verticalCenter = double(K.center, 0.5, EdgeHandleConfig.verticalCenterRange)
+        handleLength = double(K.length, 0.5, EdgeHandleConfig.handleLengthRange)
+        hitWidth = double(K.hitWidth, 16, EdgeHandleConfig.hitWidthRange)
+        pullDistance = double(K.pull, 56, EdgeHandleConfig.pullDistanceRange)
+        excludeInnerEdges = bool(K.excludeInner, true)
+        remoteAutoWriteClipboard = bool(K.remoteAutoWrite, false)
+        watchClipboard = bool(K.watchClipboard, true)
+        watchScreenshots = bool(K.watchScreenshots, true)
+        stripMarkdownOnDefaultCopy = bool(K.stripMarkdown, false)
+        let limit = d.integer(forKey: K.historyLimit)
+        historyLimit = limit > 0 ? HistoryLimit.clamp(limit) : HistoryLimit.defaultValue
+        maskSecrets = bool(K.maskSecrets, true)
+        syncSecrets = bool(K.syncSecrets, false)
+        loadFavicons = bool(K.loadFavicons, true)
+        excludedApps = d.stringArray(forKey: K.excludedApps) ?? ["com.agilebits.onepassword7", "com.1password.1password", "com.apple.keychainaccess"]
+        syncFeedbackMode = SyncFeedbackMode.resolve(d.string(forKey: K.syncFeedbackMode))
+        showPlaintextOTPInToast = bool(K.showPlaintextOTP, DiscreetFeedback.showPlaintextOTPDefault)
+        blockedDevices = d.stringArray(forKey: K.blockedDevices) ?? []
+        deviceAliases = (d.dictionary(forKey: K.deviceAliases) as? [String: String]) ?? [:]
+        sound = bool(K.sound, true)
+        onboardingDone = d.bool(forKey: K.onboardingDone)
+        if let key = d.string(forKey: K.shortcutKey) {
+            shortcut = Shortcut(keyCode: d.integer(forKey: K.shortcutCode), modifiers: d.integer(forKey: K.shortcutMods), key: key)
+        } else {
+            shortcut = .standard
+        }
+        if defaults === AppIdentity.defaults { ClipStore.shared.limit = historyLimit }
+    }
+
+    var edgeConfig: EdgeHandleConfig {
+        EdgeHandleConfig(side: side, verticalCenter: verticalCenter, handleLength: handleLength,
+                         hitWidth: hitWidth, pullDistance: pullDistance, excludeInnerEdges: excludeInnerEdges)
+    }
+
+    var topConfig: TopTriggerConfig {
+        TopTriggerConfig(center: topCenter, width: topWidth, dwell: hoverDwellDelay, glide: topGlide)
+    }
+
+    /// 顶部正中 / 左侧 / 右侧 / 双侧 as one value.
+    var placementChoice: PlacementChoice {
+        get { PlacementChoice(placement: placement, side: side) }
+        set {
+            if let s = newValue.side { side = s }
+            placement = newValue.placement
+        }
+    }
+
+    func resetTopDefaults() {
+        let def = TopTriggerConfig.default
+        topCenter = def.center
+        topWidth = def.width
+        hoverDwellDelay = HoverDwell.defaultDelay
+        topGlide = def.glide
+        topGlowStyle = .default
+    }
+
+    func resetTrayDefaults() {
+        trayWidthRatio = TrayLayout.defaultWidthRatio
+        cardSize = .default
+    }
+
+    /// The side drawer is in 贴边悬停 mode (side placement + hover).
+    var sideHoverActive: Bool { placement == .side && sideTriggerBehavior == .hover }
+
+    func resetEdgeDefaults() {
+        let def = EdgeHandleConfig.default
+        sideTriggerBehavior = .default
+        hoverDwellDelay = HoverDwell.defaultDelay
+        side = def.side
+        verticalCenter = def.verticalCenter
+        handleLength = def.handleLength
+        hitWidth = def.hitWidth
+        pullDistance = def.pullDistance
+        excludeInnerEdges = def.excludeInnerEdges
+    }
+
+    // Launch at login, through SMAppService so it shows in Login Items.
+    var launchAtLogin: Bool {
+        get { SMAppService.mainApp.status == .enabled }
+        set {
+            do {
+                if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            } catch {
+                log.error("login item: \(error.localizedDescription, privacy: .public)")
+            }
+            objectWillChange.send()
+        }
+    }
+}
+
+/// 抽屉保留上限: 20…300 cards in steps of 10, with four quick picks.
+enum HistoryLimit {
+    static let range: ClosedRange<Int> = 20...300
+    static let step = 10
+    static let defaultValue = 60
+    static let presets = [30, 60, 120, 240]
+
+    static func clamp(_ n: Int) -> Int {
+        let c = min(max(n, range.lowerBound), range.upperBound)
+        return Int((Double(c) / Double(step)).rounded()) * step
+    }
+}

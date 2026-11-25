@@ -1,0 +1,9 @@
+.DS_Store
+.build/
+build/
+android/build/
+windows/build/
+ios/PolaClip.xcodeproj/
+ios/build/
+assets/icon-candidates/round2/_thumbs/
+assets/icon-candidates/round2/_gen_r2.py

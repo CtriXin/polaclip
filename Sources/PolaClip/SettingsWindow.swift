@@ -1,0 +1,721 @@
+import AppKit
+import SwiftUI
+
+/// The four-tab Settings window.
+@MainActor
+final class SettingsWindowController: NSObject, NSWindowDelegate {
+    private var window: NSWindow?
+    private let edge: EdgeTriggerController
+    var onRerunOnboarding: (() -> Void)?
+    var onShortcutChanged: (() -> Void)?
+    var onEdgeSettingsChanged: (() -> Void)?
+    var onTestShutter: (() -> Void)?
+
+    init(edge: EdgeTriggerController) {
+        self.edge = edge
+    }
+
+    /// Opens (or re-opens) Settings centred on `screen`, by default the
+    /// screen under the pointer, never blindly on the first display.
+    func show(tab: SettingsTab = .general, screen: NSScreen? = nil) {
+        let isNew = window == nil
+        if window == nil {
+            let root = SettingsView(settings: .shared, sync: .shared, edge: edge, initialTab: tab,
+                                    onRerunOnboarding: { [weak self] in self?.onRerunOnboarding?() },
+                                    onShortcutChanged: { [weak self] in self?.onShortcutChanged?() },
+                                    onEdgeChanged: { [weak self] in self?.onEdgeSettingsChanged?() },
+                                    onTestShutter: { [weak self] in self?.onTestShutter?() })
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 660),
+                             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                             backing: .buffered, defer: false)
+            w.title = "PolaClip 设置"
+            w.contentViewController = NSHostingController(rootView: root)
+            w.isReleasedWhenClosed = false
+            w.delegate = self
+            window = w
+        }
+        if let w = window { WindowPlacement.present(w, on: screen, isNew: isNew) }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        edge.setAdjusting(false, source: "tab")
+        edge.setAdjusting(false, source: "slider")
+        window = nil
+        NSApp.setActivationPolicy(.accessory)
+    }
+}
+
+enum SettingsTab: Hashable {
+    case general, edge, sync, privacy
+}
+
+struct SettingsView: View {
+    @ObservedObject var settings: PolaSettings
+    @ObservedObject var sync: CrossSync
+    let edge: EdgeTriggerController
+    @State var initialTab: SettingsTab
+    var onRerunOnboarding: () -> Void
+    var onShortcutChanged: () -> Void
+    var onEdgeChanged: () -> Void
+    var onTestShutter: () -> Void = {}
+
+    var body: some View {
+        TabView(selection: $initialTab) {
+            GeneralTab(settings: settings, onRerunOnboarding: onRerunOnboarding, onShortcutChanged: onShortcutChanged)
+                .tabItem { Label("通用", systemImage: "gearshape") }.tag(SettingsTab.general)
+            EdgeTriggerTab(settings: settings, edge: edge, onChanged: onEdgeChanged, onTestShutter: onTestShutter)
+                .tabItem { Label("触发区域", systemImage: "rectangle.tophalf.inset.filled") }.tag(SettingsTab.edge)
+            SyncTab(sync: sync, settings: settings)
+                .tabItem { Label("跨设备同步", systemImage: "arrow.triangle.2.circlepath") }.tag(SettingsTab.sync)
+            PrivacyTab(settings: settings, sync: sync)
+                .tabItem { Label("隐私与分组", systemImage: "lock.shield") }.tag(SettingsTab.privacy)
+        }
+        .padding(.top, 28)
+        .frame(width: 640, height: 660)
+    }
+}
+
+// MARK: General
+
+struct GeneralTab: View {
+    @ObservedObject var settings: PolaSettings
+    var onRerunOnboarding: () -> Void
+    var onShortcutChanged: () -> Void
+
+    var body: some View {
+        Form {
+            Section("启动") {
+                Toggle("登录时启动 PolaClip", isOn: Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0 }))
+                Button("重新运行新手引导…", action: onRerunOnboarding)
+            }
+            Section("快捷键") {
+                LabeledContent("打开抽屉") {
+                    HStack {
+                        Text(settings.shortcut.display).font(.system(.body, design: .monospaced)).padding(.horizontal, 8)
+                            .padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)))
+                        Button("更改…") {
+                            if let s = recordShortcut(current: settings.shortcut) {
+                                settings.shortcut = s
+                                onShortcutChanged()
+                            }
+                        }
+                    }
+                }
+                Text("默认 ⌃⌥P，不与 Clipline 的 ⌃⌥T 冲突。抽屉内：⌘1–9 复制、←→ 选择、Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组、⌥ 翻看密钥、Esc 收起。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("收集") {
+                Toggle("记录剪贴板", isOn: $settings.watchClipboard)
+                Toggle("收集新截图（系统截图文件夹）", isOn: $settings.watchScreenshots)
+                Toggle("复制 Markdown 文本时默认去除标记", isOn: $settings.stripMarkdownOnDefaultCopy)
+                HistoryLimitControl(settings: settings)
+                Text("所有内容只在内存与临时目录中，退出即清空。文字卡片右键可选「复制原文（含原格式）」「仅复制纯文字」「去 Markdown 标记复制」。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Section("反馈") {
+                Toggle("触发时播放轻提示音", isOn: $settings.sound)
+                FeedbackModePicker(settings: settings)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: Edge trigger (live WYSIWYG)
+
+struct EdgeTriggerTab: View {
+    @ObservedObject var settings: PolaSettings
+    let edge: EdgeTriggerController
+    var onChanged: () -> Void
+    var onTestShutter: () -> Void = {}
+
+    private var choice: Binding<PlacementChoice> {
+        Binding(get: { settings.placementChoice }, set: { settings.placementChoice = $0; onChanged() })
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    MiniMonitorView(settings: settings, edge: edge, onChanged: onChanged)
+                        .padding(.top, 4)
+                    // The monitor's action row: balanced, never beside a toggle.
+                    HStack(spacing: 10) {
+                        Button {
+                            onTestShutter()
+                        } label: {
+                            Label("试演一次：收纸入刘海", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                                .frame(maxWidth: .infinity)
+                        }
+                        Button {
+                            if settings.placement == .top { settings.resetTopDefaults() } else { settings.resetEdgeDefaults() }
+                            onChanged()
+                        } label: {
+                            Label("恢复默认", systemImage: "arrow.counterclockwise")
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .controlSize(.regular)
+                    .frame(maxWidth: .infinity)
+                    Text("点击迷你屏的顶边 / 左边 / 右边即可切换模式（⇧ 点击另一侧 = 双侧）；直接拖动蓝色触发条与两端把手调整位置和宽窄。此页打开时，真实屏幕边缘同步亮起蓝色光带。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Picker("触发位置", selection: choice) {
+                    ForEach(PlacementChoice.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Toggle("启用触发区域", isOn: $settings.edgeEnabled)
+                    .onChange(of: settings.edgeEnabled) { _, _ in onChanged() }
+            }
+            if settings.placement == .top {
+                topSection
+                traySection
+            } else {
+                sideSection
+            }
+            Section("手势") {
+                VStack(alignment: .leading, spacing: 4) {
+                    if settings.placement == .top {
+                        Text("光标一触到顶部正中带并放缓（<180pt/s）光带即刻亮起，停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后向下展开；快速斜穿、按着鼠标键、或刚点击过菜单栏（离开菜单栏前）都不会触发。")
+                        Text("拖着外部文件 / 图片移到顶部正中 0ms 探头接住。点击暗盒外 0ms 收起；向下离开 >28pt 0.22s 收起；点卡片复制 0.35s 收起（按住 ⇧ 或 📌 锁钉常驻）；Esc 立即收起。")
+                    } else if settings.sideTriggerBehavior == .hover {
+                        Text("贴边悬停：光标贴住侧边触发条并放缓（<160pt/s），光条即刻沿把手亮起，停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后展开；快速划过、按着鼠标键或离开触发区都会无声取消。")
+                        Text("点击抽屉外 0ms 收起；离开 >28pt 0.22s 收起；点卡片复制 0.35s 收起（按住 ⇧ 或 📌 锁钉常驻）；Esc 立即收起。")
+                    } else {
+                        Text("停留 ≥120ms 进入待命 → 向下拉 >12pt 出现拉链光条 → 累计下拉 ≥\(Int(settings.pullDistance))pt 且 ≥180ms 展开。")
+                        Text("反向 >20pt、横向移出 >24pt、猛甩 >900pt/s 或按下鼠标键会立即无声取消。拖着外部图片/文件靠近边缘会自动探出抽屉接住。")
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { edge.setAdjusting(true, source: "tab") }
+        .onDisappear { edge.setAdjusting(false, source: "tab") }
+    }
+
+    private var topSection: some View {
+        Section("顶部正中触发带") {
+            liveSlider("水平位置", value: $settings.topCenter, range: TopTriggerConfig.centerRange,
+                       text: { let s = settings.topConfig.span; return "\(Int(s.left * 100))% – \(Int(s.right * 100))%" })
+            liveSlider("触发宽度", value: $settings.topWidth, range: TopTriggerConfig.widthRange,
+                       text: { "\(Int(settings.topWidth * 100))% 屏宽" })
+            DwellControl(settings: settings, edge: edge, onChanged: onChanged)
+            Toggle("顶边轻划：沿顶边水平轻划 ≥56pt 也可展开", isOn: $settings.topGlide)
+                .onChange(of: settings.topGlide) { _, _ in onChanged() }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("顶部发光形态")
+                    Spacer()
+                    Picker("", selection: Binding(get: { settings.topGlowStyle },
+                                                  set: { settings.topGlowStyle = $0; onChanged() })) {
+                        ForEach(TopGlowStyle.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 300)
+                }
+                Text(glowSummary)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// What each connected screen resolves to right now.
+    private var glowSummary: String {
+        let screens = NSScreen.screens
+        let parts = screens.enumerated().map { i, screen -> String in
+            let g = TopGlowGeometry.resolve(style: settings.topGlowStyle, screen: screen)
+            let name = screens.count > 1 ? (screen.localizedName.isEmpty ? "屏幕 \(i + 1)" : screen.localizedName) : "当前屏幕"
+            return "\(name) → \(g.shape.title)\(g.isPhysical ? "（硬件）" : "")"
+        }
+        let lead = settings.topGlowStyle == .auto ? "自动按每块屏幕的硬件选择：" : "已固定为\(settings.topGlowStyle.title)（可在任意屏幕预览）："
+        return lead + parts.joined(separator: "；")
+    }
+
+    /// 暗盒尺寸: how wide the top tray opens and how big its prints are.
+    /// The mini monitor above previews both live.
+    private var traySection: some View {
+        Section {
+            FullWidthSliderRow(title: "暗盒宽度", value: "\(Int((settings.trayWidthRatio * 100).rounded()))% 屏宽") {
+                Slider(value: $settings.trayWidthRatio, in: TrayLayout.widthRatioRange)
+            } below: {
+                HStack(spacing: 8) {
+                    ForEach(TrayLayout.widthPresets, id: \.ratio) { preset in
+                        let on = abs(settings.trayWidthRatio - preset.ratio) < 0.005
+                        Button {
+                            withAnimation(.spring(response: 0.3)) { settings.trayWidthRatio = preset.ratio }
+                        } label: {
+                            Text("\(preset.title) \(Int(preset.ratio * 100))%")
+                                .font(.system(size: 11, weight: on ? .semibold : .regular))
+                                .frame(minWidth: 72)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(on ? Paper.accent : nil)
+                    }
+                    Spacer()
+                }
+            }
+            HStack {
+                Text("卡片尺寸")
+                Spacer()
+                Picker("", selection: $settings.cardSize) {
+                    ForEach(CardSizePreset.allCases) { preset in
+                        Text(preset.title).tag(preset)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 180)
+            }
+            HStack {
+                let card = settings.cardSize.size
+                Text("卡片 \(Int(card.width))×\(Int(card.height))pt · 暗盒高 \(Int(TrayLayout.height(card: settings.cardSize)))pt")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("恢复默认") { settings.resetTrayDefaults() }
+            }
+        } header: {
+            Text("暗盒尺寸")
+        } footer: {
+            Text("迷你屏中蓝色触发条下方的半透明轮廓就是展开后的暗盒；拖动宽度或切换卡片尺寸时实时缩放。暗盒展开时修改会立即生效。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var sideSection: some View {
+        Section(settings.sideTriggerBehavior == .hover ? "侧边悬停触发条" : "侧边拉链触发条") {
+            if SideTriggerBehavior.isApplicable(to: settings.placementChoice) {
+                HStack {
+                    Text("侧边触发方式")
+                    Spacer()
+                    Picker("", selection: Binding(get: { settings.sideTriggerBehavior },
+                                                  set: { settings.sideTriggerBehavior = $0; onChanged() })) {
+                        ForEach(SideTriggerBehavior.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 280)
+                }
+                if settings.sideTriggerBehavior == .hover {
+                    DwellControl(settings: settings, edge: edge, onChanged: onChanged)
+                }
+            }
+            Toggle("关闭多显示器之间的内侧边缘（防跨屏误触）", isOn: $settings.excludeInnerEdges)
+                .onChange(of: settings.excludeInnerEdges) { _, _ in onChanged() }
+            liveSlider("垂直位置", value: $settings.verticalCenter, range: EdgeHandleConfig.verticalCenterRange,
+                       text: { let s = settings.edgeConfig.span; return "\(Int(s.top * 100))% – \(Int(s.bottom * 100))%" })
+            liveSlider("触发条长度", value: $settings.handleLength, range: EdgeHandleConfig.handleLengthRange,
+                       text: { "\(Int(settings.handleLength * 100))% 屏高" })
+            liveSlider("命中宽度", value: $settings.hitWidth, range: EdgeHandleConfig.hitWidthRange, step: 1,
+                       text: { "视觉 \(Int(settings.edgeConfig.visualWidth))pt / 有效 \(Int(settings.hitWidth))pt" })
+            if settings.sideTriggerBehavior == .zipper {
+                liveSlider("下拉距离（灵敏度）", value: $settings.pullDistance, range: EdgeHandleConfig.pullDistanceRange, step: 2,
+                           text: { "\(Int(settings.pullDistance))pt" })
+            }
+        }
+    }
+
+    private func liveSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double? = nil,
+                            text: @escaping () -> String) -> some View {
+        FullWidthSliderRow(title: title, value: text()) {
+            Group {
+                if let step {
+                    Slider(value: value, in: range, step: step) { editing in edge.setAdjusting(editing, source: "slider") }
+                } else {
+                    Slider(value: value, in: range) { editing in edge.setAdjusting(editing, source: "slider") }
+                }
+            }
+            .onChange(of: value.wrappedValue) { _, _ in onChanged() }
+        }
+    }
+}
+
+// MARK: Sync
+
+struct SyncTab: View {
+    @ObservedObject var sync: CrossSync
+    @ObservedObject var settings: PolaSettings
+    @State private var pasteCode = ""
+    @State private var pasteResult: String?
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("开启跨设备同步", isOn: $sync.isEnabled)
+                LabeledContent("状态") {
+                    HStack(spacing: 6) {
+                        SyncDot(state: sync.state)
+                        Text(sync.state.label)
+                        if sync.state == .connected {
+                            Text(sync.hubSupportsTargets ? "· 支持定向发送" : "· 旧版 hub：定向发送会退化为广播")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                TextField("本机名称", text: $sync.deviceName)
+                Toggle("远端内容自动写入本机剪贴板", isOn: $settings.remoteAutoWriteClipboard)
+                Text("默认关闭：其它设备的内容只进抽屉，不覆盖本机剪贴板，避免双机互冲。验证码始终直达剪贴板，60 秒后自动清除且不进历史。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("同步图片", isOn: $sync.syncImages)
+            }
+            Section("连接方式") {
+                Toggle("本机作为主机（内置 Hub，无需服务器）", isOn: $sync.hostMode)
+                if sync.hostMode {
+                    LabeledContent("端口") {
+                        TextField("", value: $sync.hostPort, format: .number.grouping(.never)).frame(width: 80)
+                    }
+                    Text("默认 8766，与 Clipline 的 8765 互不冲突。修改后请关闭再开启同步。").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    TextField("Hub 地址（可用逗号分隔多个备用）", text: $sync.hubURL)
+                    SecureField("Token", text: $sync.token)
+                    HStack {
+                        TextField("粘贴配对码 polaclip:// / clipsync:// / 链接", text: $pasteCode)
+                        Button("导入") {
+                            pasteResult = sync.importPairing(pasteCode) ? "已导入并连接" : "无法识别的配对码"
+                            if pasteResult == "已导入并连接" { pasteCode = "" }
+                        }
+                    }
+                    if let pasteResult { Text(pasteResult).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            Section("扫码配对") {
+                PairingCard(sync: sync)
+            }
+            Section("在线设备") {
+                if sync.onlineDevices.isEmpty {
+                    Text("暂无").foregroundStyle(.secondary)
+                } else {
+                    ForEach(sync.onlineDevices) { dev in
+                        HStack {
+                            Image(systemName: dev.sourcePlatform.symbol)
+                                .foregroundStyle(dev.sourcePlatform.sprocketColor)
+                            Text(dev.name)
+                            if dev.id == sync.deviceID { Text("本机").font(.caption).foregroundStyle(.secondary) }
+                            Spacer()
+                            Text(dev.sourcePlatform.label(deviceName: dev.name)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Button("复制诊断信息") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(sync.diagnosticReport(), forType: .string)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// QR code plus copyable codes for pairing phones and other computers.
+struct PairingCard: View {
+    @ObservedObject var sync: CrossSync
+    @State private var mode = 0
+
+    private var payload: String {
+        switch mode {
+        case 0: return sync.pairingCode
+        case 1: return sync.pairingWebURL
+        default: return sync.legacyPairingCode
+        }
+    }
+
+    var body: some View {
+        let ready = !sync.token.trimmingCharacters(in: .whitespaces).isEmpty && (sync.hostMode || !sync.hubURL.isEmpty)
+        HStack(alignment: .top, spacing: 16) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6).fill(Paper.light)
+                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                VStack(spacing: 6) {
+                    if ready, let qr = CrossSync.makeQRCode(for: payload, size: 150) {
+                        Image(nsImage: qr).interpolation(.none).resizable().frame(width: 150, height: 150)
+                    } else {
+                        Rectangle().fill(Color.gray.opacity(0.15)).frame(width: 150, height: 150)
+                            .overlay(Text("先开启主机\n或填写 Hub").font(.caption).multilineTextAlignment(.center).foregroundStyle(.secondary))
+                    }
+                    Text("PolaClip · 扫我配对").font(.custom("Noteworthy", size: 11).weight(.bold)).foregroundStyle(Paper.inkLight)
+                }
+                .padding(.top, 8).padding(.bottom, 4)
+            }
+            .frame(width: 166, height: 190)
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("", selection: $mode) {
+                    Text("PolaClip App").tag(0)
+                    Text("浏览器").tag(1)
+                    Text("旧版").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Text(mode == 0 ? "用 PolaClip 手机/电脑端扫码，或复制下面的 polaclip:// 配对码。"
+                     : mode == 1 ? "手机浏览器扫码即可打开迷你网页收发（Token 放在 # 片段里，不进服务器日志）。"
+                     : "兼容 Clipline 时代的 clipsync:// 配对码。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(ready ? payload : "—").font(.system(size: 10, design: .monospaced)).lineLimit(3).textSelection(.enabled)
+                Button("复制配对码") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(payload, forType: .string)
+                }
+                .disabled(!ready)
+                if !sync.isEnabled {
+                    Button("本机作为主机并开启同步") {
+                        sync.hostMode = true
+                        sync.isEnabled = true
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+// MARK: Privacy & groups
+
+struct PrivacyTab: View {
+    @ObservedObject var settings: PolaSettings
+    @ObservedObject var sync: CrossSync
+    @State private var newApp = ""
+
+    var body: some View {
+        Form {
+            Section("到达提示（防投屏 / 防旁窥）") {
+                FeedbackModePicker(settings: settings)
+                Toggle("提示胶囊中显示明文验证码", isOn: $settings.showPlaintextOTPInToast)
+                    .disabled(settings.syncFeedbackMode != .capsule)
+                Text("抽屉从不自动弹出。胶囊只显示「已收入拍立贴」或「来自 <设备> · 收到 1 项新内容」，不含缩略图与正文；验证码默认不显示数字，60 秒后自动清除。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("隐私") {
+                Toggle("在卡片与预览中遮挡密钥", isOn: $settings.maskSecrets)
+                Toggle("同步密钥卡到其它设备", isOn: $settings.syncSecrets)
+                Text("密钥卡（Token、密码、私钥）默认只留在本机；复制时会带 Concealed 标记，其它剪贴板工具不会记录。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("链接卡加载网站图标", isOn: $settings.loadFavicons)
+            }
+            PinboardSettingsSection(pinboard: .shared)
+            Section("不记录这些 App") {
+                ForEach(settings.excludedApps, id: \.self) { bid in
+                    HStack {
+                        Text(bid).font(.system(.body, design: .monospaced))
+                        Spacer()
+                        Button(role: .destructive) { settings.excludedApps.removeAll { $0 == bid } } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.borderless)
+                    }
+                }
+                HStack {
+                    TextField("Bundle ID，如 com.example.app", text: $newApp)
+                    Button("添加") {
+                        let t = newApp.trimmingCharacters(in: .whitespaces)
+                        if !t.isEmpty && !settings.excludedApps.contains(t) { settings.excludedApps.append(t) }
+                        newApp = ""
+                    }
+                }
+            }
+            Section("设备分组") {
+                if sync.otherDevices.isEmpty && settings.blockedDevices.isEmpty {
+                    Text("连接同步后，这里可以为设备起别名，或屏蔽某台设备的内容。").foregroundStyle(.secondary)
+                }
+                ForEach(sync.otherDevices) { dev in
+                    DeviceGroupRow(settings: settings, key: dev.id, name: dev.name, platform: dev.sourcePlatform)
+                }
+                ForEach(settings.blockedDevices.filter { key in !sync.otherDevices.contains { $0.id == key } }, id: \.self) { key in
+                    HStack {
+                        Text(key).font(.system(.caption, design: .monospaced))
+                        Spacer()
+                        Button("解除屏蔽") { settings.blockedDevices.removeAll { $0 == key } }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct DeviceGroupRow: View {
+    @ObservedObject var settings: PolaSettings
+    let key: String
+    let name: String
+    let platform: SourcePlatform
+
+    var body: some View {
+        HStack {
+            Image(systemName: platform.symbol).foregroundStyle(platform.sprocketColor)
+            Text(name)
+            TextField("别名", text: Binding(
+                get: { settings.deviceAliases[key] ?? "" },
+                set: { v in settings.deviceAliases[key] = v.isEmpty ? nil : v }))
+                .frame(width: 110)
+            Spacer()
+            Toggle("接收", isOn: Binding(
+                get: { !settings.blockedDevices.contains(key) },
+                set: { on in
+                    if on { settings.blockedDevices.removeAll { $0 == key } } else if !settings.blockedDevices.contains(key) { settings.blockedDevices.append(key) }
+                }))
+        }
+    }
+}
+
+/// 仅边条呼吸灯 / 脱敏微胶囊 / 完全静音, shared by General and Privacy.
+struct FeedbackModePicker: View {
+    @ObservedObject var settings: PolaSettings
+
+    var body: some View {
+        Picker("新内容到达提示", selection: $settings.syncFeedbackMode) {
+            ForEach(SyncFeedbackMode.allCases) { Text($0.label).tag($0) }
+        }
+    }
+}
+
+// MARK: - Modern controls (no Stepper anywhere)
+
+/// 抽屉保留上限: a header with a monospace pill, four quick picks and a
+/// 20…300 slider in steps of 10.
+struct HistoryLimitControl: View {
+    @ObservedObject var settings: PolaSettings
+
+    var body: some View {
+        FullWidthSliderRow(title: "抽屉保留上限", value: "\(settings.historyLimit) 张", pill: true) {
+            Slider(value: Binding(get: { Double(settings.historyLimit) },
+                                  set: { settings.historyLimit = HistoryLimit.clamp(Int($0.rounded())) }),
+                   in: Double(HistoryLimit.range.lowerBound)...Double(HistoryLimit.range.upperBound),
+                   step: Double(HistoryLimit.step))
+        } below: {
+            QuickPills(options: HistoryLimit.presets.map { ("\($0) 张", Double($0)) },
+                       isOn: { Int($0) == settings.historyLimit },
+                       pick: { v in withAnimation(.spring(response: 0.3)) { settings.historyLimit = Int(v) } })
+        }
+    }
+}
+
+/// 停留时长: 极速 / 跟手 / 稳妥 pills plus a fine 0.05…0.60 s slider,
+/// shared by the top-centre zone and the side-edge hover mode.
+struct DwellControl: View {
+    @ObservedObject var settings: PolaSettings
+    let edge: EdgeTriggerController
+    var onChanged: () -> Void
+
+    var body: some View {
+        FullWidthSliderRow(title: "停留时长", value: HoverDwell.label(settings.hoverDwellDelay), pill: true) {
+            Slider(value: $settings.hoverDwellDelay, in: HoverDwell.range, step: HoverDwell.step) { editing in
+                edge.setAdjusting(editing, source: "slider")
+            }
+            .onChange(of: settings.hoverDwellDelay) { _, _ in onChanged() }
+        } below: {
+            QuickPills(options: HoverDwell.presets.map { ("\($0.title) \(HoverDwell.label($0.delay))", $0.delay) },
+                       isOn: { abs($0 - settings.hoverDwellDelay) < 0.005 },
+                       pick: { v in settings.hoverDwellDelay = v; onChanged() })
+            Text("光带在光标触到触发区的第一帧即亮起（60fps），满格即展开。")
+                .font(.caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// A slider row a grouped `Form` cannot squeeze into its right column: the
+/// title on the left and the monospace value on the right, a full-width
+/// label-less slider below, then any quick picks under that.
+struct FullWidthSliderRow<SliderContent: View, Below: View>: View {
+    let title: String
+    let value: String
+    var pill = false
+    @ViewBuilder var slider: () -> SliderContent
+    @ViewBuilder var below: () -> Below
+
+    init(title: String, value: String, pill: Bool = false,
+         @ViewBuilder slider: @escaping () -> SliderContent,
+         @ViewBuilder below: @escaping () -> Below = { EmptyView() }) {
+        self.title = title
+        self.value = value
+        self.pill = pill
+        self.slider = slider
+        self.below = below
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                Spacer(minLength: 8)
+                if pill {
+                    Text(value)
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .background(Capsule().fill(Paper.accent.opacity(0.14)))
+                        .foregroundStyle(Paper.accent)
+                } else {
+                    Text(value).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                }
+            }
+            slider()
+                .labelsHidden()
+                .frame(maxWidth: .infinity)
+            below()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A row of compact segmented-style quick-pick buttons.
+struct QuickPills: View {
+    let options: [(String, Double)]
+    let isOn: (Double) -> Bool
+    let pick: (Double) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(options, id: \.1) { opt in
+                let on = isOn(opt.1)
+                Button { pick(opt.1) } label: {
+                    Text(opt.0)
+                        .font(.system(size: 11, weight: on ? .semibold : .regular, design: .rounded))
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .frame(minWidth: 64)
+                        .foregroundStyle(on ? Color.white : Color.primary)
+                        .background(Capsule().fill(on ? Paper.accent : Color.primary.opacity(0.07)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+// MARK: - Multi-monitor window placement
+
+/// Centres Settings / Onboarding on the display the user is looking at.
+enum WindowPlacement {
+    /// The screen under the pointer, else the main screen.
+    @MainActor
+    static func screenUnderMouse() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+    }
+
+    /// The origin that centres a `size` window inside `visibleFrame`,
+    /// nudged so it stays fully inside when it fits.
+    static func centeredOrigin(size: CGSize, in vf: CGRect) -> CGPoint {
+        var x = vf.midX - size.width / 2
+        var y = vf.midY - size.height / 2
+        if size.width <= vf.width { x = min(max(x, vf.minX), vf.maxX - size.width) }
+        if size.height <= vf.height { y = min(max(y, vf.minY), vf.maxY - size.height) }
+        return CGPoint(x: x.rounded(), y: y.rounded())
+    }
+
+    /// Centres `w` on `screen` (default: under the pointer) when it is new
+    /// or currently sits on a different display.
+    @MainActor
+    static func present(_ w: NSWindow, on screen: NSScreen?, isNew: Bool) {
+        guard let target = screen ?? screenUnderMouse() else { w.center(); return }
+        let onTarget = w.screen.map { $0.frame == target.frame } ?? false
+        guard isNew || !onTarget || !w.isVisible else { return }
+        w.setFrameOrigin(centeredOrigin(size: w.frame.size, in: target.visibleFrame))
+    }
+}

@@ -1,0 +1,862 @@
+import AppKit
+import Carbon
+import Combine
+import SwiftUI
+
+// MARK: - Rounded glass mask
+
+/// A stretchable 9-slice mask for `NSVisualEffectView.maskImage`: opaque
+/// black inside a `cornerRadius` rounded rect, fully transparent outside.
+/// Apple's documented way to round a behind-window blur. A layer
+/// `cornerRadius` alone does not clip WindowServer's blur or the window
+/// shadow, which leaves rectangular white / grey corners outside the glass.
+func makeRoundedMaskImage(cornerRadius: CGFloat) -> NSImage {
+    let r = max(0, cornerRadius)
+    let edge = 2 * r + 1
+    let image = NSImage(size: NSSize(width: edge, height: edge), flipped: false) { rect in
+        NSColor.clear.setFill()
+        rect.fill()
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+        return true
+    }
+    image.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+    image.resizingMode = .stretch
+    return image
+}
+
+/// The morph changes the radius every frame; masks are made once per whole point.
+@MainActor
+enum RoundedMaskCache {
+    private static var cache: [Int: NSImage] = [:]
+    static func image(radius: CGFloat) -> NSImage {
+        let key = Int(radius.rounded())
+        if let hit = cache[key] { return hit }
+        let img = makeRoundedMaskImage(cornerRadius: CGFloat(key))
+        cache[key] = img
+        return img
+    }
+}
+
+/// Borderless, non-activating, but able to take keys (Esc, Tab, ⌘1–9)
+/// without pulling focus from the app you are working in.
+final class DrawerPanel: NSPanel {
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        level = .popUpMenu
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        isMovable = false
+        animationBehavior = .none
+    }
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// A floating, click-through panel for the hover preview and toasts.
+final class FloatingPanel: NSPanel {
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        ignoresMouseEvents = true
+        level = .popUpMenu
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        animationBehavior = .none
+    }
+    override var canBecomeKey: Bool { false }
+}
+
+/// Opens, morphs, runs and closes the edge drawer.
+@MainActor
+final class DrawerController {
+    let model = DrawerModel()
+    private let store: ClipStore
+    private let sync: CrossSync
+    private let settings: PolaSettings
+    private let panel = DrawerPanel()
+    private let effect = NSVisualEffectView()
+    private var hosting: NSHostingView<DrawerRootView>!
+    private let previewPanel = FloatingPanel()
+    private var policy = DrawerDismissPolicy()
+
+    private(set) var isOpen = false
+    private var closing = false
+    private var finalFrame: NSRect = .zero
+    private var startFrame: NSRect = .zero
+    private var morphTimer: Timer?
+    private var pollTimer: Timer?
+    private var keyMonitor: Any?
+    private var clickMonitors: [Any] = []
+    private var scrollMonitor: Any?
+    private var pointerHasEntered = false
+    private var optionWasDown = false
+    private var revealWork: DispatchWorkItem?
+    private var previewWork: DispatchWorkItem?
+    private var previewItemID: UUID?
+    private var dragOutActive = false
+    private var maskRadius: CGFloat = -1
+    /// A right-click menu over the tray is being tracked.
+    private var menuTracking = false
+    private var bag = Set<AnyCancellable>()
+
+    var onClosed: (() -> Void)?
+    var onOpened: (() -> Void)?
+    var onOpenSettings: (() -> Void)?
+    var toast: ((String, String, String?) -> Void)?
+
+    static let width: CGFloat = 320
+
+    init(store: ClipStore, sync: CrossSync, settings: PolaSettings) {
+        self.store = store
+        self.sync = sync
+        self.settings = settings
+
+        effect.material = .hudWindow
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        effect.wantsLayer = true
+        effect.layer?.masksToBounds = true
+        // Circular, to match the mask image and the SwiftUI hairline exactly.
+        effect.layer?.cornerCurve = .circular
+        effect.layer?.borderWidth = 0
+        effect.autoresizingMask = [.width, .height]
+        setCornerRadius(TrayLayout.cornerRadius)
+        panel.contentView = effect
+
+        hosting = NSHostingView(rootView: DrawerRootView(model: model, store: store, sync: sync,
+                                                         size: CGSize(width: Self.width, height: 600)))
+        hosting.autoresizingMask = []
+        // No opaque backing behind the SwiftUI content: the glass shows through.
+        hosting.wantsLayer = true
+        hosting.layer?.backgroundColor = NSColor.clear.cgColor
+        effect.addSubview(hosting)
+
+        // 暗盒宽度 / 卡片尺寸 reshape an open tray live.
+        settings.$trayWidthRatio.removeDuplicates().map { _ in () }
+            .merge(with: settings.$cardSize.removeDuplicates().map { _ in () })
+            .dropFirst(2)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in self?.relayoutTop() }
+            .store(in: &bag)
+
+        model.onCopy = { [weak self] item, mode in self?.copy(item, mode: mode) }
+        model.onDragStart = { [weak self] _ in self?.dragOutActive = true; self?.policy.draggingOut = true; self?.hidePreview() }
+        model.onHover = { [weak self] item, inside, frame in self?.hoverChanged(item, inside: inside, cardFrame: frame) }
+        model.onSendToDevice = { [weak self] item, dev in self?.send(item, to: dev) }
+        model.onDropProviders = { [weak self] providers, dev in self?.ingest(providers, target: dev) }
+        model.onPinChanged = { [weak self] pinned in self?.policy.pinned = pinned }
+        model.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
+        model.onToast = { [weak self] symbol, title, detail in self?.toast?(symbol, title, detail) }
+
+        // Context menus run their own tracking loop: the tray must not fold
+        // away while the pointer is on a menu that hangs past its edge.
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.isOpen == true { self?.menuTracking = true } }
+        }
+        nc.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.menuTracking = false }
+        }
+    }
+
+    /// The screen the drawer is on (for opening Settings on the same display).
+    var screen: NSScreen? {
+        guard isOpen else { return nil }
+        return NSScreen.screens.first { NSIntersectsRect($0.frame, panel.frame) }
+    }
+
+    var frame: NSRect { panel.frame }
+
+    // MARK: Open / close
+
+    enum Reason { case gesture, hotkey, dragPeek, menu }
+
+    func toggle(reason: Reason) {
+        if isOpen && !closing { close() } else { openAtPointer(reason: reason) }
+    }
+
+    func openAtPointer(reason: Reason) {
+        let p = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+        if settings.placement == .top {
+            let span = settings.topConfig.span
+            let x = screen.frame.minX + screen.frame.width * CGFloat((span.left + span.right) / 2)
+            openTop(screen: screen, anchorX: x, reason: reason)
+            return
+        }
+        let side: EdgeSide
+        switch settings.side {
+        case .left: side = .left
+        case .right: side = .right
+        case .both: side = p.x > screen.frame.midX ? .right : .left
+        }
+        open(side: side, anchorY: p.y, screen: screen, reason: reason)
+    }
+
+    func open(zone: EdgeZone, anchorY: CGFloat, reason: Reason) {
+        let screen = NSScreen.screens.first { $0.frame == zone.screenFrame } ?? NSScreen.main ?? NSScreen.screens[0]
+        open(side: zone.side, anchorY: anchorY, screen: screen, reason: reason)
+    }
+
+    /// Opens the top floating film tray under the menu bar / notch of the
+    /// zone's screen, centred on `anchorX`.
+    func openTop(zone: TopZone, anchorX: CGFloat, reason: Reason) {
+        let screen = NSScreen.screens.first { $0.frame == zone.screenFrame } ?? NSScreen.main ?? NSScreen.screens[0]
+        openTop(screen: screen, anchorX: zone.midX, reason: reason)
+    }
+
+    func openTop(screen: NSScreen, anchorX: CGFloat, reason: Reason) {
+        if isOpen && !closing { panel.makeKey(); return }
+        prepareOpen(layout: .top, reason: reason)
+        finalFrame = topTrayFrame(screen: screen, anchorX: anchorX)
+        startFrame = topCapsule(for: finalFrame, screen: screen)
+        presentPanel(duration: 0.2)
+    }
+
+    private func topTrayFrame(screen: NSScreen, anchorX: CGFloat) -> NSRect {
+        TopGeometry.trayFrame(visibleFrame: screen.visibleFrame, screenFrame: screen.frame, anchorX: anchorX,
+                              widthRatio: settings.trayWidthRatio, cardSize: settings.cardSize)
+    }
+
+    private func rootView(size: CGSize) -> DrawerRootView {
+        DrawerRootView(model: model, store: store, sync: sync, size: size, cardSize: settings.cardSize.size)
+    }
+
+    /// Re-fits an open top tray after 暗盒宽度 / 卡片尺寸 changed.
+    private func relayoutTop() {
+        guard isOpen, !closing, model.layout == .top else { return }
+        let screen = NSScreen.screens.first { NSIntersectsRect($0.frame, finalFrame) } ?? NSScreen.main ?? NSScreen.screens[0]
+        finalFrame = topTrayFrame(screen: screen, anchorX: finalFrame.midX)
+        startFrame = topCapsule(for: finalFrame, screen: screen)
+        hosting.rootView = rootView(size: finalFrame.size)
+        hosting.frame = NSRect(origin: .zero, size: finalFrame.size)
+        if morphTimer == nil {
+            apply(progress: 1, opening: true)
+            panel.invalidateShadow()
+        }
+    }
+
+    /// Rounds the glass: layer radius for the content, mask image for
+    /// WindowServer's blur and the window shadow.
+    private func setCornerRadius(_ radius: CGFloat) {
+        let r = max(0, radius.rounded())
+        effect.layer?.cornerRadius = r
+        effect.layer?.masksToBounds = true
+        guard r != maskRadius else { return }
+        maskRadius = r
+        effect.maskImage = RoundedMaskCache.image(radius: r)
+    }
+
+    /// The small capsule the tray grows out of and folds back into: the
+    /// notch / island width, tucked under the menu bar.
+    private func topCapsule(for tray: NSRect, screen: NSScreen?) -> NSRect {
+        let w: CGFloat = 176
+        let h: CGFloat = 26
+        let top = tray.maxY + 6
+        return NSRect(x: tray.midX - w / 2, y: top - h, width: w, height: h)
+    }
+
+    private func prepareOpen(layout: DrawerLayout, reason: Reason) {
+        morphTimer?.invalidate()
+        closing = false
+        isOpen = true
+        model.layout = layout
+        model.presented = false
+        model.selectedID = reason == .hotkey ? model.visibleItems(store).first?.id : nil
+        model.revealedID = nil
+        policy = .forDrawer(top: layout == .top, sideHover: settings.sideHoverActive)
+        policy.pinned = model.pinned
+        pointerHasEntered = reason == .gesture || reason == .dragPeek
+        dragOutActive = false
+        store.drawerIsOpen = true
+        store.unreadRemote = 0
+    }
+
+    private func presentPanel(duration: TimeInterval) {
+        hosting.rootView = rootView(size: finalFrame.size)
+        hosting.frame = NSRect(origin: .zero, size: finalFrame.size)
+        apply(progress: 0, opening: true)
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        installMonitors()
+        runMorph(duration: duration, opening: true)
+        onOpened?()
+    }
+
+    func open(side: EdgeSide, anchorY: CGFloat, screen: NSScreen, reason: Reason) {
+        if isOpen && !closing { panel.makeKey(); return }
+        prepareOpen(layout: .side, reason: reason)
+        model.side = side
+
+        let vis = screen.visibleFrame
+        let height = min(680, vis.height - 24)
+        var y = anchorY - height * 0.45
+        y = min(max(y, vis.minY + 12), vis.maxY - 12 - height)
+        let x = side == .left ? vis.minX + 10 : vis.maxX - 10 - Self.width
+        finalFrame = NSRect(x: x, y: y, width: Self.width, height: height)
+        // Grow out of the handle: a thin 2 pt-radius sliver at the edge, at the pointer's height.
+        let edgeX = side == .left ? screen.frame.minX : screen.frame.maxX - 6
+        let sliverY = min(max(anchorY - 28, finalFrame.minY), finalFrame.maxY - 56)
+        startFrame = NSRect(x: edgeX, y: sliverY, width: 6, height: 56)
+        presentPanel(duration: 0.22)
+    }
+
+    func close() {
+        guard isOpen, !closing else { return }
+        closing = true
+        hidePreview()
+        removeMonitors()
+        model.presented = false
+        startFrame = collapsedFrame()
+        runMorph(duration: 0.16, opening: false)
+    }
+
+    private func collapsedFrame() -> NSRect {
+        let screen = NSScreen.screens.first { NSIntersectsRect($0.frame, finalFrame) } ?? NSScreen.main
+        if model.layout == .top { return topCapsule(for: finalFrame, screen: screen) }
+        let sf = screen?.frame ?? finalFrame
+        let edgeX = model.side == .left ? sf.minX : sf.maxX - 6
+        let p = NSEvent.mouseLocation
+        let y = min(max(p.y - 28, finalFrame.minY), finalFrame.maxY - 56)
+        return NSRect(x: edgeX, y: y, width: 6, height: 56)
+    }
+
+    private func finishClose() {
+        morphTimer?.invalidate()
+        morphTimer = nil
+        panel.orderOut(nil)
+        isOpen = false
+        closing = false
+        store.drawerIsOpen = false
+        model.selectedID = nil
+        model.hoveredID = nil
+        model.revealedID = nil
+        model.draggingItemID = nil
+        model.pinPrompt = nil
+        model.shelfDropTarget = nil
+        menuTracking = false
+        policy.holding = false
+        onClosed?()
+    }
+
+    /// Continuous morph: frame and corner radius interpolate together, with
+    /// a 3% overshoot on opening; content fades in and the cards land 40 ms
+    /// apart.
+    private func runMorph(duration: TimeInterval, opening: Bool) {
+        morphTimer?.invalidate()
+        let start = CACurrentMediaTime()
+        var presentedSent = false
+        let t = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate(); return }
+                let raw = min(1, (CACurrentMediaTime() - start) / duration)
+                if opening {
+                    self.apply(progress: Self.easeOutBack(raw), opening: true)
+                    if raw >= 0.3 && !presentedSent {
+                        presentedSent = true
+                        self.model.presented = true
+                    }
+                } else {
+                    self.apply(progress: 1 - raw * raw, opening: false)
+                }
+                if raw >= 1 {
+                    timer.invalidate()
+                    self.morphTimer = nil
+                    if opening {
+                        self.apply(progress: 1, opening: true)
+                        self.panel.invalidateShadow()
+                    } else {
+                        self.finishClose()
+                    }
+                }
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        morphTimer = t
+    }
+
+    /// easeOutBack tuned for a ~3% overshoot.
+    static func easeOutBack(_ t: Double) -> Double {
+        let c1 = 0.9, c3 = c1 + 1
+        let u = t - 1
+        return 1 + c3 * u * u * u + c1 * u * u
+    }
+
+    private func apply(progress f: Double, opening: Bool) {
+        let a = startFrame, b = finalFrame
+        func lerp(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * CGFloat(f) }
+        var w = lerp(a.width, b.width)
+        let h = lerp(a.height, b.height)
+        w = max(6, w)
+        // Grow away from the edge.
+        let x: CGFloat
+        let y: CGFloat
+        let top = model.layout == .top
+        if top {
+            // Grow down and out from the notch: top edge pinned, centred.
+            x = lerp(a.midX, b.midX) - w / 2
+            y = lerp(a.maxY, b.maxY) - h
+        } else {
+            x = model.side == .left ? lerp(a.minX, b.minX) : lerp(a.maxX, b.maxX) - w
+            y = lerp(a.midY, b.midY) - h / 2
+        }
+        let frame = NSRect(x: x, y: y, width: w, height: max(20, h)).integral
+        panel.setFrame(frame, display: true)
+        let clamped = min(1, max(0, f))
+        setCornerRadius(top ? min(frame.height / 2, 13 + (TrayLayout.cornerRadius - 13) * CGFloat(clamped))
+                            : 2 + (DrawerView.cornerRadius - 2) * CGFloat(clamped))
+        // Keep the content still on screen while the window reveals it.
+        hosting.frame.origin = NSPoint(x: b.minX - frame.minX, y: b.minY - frame.minY)
+        hosting.alphaValue = CGFloat(min(1, max(0, (clamped - 0.35) / 0.5)))
+    }
+
+    // MARK: Behaviour while open
+
+    private func installMonitors() {
+        removeMonitors()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            let handled = MainActor.assumeIsolated { self?.handleKey(e) ?? false }
+            return handled ? nil : e
+        }
+        // 0 ms outside-click dismissal: clicks in other apps arrive through
+        // the global monitor, clicks in our other windows through the local one.
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.outsideClick(at: NSEvent.mouseLocation) }
+        }) { clickMonitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] e in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if e.window !== self.panel && e.window !== self.previewPanel { self.outsideClick(at: NSEvent.mouseLocation) }
+            }
+            return e
+        }) { clickMonitors.append(l) }
+        // In the top tray a plain mouse wheel scrolls the film strip sideways.
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+            let num = e.windowNumber, precise = e.hasPreciseScrollingDeltas, point = e.locationInWindow
+            let lines = abs(e.scrollingDeltaY) >= abs(e.scrollingDeltaX) ? e.scrollingDeltaY : e.scrollingDeltaX
+            let action: WheelAction = MainActor.assumeIsolated {
+                guard let self, self.model.layout == .top, num == self.panel.windowNumber else { return .pass }
+                // A notched mouse wheel: glide the strip smoothly, a third of a print per notch.
+                if !precise, self.model.stripScroller.contains(windowPoint: point) {
+                    if lines == 0 || self.model.stripScroller.wheel(lines: lines) { return .consumed }
+                }
+                return .convert
+            }
+            switch action {
+            case .pass: return e
+            case .consumed: return nil
+            case .convert: return Self.horizontalScroll(e)
+            }
+        }
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        pollTimer = t
+    }
+
+    private func outsideClick(at p: CGPoint) {
+        guard isOpen, !closing else { return }
+        if panel.frame.contains(p) || (previewPanel.isVisible && previewPanel.frame.contains(p)) { return }
+        policy.outsideClick(draggingCard: dragOutActive)
+        if policy.shouldDismiss(at: ProcessInfo.processInfo.systemUptime) { close() }
+    }
+
+    private enum WheelAction { case pass, consumed, convert }
+
+    /// Turns a vertical wheel / swipe over the tray into horizontal travel.
+    nonisolated private static func horizontalScroll(_ e: NSEvent) -> NSEvent {
+        guard abs(e.scrollingDeltaY) > abs(e.scrollingDeltaX), let cg = e.cgEvent?.copy() else { return e }
+        let pairs: [(CGEventField, CGEventField)] = [
+            (.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2),
+            (.scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2),
+        ]
+        for (v, h) in pairs {
+            cg.setIntegerValueField(h, value: cg.getIntegerValueField(v))
+            cg.setIntegerValueField(v, value: 0)
+        }
+        let fv = CGEventField.scrollWheelEventFixedPtDeltaAxis1, fh = CGEventField.scrollWheelEventFixedPtDeltaAxis2
+        cg.setDoubleValueField(fh, value: cg.getDoubleValueField(fv))
+        cg.setDoubleValueField(fv, value: 0)
+        return NSEvent(cgEvent: cg) ?? e
+    }
+
+    private func removeMonitors() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        for m in clickMonitors { NSEvent.removeMonitor(m) }
+        clickMonitors = []
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        scrollMonitor = nil
+        pollTimer?.invalidate()
+        pollTimer = nil
+    }
+
+    private func poll() {
+        guard isOpen, !closing else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let pressed = NSEvent.pressedMouseButtons != 0
+
+        // A drag that left the drawer keeps it open until it is dropped.
+        if dragOutActive && !pressed {
+            dragOutActive = false
+            model.draggingItemID = nil
+            model.dropTargetKey = nil
+            // Dropped into another app: fold away cleanly.
+            if model.layout == .top, !model.pinned,
+               !panel.frame.insetBy(dx: -policy.exitBuffer, dy: -policy.exitBuffer).contains(NSEvent.mouseLocation) {
+                close()
+                return
+            }
+        }
+        policy.draggingOut = dragOutActive || pressed
+        policy.holding = model.pinPrompt != nil || menuTracking
+        if let g = model.shelf.groupName, model.pinboard.group(named: g) == nil { model.shelf = .recent }
+
+        var safe = [panel.frame]
+        if previewPanel.isVisible { safe.append(previewPanel.frame) }
+        if model.layout == .top, let screen = NSScreen.screens.first(where: { NSIntersectsRect($0.frame, panel.frame) }) {
+            // The strip from the tray up to the top edge, where the pointer
+            // rests right after the dwell, belongs to the tray.
+            let f = panel.frame
+            safe.append(NSRect(x: f.minX, y: f.maxY, width: f.width, height: max(0, screen.frame.maxY - f.maxY + 1)))
+        }
+        let p = NSEvent.mouseLocation
+        if safe.contains(where: { $0.insetBy(dx: -policy.exitBuffer, dy: -policy.exitBuffer).contains(p) }) {
+            pointerHasEntered = true
+        }
+        if pointerHasEntered { policy.pointer(p, safeAreas: safe, at: now) }
+
+        // ⌥ flips the hovered or selected secret card for 3 s.
+        let optionDown = NSEvent.modifierFlags.contains(.option)
+        if optionDown && !optionWasDown, let id = model.hoveredID ?? model.selectedID,
+           model.item(id: id, store: store)?.kind == .secret {
+            reveal(id)
+        }
+        optionWasDown = optionDown
+
+        if policy.shouldDismiss(at: now) { close() }
+    }
+
+    private func reveal(_ id: UUID) {
+        model.revealedID = id
+        revealWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.model.revealedID == id else { return }
+            self.model.revealedID = nil
+        }
+        revealWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+
+    private func handleKey(_ e: NSEvent) -> Bool {
+        guard isOpen else { return false }
+        let flags = e.modifierFlags.intersection([.command, .shift, .option, .control])
+        // The in-tray prompt owns the keyboard: Esc cancels, Return confirms,
+        // everything else (Tab between fields too) goes to its text fields.
+        if model.pinPrompt != nil {
+            // Mid-composition (拼音 candidates) Return / Esc belong to the IME.
+            if let editor = panel.firstResponder as? NSTextView, editor.hasMarkedText() { return false }
+            switch Int(e.keyCode) {
+            case kVK_Escape:
+                model.pinPrompt = nil
+                return true
+            case kVK_Return, kVK_ANSI_KeypadEnter:
+                model.commitPrompt()
+                return true
+            default:
+                return false
+            }
+        }
+        // Shelves: Tab / ⇧Tab, ⌘] / ⌘[.
+        if e.keyCode == UInt16(kVK_Tab) && !flags.contains(.command) {
+            model.cycleShelf(back: flags.contains(.shift), store: store)
+            pointerHasEntered = true
+            return true
+        }
+        if flags == .command, e.keyCode == UInt16(kVK_ANSI_RightBracket) || e.keyCode == UInt16(kVK_ANSI_LeftBracket) {
+            model.cycleShelf(back: e.keyCode == UInt16(kVK_ANSI_LeftBracket), store: store)
+            pointerHasEntered = true
+            return true
+        }
+        let items = model.visibleItems(store)
+        switch Int(e.keyCode) {
+        case kVK_Escape:
+            close()
+            return true
+        case kVK_DownArrow, kVK_UpArrow, kVK_LeftArrow, kVK_RightArrow:
+            guard !items.isEmpty else { return true }
+            let back = e.keyCode == UInt16(kVK_UpArrow) || e.keyCode == UInt16(kVK_LeftArrow)
+            let idx = items.firstIndex { $0.id == model.selectedID }
+            let next: Int
+            if let idx { next = (idx + (back ? -1 : 1) + items.count) % items.count } else { next = back ? items.count - 1 : 0 }
+            model.selectedID = items[next].id
+            pointerHasEntered = true
+            return true
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if let id = model.selectedID, let item = model.item(id: id, store: store) { copy(item) }
+            return true
+        default:
+            break
+        }
+        if flags == .command, let ch = e.charactersIgnoringModifiers, let n = Int(ch), (1...9).contains(n) {
+            if n - 1 < items.count { copy(items[n - 1]) }
+            return true
+        }
+        return false
+    }
+
+    // MARK: Actions
+
+    private func copy(_ item: ClipItem, mode: CopyMode? = nil) {
+        ClipboardWatcher.copy(item, mode: mode)
+        model.selectedID = item.id
+        // ⇧ keeps the tray open for copying several cards in a row.
+        policy.cardCopied(at: ProcessInfo.processInfo.systemUptime, keepOpen: NSEvent.modifierFlags.contains(.shift))
+    }
+
+    func send(_ item: ClipItem, to device: CrossSync.RemoteDevice) {
+        model.draggingItemID = nil
+        model.dropTargetKey = nil
+        guard sync.isEnabled else {
+            toast?("exclamationmark.triangle", "未开启跨设备同步", "在设置 → 跨设备同步 中开启")
+            return
+        }
+        let label = device.sourcePlatform.label(deviceName: device.name)
+        item.syncing = true
+        let done: (Bool) -> Void = { [weak self, weak item] ok in
+            item?.syncing = false
+            self?.toast?(ok ? "paperplane.fill" : "xmark.octagon", ok ? "已定向发送到 \(label)" : "发送失败，已排队重试", device.name)
+        }
+        switch item.kind {
+        case .text, .link, .secret:
+            sync.pushText(item.text ?? "", target: device, completion: done)
+        case .image:
+            guard let url = item.imageURL, let data = try? Data(contentsOf: url), let png = ClipboardWatcher.pngData(data),
+                  sync.pushImage(png, target: device, completion: done) else {
+                item.syncing = false
+                toast?("photo", "图片同步已关闭或图片过大", nil)
+                return
+            }
+        }
+    }
+
+    /// Files, images or text dropped on the drawer (or on a device port).
+    func ingest(_ providers: [NSItemProvider], target: CrossSync.RemoteDevice?) {
+        let me = ClipSender(name: sync.deviceName, id: sync.deviceID, platform: "macos")
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier("public.file-url") {
+                _ = provider.loadObject(ofClass: NSURL.self) { [weak self] obj, _ in
+                    guard let url = obj as? URL else { return }
+                    let data = try? Data(contentsOf: url)
+                    DispatchQueue.main.async { self?.acceptDropped(data: data, text: nil, name: url.lastPathComponent, sender: me, target: target) }
+                }
+            } else if provider.canLoadObject(ofClass: NSImage.self) {
+                _ = provider.loadObject(ofClass: NSImage.self) { [weak self] obj, _ in
+                    let png = (obj as? NSImage)?.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
+                    DispatchQueue.main.async { self?.acceptDropped(data: png, text: nil, name: nil, sender: me, target: target) }
+                }
+            } else if provider.canLoadObject(ofClass: NSString.self) {
+                _ = provider.loadObject(ofClass: NSString.self) { [weak self] obj, _ in
+                    let s = obj as? String
+                    DispatchQueue.main.async { self?.acceptDropped(data: nil, text: s, name: nil, sender: me, target: target) }
+                }
+            }
+        }
+    }
+
+    private func acceptDropped(data: Data?, text: String?, name: String?, sender: ClipSender, target: CrossSync.RemoteDevice?) {
+        if let text, !text.isEmpty {
+            guard let item = store.addText(text, sender: sender, isRemote: false) else { return }
+            pushNew(item, target: target)
+        } else if let data, let png = ClipboardWatcher.pngData(data) {
+            guard let item = store.addImage(data: png, sender: sender, isRemote: false) else { return }
+            pushNew(item, target: target)
+        } else {
+            toast?("doc", "暂只支持图片与文字", name)
+        }
+    }
+
+    private func pushNew(_ item: ClipItem, target: CrossSync.RemoteDevice?) {
+        if let target { send(item, to: target); return }
+        guard sync.isEnabled else { return }
+        item.syncing = true
+        let done: (Bool) -> Void = { [weak item] _ in item?.syncing = false }
+        let started: Bool
+        switch item.kind {
+        case .image:
+            if let url = item.imageURL, let data = try? Data(contentsOf: url) {
+                started = sync.pushImage(data, completion: done)
+            } else { started = false }
+        default:
+            started = sync.pushText(item.text ?? "", completion: done)
+        }
+        if !started { item.syncing = false }
+    }
+
+    // MARK: Hover preview
+
+    private func hoverChanged(_ item: ClipItem, inside: Bool, cardFrame: CGRect) {
+        previewWork?.cancel()
+        if inside {
+            let work = DispatchWorkItem { [weak self] in self?.showPreview(item, cardFrame: cardFrame) }
+            previewWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + (previewPanel.isVisible ? 0.08 : 0.4), execute: work)
+        } else if previewItemID == item.id {
+            let work = DispatchWorkItem { [weak self] in self?.hidePreview() }
+            previewWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        }
+    }
+
+    private func showPreview(_ item: ClipItem, cardFrame: CGRect) {
+        guard isOpen, !closing, !dragOutActive else { return }
+        previewItemID = item.id
+        let host = NSHostingView(rootView: PreviewView(item: item, revealed: model.revealedID == item.id))
+        let size = host.fittingSize
+        host.frame = NSRect(origin: .zero, size: size)
+        previewPanel.contentView = host
+        let cardMidX = cardFrame.width > 0 ? panel.frame.minX + hosting.frame.minX + cardFrame.midX : NSEvent.mouseLocation.x
+        let anchor = CGPoint(x: cardMidX, y: model.layout == .top ? panel.frame.minY : NSEvent.mouseLocation.y)
+        // The display the hovered card is on, never blindly the first one.
+        let vis = HoverPreviewGeometry.visibleFrame(for: anchor, panelFrame: panel.frame,
+                                                    screens: NSScreen.screens.map { ($0.frame, $0.visibleFrame) })
+            ?? NSScreen.main?.visibleFrame ?? panel.frame
+        let frame: CGRect
+        if model.layout == .top {
+            // Floating cleanly below the hovered card, under the tray.
+            frame = HoverPreviewGeometry.topFrame(size: size, cardMidX: cardMidX, trayMinY: panel.frame.minY, visibleFrame: vis)
+        } else {
+            frame = HoverPreviewGeometry.sideFrame(size: size, panelFrame: panel.frame, leftSide: model.side == .left,
+                                                   pointerY: NSEvent.mouseLocation.y, visibleFrame: vis)
+        }
+        if frame.size != size { host.frame = NSRect(origin: .zero, size: frame.size) }
+        previewPanel.setFrame(frame, display: true)
+        if !previewPanel.isVisible {
+            previewPanel.alphaValue = 0
+            previewPanel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.12; previewPanel.animator().alphaValue = 1 }
+        }
+    }
+
+    private func hidePreview() {
+        previewWork?.cancel()
+        previewItemID = nil
+        previewPanel.orderOut(nil)
+    }
+}
+
+/// Where the hover preview goes: always fully inside the hovered card's
+/// screen, `visibleFrame.insetBy(dx: 12, dy: 12)`, on any display.
+enum HoverPreviewGeometry {
+    static let inset: CGFloat = 12
+
+    /// The visible frame of the screen holding `point`, else the one that
+    /// overlaps `panelFrame` the most.
+    static func visibleFrame(for point: CGPoint, panelFrame: CGRect, screens: [(frame: CGRect, visible: CGRect)]) -> CGRect? {
+        if let hit = screens.first(where: { $0.frame.contains(point) }) { return hit.visible }
+        let best = screens.max { a, b in
+            let ia = a.frame.intersection(panelFrame), ib = b.frame.intersection(panelFrame)
+            return (ia.isNull ? 0 : ia.width * ia.height) < (ib.isNull ? 0 : ib.width * ib.height)
+        }
+        guard let best, !best.frame.intersection(panelFrame).isNull else { return screens.first?.visible }
+        return best.visible
+    }
+
+    /// Fits `frame` inside the inset visible frame, shrinking it only when
+    /// it is larger than the screen itself.
+    static func clamp(_ frame: CGRect, into visibleFrame: CGRect) -> CGRect {
+        let bounds = visibleFrame.insetBy(dx: inset, dy: inset)
+        let w = min(frame.width, max(0, bounds.width)), h = min(frame.height, max(0, bounds.height))
+        let x = min(max(frame.minX, bounds.minX), bounds.maxX - w)
+        let y = min(max(frame.minY, bounds.minY), bounds.maxY - h)
+        return CGRect(x: x.rounded(), y: y.rounded(), width: w, height: h)
+    }
+
+    /// Top tray: centred under the hovered card, 10 pt below the tray.
+    static func topFrame(size: CGSize, cardMidX: CGFloat, trayMinY: CGFloat, visibleFrame: CGRect) -> CGRect {
+        clamp(CGRect(x: cardMidX - size.width / 2, y: trayMinY - 10 - size.height, width: size.width, height: size.height),
+              into: visibleFrame)
+    }
+
+    /// Side drawer: beside the drawer, level with the pointer.
+    static func sideFrame(size: CGSize, panelFrame: CGRect, leftSide: Bool, pointerY: CGFloat, visibleFrame: CGRect) -> CGRect {
+        let x = leftSide ? panelFrame.maxX + 12 : panelFrame.minX - 12 - size.width
+        return clamp(CGRect(x: x, y: pointerY - size.height / 2, width: size.width, height: size.height), into: visibleFrame)
+    }
+}
+
+/// Small, non-intrusive notes that slide in by the active edge.
+@MainActor
+final class ToastController {
+    private let panel = FloatingPanel()
+    private var hideWork: DispatchWorkItem?
+    var side: () -> EdgeSide = { .left }
+    /// Top-centre mode: the notch / island the toast drops down from.
+    var topAnchor: () -> CGRect? = { nil }
+
+    func show(symbol: String, title: String, detail: String?, duration: TimeInterval = 3.2) {
+        let host = NSHostingView(rootView: ToastView(symbol: symbol, title: title, detail: detail))
+        let size = host.fittingSize
+        host.frame = NSRect(origin: .zero, size: size)
+        panel.contentView = host
+        if let a = topAnchor() {
+            let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: a.midX, y: a.midY)) } ?? NSScreen.main
+            let vis = screen?.visibleFrame ?? .zero
+            let x = (a.midX - size.width / 2).rounded()
+            let finalY = vis.maxY - 10 - size.height
+            panel.setFrame(NSRect(x: x, y: finalY + 14, width: size.width, height: size.height), display: true)
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(NSRect(x: x, y: finalY, width: size.width, height: size.height), display: true)
+                panel.animator().alphaValue = 1
+            }
+            scheduleHide(after: duration)
+            return
+        }
+        let p = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) } ?? NSScreen.main
+        let vis = screen?.visibleFrame ?? .zero
+        let left = side() == .left
+        let y = vis.midY + vis.height * 0.18
+        let finalX = left ? vis.minX + 18 : vis.maxX - 18 - size.width
+        let startX = left ? vis.minX - size.width : vis.maxX
+        panel.setFrame(NSRect(x: startX, y: y, width: size.width, height: size.height), display: true)
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.24
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(NSRect(x: finalX, y: y, width: size.width, height: size.height), display: true)
+            panel.animator().alphaValue = 1
+        }
+        scheduleHide(after: duration)
+    }
+
+    private func scheduleHide(after duration: TimeInterval) {
+        hideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.25
+                self.panel.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                MainActor.assumeIsolated { self?.panel.orderOut(nil) }
+            })
+        }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+}

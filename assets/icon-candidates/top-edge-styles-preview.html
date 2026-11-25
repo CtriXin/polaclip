@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PolaClip 顶部正中交互与 3 种展开形态对比</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+
+  .top-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: 10px; flex-wrap: wrap; padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .top-head h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+  .top-head span { font-size: 11.5px; color: var(--muted-foreground); }
+
+  /* Tabs to switch 3 top styles */
+  .tabs { display: flex; gap: 7px; flex-wrap: wrap; }
+  .tbtn {
+    padding: 6px 11px; border-radius: 9px; font-size: 11.5px; font-weight: 650;
+    border: 1px solid var(--border); background: var(--secondary); color: var(--secondary-foreground);
+    cursor: pointer; transition: all 0.15s ease;
+  }
+  .tbtn.active {
+    background: var(--primary); color: var(--primary-foreground); border-color: var(--primary);
+  }
+
+  /* Interactive Mac Desktop Stage (Dual-Monitor Safe + Chrome Vertical Tabs Safe) */
+  .stage {
+    position: relative;
+    height: 360px;
+    border-radius: 12px;
+    overflow: hidden;
+    background: radial-gradient(circle at 65% 28%, #253459 0%, #131a2c 55%, #0c101b 100%);
+    border: 1px solid var(--border);
+    color: #f8fafc;
+  }
+
+  /* macOS Menubar */
+  .menubar {
+    height: 24px;
+    background: rgba(12, 16, 26, 0.82);
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px; font-size: 10px; color: rgba(255,255,255,0.78);
+    position: relative; z-index: 10;
+  }
+  .mb-left { display: flex; gap: 10px; align-items: center; }
+  .mb-right { display: flex; gap: 8px; align-items: center; font-family: var(--font-mono, monospace); font-size: 9.5px; }
+  /* Top-Center Safe Trigger Zone */
+  .top-zone {
+    position: absolute; left: 50%; transform: translateX(-50%); top: 0;
+    height: 24px; padding: 0 14px; white-space: nowrap;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(180deg, rgba(56,189,248,0.22), rgba(56,189,248,0.04));
+    border-bottom: 2px solid #38bdf8;
+    font-size: 9.5px; font-weight: 650; color: #bae6fd;
+    gap: 5px;
+  }
+  .top-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: #ff5a36; box-shadow: 0 0 8px #ff5a36;
+  }
+
+  /* Background Chrome with Left Vertical Tabs to prove ZERO conflict */
+  .chrome-bg {
+    position: absolute; top: 34px; left: 10px; right: 10px; bottom: 10px;
+    border-radius: 10px; background: rgba(18, 23, 35, 0.9);
+    border: 1px solid rgba(255,255,255,0.09);
+    display: flex; overflow: hidden;
+  }
+  .vtabs {
+    width: 44px; background: rgba(20, 42, 34, 0.78);
+    border-right: 1px solid rgba(255,255,255,0.08);
+    display: flex; flex-direction: column; align-items: center; padding: 10px 0; gap: 9px;
+  }
+  .vtab-ico {
+    width: 22px; height: 22px; border-radius: 6px;
+    background: rgba(255,255,255,0.12);
+    display: flex; align-items: center; justify-content: center; font-size: 10px;
+  }
+  .vtab-ico.on { background: rgba(74,222,128,0.25); border: 1px solid rgba(74,222,128,0.4); }
+  .chrome-body {
+    flex: 1; padding: 14px 18px; display: flex; flex-direction: column; justify-content: flex-end;
+  }
+  .safe-note {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 8px; padding: 8px 12px; font-size: 10.5px; color: rgba(226,232,240,0.78);
+  }
+  .safe-note b { color: #6ee7b7; }
+
+  /* ===== TOP OVERLAY CONTAINER ===== */
+  .top-overlay {
+    position: absolute;
+    top: 28px; left: 50%; transform: translateX(-50%);
+    width: 636px; max-width: calc(100% - 24px);
+    z-index: 9;
+    transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* STYLE 1: Floating Glass Film Tray (Recommended) */
+  .stage[data-style="tray"] .top-overlay {
+    background: rgba(22, 26, 37, 0.84);
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 18px;
+    padding: 10px 14px 13px;
+    box-shadow: 0 22px 48px rgba(0,0,0,0.58), inset 0 1px 0 rgba(255,255,255,0.12);
+  }
+  /* STYLE 2: Pure Floating Polaroids (Frameless) */
+  .stage[data-style="float"] .top-overlay {
+    background: transparent;
+    border: none;
+    padding: 4px 6px 6px;
+    box-shadow: none;
+  }
+  .stage[data-style="float"] .bar-row {
+    background: rgba(18, 22, 32, 0.86);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 999px;
+    padding: 4px 10px;
+    width: fit-content;
+    margin: 0 auto 10px;
+    box-shadow: 0 8px 22px rgba(0,0,0,0.45);
+  }
+  /* STYLE 3: Top Film Slot (R2-01 Industrial Slot) */
+  .stage[data-style="slot"] .top-overlay {
+    top: 24px;
+    background: linear-gradient(180deg, rgba(28,31,38,0.96) 0%, rgba(28,31,38,0.82) 38%, rgba(28,31,38,0.0) 100%);
+    border-radius: 0 0 18px 18px;
+    padding: 0 12px 12px;
+  }
+  .slot-lip {
+    display: none;
+    height: 11px;
+    background: #1a1d24;
+    border: 1px solid rgba(255,255,255,0.15);
+    border-top: none;
+    border-radius: 0 0 8px 8px;
+    margin: 0 auto 8px;
+    width: 96%;
+    position: relative;
+    overflow: hidden;
+    box-shadow: inset 0 -3px 6px rgba(0,0,0,0.65);
+  }
+  .slot-lip::after {
+    content: "";
+    position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+    width: 72px; height: 3px; border-radius: 2px;
+    background: linear-gradient(90deg, #ef4444 0 33%, #f59e0b 33% 66%, #3b82f6 66% 100%);
+  }
+  .stage[data-style="slot"] .slot-lip { display: block; }
+
+  /* Top Device Ports Bar */
+  .bar-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; margin-bottom: 10px; font-size: 10px;
+  }
+  .ports { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+  .port {
+    padding: 3px 8px; border-radius: 999px;
+    background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.78);
+    font-weight: 600; display: inline-flex; align-items: center; gap: 4px;
+    border: 1px solid transparent;
+  }
+  .port.on { background: #f8fafc; color: #0f172a; }
+  .port .d { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+  .bar-tools { display: flex; gap: 6px; align-items: center; color: rgba(255,255,255,0.68); font-family: var(--font-mono, monospace); font-size: 9.5px; }
+  .tool-pill {
+    padding: 2px 7px; border-radius: 6px; background: rgba(255,255,255,0.08);
+  }
+
+  /* Horizontal Polaroid Strip */
+  .card-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 11px;
+    align-items: start;
+  }
+  .pcard {
+    background: #f7f4ee;
+    color: #18181b;
+    border-radius: 7px;
+    padding: 6px 6px 8px 13px;
+    position: relative;
+    box-shadow: 0 10px 24px rgba(0,0,0,0.38);
+    transition: transform 0.16s ease;
+  }
+  .pcard:hover { transform: translateY(-4px) rotate(0deg) !important; }
+  /* Film sprocket perforations on left edge */
+  .sprockets {
+    position: absolute; left: 3px; top: 8px; bottom: 10px; width: 6px;
+    display: flex; flex-direction: column; justify-content: space-between; align-items: center;
+  }
+  .sprockets i { width: 4px; height: 6px; border-radius: 1.5px; display: block; opacity: 0.85; }
+  .p-img {
+    height: 76px; border-radius: 3px; position: relative; overflow: hidden;
+    display: flex; align-items: flex-end; padding: 5px;
+  }
+  .p-img-1 { background: linear-gradient(135deg, #1d4ed8, #7c3aed 52%, #fb923c); }
+  .p-img-2 { background: linear-gradient(135deg, #0f766e, #0284c7 55%, #38bdf8); }
+  .copied-stamp {
+    position: absolute; top: 6px; right: 6px;
+    font-size: 8.5px; font-weight: 800; letter-spacing: 0.04em;
+    color: #ff5a36; border: 1.5px solid #ff5a36;
+    background: rgba(247,244,238,0.92);
+    padding: 1px 4px; border-radius: 3px; transform: rotate(-6deg);
+  }
+  .p-lines {
+    height: 76px; border-radius: 3px; padding: 6px 7px;
+    background: repeating-linear-gradient(180deg, #fffdf9 0 16px, #ebe6dc 16px 17px);
+    font-family: var(--font-mono, monospace); font-size: 8.5px; line-height: 17px; color: #334155;
+    overflow: hidden;
+  }
+  .p-secret {
+    height: 76px; border-radius: 3px; padding: 6px;
+    background: #232732; color: #cbd5e1;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    text-align: center;
+  }
+  .conf-stamp {
+    font-size: 8.5px; font-weight: 800; letter-spacing: 0.08em;
+    color: #fb923c; border: 1.5px solid #fb923c; padding: 1px 5px; border-radius: 3px;
+  }
+  .p-chin {
+    margin-top: 6px; display: flex; justify-content: space-between; align-items: center;
+    font-family: var(--font-mono, monospace); font-size: 8.5px; color: #64748b;
+  }
+  .p-tri {
+    display: inline-block; width: 14px; height: 3px; border-radius: 2px;
+    background: linear-gradient(90deg, #ef4444 0 33%, #f59e0b 33% 66%, #3b82f6 66% 100%);
+  }
+
+  /* Mini comparison cards below */
+  .info-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px;
+  }
+  @media (max-width: 560px) { .info-grid { grid-template-columns: 1fr; } }
+  .icard {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: var(--radius, 10px); padding: 10px 11px;
+  }
+  .icard strong { display: block; font-size: 11.5px; margin-bottom: 3px; }
+  .icard p { margin: 0; font-size: 10.5px; line-height: 1.45; color: var(--muted-foreground); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top-head">
+    <h1>PolaClip · 顶部正中交互 × 3 种拍立得展开形态</h1>
+    <span>双屏 100% 通用 · 零冲突 Chrome 垂直标签 · 利落瞬收</span>
+  </div>
+
+  <div class="tabs" id="styleTabs">
+    <button class="tbtn active" data-style="tray">形态 1 · 悬浮毛玻璃拍立得暗盒（推荐）</button>
+    <button class="tbtn" data-style="float">形态 2 · 无框悬浮相纸廊（最轻盈）</button>
+    <button class="tbtn" data-style="slot">形态 3 · R2-01 顶部出片卡槽</button>
+  </div>
+
+  <div class="stage" id="stage" data-style="tray">
+    <!-- Menubar with Top-Center Trigger Zone -->
+    <div class="menubar">
+      <div class="mb-left"><span></span><b>Chrome</b><span>文件</span><span>编辑</span><span>标签页</span></div>
+      <div class="top-zone"><i class="top-dot"></i><span>顶部正中触发带 · 32% 宽 · 停 0.22s 展开</span></div>
+      <div class="mb-right"><span>Wi-Fi</span><span>11:38</span></div>
+    </div>
+
+    <!-- Chrome with Left Vertical Tabs behind -->
+    <div class="chrome-bg">
+      <div class="vtabs">
+        <div class="vtab-ico on">G</div>
+        <div class="vtab-ico">📄</div>
+        <div class="vtab-ico">🏠</div>
+        <div class="vtab-ico">⚡</div>
+        <div class="vtab-ico">+</div>
+      </div>
+      <div class="chrome-body">
+        <div class="safe-note">
+          <span><b>✓ 左侧 Chrome 垂直标签栏 0 冲突</b> · <b>✓ 双显示器左右边界 0 冲突</b></span>
+          <span>点窗外 <b>0ms 瞬收</b> · 向下移开 <b>0.22s 收起</b></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top Polaroid Overlay -->
+    <div class="top-overlay">
+      <div class="slot-lip"></div>
+      <div class="bar-row">
+        <div class="ports">
+          <span class="port on">全部 (4)</span>
+          <span class="port"><i class="d" style="background:#cbd5e1"></i>MacBook</span>
+          <span class="port"><i class="d" style="background:#a78bfa"></i>Fold 8</span>
+          <span class="port"><i class="d" style="background:#38bdf8"></i>Win PC</span>
+        </div>
+        <div class="bar-tools">
+          <span class="tool-pill">拖卡到设备口 = 定向发</span>
+          <span class="tool-pill">📌 锁钉</span>
+        </div>
+      </div>
+
+      <div class="card-strip">
+        <div class="pcard" style="transform: rotate(-1.3deg);">
+          <div class="sprockets"><i style="background:#94a3b8"></i><i style="background:#94a3b8"></i><i style="background:#94a3b8"></i><i style="background:#94a3b8"></i></div>
+          <div class="p-img p-img-1"><span class="copied-stamp">✓ COPIED</span></div>
+          <div class="p-chin"><span>刚刚 · Mac</span><span class="p-tri"></span></div>
+        </div>
+
+        <div class="pcard" style="transform: rotate(1.1deg);">
+          <div class="sprockets"><i style="background:#a78bfa"></i><i style="background:#a78bfa"></i><i style="background:#a78bfa"></i><i style="background:#a78bfa"></i></div>
+          <div class="p-img p-img-2"></div>
+          <div class="p-chin"><span>1m · Fold 8</span><span class="p-tri"></span></div>
+        </div>
+
+        <div class="pcard" style="transform: rotate(-0.8deg);">
+          <div class="sprockets"><i style="background:#38bdf8"></i><i style="background:#38bdf8"></i><i style="background:#38bdf8"></i><i style="background:#38bdf8"></i></div>
+          <div class="p-lines">ssh root@jp-oracle<br/>systemctl restart<br/>clip-hub.service</div>
+          <div class="p-chin"><span>3m · Win</span><span>48 字</span></div>
+        </div>
+
+        <div class="pcard" style="transform: rotate(1.4deg);">
+          <div class="sprockets"><i style="background:#f8fafc;border:1px solid #cbd5e1"></i><i style="background:#f8fafc;border:1px solid #cbd5e1"></i><i style="background:#f8fafc;border:1px solid #cbd5e1"></i><i style="background:#f8fafc;border:1px solid #cbd5e1"></i></div>
+          <div class="p-secret">
+            <span class="conf-stamp">CONFIDENTIAL</span>
+            <span style="font-size:8.5px;opacity:0.75">按住 ⌥ 翻面查看</span>
+          </div>
+          <div class="p-chin"><span>5m · iPhone</span><span>密钥</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="info-grid">
+    <div class="icard">
+      <strong>① 顶部正中触发（零误触）</strong>
+      <p>默认仅激活每块屏顶部正中 <b>32%</b>（避开左上菜单与右上图标）；停稳 <b>0.22s</b> 展开（可选「顶边横划/下滑」进阶模式）；拖文件上来 0ms 瞬接。</p>
+    </div>
+    <div class="icard">
+      <strong>② 彻底修顺「收起手感」</strong>
+      <p>点击外部工作窗 <b>0ms 瞬间收起</b>；鼠标向下离开抽屉 28pt 后 <b>0.22s 利落收回</b>；点击复制盖章后 <b>0.35s 干脆收起</b>（锁钉可常驻）。</p>
+    </div>
+    <div class="icard">
+      <strong>③ 设置页迷你显示器可视化</strong>
+      <p>直接在设置里展示一块迷你 Mac 屏，支持直拖调节顶部触发带的位置与宽窄、自由切「顶部 / 左侧 / 右侧」并实时双向同步。</p>
+    </div>
+  </div>
+</div>
+
+<script>
+const stage = document.getElementById("stage");
+document.querySelectorAll(".tbtn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tbtn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    stage.dataset.style = btn.dataset.style;
+  });
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,233 @@
+import AppKit
+import XCTest
+@testable import PolaClip
+
+final class MarkdownStripperTests: XCTestCase {
+    private func strip(_ s: String) -> String { MarkdownStripper.strip(s) }
+
+    func testBoldAndItalic() {
+        XCTAssertEqual(strip("这是 **重点** 和 __强调__"), "这是 重点 和 强调")
+        XCTAssertEqual(strip("an *italic* and _soft_ word"), "an italic and soft word")
+        XCTAssertEqual(strip("***both***"), "both")
+        XCTAssertEqual(strip("~~删掉~~ 保留"), "删掉 保留")
+        // Not emphasis: arithmetic, snake_case, a lone star.
+        XCTAssertEqual(strip("2*3*4 = 24"), "2*3*4 = 24")
+        XCTAssertEqual(strip("call user_id_field now"), "call user_id_field now")
+        XCTAssertEqual(strip("rated 5 * of 5"), "rated 5 * of 5")
+    }
+
+    func testInlineCode() {
+        XCTAssertEqual(strip("运行 `swift test` 即可"), "运行 swift test 即可")
+        // Markup inside a code span is left exactly as written.
+        XCTAssertEqual(strip("use `**kwargs` here"), "use **kwargs here")
+        XCTAssertEqual(strip("``a ` b``"), "a ` b")
+    }
+
+    func testFencedCode() {
+        let md = """
+        示例：
+
+        ```swift
+        let x = **1**
+        print(x)
+        ```
+
+        完成
+        """
+        XCTAssertEqual(strip(md), "示例：\n\nlet x = **1**\nprint(x)\n\n完成")
+        XCTAssertEqual(strip("~~~\ncode\n~~~"), "code")
+    }
+
+    func testEscapedPunctuation() {
+        XCTAssertEqual(strip(##"价格 5\*3 \_ok\_ \`tick\` \# not heading"##), "价格 5*3 _ok_ `tick` # not heading")
+        XCTAssertEqual(strip(#"\*not italic\*"#), "*not italic*")
+        XCTAssertEqual(strip(#"1\. 不是列表"#), "1. 不是列表")
+    }
+
+    func testHeadingsQuotesAndRules() {
+        XCTAssertEqual(strip("# 标题\n## 小节 ##\n正文"), "标题\n小节\n正文")
+        XCTAssertEqual(strip("> 引用一行\n>> 嵌套"), "引用一行\n嵌套")
+        XCTAssertEqual(strip("上\n\n---\n\n下"), "上\n\n下")
+        XCTAssertEqual(strip("#hashtag stays"), "#hashtag stays")
+    }
+
+    func testLinksAndImages() {
+        XCTAssertEqual(strip("看 [官方文档](https://example.com/docs \"Docs\") 了解"), "看 官方文档 了解")
+        XCTAssertEqual(strip("![截图](a.png) 后"), "截图 后")
+        XCTAssertEqual(strip("<https://example.com>"), "https://example.com")
+    }
+
+    func testListsStayReadable() {
+        let md = "1. **第一步**\n2. 第二步\n- 要点 A\n  * 子项\n- [ ] 待办\n- [x] 已完成"
+        XCTAssertEqual(strip(md), "1. 第一步\n2. 第二步\n• 要点 A\n  • 子项\n☐ 待办\n☑ 已完成")
+    }
+
+    func testTables() {
+        let md = "| 名称 | 值 |\n|---|---|\n| a | **1** |"
+        XCTAssertEqual(strip(md), "名称  值\na  1")
+    }
+
+    func testPlainTextUntouched() {
+        let plain = "你好，明天 3 点开会。\n地址：中关村 1 号\n- 记得带电脑"
+        XCTAssertFalse(MarkdownStripper.looksLikeMarkdown("你好，明天 3 点开会。\n地址：中关村 1 号"))
+        XCTAssertFalse(MarkdownStripper.looksLikeMarkdown("user_id = 2*3*4"))
+        XCTAssertFalse(MarkdownStripper.looksLikeMarkdown("https://example.com/a_b_c"))
+        XCTAssertFalse(MarkdownStripper.looksLikeMarkdown("#hashtag and C# code"))
+        XCTAssertEqual(strip("你好，明天 3 点开会。"), "你好，明天 3 点开会。")
+        XCTAssertEqual(strip(plain), "你好，明天 3 点开会。\n地址：中关村 1 号\n• 记得带电脑")
+    }
+
+    func testDetection() {
+        for md in ["# 标题", "这是 **粗体**", "__bold__", "an *italic* word", "`code`", "```\nx\n```",
+                   "[label](https://a.b)", #"5\*3"#, #"\_x"#, "> 引用", "~~del~~"] {
+            XCTAssertTrue(MarkdownStripper.looksLikeMarkdown(md), md)
+        }
+    }
+
+    func testDefaultCopyMode() {
+        let md = "**hi**"
+        XCTAssertEqual(ClipboardWatcher.defaultMode(kind: .text, text: md, stripMarkdown: false), .plain)
+        XCTAssertEqual(ClipboardWatcher.defaultMode(kind: .text, text: md, stripMarkdown: true), .stripMarkdown)
+        XCTAssertEqual(ClipboardWatcher.defaultMode(kind: .text, text: "plain words", stripMarkdown: true), .plain)
+        XCTAssertEqual(ClipboardWatcher.defaultMode(kind: .secret, text: md, stripMarkdown: true), .plain)
+        XCTAssertEqual(ClipboardWatcher.defaultMode(kind: .link, text: "https://a.b/**x**", stripMarkdown: true), .plain)
+        XCTAssertEqual(ClipboardWatcher.copyString(md, mode: .stripMarkdown), "hi")
+        XCTAssertEqual(ClipboardWatcher.copyString(md, mode: .plain), md)
+    }
+}
+
+@MainActor
+final class RichTextRetentionTests: XCTestCase {
+    private let me = ClipSender(name: "Mac", id: "m1", platform: "macos")
+
+    func testCapKeepsRichTextLean() {
+        let small = Data(repeating: 1, count: 100)
+        XCTAssertEqual(RichText.capped(rtf: small, html: small), RichText(rtf: small, html: small))
+        let big = Data(repeating: 2, count: RichText.maxBytes + 1)
+        XCTAssertEqual(RichText.capped(rtf: big, html: small), RichText(rtf: nil, html: small))
+        // Together never over the budget: RTF first, HTML only if it still fits.
+        let half = Data(repeating: 3, count: RichText.maxBytes / 2 + 10)
+        XCTAssertEqual(RichText.capped(rtf: half, html: half), RichText(rtf: half, html: nil))
+        XCTAssertEqual(RichText.capped(rtf: Data(), html: nil), .none)
+    }
+
+    func testTextCardsKeepRichFormsSecretsDoNot() {
+        let store = ClipStore(limit: 10)
+        let rtf = Data("{\\rtf1 hi}".utf8), html = Data("<b>hi</b>".utf8)
+        let item = store.addText("hi there", sender: me, isRemote: false, rich: RichText(rtf: rtf, html: html))
+        XCTAssertEqual(item?.rtfData, rtf)
+        XCTAssertEqual(item?.htmlData, html)
+        XCTAssertEqual(item?.hasRichText, true)
+        let plain = store.addText("only text", sender: me, isRemote: false)
+        XCTAssertEqual(plain?.hasRichText, false)
+        let link = store.addText("https://example.com", sender: me, isRemote: false, rich: RichText(rtf: rtf, html: html))
+        XCTAssertEqual(link?.kind, .link)
+        XCTAssertNil(link?.rtfData)
+        XCTAssertNil(link?.htmlData)
+    }
+}
+
+final class HoverPreviewClampTests: XCTestCase {
+    // Screen 1: built-in 1512×982 at the origin; Screen 2: a 2560×1440 display to its right.
+    private let s1 = (frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visible: CGRect(x: 0, y: 0, width: 1512, height: 944))
+    private let s2 = (frame: CGRect(x: 1512, y: -200, width: 2560, height: 1440), visible: CGRect(x: 1512, y: -200, width: 2560, height: 1415))
+    private let preview = CGSize(width: 420, height: 300)
+
+    private func assertInside(_ f: CGRect, _ vis: CGRect, file: StaticString = #filePath, line: UInt = #line) {
+        let bounds = vis.insetBy(dx: 12, dy: 12)
+        XCTAssertGreaterThanOrEqual(f.minX, bounds.minX, file: file, line: line)
+        XCTAssertLessThanOrEqual(f.maxX, bounds.maxX, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(f.minY, bounds.minY, file: file, line: line)
+        XCTAssertLessThanOrEqual(f.maxY, bounds.maxY, file: file, line: line)
+    }
+
+    func testPicksTheHoveredCardsScreen() {
+        let tray = CGRect(x: 1700, y: 900, width: 2000, height: 300)
+        let vis = HoverPreviewGeometry.visibleFrame(for: CGPoint(x: 4060, y: 950), panelFrame: tray, screens: [s1, s2])
+        XCTAssertEqual(vis, s2.visible)
+        let onMain = HoverPreviewGeometry.visibleFrame(for: CGPoint(x: 20, y: 500), panelFrame: tray, screens: [s1, s2])
+        XCTAssertEqual(onMain, s1.visible)
+    }
+
+    func testCardAtScreen2RightEdgeStaysOnScreen() {
+        let trayMinY: CGFloat = 900
+        let f = HoverPreviewGeometry.topFrame(size: preview, cardMidX: 4072 - 30, trayMinY: trayMinY, visibleFrame: s2.visible)
+        assertInside(f, s2.visible)
+        XCTAssertEqual(f.maxX, s2.visible.maxX - 12)
+        XCTAssertEqual(f.size, preview)
+    }
+
+    func testCardAtScreen2LeftEdgeNeverSpillsOntoScreen1() {
+        let f = HoverPreviewGeometry.topFrame(size: preview, cardMidX: 1512 + 40, trayMinY: 900, visibleFrame: s2.visible)
+        assertInside(f, s2.visible)
+        XCTAssertEqual(f.minX, 1512 + 12)
+    }
+
+    func testScreenToTheLeftWithNegativeCoordinates() {
+        let left = (frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), visible: CGRect(x: -1920, y: 0, width: 1920, height: 1055))
+        let vis = HoverPreviewGeometry.visibleFrame(for: CGPoint(x: -1900, y: 1000), panelFrame: .zero, screens: [s1, left])
+        XCTAssertEqual(vis, left.visible)
+        let f = HoverPreviewGeometry.topFrame(size: preview, cardMidX: -1900, trayMinY: 700, visibleFrame: left.visible)
+        assertInside(f, left.visible)
+        XCTAssertEqual(f.minX, -1920 + 12)
+    }
+
+    func testBottomAndOversizeClamp() {
+        // A tray low on the screen: the preview is pushed up to stay inside.
+        let low = HoverPreviewGeometry.topFrame(size: preview, cardMidX: 800, trayMinY: 100, visibleFrame: s1.visible)
+        assertInside(low, s1.visible)
+        // Larger than the screen: shrunk to the inset bounds.
+        let huge = HoverPreviewGeometry.clamp(CGRect(x: -50, y: -50, width: 4000, height: 3000), into: s1.visible)
+        XCTAssertEqual(huge, s1.visible.insetBy(dx: 12, dy: 12))
+    }
+
+    func testSideDrawerPreviewClamped() {
+        let drawer = CGRect(x: 3752, y: 100, width: 320, height: 900)
+        let f = HoverPreviewGeometry.sideFrame(size: preview, panelFrame: drawer, leftSide: false, pointerY: 1200, visibleFrame: s2.visible)
+        assertInside(f, s2.visible)
+        XCTAssertEqual(f.maxX, drawer.minX - 12)
+    }
+}
+
+final class TrayStripScrollTests: XCTestCase {
+    func testPagingButtonsOnlyWhenOverflowing() {
+        let fits = StripMetrics(offset: 0, contentWidth: 800, visibleWidth: 1000)
+        XCTAssertFalse(fits.overflows)
+        XCTAssertFalse(fits.canPageBack)
+        XCTAssertFalse(fits.canPageForward)
+
+        let start = StripMetrics(offset: 0, contentWidth: 3000, visibleWidth: 1000)
+        XCTAssertFalse(start.canPageBack)
+        XCTAssertTrue(start.canPageForward)
+        let middle = StripMetrics(offset: 900, contentWidth: 3000, visibleWidth: 1000)
+        XCTAssertTrue(middle.canPageBack)
+        XCTAssertTrue(middle.canPageForward)
+        let end = StripMetrics(offset: 2000, contentWidth: 3000, visibleWidth: 1000)
+        XCTAssertTrue(end.canPageBack)
+        XCTAssertFalse(end.canPageForward)
+    }
+
+    func testPageIsThreeQuartersAndClamped() {
+        let m = StripMetrics(offset: 0, contentWidth: 3000, visibleWidth: 1000)
+        XCTAssertEqual(StripScroller.pagedOffset(from: 0, direction: 1, metrics: m), 750)
+        XCTAssertEqual(StripScroller.pagedOffset(from: 1800, direction: 1, metrics: m), 2000)
+        XCTAssertEqual(StripScroller.pagedOffset(from: 300, direction: -1, metrics: m), 0)
+    }
+
+    func testWheelTravelIsSmoothAndBounded() {
+        XCTAssertEqual(StripScroller.wheelTravel(lines: 0), 0)
+        // Wheel down (negative) moves right through the strip, up moves back.
+        XCTAssertEqual(StripScroller.wheelTravel(lines: -1), StripScroller.pointsPerWheelLine)
+        XCTAssertEqual(StripScroller.wheelTravel(lines: 1), -StripScroller.pointsPerWheelLine)
+        // A tiny fractional tick still moves; a wild spin is capped.
+        XCTAssertGreaterThan(StripScroller.wheelTravel(lines: -0.1), 30)
+        XCTAssertEqual(StripScroller.wheelTravel(lines: -50), StripScroller.maxWheelLines * StripScroller.pointsPerWheelLine)
+    }
+
+    func testIndicatorThumb() {
+        let m = StripMetrics(offset: 1000, contentWidth: 3000, visibleWidth: 1000)
+        XCTAssertEqual(m.thumbWidth(track: 600), 200, accuracy: 0.01)
+        XCTAssertEqual(m.thumbOffset(track: 600), 200, accuracy: 0.01)
+        XCTAssertEqual(StripMetrics(offset: 2000, contentWidth: 3000, visibleWidth: 1000).thumbOffset(track: 600), 400, accuracy: 0.01)
+    }
+}
