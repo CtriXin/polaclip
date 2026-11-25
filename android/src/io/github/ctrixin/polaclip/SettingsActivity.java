@@ -7,6 +7,7 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -20,6 +21,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -30,15 +32,16 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Dieter Rams Ceramic White x Obsidian Settings screen (NoActionBar, 100% vector icons):
- * - Sync status, live route indicator (LAN direct vs E2EE relay), online devices & kick/leave
- * - Sydney Public E2EE Blind Relay: scan / paste polaclip://e2ee?... / one-click create room / masked invite reveal
- * - LAN auto-discovery (6-digit PIN)
- * - Sync & privacy policies (non-clobbering clipboard, syncSecrets=false default)
- * - OTP push, auto-copy permissions, manual server fallback & local history housekeeping
+ * Organized 3-tab Settings ("拍立得暗袋" style):
+ * 0. 连接与配对 — sync switch, live route & online devices, Sydney E2EE room / QR / paste, collapsible LAN discovery
+ * 1. 剪贴与权限 — clipboard & Markdown & secret sync switches, OTP notification pickup, auto-copy permissions
+ * 2. 高级与存储 — device name & manual Hub fallback, diagnostics, local history housekeeping
  */
 public final class SettingsActivity extends Activity {
     private static final int REQ_QR_SCAN = 301;
+    private static final int TAB_CONNECT = 0;
+    private static final int TAB_CLIP = 1;
+    private static final int TAB_ADVANCED = 2;
     /** How long 「显示 10 秒」 reveals the pairing / E2EE invite URI before auto-masking. */
     static final long REVEAL_MS = 10_000L;
 
@@ -49,7 +52,17 @@ public final class SettingsActivity extends Activity {
     private boolean browsing = false;
     private long discoveryStartedAt = 0;
     private boolean updatingUi = false;
-    private boolean cfgExpanded = false;
+
+    private int activeTab = TAB_CONNECT;
+    private boolean lanExpanded = false;
+    private boolean lanUserToggled = false;
+
+    private LinearLayout[] tabButtons;
+    private View[] tabDots;
+    private ScrollView mainScroll;
+    private LinearLayout pageConnect;
+    private LinearLayout pageClip;
+    private LinearLayout pageAdvanced;
 
     private Switch enableSwitch;
     private TextView statusView;
@@ -67,6 +80,9 @@ public final class SettingsActivity extends Activity {
     private boolean pairRevealed = false;
     private final Runnable remaskPairing = this::maskPairing;
 
+    private LinearLayout lanBody;
+    private ImageView lanChevron;
+    private TextView lanCountBadge;
     private LinearLayout hostsBox;
     private TextView lanHint;
 
@@ -84,9 +100,6 @@ public final class SettingsActivity extends Activity {
     private TextView permOverlayView;
     private TextView permAccessView;
 
-    private LinearLayout cfgBody;
-    private TextView cfgToggleText;
-    private ImageView cfgChevron;
     private EditText hubInput;
     private EditText tokenInput;
     private EditText deviceInput;
@@ -98,6 +111,7 @@ public final class SettingsActivity extends Activity {
         super.onCreate(savedInstanceState);
         SyncEngine.get().init(this);
         ui = new Ui(this);
+        lanExpanded = !SyncPrefs.isPaired(this);
         buildUi();
         ui.applySystemBars(this);
     }
@@ -121,7 +135,7 @@ public final class SettingsActivity extends Activity {
 
     @Override
     protected void onPause() {
-        maskPairing();                   // never leave secrets revealed behind the recents screen
+        maskPairing();
         SyncEngine.get().removeListener(syncListener);
         stopDiscovery();
         super.onPause();
@@ -168,6 +182,14 @@ public final class SettingsActivity extends Activity {
     private void rebuildHosts() {
         if (hostsBox == null) return;
         hostsBox.removeAllViews();
+        if (lanCountBadge != null) {
+            if (hosts.isEmpty()) {
+                lanCountBadge.setVisibility(View.GONE);
+            } else {
+                lanCountBadge.setVisibility(View.VISIBLE);
+                lanCountBadge.setText(hosts.size() + " 台");
+            }
+        }
         if (hosts.isEmpty()) {
             boolean waited = System.currentTimeMillis() - discoveryStartedAt > 8000;
             lanHint.setText(!browsing && waited
@@ -219,14 +241,14 @@ public final class SettingsActivity extends Activity {
         outer.setBackgroundColor(ui.bg());
         outer.setFitsSystemWindows(true);
 
-        // Clean custom NoActionBar top header with floating circular back button (matches Home)
+        // Clean NoActionBar header
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setClipChildren(false);
         bar.setClipToPadding(false);
         bar.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(8));
-        android.widget.FrameLayout back = ui.floatingCircleBtn(R.drawable.ic_back, 40, 18, ui.text(), 0, "返回");
+        FrameLayout back = ui.floatingCircleBtn(R.drawable.ic_back, 40, 18, ui.text(), 0, "返回");
         back.setOnClickListener(v -> finish());
         ((LinearLayout.LayoutParams) back.getLayoutParams()).rightMargin = ui.dp(12);
         bar.addView(back);
@@ -240,14 +262,120 @@ public final class SettingsActivity extends Activity {
         bar.addView(stripe, stLp);
         outer.addView(bar);
 
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(36));
-        scroll.addView(root);
-        outer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        // 3-segment grouped tab switcher
+        outer.addView(buildSegmentedTabs());
 
-        // ---- Card 1: Sync status + online devices
+        mainScroll = new ScrollView(this);
+        mainScroll.setVerticalScrollBarEnabled(false);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(36));
+
+        pageConnect = buildConnectPage();
+        pageClip = buildClipPage();
+        pageAdvanced = buildAdvancedPage();
+        body.addView(pageConnect);
+        body.addView(pageClip);
+        body.addView(pageAdvanced);
+
+        mainScroll.addView(body);
+        outer.addView(mainScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        applyActiveTab();
+        setContentView(outer);
+    }
+
+    private View buildSegmentedTabs() {
+        LinearLayout track = new LinearLayout(this);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+        track.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+        int trackFill = ui.dark ? Color.parseColor("#20201D") : Color.parseColor("#ECE7DD");
+        track.setBackground(ui.round(trackFill, 14, ui.border(), 1));
+
+        String[] names = {"连接与配对", "剪贴与权限", "高级与存储"};
+        tabButtons = new LinearLayout[names.length];
+        tabDots = new View[names.length];
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            LinearLayout seg = new LinearLayout(this);
+            seg.setOrientation(LinearLayout.HORIZONTAL);
+            seg.setGravity(Gravity.CENTER);
+            seg.setClickable(true);
+            seg.setFocusable(true);
+            seg.setPadding(ui.dp(6), ui.dp(9), ui.dp(6), ui.dp(9));
+
+            TextView tv = ui.label(names[i], 13f, ui.muted(), true);
+            tv.setSingleLine(true);
+            seg.addView(tv);
+            seg.setTag(tv);
+
+            View dot = ui.dotView(Ui.CORAL, 6);
+            ((LinearLayout.LayoutParams) dot.getLayoutParams()).leftMargin = ui.dp(5);
+            dot.setVisibility(View.GONE);
+            seg.addView(dot);
+
+            seg.setOnClickListener(v -> {
+                if (activeTab == idx) return;
+                maskPairing();
+                activeTab = idx;
+                applyActiveTab();
+                mainScroll.scrollTo(0, 0);
+            });
+            tabButtons[i] = seg;
+            tabDots[i] = dot;
+            track.addView(seg, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(ui.dp(18), ui.dp(4), ui.dp(18), ui.dp(6));
+        track.setLayoutParams(lp);
+        return track;
+    }
+
+    private void applyActiveTab() {
+        if (pageConnect == null) return;
+        pageConnect.setVisibility(activeTab == TAB_CONNECT ? View.VISIBLE : View.GONE);
+        pageClip.setVisibility(activeTab == TAB_CLIP ? View.VISIBLE : View.GONE);
+        pageAdvanced.setVisibility(activeTab == TAB_ADVANCED ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < tabButtons.length; i++) {
+            boolean sel = (i == activeTab);
+            LinearLayout seg = tabButtons[i];
+            TextView tv = (TextView) seg.getTag();
+            if (sel) {
+                seg.setBackground(ui.round(ui.surface(), 11, ui.border(), 1));
+                ui.softCardShadow(seg, 2);
+                tv.setTextColor(ui.text());
+            } else {
+                seg.setBackground(null);
+                seg.setElevation(0f);
+                tv.setTextColor(ui.muted());
+            }
+        }
+    }
+
+    private TextView sectionLabel(String title, int topDp) {
+        TextView t = ui.label(title, 12f, ui.muted(), true);
+        t.setLetterSpacing(0.04f);
+        t.setPadding(ui.dp(4), ui.dp(topDp), 0, ui.dp(8));
+        return t;
+    }
+
+    private View divider() {
+        View div = new View(this);
+        div.setBackgroundColor(ui.border());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(1)));
+        dlp.setMargins(0, ui.dp(14), 0, ui.dp(14));
+        div.setLayoutParams(dlp);
+        return div;
+    }
+
+    // ------------------------------------------------------------------ Tab 0: 连接与配对
+
+    private LinearLayout buildConnectPage() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        col.addView(sectionLabel("同步状态与在线设备", 2));
         LinearLayout sync = ui.panel();
         enableSwitch = new Switch(this);
         enableSwitch.setText("后台无感同步");
@@ -272,7 +400,7 @@ public final class SettingsActivity extends Activity {
         routeBadge.setGravity(Gravity.CENTER_VERTICAL);
         routeBadge.setPadding(ui.dp(10), ui.dp(5), ui.dp(12), ui.dp(5));
         routeBadge.setBackground(ui.round(ui.subtleFill(), 10, ui.border(), 1));
-        routeIcon = ui.icon(R.drawable.ic_bolt, 14, Ui.VERMILION);
+        routeIcon = ui.icon(R.drawable.ic_bolt, 14, Ui.CORAL);
         ((LinearLayout.LayoutParams) routeIcon.getLayoutParams()).rightMargin = ui.dp(6);
         routeBadge.addView(routeIcon);
         routeText = ui.label("", 12f, ui.text(), true);
@@ -294,21 +422,21 @@ public final class SettingsActivity extends Activity {
 
         leaveBtn = ui.actionButton(0, "退出同步并清除配对", 3);
         leaveBtn.setOnClickListener(v -> confirmLeave());
-        sync.addView(leaveBtn, ui.fullWidth(14));
-        root.addView(sync);
+        sync.addView(leaveBtn, ui.fullWidth(12));
+        col.addView(sync);
 
-        // ---- Card 2: E2EE Cloud Sync & Pairing (Sydney blind relay + LAN fast path)
+        col.addView(sectionLabel("E2EE 加密房间（跨网 + 局域网优先）", 4));
         LinearLayout pair = ui.panel();
         LinearLayout pairHead = new LinearLayout(this);
         pairHead.setOrientation(LinearLayout.HORIZONTAL);
         pairHead.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView cloudIc = ui.icon(R.drawable.ic_cloud, 18, Ui.VERMILION);
+        ImageView cloudIc = ui.icon(R.drawable.ic_cloud, 18, Ui.CORAL);
         ((LinearLayout.LayoutParams) cloudIc.getLayoutParams()).rightMargin = ui.dp(8);
         pairHead.addView(cloudIc);
-        pairHead.addView(ui.label("E2EE 加密云同步与配对", 15.5f, ui.text(), true));
+        pairHead.addView(ui.label("加入或创建加密房间", 15f, ui.text(), true));
         pair.addView(pairHead);
 
-        TextView pairSub = ui.label("扫描或粘贴 Mac / Windows 的 polaclip://e2ee 邀请码，或一键创建新房间。同局域网设备自动 250ms 优先直连。",
+        TextView pairSub = ui.label("扫描或粘贴 Mac / Windows 的 polaclip://e2ee 邀请码；同局域网自动 250ms 优先直连。",
                 12.5f, ui.muted(), false);
         pairSub.setLineSpacing(ui.dp(3), 1f);
         pairSub.setPadding(0, ui.dp(6), 0, ui.dp(12));
@@ -316,7 +444,7 @@ public final class SettingsActivity extends Activity {
 
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout scan = ui.actionButton(R.drawable.ic_qr, "扫码加入 / 配对", 2);
+        LinearLayout scan = ui.actionButton(R.drawable.ic_qr, "扫码加入", 2);
         scan.setOnClickListener(v -> startActivityForResult(new Intent(this, QrScanActivity.class), REQ_QR_SCAN));
         LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, -2, 1f);
         l1.rightMargin = ui.dp(8);
@@ -366,34 +494,67 @@ public final class SettingsActivity extends Activity {
         e2eeRoomBox.addView(pcRow);
         pair.addView(e2eeRoomBox, ui.fullWidth(12));
 
-        // Official E2EE relay privacy disclaimer
         TextView disclaimer = ui.label(RelayCrypto.DISCLAIMER, 11.5f, ui.faint(), false);
         disclaimer.setLineSpacing(ui.dp(3), 1f);
         disclaimer.setPadding(0, ui.dp(12), 0, 0);
         pair.addView(disclaimer);
-        root.addView(pair);
+        col.addView(pair);
 
-        // ---- Card 3: LAN auto-discovery (6-digit PIN)
+        // Collapsible LAN auto-discovery (expanded when unpaired, collapsed when already paired)
         LinearLayout lanCard = ui.panel();
         LinearLayout lanHead = new LinearLayout(this);
         lanHead.setOrientation(LinearLayout.HORIZONTAL);
         lanHead.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView radarIc = ui.icon(R.drawable.ic_radar, 18, ui.muted());
+        lanHead.setClickable(true);
+        ImageView radarIc = ui.icon(R.drawable.ic_radar, 17, ui.muted());
         ((LinearLayout.LayoutParams) radarIc.getLayoutParams()).rightMargin = ui.dp(8);
         lanHead.addView(radarIc);
-        lanHead.addView(ui.label("局域网自动发现（6 位配对码）", 15f, ui.text(), true));
+        lanHead.addView(ui.label("局域网自动发现（6 位配对码）", 14.5f, ui.text(), true),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+
+        lanCountBadge = ui.label("", 11f, Ui.EMERALD, true);
+        lanCountBadge.setPadding(ui.dp(7), ui.dp(2), ui.dp(7), ui.dp(2));
+        lanCountBadge.setBackground(ui.round(Ui.withAlpha(Ui.EMERALD, 28), 10, 0, 0));
+        lanCountBadge.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lcb = new LinearLayout.LayoutParams(-2, -2);
+        lcb.rightMargin = ui.dp(6);
+        lanHead.addView(lanCountBadge, lcb);
+
+        lanChevron = ui.icon(lanExpanded ? R.drawable.ic_chevron_down : R.drawable.ic_chevron_right, 16, ui.muted());
+        lanHead.addView(lanChevron);
+        lanHead.setOnClickListener(v -> {
+            lanUserToggled = true;
+            lanExpanded = !lanExpanded;
+            lanBody.setVisibility(lanExpanded ? View.VISIBLE : View.GONE);
+            lanChevron.setImageResource(lanExpanded ? R.drawable.ic_chevron_down : R.drawable.ic_chevron_right);
+        });
         lanCard.addView(lanHead);
+
+        lanBody = new LinearLayout(this);
+        lanBody.setOrientation(LinearLayout.VERTICAL);
+        lanBody.setVisibility(lanExpanded ? View.VISIBLE : View.GONE);
         lanHint = ui.label("正在搜索同一 Wi-Fi 下的 PolaClip 主机…", 12.5f, ui.muted(), false);
         lanHint.setLineSpacing(ui.dp(3), 1f);
         lanHint.setPadding(0, ui.dp(8), 0, 0);
-        lanCard.addView(lanHint);
+        lanBody.addView(lanHint);
         hostsBox = new LinearLayout(this);
         hostsBox.setOrientation(LinearLayout.VERTICAL);
-        lanCard.addView(hostsBox);
-        root.addView(lanCard);
+        lanBody.addView(hostsBox);
+        lanCard.addView(lanBody);
+        col.addView(lanCard);
 
-        // ---- Card 4: Sync & Privacy policy
+        return col;
+    }
+
+    // ------------------------------------------------------------------ Tab 1: 剪贴与权限
+
+    private LinearLayout buildClipPage() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        col.addView(sectionLabel("剪贴板与格式策略", 2));
         LinearLayout policy = ui.panel();
+
         nonClobberSwitch = new Switch(this);
         nonClobberSwitch.setText("远端复制自动写入本机剪贴板");
         nonClobberSwitch.setTextSize(14.5f);
@@ -404,16 +565,13 @@ public final class SettingsActivity extends Activity {
             SyncPrefs.setRemoteOverwrite(this, checked);
         });
         policy.addView(nonClobberSwitch);
-        TextView policyNote = ui.label("开启（默认）：Mac / Windows 复制文字或图片后自动写入手机系统剪贴板，可在微信等聊天窗口直接粘贴；关闭：仅收入拍立贴暗袋，点卡片后才复制。", 12f, ui.muted(), false);
+        TextView policyNote = ui.label("开启（默认）：Mac / Windows 复制后自动写入手机系统剪贴板，可在微信等聊天窗口直接粘贴；关闭：仅收入拍立贴暗袋。",
+                12f, ui.muted(), false);
         policyNote.setLineSpacing(ui.dp(2.5f), 1f);
         policyNote.setPadding(0, ui.dp(6), 0, 0);
         policy.addView(policyNote);
 
-        View divMd = new View(this);
-        divMd.setBackgroundColor(ui.border());
-        LinearLayout.LayoutParams dlpMd = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(1)));
-        dlpMd.setMargins(0, ui.dp(14), 0, ui.dp(14));
-        policy.addView(divMd, dlpMd);
+        policy.addView(divider());
 
         stripMdSwitch = new Switch(this);
         stripMdSwitch.setText("自动清除 Markdown 格式（纯文本粘贴）");
@@ -425,16 +583,13 @@ public final class SettingsActivity extends Activity {
             SyncPrefs.setAutoStripMarkdown(this, checked);
         });
         policy.addView(stripMdSwitch);
-        TextView stripMdNote = ui.label("开启（默认）：电脑同步到手机或点卡片复制时，自动去除 **加粗**、### 标题等 Markdown 符号，发微信更清爽；点开卡片详情仍可复制原文。", 12f, ui.muted(), false);
+        TextView stripMdNote = ui.label("开启（默认）：同步到手机或点卡片复制时自动去除 **加粗**、### 标题等符号，发微信更清爽；点开卡片详情仍可复制原文。",
+                12f, ui.muted(), false);
         stripMdNote.setLineSpacing(ui.dp(2.5f), 1f);
         stripMdNote.setPadding(0, ui.dp(6), 0, 0);
         policy.addView(stripMdNote);
 
-        View div = new View(this);
-        div.setBackgroundColor(ui.border());
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(1)));
-        dlp.setMargins(0, ui.dp(14), 0, ui.dp(14));
-        policy.addView(div, dlp);
+        policy.addView(divider());
 
         secretsSwitch = new Switch(this);
         secretsSwitch.setText("同步密钥类内容（密码 / API Key / Token）");
@@ -446,17 +601,18 @@ public final class SettingsActivity extends Activity {
             SyncPrefs.setSyncSecrets(this, checked);
         });
         policy.addView(secretsSwitch);
-        TextView secretsNote = ui.label("关闭（默认）：识别为密钥的内容仅留在本机（固定全遮罩显示、不落盘），绝不推送给其他设备。", 12f, ui.muted(), false);
+        TextView secretsNote = ui.label("关闭（默认）：识别为密钥的内容仅留在本机（固定全遮罩显示、不落盘），绝不推送给其他设备。",
+                12f, ui.muted(), false);
         secretsNote.setLineSpacing(ui.dp(2.5f), 1f);
         secretsNote.setPadding(0, ui.dp(6), 0, 0);
         policy.addView(secretsNote);
-        root.addView(policy);
+        col.addView(policy);
 
-        // ---- Card 5: OTP push
+        col.addView(sectionLabel("验证码拾取与后台权限", 4));
         LinearLayout otp = ui.panel();
         otpSwitch = new Switch(this);
-        otpSwitch.setText("验证码直达电脑");
-        otpSwitch.setTextSize(15.5f);
+        otpSwitch.setText("验证码拾取并直达电脑");
+        otpSwitch.setTextSize(15f);
         otpSwitch.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         otpSwitch.setTextColor(ui.text());
         ui.styleSwitch(otpSwitch);
@@ -466,7 +622,8 @@ public final class SettingsActivity extends Activity {
             refreshUi();
         });
         otp.addView(otpSwitch);
-        TextView otpNote = ui.label("自动拾取短信 / App 通知中的 4–8 位验证码，在首页顶部大字展示并直达电脑剪贴板（仅暂存内存，不写入历史）。", 12f, ui.muted(), false);
+        TextView otpNote = ui.label("自动拾取短信 / App 通知中的 4–8 位验证码，在首页顶部大字展示并直达电脑剪贴板（仅暂存内存，不写入历史）。",
+                12f, ui.muted(), false);
         otpNote.setLineSpacing(ui.dp(2.5f), 1f);
         otpNote.setPadding(0, ui.dp(6), 0, ui.dp(8));
         otp.addView(otpNote);
@@ -490,9 +647,8 @@ public final class SettingsActivity extends Activity {
             }
         });
         otp.addView(otpAccessBtn, ui.fullWidth(10));
-        root.addView(otp);
+        col.addView(otp);
 
-        // ---- Card 6: Auto-copy permissions
         LinearLayout permCard = ui.panel();
         permSummaryView = ui.label("", 14.5f, ui.text(), true);
         permCard.addView(permSummaryView);
@@ -513,58 +669,53 @@ public final class SettingsActivity extends Activity {
         btnAccess.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         permBody.addView(btnAccess, ui.fullWidth(6));
         permCard.addView(permBody);
-        root.addView(permCard);
+        col.addView(permCard);
 
-        // ---- Card 7: Manual connection + diagnostics (collapsible)
+        return col;
+    }
+
+    // ------------------------------------------------------------------ Tab 2: 高级与存储
+
+    private LinearLayout buildAdvancedPage() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        col.addView(sectionLabel("设备名与手动服务器", 2));
         LinearLayout cfgCard = ui.panel();
-        LinearLayout cfgHead = new LinearLayout(this);
-        cfgHead.setOrientation(LinearLayout.HORIZONTAL);
-        cfgHead.setGravity(Gravity.CENTER_VERTICAL);
-        cfgHead.setClickable(true);
-        cfgToggleText = ui.label("高级与手动连接设置", 14.5f, ui.text(), true);
-        cfgHead.addView(cfgToggleText, new LinearLayout.LayoutParams(0, -2, 1f));
-        cfgChevron = ui.icon(R.drawable.ic_chevron_right, 16, ui.muted());
-        cfgHead.addView(cfgChevron);
-        cfgHead.setOnClickListener(v -> {
-            cfgExpanded = !cfgExpanded;
-            cfgBody.setVisibility(cfgExpanded ? View.VISIBLE : View.GONE);
-            cfgChevron.setImageResource(cfgExpanded ? R.drawable.ic_chevron_down : R.drawable.ic_chevron_right);
-        });
-        cfgCard.addView(cfgHead);
+        cfgCard.addView(ui.label("手动连接设置", 15f, ui.text(), true));
+        TextView cfgHint = ui.label("修改本机在同步列表中显示的设备名，或手动填写经典直连 Hub 地址与 Token。", 12f, ui.muted(), false);
+        cfgHint.setLineSpacing(ui.dp(2.5f), 1f);
+        cfgHint.setPadding(0, ui.dp(4), 0, ui.dp(12));
+        cfgCard.addView(cfgHint);
 
-        cfgBody = new LinearLayout(this);
-        cfgBody.setOrientation(LinearLayout.VERTICAL);
-        cfgBody.setVisibility(cfgExpanded ? View.VISIBLE : View.GONE);
-        cfgBody.setPadding(0, ui.dp(12), 0, 0);
-
-        hubInput = styledInput("Hub 地址，如 http://100.x.y.z:8765", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        cfgBody.addView(hubInput);
-        tokenInput = styledInput("访问 Token", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        cfgBody.addView(tokenInput, ui.fullWidth(8));
         deviceInput = styledInput("本机设备名，如 z-fold8", InputType.TYPE_CLASS_TEXT);
-        cfgBody.addView(deviceInput, ui.fullWidth(8));
+        cfgCard.addView(deviceInput);
+        hubInput = styledInput("Hub 地址，如 http://100.x.y.z:8765", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        cfgCard.addView(hubInput, ui.fullWidth(8));
+        tokenInput = styledInput("访问 Token", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        cfgCard.addView(tokenInput, ui.fullWidth(8));
 
         LinearLayout btnSave = ui.actionButton(0, "保存并重连", 2);
         btnSave.setOnClickListener(v -> saveManual());
-        cfgBody.addView(btnSave, ui.fullWidth(10));
+        cfgCard.addView(btnSave, ui.fullWidth(12));
+        col.addView(cfgCard);
+
+        col.addView(sectionLabel("本机存储与诊断", 4));
+        LinearLayout hist = ui.panel();
+        hist.addView(ui.label("本机加密历史与日志", 15f, ui.text(), true));
+        TextView hn = ui.label("最近历史（最多 120 条，不含验证码）与常驻分组经 AndroidKeyStore 加密保存在本机私有存储。清空最近历史不影响常驻收藏。",
+                12f, ui.muted(), false);
+        hn.setLineSpacing(ui.dp(2.5f), 1f);
+        hn.setPadding(0, ui.dp(6), 0, ui.dp(12));
+        hist.addView(hn);
 
         LinearLayout btnDiag = ui.actionButton(R.drawable.ic_copy, "复制诊断日志（不含密钥）", 0);
         btnDiag.setOnClickListener(v -> {
             SyncEngine.get().writeClipboardText(SyncEngine.get().getDiagnosticReport(this));
             Toast.makeText(this, "已复制诊断日志", Toast.LENGTH_SHORT).show();
         });
-        cfgBody.addView(btnDiag, ui.fullWidth(8));
-        cfgCard.addView(cfgBody);
-        root.addView(cfgCard);
+        hist.addView(btnDiag);
 
-        // ---- Card 8: Local history housekeeping
-        LinearLayout hist = ui.panel();
-        hist.addView(ui.label("本机历史", 14.5f, ui.text(), true));
-        TextView hn = ui.label("最近历史（最多 120 条，不含验证码）与常驻分组经 AndroidKeyStore 加密保存在本机私有存储。清空最近历史不影响常驻收藏。",
-                12f, ui.muted(), false);
-        hn.setLineSpacing(ui.dp(2.5f), 1f);
-        hn.setPadding(0, ui.dp(6), 0, ui.dp(12));
-        hist.addView(hn);
         LinearLayout clear = ui.actionButton(0, "清空最近历史", 3);
         clear.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("清空最近历史？")
@@ -576,15 +727,15 @@ public final class SettingsActivity extends Activity {
                 })
                 .setNegativeButton("取消", null)
                 .show());
-        hist.addView(clear);
-        root.addView(hist);
+        hist.addView(clear, ui.fullWidth(8));
+        col.addView(hist);
 
         TextView about = ui.label("PolaClip · 拍立得暗袋 · io.github.ctrixin.polaclip", 11.5f, ui.faint(), false);
         about.setGravity(Gravity.CENTER);
-        about.setPadding(0, ui.dp(6), 0, 0);
-        root.addView(about);
+        about.setPadding(0, ui.dp(8), 0, 0);
+        col.addView(about);
 
-        setContentView(outer);
+        return col;
     }
 
     private EditText styledInput(String hint, int inputType) {
@@ -650,6 +801,13 @@ public final class SettingsActivity extends Activity {
 
     private void saveManual() {
         SyncPrefs.setDeviceName(this, deviceInput.getText().toString());
+        // If user only changed device name while in E2EE mode, reconnect cleanly without forcing hub overwrite
+        if (SyncPrefs.isE2eeActive(this) && hubInput.getText().toString().trim().equals(SyncPrefs.getHubUrl(this))) {
+            SyncEngine.get().reconnectNow(this);
+            Toast.makeText(this, "已更新设备名并重连", Toast.LENGTH_SHORT).show();
+            refreshUi();
+            return;
+        }
         String hubs = PairingParser.normalizeHubs(hubInput.getText().toString());
         String tok = PairingParser.cleanToken(tokenInput.getText().toString());
         if (hubs == null || tok == null) {
@@ -713,6 +871,12 @@ public final class SettingsActivity extends Activity {
         boolean paired = SyncPrefs.isPaired(this);
         RelayCrypto.RoomConfig e2ee = SyncPrefs.getE2eeConfig(this);
 
+        if (!lanUserToggled) {
+            lanExpanded = !paired;
+            if (lanBody != null) lanBody.setVisibility(lanExpanded ? View.VISIBLE : View.GONE);
+            if (lanChevron != null) lanChevron.setImageResource(lanExpanded ? R.drawable.ic_chevron_down : R.drawable.ic_chevron_right);
+        }
+
         updatingUi = true;
         enableSwitch.setChecked(SyncPrefs.isEnabled(this));
         nonClobberSwitch.setChecked(SyncPrefs.isRemoteOverwrite(this));
@@ -728,12 +892,18 @@ public final class SettingsActivity extends Activity {
         statusView.setText("状态：" + eng.getStatus());
         statusView.setTextColor(eng.isConnected() ? ui.green() : ui.muted());
 
+        // Tab indicator dots: emerald when connected on Tab 0, coral when permissions pending on Tab 1
+        if (tabDots != null && tabDots.length >= 2) {
+            tabDots[TAB_CONNECT].setBackground(ui.dot(eng.isConnected() ? Ui.EMERALD : Ui.OCHRE));
+            tabDots[TAB_CONNECT].setVisibility(paired ? View.VISIBLE : View.GONE);
+        }
+
         if (paired) {
             routeBadge.setVisibility(View.VISIBLE);
             String r = eng.getLastRoute();
             boolean isLan = SyncEngine.ROUTE_LAN_DIRECT.equals(r) || e2ee == null;
             routeIcon.setImageResource(isLan ? R.drawable.ic_bolt : R.drawable.ic_cloud);
-            routeIcon.setColorFilter(isLan ? ui.green() : Ui.VERMILION, android.graphics.PorterDuff.Mode.SRC_IN);
+            routeIcon.setColorFilter(isLan ? ui.green() : Ui.CORAL, PorterDuff.Mode.SRC_IN);
             routeText.setText("当前链路：" + eng.getRouteLabel(this));
         } else {
             routeBadge.setVisibility(View.GONE);
@@ -744,7 +914,6 @@ public final class SettingsActivity extends Activity {
         revokedView.setText(revoked + " · 已停止自动重连，请重新配对");
         leaveBtn.setVisibility(paired ? View.VISIBLE : View.GONE);
 
-        // Room / invite box
         if (paired) {
             e2eeRoomBox.setVisibility(View.VISIBLE);
             if (e2ee != null) {
@@ -763,13 +932,13 @@ public final class SettingsActivity extends Activity {
         boolean otpAccess = OtpNotificationListenerService.isAccessGranted(this);
         if (otpAccess) {
             otpIcon.setImageResource(R.drawable.ic_check);
-            otpIcon.setColorFilter(ui.green(), android.graphics.PorterDuff.Mode.SRC_IN);
-            otpStatus.setText(SyncPrefs.isOtpPushEnabled(this) ? "通知使用权已开启 · 验证码监听运行中" : "通知使用权已开启 · 推送已暂停");
+            otpIcon.setColorFilter(ui.green(), PorterDuff.Mode.SRC_IN);
+            otpStatus.setText(SyncPrefs.isOtpPushEnabled(this) ? "通知使用权已开启 · 验证码自动拾取中" : "通知使用权已开启 · 拾取已暂停");
             otpStatus.setTextColor(ui.green());
         } else {
             otpIcon.setImageResource(R.drawable.ic_lock);
-            otpIcon.setColorFilter(ui.faint(), android.graphics.PorterDuff.Mode.SRC_IN);
-            otpStatus.setText("通知使用权未开启，验证码无法识别");
+            otpIcon.setColorFilter(ui.faint(), PorterDuff.Mode.SRC_IN);
+            otpStatus.setText("通知使用权未开启，验证码无法拾取");
             otpStatus.setTextColor(ui.muted());
         }
         otpAccessBtn.setVisibility(otpAccess ? View.GONE : View.VISIBLE);
@@ -789,6 +958,12 @@ public final class SettingsActivity extends Activity {
             permAccessView.setText(accOk ? "已开启 · 无障碍感应" : "未开启 · 无障碍感应");
             permAccessView.setTextColor(accOk ? ui.green() : ui.muted());
         }
+
+        if (tabDots != null && tabDots.length >= 2) {
+            boolean needPerm = !overlayOk || !accOk || (SyncPrefs.isOtpPushEnabled(this) && !otpAccess);
+            tabDots[TAB_CLIP].setBackground(ui.dot(Ui.CORAL));
+            tabDots[TAB_CLIP].setVisibility(needPerm ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void rebuildDevices() {
@@ -806,7 +981,7 @@ public final class SettingsActivity extends Activity {
             row.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
             row.setBackground(ui.round(ui.subtleFill(), 10, ui.border(), 1));
 
-            ImageView devIc = ui.icon(Ui.platformIconRes(d.platform), 16, ui.muted());
+            ImageView devIc = ui.icon(Ui.platformIconRes(d.platform), 16, Ui.platformColor(d.platform));
             ((LinearLayout.LayoutParams) devIc.getLayoutParams()).rightMargin = ui.dp(10);
             row.addView(devIc);
 
