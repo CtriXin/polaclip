@@ -67,7 +67,7 @@ final class LocalSyncHubTests: XCTestCase {
         let (code, data) = try await request("/api/health", auth: false)
         XCTAssertEqual(code, 200)
         let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(obj["features"] as? [String], ["target_device", "otp", "meta", "ephemeral"])
+        XCTAssertEqual(obj["features"] as? [String], ["target_device", "otp", "meta", "ephemeral", "kick", "pair_pin"])
         let (denied, _) = try await request("/api/history", auth: false)
         XCTAssertEqual(denied, 401)
     }

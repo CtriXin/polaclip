@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Security
 
 /// Embedded HTTP + SSE hub for host mode (LAN / Tailscale), ported from
 /// Clipline's and speaking the same protocol, with PolaClip's additions:
@@ -10,9 +11,17 @@ import Network
 /// Authorization is checked before any body byte is buffered, and
 /// `Content-Length` must be `0…16 MiB` (400 when invalid, 413 when larger).
 /// `GET /api/health` advertises these as `features`.
+///
+/// Host controls:
+/// - `POST /api/devices/kick` (authenticated) sends `event: revoked` to the
+///   matching subscribers and closes their streams; the owner never gets kicked;
+/// - `revokeAllAndRotateToken(_:)` swaps the token and revokes every remote client;
+/// - `POST /api/pair/exchange` (unauthenticated, rate limited) trades the
+///   6-digit pairing PIN shown on the host for `{hub, token}`.
 final class LocalSyncHub: @unchecked Sendable {
     private let port: UInt16
-    private let token: String
+    /// Only read or written on `queue`.
+    private var token: String
     /// Largest body accepted on `POST /api/clip` (PROTOCOL.md §1).
     static let maxBodyBytes = 16 * 1024 * 1024
     private let queue = DispatchQueue(label: "io.github.ctrixin.polaclip.sync-hub")
@@ -57,6 +66,7 @@ final class LocalSyncHub: @unchecked Sendable {
         let conn: NWConnection
         let device: DeviceRecord
         let metaOnly: Bool
+        var isOwner = false
         init(conn: NWConnection, device: DeviceRecord, metaOnly: Bool) {
             self.conn = conn
             self.device = device
@@ -77,9 +87,39 @@ final class LocalSyncHub: @unchecked Sendable {
     private var history: [(clip: StoredClip, raw: Data, createdAt: Date)] = []
     private var subscribers: [ObjectIdentifier: Subscriber] = [:]
 
+    // MARK: Pairing PIN state (all on `queue`)
+
+    /// How long a fresh PIN stays valid, and how long it survives once used
+    /// (long enough to pair a second device in the same sitting).
+    static let pinLifetime: TimeInterval = 10 * 60
+    static let pinGraceAfterUse: TimeInterval = 5 * 60
+    /// `/api/pair/exchange` attempts allowed per client address per minute,
+    /// and across all addresses per minute.
+    static let pairAttemptsPerMinute = 5
+    static let pairAttemptsGlobalPerMinute = 30
+    private var pairPin = ""
+    private var pairPinExpiresAt = Date.distantPast
+    private var pairAttempts: [String: [Date]] = [:]
+    private var pairAttemptsGlobal: [Date] = []
+    /// Called on the hub's queue whenever the PIN changes.
+    var onPairPinChanged: ((String, Date) -> Void)?
+    /// The host's own device id: never kicked nor revoked by token resets.
+    var ownerDeviceID: String? {
+        get { queue.sync { _ownerDeviceID } }
+        set { queue.sync { _ownerDeviceID = newValue } }
+    }
+    private var _ownerDeviceID: String?
+    /// Host advertised in `/api/pair/exchange` when the request did not arrive on IPv4.
+    var advertisedHost: String? {
+        get { queue.sync { _advertisedHost } }
+        set { queue.sync { _advertisedHost = newValue } }
+    }
+    private var _advertisedHost: String?
+
     init(port: UInt16, token: String) {
         self.port = port
         self.token = token
+        queue.sync { rotatePinLocked() }
     }
 
     func start() -> Bool {
@@ -94,7 +134,10 @@ final class LocalSyncHub: @unchecked Sendable {
             listener = l
             let t = DispatchSource.makeTimerSource(queue: queue)
             t.schedule(deadline: .now() + 20, repeating: 20)
-            t.setEventHandler { [weak self] in self?.sendPingAll() }
+            t.setEventHandler { [weak self] in
+                self?.sendPingAll()
+                self?.rotatePinIfExpiredLocked()
+            }
             t.resume()
             pingTimer = t
             return true
@@ -148,7 +191,8 @@ final class LocalSyncHub: @unchecked Sendable {
                 let path = comps?.path ?? target
                 var query: [String: String] = [:]
                 for item in comps?.queryItems ?? [] { query[item.name] = item.value ?? "" }
-                if path != "/api/health" && path != "/" && !self.isAuthorized(headers: headers, query: query) {
+                let isPublic = path == "/api/health" || path == "/" || path == Self.pairExchangePath
+                if !isPublic && !self.isAuthorized(headers: headers, query: query) {
                     self.writeResponse(conn, status: "401 Unauthorized", contentType: "text/plain", body: Data("unauthorized".utf8))
                     return
                 }
@@ -156,6 +200,11 @@ final class LocalSyncHub: @unchecked Sendable {
                 if let clRaw = headers["content-length"] {
                     guard let parsed = Self.parseContentLength(clRaw) else {
                         self.writeResponse(conn, status: "400 Bad Request", contentType: "text/plain", body: Data("bad content-length".utf8))
+                        return
+                    }
+                    // The unauthenticated pairing route only ever takes a tiny JSON body.
+                    if path == Self.pairExchangePath && parsed > 1024 {
+                        self.writeResponse(conn, status: "413 Payload Too Large", contentType: "text/plain", body: Data("too large".utf8))
                         return
                     }
                     guard parsed <= maxBodyBytes else {
@@ -199,9 +248,12 @@ final class LocalSyncHub: @unchecked Sendable {
         } else if let q = query["token"] {
             got = q.trimmingCharacters(in: .whitespaces)
         }
-        guard !got.isEmpty, got.utf8.count == token.utf8.count else { return false }
-        // Constant-time compare.
-        return zip(got.utf8, token.utf8).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
+        return Self.constantTimeEquals(got, token)
+    }
+
+    static func constantTimeEquals(_ a: String, _ b: String) -> Bool {
+        guard !a.isEmpty, a.utf8.count == b.utf8.count else { return false }
+        return zip(a.utf8, b.utf8).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
     }
 
     private var sharedHistory: [(clip: StoredClip, raw: Data, createdAt: Date)] {
@@ -211,7 +263,7 @@ final class LocalSyncHub: @unchecked Sendable {
     private func handle(conn: NWConnection, method: String, path: String, query: [String: String],
                         headers: [String: String], body: Data) {
         if path == "/api/health" {
-            let health = #"{"ok":true,"app":"PolaClip","protocol":3,"features":["target_device","otp","meta","ephemeral"]}"#
+            let health = #"{"ok":true,"app":"PolaClip","protocol":3,"features":["target_device","otp","meta","ephemeral","kick","pair_pin"]}"#
             writeResponse(conn, status: "200 OK", contentType: "application/json", body: Data(health.utf8))
             return
         }
@@ -242,6 +294,10 @@ final class LocalSyncHub: @unchecked Sendable {
             handlePostClip(conn: conn, headers: headers, body: body)
         case ("GET", "/api/events"):
             handleSSE(conn: conn, headers: headers, query: query)
+        case ("POST", "/api/devices/kick"):
+            handleKick(conn: conn, body: body)
+        case ("POST", Self.pairExchangePath):
+            handlePairExchange(conn: conn, body: body)
         default:
             if method == "GET", path.hasPrefix("/api/history/"), path.hasSuffix("/raw") {
                 let idStr = path.replacingOccurrences(of: "/api/history/", with: "").replacingOccurrences(of: "/raw", with: "")
@@ -336,6 +392,7 @@ final class LocalSyncHub: @unchecked Sendable {
                              device: DeviceRecord(id: devID, name: devName, platform: plat,
                                                   connected_at: ISO8601DateFormatter().string(from: Date())),
                              metaOnly: metaOnly)
+        if let did = devID, !did.isEmpty, did == _ownerDeviceID { sub.isOwner = true }
         let key = ObjectIdentifier(conn)
         subscribers[key] = sub
         conn.stateUpdateHandler = { [weak self] state in
@@ -362,6 +419,175 @@ final class LocalSyncHub: @unchecked Sendable {
             if err != nil { self?.removeSubscriber(key) }
         })
         if let data = try? JSONEncoder().encode(devs) { broadcast(event: "devices", data: data) }
+    }
+
+    // MARK: Kick & token reset
+
+    /// Kicks every subscriber whose device id (or, failing that, name)
+    /// matches. The owner is never kicked. Returns the number kicked.
+    @discardableResult
+    func kick(deviceID: String?, name: String?) -> Int {
+        queue.sync { kickLocked(deviceID: deviceID, name: name) }
+    }
+
+    private func kickLocked(deviceID: String?, name: String?) -> Int {
+        let id = deviceID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let nm = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !id.isEmpty || !nm.isEmpty else { return 0 }
+        let matched = subscribers.filter { _, sub in
+            guard !sub.isOwner else { return false }
+            if !id.isEmpty { return sub.device.id == id || (sub.device.id?.isEmpty != false && sub.device.name == id) }
+            return sub.device.name == nm || sub.device.id == nm
+        }
+        for (key, sub) in matched {
+            revoke(key: key, sub: sub, reason: "kicked_by_host")
+        }
+        if !matched.isEmpty, let data = try? JSONEncoder().encode(currentDevices()) { broadcast(event: "devices", data: data) }
+        return matched.count
+    }
+
+    private func handleKick(conn: NWConnection, body: Data) {
+        let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        let id = obj["device_id"] as? String
+        let name = obj["device"] as? String
+        guard (id?.isEmpty == false) || (name?.isEmpty == false) else {
+            writeResponse(conn, status: "400 Bad Request", contentType: "application/json", body: Data(#"{"error":"device_id or device required"}"#.utf8))
+            return
+        }
+        let n = kickLocked(deviceID: id, name: name)
+        writeResponse(conn, status: "200 OK", contentType: "application/json", body: Data("{\"kicked\":\(n)}".utf8))
+    }
+
+    /// Swaps the token, then revokes and disconnects every subscriber except
+    /// the owner. Requests carrying the old token are refused from now on.
+    func revokeAllAndRotateToken(_ newToken: String) {
+        queue.sync {
+            let trimmed = newToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { token = trimmed }
+            let remote = subscribers.filter { !$0.value.isOwner }
+            for (key, sub) in remote { revoke(key: key, sub: sub, reason: "token_reset") }
+            rotatePinLocked()
+            if let data = try? JSONEncoder().encode(currentDevices()) { broadcast(event: "devices", data: data) }
+        }
+    }
+
+    /// Removes the subscriber first (so no `devices` storm), sends the
+    /// `revoked` frame, then closes the stream once it is flushed.
+    private func revoke(key: ObjectIdentifier, sub: Subscriber, reason: String) {
+        subscribers.removeValue(forKey: key)
+        var payload: [String: String] = ["reason": reason]
+        if let id = sub.device.id, !id.isEmpty { payload["device_id"] = id }
+        let json = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{\"reason\":\"\(reason)\"}"
+        let conn = sub.conn
+        conn.send(content: Data("event: revoked\ndata: \(json)\n\n".utf8), completion: .contentProcessed { _ in
+            conn.cancel()
+        })
+    }
+
+    // MARK: Pairing PIN
+
+    static let pairExchangePath = "/api/pair/exchange"
+
+    /// The PIN shown on the host, and when it expires.
+    func currentPairPin() -> (pin: String, expiresAt: Date) {
+        queue.sync {
+            rotatePinIfExpiredLocked()
+            return (pairPin, pairPinExpiresAt)
+        }
+    }
+
+    /// A fresh PIN on demand (the 「换一个」 button).
+    func rotatePairPin() {
+        queue.sync { rotatePinLocked() }
+    }
+
+    private func rotatePinLocked() {
+        pairPin = Self.randomPin()
+        pairPinExpiresAt = Date().addingTimeInterval(Self.pinLifetime)
+        onPairPinChanged?(pairPin, pairPinExpiresAt)
+    }
+
+    private func rotatePinIfExpiredLocked() {
+        if Date() >= pairPinExpiresAt { rotatePinLocked() }
+    }
+
+    /// Six uniformly random digits (rejection sampling over a secure source).
+    static func randomPin() -> String {
+        while true {
+            var raw: UInt32 = 0
+            _ = withUnsafeMutableBytes(of: &raw) { SecRandomCopyBytes(kSecRandomDefault, 4, $0.baseAddress!) }
+            let limit = UInt32.max - (UInt32.max % 1_000_000)
+            if raw < limit { return String(format: "%06u", raw % 1_000_000) }
+        }
+    }
+
+    /// Digits only: "482 916" and "482-916" both read as "482916".
+    static func normalizePin(_ raw: String) -> String {
+        String(raw.unicodeScalars.filter { CharacterSet.decimalDigits.contains($0) && $0.isASCII }.map(Character.init))
+    }
+
+    /// True when the attempt is allowed; records it either way.
+    private func allowPairAttempt(from client: String, now: Date = Date()) -> Bool {
+        let window = now.addingTimeInterval(-60)
+        pairAttemptsGlobal = pairAttemptsGlobal.filter { $0 > window }
+        var mine = (pairAttempts[client] ?? []).filter { $0 > window }
+        pairAttempts = pairAttempts.filter { !$0.value.allSatisfy { $0 <= window } }
+        let allowed = mine.count < Self.pairAttemptsPerMinute && pairAttemptsGlobal.count < Self.pairAttemptsGlobalPerMinute
+        mine.append(now)
+        pairAttempts[client] = mine
+        pairAttemptsGlobal.append(now)
+        return allowed
+    }
+
+    private func handlePairExchange(conn: NWConnection, body: Data) {
+        let client = Self.remoteHost(of: conn) ?? "unknown"
+        guard allowPairAttempt(from: client) else {
+            writeResponse(conn, status: "429 Too Many Requests", contentType: "application/json",
+                          body: Data(#"{"error":"too_many_attempts"}"#.utf8), extraHeaders: ["Retry-After": "60"])
+            return
+        }
+        rotatePinIfExpiredLocked()
+        let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        let rawPin = (obj["pin"] as? String) ?? (obj["pin"] as? Int).map { String(format: "%06d", $0) } ?? ""
+        let pin = Self.normalizePin(rawPin)
+        guard pin.count == 6, Self.constantTimeEquals(pin, pairPin) else {
+            writeResponse(conn, status: "401 Unauthorized", contentType: "application/json", body: Data(#"{"error":"invalid_pin"}"#.utf8))
+            return
+        }
+        // Still valid for a few minutes so a second device can pair too.
+        let grace = Date().addingTimeInterval(Self.pinGraceAfterUse)
+        if grace < pairPinExpiresAt {
+            pairPinExpiresAt = grace
+            onPairPinChanged?(pairPin, pairPinExpiresAt)
+        }
+        let host = Self.localIPv4(of: conn) ?? _advertisedHost ?? "127.0.0.1"
+        let payload: [String: String] = ["hub": "http://\(host):\(port)", "token": token]
+        let data = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])) ?? Data("{}".utf8)
+        writeResponse(conn, status: "200 OK", contentType: "application/json", body: data)
+    }
+
+    private static func ipv4String(_ host: NWEndpoint.Host) -> String? {
+        switch host {
+        case .ipv4(let a):
+            return a.rawValue.map(String.init).joined(separator: ".")
+        case .ipv6(let a):
+            return a.asIPv4.map { $0.rawValue.map(String.init).joined(separator: ".") }
+        default:
+            return nil
+        }
+    }
+
+    /// The IPv4 address the client reached us on: by definition reachable for it.
+    private static func localIPv4(of conn: NWConnection) -> String? {
+        guard case .hostPort(let host, _)? = conn.currentPath?.localEndpoint else { return nil }
+        return ipv4String(host)
+    }
+
+    private static func remoteHost(of conn: NWConnection) -> String? {
+        guard case .hostPort(let host, _) = conn.endpoint else { return nil }
+        if let v4 = ipv4String(host) { return v4 }
+        return "\(host)"
     }
 
     private func removeSubscriber(_ key: ObjectIdentifier) {

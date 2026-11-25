@@ -105,7 +105,9 @@ final class CrossSync: ObservableObject {
         static let syncImages = "sync.syncImages"
     }
 
-    private let ud = AppIdentity.defaults
+    private let ud: UserDefaults
+    /// Where the 0600 token file lives (tests pass a temp folder).
+    let tokenDirectory: URL
 
     @Published var isEnabled: Bool {
         didSet {
@@ -135,7 +137,7 @@ final class CrossSync: ObservableObject {
     }
 
     @Published var token: String {
-        didSet { TokenStore.save(token) }
+        didSet { TokenStore.save(token, directory: tokenDirectory) }
     }
 
     @Published var deviceName: String {
@@ -152,6 +154,14 @@ final class CrossSync: ObservableObject {
     /// Whether the connected hub forwards `target_device_id` itself. Older
     /// hubs broadcast every clip; receivers still drop what is not for them.
     @Published private(set) var hubSupportsTargets = false
+    /// The host's 6-digit pairing PIN (host mode only), and when it rotates.
+    @Published private(set) var pairPin: String = ""
+    @Published private(set) var pairPinExpiresAt: Date?
+    /// Short feedback for kick / reset / pairing actions, shown in Settings.
+    @Published var lastActionMessage: String?
+    /// Nearby PolaClip hosts on the LAN (Bonjour `_polaclip._tcp.`).
+    let lanDiscovery = LanDiscovery()
+    private var lanAdvertiser: LanAdvertiser?
 
     /// A remote text or image that passed routing; the app puts it in the drawer.
     var onRemoteText: ((String, ClipSender) -> Void)?
@@ -175,7 +185,15 @@ final class CrossSync: ObservableObject {
     private var pendingOutbound: [Outbound] = []
     private var diagLogs: [String] = []
 
-    private init() {
+    private convenience init() {
+        self.init(defaults: AppIdentity.defaults, tokenDirectory: TokenStore.defaultDirectory, observeSystem: true)
+    }
+
+    /// Tests build an isolated instance: their own defaults suite, a temp
+    /// token folder, no wake / network observers.
+    init(defaults: UserDefaults, tokenDirectory: URL, observeSystem: Bool) {
+        ud = defaults
+        self.tokenDirectory = tokenDirectory
         let defaultName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         let savedID = ud.string(forKey: Keys.deviceId) ?? ""
         if savedID.isEmpty {
@@ -193,10 +211,12 @@ final class CrossSync: ObservableObject {
         hostMode = ud.bool(forKey: Keys.hostMode)
         hostPort = savedPort > 0 ? savedPort : AppIdentity.defaultHostPort
         hubURL = ud.string(forKey: Keys.hubURL) ?? ""
-        token = TokenStore.load()
+        token = TokenStore.load(directory: tokenDirectory, migrateKeychain: observeSystem)
         deviceName = savedDevice.isEmpty ? defaultName : savedDevice
         syncImages = ud.object(forKey: Keys.syncImages) == nil ? true : ud.bool(forKey: Keys.syncImages)
+        lanDiscovery.ownDeviceID = deviceID
 
+        guard observeSystem else { return }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -282,8 +302,24 @@ final class CrossSync: ObservableObject {
                     self.state = .error("端口 \(self.hostPort) 启动失败")
                 }
             }
+            hub.ownerDeviceID = deviceID
+            hub.advertisedHost = Self.detectLANIP() ?? Self.detectTailscaleIP()
+            hub.onPairPinChanged = { [weak self, weak hub] pin, expires in
+                DispatchQueue.main.async {
+                    guard let self, let hub, self.localHub === hub else { return }
+                    self.pairPin = pin
+                    self.pairPinExpiresAt = expires
+                }
+            }
             if hub.start() {
                 localHub = hub
+                let current = hub.currentPairPin()
+                pairPin = current.pin
+                pairPinExpiresAt = current.expiresAt
+                let dev = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let adv = LanAdvertiser(name: dev.isEmpty ? "Mac" : dev, hostID: deviceID, port: hostPort)
+                adv.start()
+                lanAdvertiser = adv
             } else {
                 state = .error("端口 \(hostPort) 启动失败")
                 return
@@ -312,6 +348,10 @@ final class CrossSync: ObservableObject {
         sseTask = nil
         localHub?.stop()
         localHub = nil
+        lanAdvertiser?.stop()
+        lanAdvertiser = nil
+        pairPin = ""
+        pairPinExpiresAt = nil
         onlineDevices = []
         activeHubURL = ""
         hubSupportsTargets = false
@@ -441,6 +481,211 @@ final class CrossSync: ObservableObject {
         suppressAutoRestart = false
         restart()
         return true
+    }
+
+    /// "482916" → "482 916", easier to read aloud and type.
+    nonisolated static func formatPin(_ pin: String) -> String {
+        guard pin.count == 6 else { return pin }
+        return "\(pin.prefix(3)) \(pin.suffix(3))"
+    }
+
+    /// Shows a fresh PIN on the host (the old one stops working).
+    func rotatePairPin() {
+        guard let hub = localHub else { return }
+        hub.rotatePairPin()
+        let current = hub.currentPairPin()
+        pairPin = current.pin
+        pairPinExpiresAt = current.expiresAt
+    }
+
+    /// Card 1: this Mac becomes the host and starts syncing.
+    func becomeHost() {
+        suppressAutoRestart = true
+        hostMode = true
+        isEnabled = true
+        suppressAutoRestart = false
+        restart()
+    }
+
+    // MARK: Host controls: kick, token reset, leave
+
+    /// Disconnects one device. In host mode it goes straight to the local
+    /// hub; otherwise through `POST /api/devices/kick` on the active hub.
+    func kickDevice(_ device: RemoteDevice, completion: ((Bool) -> Void)? = nil) {
+        let label = device.name
+        if hostMode, let hub = localHub {
+            let n = hub.kick(deviceID: device.deviceID, name: device.deviceID == nil ? device.name : nil)
+            lastActionMessage = n > 0 ? "已断开 \(label)" : "\(label) 已不在线或不能断开"
+            logDiag("kick \(label) (host) -> \(n)")
+            completion?(n > 0)
+            return
+        }
+        let base = activeHubURL.isEmpty ? (orderedCandidates().first ?? "") : activeHubURL
+        let tok = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !base.isEmpty, !tok.isEmpty, let url = URL(string: "\(base)/api/devices/kick") else {
+            lastActionMessage = "未连接到 Hub，无法断开"
+            completion?(false)
+            return
+        }
+        var body: [String: String] = [:]
+        if let id = device.deviceID, !id.isEmpty { body["device_id"] = id } else { body["device"] = device.name }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.assumesHTTP3Capable = false
+        req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        lastActionMessage = "正在断开 \(label)…"
+        Task { [weak self] in
+            var ok = false
+            var msg = "断开 \(label) 失败"
+            do {
+                let (data, resp) = try await Self.makeSession(for: base, sse: false).data(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if code == 200 {
+                    let n = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["kicked"] as? Int ?? 0
+                    ok = n > 0
+                    msg = ok ? "已断开 \(label)" : "\(label) 已不在线或不能断开"
+                } else if code == 404 {
+                    msg = "该 Hub 版本不支持断开设备"
+                } else if code == 401 {
+                    msg = "Token 无效，无法断开"
+                } else {
+                    msg = "断开失败（HTTP \(code)）"
+                }
+            } catch {
+                self?.logDiag("kick \(label) failed: \(error.localizedDescription)")
+            }
+            self?.lastActionMessage = msg
+            completion?(ok)
+        }
+    }
+
+    /// Host mode: a new random token; every remote client is revoked and must
+    /// pair again. The local hub restarts with the new token.
+    func resetHostToken() {
+        guard hostMode else { return }
+        let newToken = Self.randomToken()
+        localHub?.revokeAllAndRotateToken(newToken)
+        token = newToken
+        lastActionMessage = "Token 已重置，所有其它设备已下线，需重新配对"
+        logDiag("host token reset")
+        guard isEnabled else { return }
+        stop()
+        state = .connecting
+        // Let the revoked frames flush and the old port close before rebinding.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, self.isEnabled, self.hostMode else { return }
+            self.restart()
+        }
+    }
+
+    /// Client mode: stop syncing and forget the hub, token (0600 file
+    /// included), last working hub and online devices.
+    func leaveSyncGroup() {
+        suppressAutoRestart = true
+        isEnabled = false
+        suppressAutoRestart = false
+        stop()
+        hubURL = ""
+        token = ""
+        TokenStore.save("", directory: tokenDirectory)
+        lastWorkingHub = ""
+        ud.removeObject(forKey: Keys.lastWorkingHub)
+        lastClipID = 0
+        pendingOutbound.removeAll()
+        onlineDevices = []
+        state = .disabled
+        lastActionMessage = "已退出同步并清除配对"
+        logDiag("left sync group")
+    }
+
+    /// The hub said this device was kicked or the token was reset: stop for
+    /// good (no auto-reconnect) and say why.
+    func handleRevoked(reason: String) {
+        logDiag("revoked by hub: \(reason)")
+        sseTask?.cancel()
+        suppressAutoRestart = true
+        isEnabled = false
+        suppressAutoRestart = false
+        stop()
+        state = .error(reason == "token_reset" ? "已被主机断开连接（Token 已重置，请重新配对）" : "已被主机断开连接")
+    }
+
+    // MARK: LAN pairing (Bonjour + 6-digit PIN)
+
+    enum PinExchangeResult: Equatable {
+        case success(hub: String, token: String, via: String)
+        case invalidPin, rateLimited, unreachable
+    }
+
+    /// Tries `POST /api/pair/exchange` on each base until one answers.
+    nonisolated static func exchangePin(_ pin: String, bases: [String]) async -> PinExchangeResult {
+        let digits = LocalSyncHub.normalizePin(pin)
+        guard digits.count == 6 else { return .invalidPin }
+        var sawInvalid = false
+        var sawLimited = false
+        for base in bases {
+            guard let url = URL(string: "\(base)\(LocalSyncHub.pairExchangePath)") else { continue }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.assumesHTTP3Capable = false
+            req.timeoutInterval = 6
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["pin": digits])
+            do {
+                let (data, resp) = try await makeSession(for: base, sse: false).data(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if code == 200, let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                   let hub = obj["hub"] as? String, let tok = obj["token"] as? String, !hub.isEmpty, !tok.isEmpty {
+                    return .success(hub: hub.trimmingCharacters(in: CharacterSet(charactersIn: "/")), token: tok, via: base)
+                }
+                if code == 401 || code == 403 { sawInvalid = true; break }
+                if code == 429 { sawLimited = true; break }
+            } catch {
+                continue
+            }
+        }
+        if sawLimited { return .rateLimited }
+        if sawInvalid { return .invalidPin }
+        return .unreachable
+    }
+
+    /// 1-click 「连接」 on a nearby host: PIN → token, then connect, with
+    /// the host's `.local` name kept as a fallback for when its IP changes.
+    func pairWithLanHost(_ host: LanHost, pin: String, completion: @escaping (Bool, String) -> Void) {
+        let bases = host.baseURLs
+        guard !bases.isEmpty else { completion(false, "该主机地址尚未解析，请稍后再试"); return }
+        Task { [weak self] in
+            let result = await Self.exchangePin(pin, bases: bases)
+            guard let self else { return }
+            switch result {
+            case .success(let hub, let tok, let via):
+                var list = [hub]
+                for b in [via] + bases where !list.contains(b) { list.append(b) }
+                self.suppressAutoRestart = true
+                self.hostMode = false
+                self.hubURL = list.joined(separator: ",")
+                self.token = tok
+                self.isEnabled = true
+                self.suppressAutoRestart = false
+                self.restart()
+                self.lastActionMessage = "已连接 \(host.name)"
+                completion(true, "已连接 \(host.name)")
+            case .invalidPin:
+                completion(false, "配对码不正确，请核对主机上显示的 6 位数字")
+            case .rateLimited:
+                completion(false, "尝试过于频繁，请 1 分钟后再试")
+            case .unreachable:
+                completion(false, "无法连接到 \(host.name)，请确认两台设备在同一局域网")
+            }
+        }
+    }
+
+    /// True when the configured hub list points at something other than a
+    /// LAN / Tailscale address, i.e. a self-hosted server.
+    var hasCustomServerURL: Bool {
+        !hostMode && candidateURLs().contains { !Self.isDirectLANOrTailscale($0) }
     }
 
     static func makeQRCode(for string: String, size: CGFloat = 180) -> NSImage? {
@@ -648,7 +893,7 @@ final class CrossSync: ObservableObject {
         }
     }
 
-    private func handleSSEEvent(type: String, jsonString: String, localDevice: String, localDeviceID: String,
+    func handleSSEEvent(type: String, jsonString: String, localDevice: String, localDeviceID: String,
                                 activeBase: String, authToken: String) {
         guard let data = jsonString.data(using: .utf8) else { return }
         switch type {
@@ -659,6 +904,10 @@ final class CrossSync: ObservableObject {
             }
         case "devices":
             if let devs = try? JSONDecoder().decode([RemoteDevice].self, from: data) { onlineDevices = devs }
+        case "revoked":
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            if let target = obj?["device_id"] as? String, !target.isEmpty, target != localDeviceID { return }
+            handleRevoked(reason: obj?["reason"] as? String ?? "kicked_by_host")
         case "clip":
             guard let ev = try? JSONDecoder().decode(ClipEvent.self, from: data) else { return }
             if ev.id > lastClipID { lastClipID = ev.id }
@@ -731,7 +980,7 @@ final class CrossSync: ObservableObject {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    nonisolated private static func isDirectLANOrTailscale(_ urlStr: String) -> Bool {
+    nonisolated static func isDirectLANOrTailscale(_ urlStr: String) -> Bool {
         guard let host = URL(string: urlStr)?.host?.lowercased() else { return false }
         if host == "localhost" || host == "127.0.0.1" || host == "::1" || host.hasSuffix(".local") || host.hasSuffix(".ts.net") {
             return true

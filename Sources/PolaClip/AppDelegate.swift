@@ -328,7 +328,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case "open", "drawer":
                 drawer.openAtPointer(reason: .menu)
             case "settings":
-                settingsWindow.show()
+                // polaclip://settings/sync opens a given tab.
+                let tab = SettingsTab(rawValue: url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased())
+                settingsWindow.show(tab: tab ?? .general)
             default:
                 if sync.importPairing(raw) {
                     toast.show(symbol: "link", title: "已导入配对码", detail: CrossSync.parsePairing(raw)?.hub)
