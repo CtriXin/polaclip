@@ -81,6 +81,13 @@ public final class MainActivity extends Activity {
     private LinearLayout bottomDockWrap;
     private TextView dockTargetLabel;
     private LinearLayout dockSendBtn;
+    private LinearLayout undoBar;
+    private final java.util.Set<String> dismissedKeys = new java.util.HashSet<>();
+    private String lastDismissedKey = null;
+    private final Runnable hideUndoTask = () -> {
+        lastDismissedKey = null;
+        if (undoBar != null) undoBar.setVisibility(View.GONE);
+    };
 
     private final SyncEngine.Listener syncListener = this::scheduleRefresh;
     private final Runnable refreshTask = this::refreshAll;
@@ -219,6 +226,36 @@ public final class MainActivity extends Activity {
 
         feedScroll.addView(content);
         root.addView(feedScroll, new FrameLayout.LayoutParams(-1, -1));
+
+        // Floating Undo pill tucked above the bottom dock (1:1 aligned with iOS 3.5s Undo toast)
+        undoBar = new LinearLayout(this);
+        undoBar.setOrientation(LinearLayout.HORIZONTAL);
+        undoBar.setGravity(Gravity.CENTER_VERTICAL);
+        undoBar.setPadding(ui.dp(16), ui.dp(10), ui.dp(14), ui.dp(10));
+        undoBar.setBackground(ui.round(ui.surface(), 22, ui.border(), 1));
+        ui.softCardShadow(undoBar, 6);
+        TextView undoMsg = ui.label("已从本机列表移除", 12.5f, ui.text(), true);
+        ((LinearLayout.LayoutParams) undoMsg.getLayoutParams()).rightMargin = ui.dp(12);
+        undoBar.addView(undoMsg);
+        TextView undoBtn = ui.label("撤销", 12.5f, Ui.CORAL, true);
+        undoBtn.setPadding(ui.dp(8), ui.dp(4), ui.dp(6), ui.dp(4));
+        undoBtn.setOnClickListener(v -> {
+            h.removeCallbacks(hideUndoTask);
+            if (lastDismissedKey != null) {
+                dismissedKeys.remove(lastDismissedKey);
+                lastDismissedKey = null;
+            }
+            undoBar.setVisibility(View.GONE);
+            refreshAll();
+        });
+        undoBar.addView(undoBtn);
+        undoBar.setVisibility(View.GONE);
+        FrameLayout.LayoutParams ulp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        ulp.bottomMargin = ui.dp(86);
+        root.addView(undoBar, ulp);
 
         // Floating frosted bottom pill dock (replaces generic Android corner FAB)
         bottomDockWrap = buildBottomDock();
@@ -685,15 +722,19 @@ public final class MainActivity extends Activity {
         PinboardStore st = SyncEngine.get().store();
         List<Entry> out = new ArrayList<>();
         if (FILTER_ALL.equals(filter)) {
-            for (ClipItem it : PinboardStore.filter(st.history(), query, "")) out.add(new Entry(it, null));
+            for (ClipItem it : PinboardStore.filter(st.history(), query, "")) {
+                if (!dismissedKeys.contains(it.key())) out.add(new Entry(it, null));
+            }
         } else if (filter.startsWith("plat:")) {
             String key = filter.substring(5);
             String normKey = "macos".equals(key) ? "mac" : ("windows".equals(key) ? "win" : key);
             for (ClipItem it : PinboardStore.filter(st.history(), query, "")) {
-                if (matchesPlatform(it.platform, normKey)) out.add(new Entry(it, null));
+                if (!dismissedKeys.contains(it.key()) && matchesPlatform(it.platform, normKey)) out.add(new Entry(it, null));
             }
         } else {
-            for (PinboardStore.Pin p : st.filterPins(filter, query, "")) out.add(new Entry(p.item, p));
+            for (PinboardStore.Pin p : st.filterPins(filter, query, "")) {
+                if (!dismissedKeys.contains(p.item.key())) out.add(new Entry(p.item, p));
+            }
         }
         return out;
     }
@@ -765,6 +806,15 @@ public final class MainActivity extends Activity {
                     Toast.makeText(MainActivity.this, item.isSecret() ? "已收藏到「密钥」" : "已收藏", Toast.LENGTH_SHORT).show();
                 }
                 SyncEngine.get().scheduleSave();
+                scheduleRefresh();
+            }
+            @Override public void onDismiss(ClipItem item, PinboardStore.Pin pin) {
+                String key = item.key();
+                dismissedKeys.add(key);
+                lastDismissedKey = key;
+                h.removeCallbacks(hideUndoTask);
+                if (undoBar != null) undoBar.setVisibility(View.VISIBLE);
+                h.postDelayed(hideUndoTask, 3500);
                 scheduleRefresh();
             }
         };

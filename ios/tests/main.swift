@@ -65,5 +65,48 @@ check(!PolaClipSecurity.instanceChanged(known: "i1", received: "i1") && !PolaCli
 check(PolaClipSecurity.isAuthFailure(status: 401) && !PolaClipSecurity.isAuthFailure(status: 503), "401 stops, 503 retries")
 check(PolaClipSecurity.isPlainHTTP("https://a, http://b") && !PolaClipSecurity.isPlainHTTP("https://a"), "isPlainHTTP per hub")
 
+// ---- E2EE RelayCrypto (v2.1 wire parity with Android RelayCrypto.java)
+let room = PolaClipRelayCrypto.generateRoom()
+check(room.isValid, "generated E2EE room is valid")
+let parsedRoom = PolaClipRelayCrypto.parsePairingURI(room.pairingURI)
+check(parsedRoom == room, "E2EE pairing URI round-trips losslessly")
+check(PolaClipRelayCrypto.parsePairingURI("polaclip://e2ee?relay=ftp://x&room=abc&auth=a&key=b") == nil, "reject invalid E2EE URI")
+
+do {
+    let inner = PolaClipRelayCrypto.InnerPayload(kind: "text", text: "Hello 拍立贴 E2EE!", mime: nil, dataBase64: nil, ttlSeconds: nil)
+    let env = try PolaClipRelayCrypto.makeEnvelope(
+        inner: inner,
+        roomId: room.roomId,
+        keyB64url: room.e2eeKey,
+        device: "iPhone",
+        deviceId: "dev-1",
+        targetId: nil,
+        targetName: nil
+    )
+    let opened = try PolaClipRelayCrypto.decryptInner(nonceB64: env.nonce, ciphertextB64: env.ciphertext, keyB64url: room.e2eeKey)
+    check(opened.kind == "text" && opened.text == "Hello 拍立贴 E2EE!", "E2EE envelope AES-256-GCM round-trip")
+
+    let otherRoom = PolaClipRelayCrypto.generateRoom()
+    var wrongKeyFailed = false
+    do {
+        _ = try PolaClipRelayCrypto.decryptInner(nonceB64: env.nonce, ciphertextB64: env.ciphertext, keyB64url: otherRoom.e2eeKey)
+    } catch {
+        wrongKeyFailed = true
+    }
+    check(wrongKeyFailed, "E2EE rejects wrong key")
+} catch {
+    check(false, "E2EE envelope threw unexpected error: \(error)")
+}
+
+// ---- MarkdownStripper (parity with Android MarkdownStripper.java)
+check(PolaClipMarkdownStripper.strip("### 标题\n**加粗** 与 `code_var` 和 [链接](https://example.com)") == "标题\n加粗 与 code_var 和 链接",
+      "MarkdownStripper strips headings, bold, links while keeping inline code")
+check(PolaClipMarkdownStripper.strip("snake_case_name and 2 * 3 * 4") == "snake_case_name and 2 * 3 * 4",
+      "MarkdownStripper leaves snake_case and math untouched")
+check(!PolaClipMarkdownStripper.containsMarkdown("plain text without markdown"),
+      "containsMarkdown false for plain text")
+check(PolaClipMarkdownStripper.containsMarkdown("**bold** text"),
+      "containsMarkdown true for markdown text")
+
 print(failures == 0 ? "ALL PASS (\(count))" : "\(failures) FAILED of \(count)")
 exit(failures == 0 ? 0 : 1)

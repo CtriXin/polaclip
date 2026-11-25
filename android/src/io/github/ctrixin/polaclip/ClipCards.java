@@ -37,6 +37,7 @@ final class ClipCards {
         void onOpen(ClipItem item, PinboardStore.Pin pin, PolaroidCard card);
         void onQuickCopy(ClipItem item, PolaroidCard card);
         default void onTogglePin(ClipItem item, PinboardStore.Pin pin) {}
+        default void onDismiss(ClipItem item, PinboardStore.Pin pin) {}
     }
 
     private static final Set<String> developed = new HashSet<>();
@@ -81,10 +82,8 @@ final class ClipCards {
         bodyCol.addView(buildWellContent(ui, it, compact), new LinearLayout.LayoutParams(-1, -2));
         well.addView(bodyCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        well.setOnClickListener(v -> {
-            if (it.isSecret() || compact) cb.onOpen(it, pin, card);
-            else cb.onQuickCopy(it, card);
-        });
+        // Tap card = zoom into full detail sheet (1:1 unified with iOS PolaroidFeedView)
+        well.setOnClickListener(v -> cb.onOpen(it, pin, card));
         well.setOnTouchListener((v, ev) -> {
             int a = ev.getActionMasked();
             if (a == MotionEvent.ACTION_DOWN) card.setPressedAccent(true);
@@ -135,18 +134,155 @@ final class ClipCards {
             ((LinearLayout.LayoutParams) pinBtn.getLayoutParams()).rightMargin = ui.dp(2);
             chin.addView(pinBtn);
 
-            // Diagonal expand detail button
-            LinearLayout expBtn = ui.iconBtn(R.drawable.ic_expand, 28, 13.5f,
-                    ui.muted(), Color.TRANSPARENT, 0, "查看详情");
-            expBtn.setOnClickListener(v -> cb.onOpen(it, pin, card));
-            chin.addView(expBtn);
+            // Quick copy button (or unlock/view for secrets, matching iOS bottom-right icon)
+            LinearLayout copyBtn = ui.iconBtn(it.isSecret() ? R.drawable.ic_lock : R.drawable.ic_copy, 28, 13.5f,
+                    ui.muted(), Color.TRANSPARENT, 0, it.isSecret() ? "查看机密" : "复制");
+            copyBtn.setOnClickListener(v -> {
+                if (it.isSecret()) cb.onOpen(it, pin, card);
+                else cb.onQuickCopy(it, card);
+            });
+            chin.addView(copyBtn);
         }
 
         inner.addView(chin);
         card.addView(inner, 0, new FrameLayout.LayoutParams(-1, -2));
 
         playDevelopIfNew(ui, it, card);
-        return card;
+        return compact ? card : wrapWithSwipe(ui, card, it, pin, isPinned, cb);
+    }
+
+    /**
+     * Native-feeling horizontal swipe container aligned 1:1 with iOS:
+     * - Swipe right: Copy (or View for locked secrets)
+     * - Swipe left: Pin / Unpin (moderate) or Dismiss with Undo (deep)
+     * Strictly yields to vertical scrolling unless horizontal intent dominates.
+     */
+    private static View wrapWithSwipe(final Ui ui, final PolaroidCard card, final ClipItem it,
+                                      final PinboardStore.Pin pin, final boolean isPinned, final Callbacks cb) {
+        final android.content.Context ctx = ui.ctx;
+        final FrameLayout host = new FrameLayout(ctx);
+        host.setClipChildren(false);
+        host.setClipToPadding(false);
+
+        final LinearLayout actionBg = new LinearLayout(ctx);
+        actionBg.setOrientation(LinearLayout.HORIZONTAL);
+        actionBg.setGravity(Gravity.CENTER_VERTICAL);
+        actionBg.setPadding(ui.dp(18), 0, ui.dp(18), 0);
+        actionBg.setVisibility(View.INVISIBLE);
+
+        final ImageView bgIcon = ui.icon(R.drawable.ic_copy, 18, Color.WHITE);
+        final TextView bgText = ui.label("", 13.5f, Color.WHITE, true);
+        ((LinearLayout.LayoutParams) bgIcon.getLayoutParams()).rightMargin = ui.dp(7);
+        actionBg.addView(bgIcon);
+        actionBg.addView(bgText);
+
+        host.addView(actionBg, new FrameLayout.LayoutParams(-1, -1));
+        host.addView(card, new FrameLayout.LayoutParams(-1, -2));
+
+        final int slop = android.view.ViewConfiguration.get(ctx).getScaledTouchSlop();
+        final float rightThresh = ui.dp(74);
+        final float leftPinThresh = ui.dp(64);
+        final float leftDelThresh = ui.dp(146);
+        final float maxSlide = ui.dp(184);
+
+        final float[] down = new float[2];
+        final boolean[] tracking = new boolean[2]; // [0]=decided, [1]=swiping
+        final int[] lastZone = new int[]{0}; // 0=none, 1=copy, -1=pin, -2=delete
+
+        final View.OnTouchListener swipeTouch = (v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    down[0] = ev.getRawX();
+                    down[1] = ev.getRawY();
+                    tracking[0] = false;
+                    tracking[1] = false;
+                    lastZone[0] = 0;
+                    return false;
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = ev.getRawX() - down[0];
+                    float dy = ev.getRawY() - down[1];
+                    if (!tracking[0]) {
+                        if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.45f) {
+                            tracking[0] = true;
+                            tracking[1] = true;
+                            card.setPressedAccent(false);
+                            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+                            actionBg.setVisibility(View.VISIBLE);
+                        } else if (Math.abs(dy) > slop) {
+                            tracking[0] = true;
+                            tracking[1] = false;
+                            return false;
+                        } else {
+                            return false;
+                        }
+                    }
+                    if (!tracking[1]) return false;
+
+                    float clamped = Math.max(-maxSlide, Math.min(maxSlide, dx * 0.88f));
+                    card.setTranslationX(clamped);
+
+                    int zone = 0;
+                    if (clamped > 8) {
+                        actionBg.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                        actionBg.setBackground(ui.round(Ui.CORAL, 16, 0, 0));
+                        bgIcon.setImageResource(it.isSecret() ? R.drawable.ic_lock : R.drawable.ic_copy);
+                        bgText.setText(it.isSecret() ? "解锁查看" : "复制卡片");
+                        if (clamped >= rightThresh) zone = 1;
+                    } else if (clamped < -8) {
+                        actionBg.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+                        if (clamped <= -leftDelThresh) {
+                            actionBg.setBackground(ui.round(Ui.DANGER, 16, 0, 0));
+                            bgIcon.setImageResource(R.drawable.ic_close);
+                            bgText.setText("松手移除");
+                            zone = -2;
+                        } else {
+                            int pinColor = isPinned ? Color.parseColor("#6E6A63") : Ui.OCHRE;
+                            actionBg.setBackground(ui.round(pinColor, 16, 0, 0));
+                            bgIcon.setImageResource(R.drawable.ic_thumbtack);
+                            bgText.setText(isPinned ? "取消收藏" : "置顶收藏");
+                            if (clamped <= -leftPinThresh) zone = -1;
+                        }
+                    }
+                    if (zone != lastZone[0] && zone != 0) {
+                        card.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    }
+                    lastZone[0] = zone;
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    if (!tracking[1]) return false;
+                    final int finalZone = (ev.getActionMasked() == MotionEvent.ACTION_UP) ? lastZone[0] : 0;
+                    tracking[0] = false;
+                    tracking[1] = false;
+                    lastZone[0] = 0;
+                    card.animate().translationX(0f).setDuration(200).withEndAction(() -> actionBg.setVisibility(View.INVISIBLE)).start();
+                    if (finalZone == 1) {
+                        if (it.isSecret()) cb.onOpen(it, pin, card);
+                        else cb.onQuickCopy(it, card);
+                    } else if (finalZone == -1) {
+                        cb.onTogglePin(it, pin);
+                    } else if (finalZone == -2) {
+                        cb.onDismiss(it, pin);
+                    }
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        // Attach to the card's inner touchable well so taps still work cleanly while horizontal drags slide the card
+        View innerWell = ((LinearLayout) card.getChildAt(0)).getChildAt(0);
+        innerWell.setOnTouchListener((v, ev) -> {
+            boolean consumed = swipeTouch.onTouch(v, ev);
+            if (!consumed) {
+                int a = ev.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN) card.setPressedAccent(true);
+                else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) card.setPressedAccent(false);
+            }
+            return consumed;
+        });
+        return host;
     }
 
     private static View typeBadge(Ui ui, ClipItem it) {

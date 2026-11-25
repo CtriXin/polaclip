@@ -10,7 +10,15 @@ struct PolaClipApp: App {
         WindowGroup {
             PolaroidFeedView()
                 .environmentObject(sync)
-                .task { sync.start() }
+                .task {
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-polaclip-demo") {
+                        sync.loadDebugDemoPreview()
+                        return
+                    }
+                    #endif
+                    sync.start()
+                }
                 // polaclip:// and clipsync:// deep links never pair silently: the user confirms the exact hub first.
                 .onOpenURL { url in
                     switch PairingIntake.evaluate(url.absoluteString) {
@@ -18,8 +26,8 @@ struct PolaClipApp: App {
                     case .notice(let n): notice = n
                     }
                 }
-                .pairingConfirmation($pending, sync: sync) { ok, p in
-                    if ok { notice = "已配对 \(p.hub)" }
+                .pairingConfirmation($pending, sync: sync) { ok, target in
+                    if ok { notice = "已配对 \(target)" }
                 }
                 .alert("PolaClip", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
                     Button("好", role: .cancel) { notice = nil }
