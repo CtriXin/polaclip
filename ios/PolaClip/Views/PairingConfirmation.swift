@@ -1,45 +1,5 @@
 import SwiftUI
 
-/// A parsed pairing (either E2EE blind relay room or classic LAN hub) waiting for the user's explicit OK.
-/// Nothing is applied before 「确认配对」.
-struct PendingPairing: Identifiable, Equatable {
-    enum Payload: Equatable {
-        case hub(PolaClipPairing)
-        case e2ee(PolaClipRelayCrypto.RoomConfig)
-    }
-
-    let id = UUID()
-    let raw: String
-    let payload: Payload
-
-    var summaryTarget: String {
-        switch payload {
-        case .hub(let p): return p.hub
-        case .e2ee(let cfg): return "E2EE 房间 \(cfg.roomPrefix)…（\(cfg.relay)）"
-        }
-    }
-}
-
-/// What an incoming pairing payload (deep link, QR, paste) turned out to be.
-enum PairingIntake {
-    case pending(PendingPairing)
-    case notice(String)
-
-    static func evaluate(_ raw: String) -> PairingIntake {
-        if let cfg = PolaClipRelayCrypto.parsePairingURI(raw) {
-            return .pending(PendingPairing(raw: raw, payload: .e2ee(cfg)))
-        }
-        if PolaClipPairing.isE2EEInvite(raw) {
-            return .notice("E2EE 房间配对码格式不完整，请重新复制完整的 polaclip://e2ee?... 链接。")
-        }
-        if raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("polaclip://v3/") {
-            return .notice("检测到 Protocol v3 链接，当前移动端请使用 E2EE 房间链接（polaclip://e2ee）或局域网配对码。")
-        }
-        guard let p = PolaClipPairing.parse(raw) else { return .notice("无法识别的配对内容") }
-        return .pending(PendingPairing(raw: raw, payload: .hub(p)))
-    }
-}
-
 private struct PairingConfirmationModifier: ViewModifier {
     @Binding var pending: PendingPairing?
     @ObservedObject var sync: PolaClipSyncClient
@@ -47,19 +7,15 @@ private struct PairingConfirmationModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content.alert(
-            alertTitle,
+            "加入端到端加密同步组？",
             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
             presenting: pending
         ) { p in
-            Button("确认配对") {
-                let ok: Bool
-                switch p.payload {
-                case .hub: ok = sync.pair(from: p.raw)
-                case .e2ee(let cfg): ok = sync.pairE2EE(cfg)
-                }
+            Button("确认并显示校验码") {
                 let label = p.summaryTarget
                 pending = nil
-                onResult(ok, label)
+                sync.join(p.target)
+                onResult(true, label)
             }
             Button("取消", role: .cancel) {
                 let label = p.summaryTarget
@@ -68,35 +24,88 @@ private struct PairingConfirmationModifier: ViewModifier {
             }
         } message: { p in
             switch p.payload {
-            case .hub(let hub):
-                Text(PolaClipSecurity.confirmMessage(
-                    hubs: hub.hub,
-                    currentHubs: sync.currentConnectionSummary,
-                    currentlyPaired: sync.isPaired
-                ))
-            case .e2ee(let cfg):
-                Text(PolaClipRelayCrypto.confirmMessage(
-                    for: cfg,
-                    currentSummary: sync.currentConnectionSummary,
-                    currentlyPaired: sync.isPaired
-                ))
+            case .invite(let u):
+                Text(PolaClipSecurity.confirmMessage(invite: u, now: Int64(Date().timeIntervalSince1970), currentlyPaired: sync.isPaired))
+            case .lanHost(let name, let base):
+                Text(PolaClipSecurity.confirmMessage(lanHost: name, base: base, currentlyPaired: sync.isPaired))
             }
         }
     }
+}
 
-    private var alertTitle: String {
-        if case .e2ee = pending?.payload { return "加入端到端加密房间？" }
-        return "确认配对到同步主机？"
+/// The joiner screen: a large 6-digit SAS for the host to type (§7.3). No copy button (§8.3).
+struct JoinProgressSheet: View {
+    @ObservedObject var sync: PolaClipSyncClient
+
+    var body: some View {
+        VStack(spacing: 22) {
+            Capsule().fill(PolaTheme.hairline).frame(width: 40, height: 5).padding(.top, 10)
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(PolaTheme.emerald)
+            if let sas = sync.joinerSAS {
+                Text("请在电脑上输入校验码")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(PolaTheme.ink)
+                Text(V3.formatSAS(sas))
+                    .font(.system(size: 56, weight: .heavy, design: .monospaced))
+                    .kerning(4)
+                    .foregroundStyle(PolaTheme.ink)
+                    .textSelection(.disabled)
+                    .accessibilityLabel(Text(sas.map(String.init).joined(separator: " ")))
+                    .padding(.vertical, 14)
+                    .padding(.horizontal, 22)
+                    .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+                Text("这 6 位数字只用于本次配对，由本机与电脑的会话密钥算出，不要发给别人。电脑上连续输错 3 次会自动关闭配对窗口。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+                ProgressView().padding(.top, 4)
+            } else {
+                ProgressView()
+                Text(sync.joinStatus ?? "正在连接…")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(PolaTheme.ink)
+            }
+            Spacer(minLength: 0)
+            Button(role: .cancel) {
+                sync.cancelJoin()
+            } label: {
+                Text("取消配对")
+                    .font(.subheadline.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundStyle(PolaTheme.ink)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 18)
+        }
+        .frame(maxWidth: .infinity)
+        .background(PolaTheme.paper.ignoresSafeArea())
+        .interactiveDismissDisabled(sync.joinerSAS != nil)
     }
 }
 
 extension View {
-    /// Shows the full hub / relay URL, plaintext-HTTP warning and 「将替换现有配对」 before any pairing is applied.
+    /// Shows via / host name (unverified) / full address / http warning / remaining time /
+    /// 「将替换当前配对」 before any join starts (§8.2).
     func pairingConfirmation(
         _ pending: Binding<PendingPairing?>,
         sync: PolaClipSyncClient,
         onResult: @escaping (Bool, String) -> Void = { _, _ in }
     ) -> some View {
         modifier(PairingConfirmationModifier(pending: pending, sync: sync, onResult: onResult))
+    }
+
+    /// Presents the SAS screen while a join is in progress.
+    func joinProgress(sync: PolaClipSyncClient) -> some View {
+        sheet(isPresented: Binding(get: { sync.joinActive }, set: { if !$0 { sync.cancelJoin() } })) {
+            JoinProgressSheet(sync: sync)
+                .presentationDetents([.medium, .large])
+        }
     }
 }

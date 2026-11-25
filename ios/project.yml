@@ -29,7 +29,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleURLTypes:
           - CFBundleURLName: io.github.ctrixin.polaclip
-            CFBundleURLSchemes: [polaclip, clipsync]
+            CFBundleURLSchemes: [polaclip]
         NSCameraUsageDescription: PolaClip scans the pairing QR code shown by your Mac or PC.
         NSFaceIDUsageDescription: PolaClip uses Face ID to reveal confidential cards.
         UILaunchScreen: {}
@@ -42,7 +42,8 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: PolaClip connects to your own clipboard hub on the local network.
+        NSLocalNetworkUsageDescription: PolaClip finds and connects to your own PolaClip hosts on the local network (end-to-end encrypted).
+        NSBonjourServices: [_polaclip._tcp]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.ctrixin.polaclip
@@ -58,11 +59,15 @@ targets:
     sources:
       - path: PolaClipKeyboard
       - path: Shared
+        # §12: the keyboard extension never compiles any key material or network code.
         excludes:
           - PolaClipKeychain.swift
           - PolaClipSyncClient.swift
-          - PolaClipPairing.swift
-          - PolaClipRelayCrypto.swift
+          - V3Crypto.swift
+          - V3Net.swift
+          - V3SyncEngine.swift
+          - RelayConfig.swift
+          - V3PairingIntake.swift
     info:
       path: PolaClipKeyboard/Info.plist
       properties:

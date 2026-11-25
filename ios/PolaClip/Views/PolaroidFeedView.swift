@@ -238,7 +238,7 @@ struct PolaroidFeedView: View {
             }
             .pairingConfirmation($pendingQuickPair, sync: sync) { ok, target in
                 if ok {
-                    showToast("已配对 \(target)", isError: false)
+                    showToast("正在与 \(target) 配对…", isError: false)
                 }
             }
             .onAppear {
@@ -387,11 +387,12 @@ struct PolaroidFeedView: View {
 
     private var statusText: String {
         if sync.authProblem != nil { return "连接已停止 · 请重新配对" }
+        if sync.crossNetworkUnavailable { return "\(RelayConfig.crossNetworkUnavailableNotice) · 仅局域网同步" }
         if sync.connected {
             let online = max(sync.devices.count, 1)
-            return sync.isE2EE ? "E2EE 在线 · \(online) 台设备已连通" : "在线 · \(online) 台设备已连通"
+            return "E2EE 在线 · \(online) 台设备已连通"
         }
-        if sync.isPaired { return sync.isE2EE ? "E2EE 连接中 · 等待房间响应" : "连接中 · 等待主机响应" }
+        if sync.isPaired { return "E2EE 连接中 · 等待中继或主机响应" }
         return "未配对 · 拍立得式跨端剪贴板"
     }
 
@@ -1057,6 +1058,8 @@ struct PolaroidFeedView: View {
             pendingQuickPair = p
         case .notice(let msg):
             showToast(msg, isError: true)
+        case .ignore:
+            showToast("剪贴板里不是配对链接", isError: true)
         }
     }
 

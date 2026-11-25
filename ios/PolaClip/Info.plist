@@ -26,7 +26,6 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>polaclip</string>
-				<string>clipsync</string>
 			</array>
 		</dict>
 	</array>
@@ -41,12 +40,16 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_polaclip._tcp</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>PolaClip scans the pairing QR code shown by your Mac or PC.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>PolaClip uses Face ID to reveal confidential cards.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>PolaClip connects to your own clipboard hub on the local network.</string>
+	<string>PolaClip finds and connects to your own PolaClip hosts on the local network (end-to-end encrypted).</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -1,157 +1,155 @@
-import Foundation
 import Combine
-import CryptoKit
+import Foundation
+import Network
 import UIKit
 import UniformTypeIdentifiers
 
-/// PolaClip iOS sync client — supports BOTH:
-/// 1. Public/Private E2EE Blind Relay (`polaclip-relay`, protocol v2.1, AES-256-GCM via `PolaClipRelayCrypto`)
-/// 2. Classic LAN Hub (`GET /api/events` + `POST /api/clip`, Bearer token)
+/// PolaClip iOS sync client — PROTOCOL_V3 member (v3.0-rc3) only.
 ///
-/// Security invariants (Group A/C + Falbe #5):
-/// - All secrets (hub `token`, E2EE `roomAuth`, E2EE `e2eeKey`) live in the dedicated
-///   `$(AppIdentifierPrefix)io.github.ctrixin.polaclip.sync` Keychain group — unreachable by `PolaClipKeyboard`.
-/// - `event: revoked` / HTTP 401 stop the reconnect loop for good; `ready.instance_id` resets cursor.
-/// - Every pasteboard write is `localOnly` (no Universal Clipboard echo); secrets/OTP expire in 60 s.
+/// UIKit adapter over `V3SyncEngine`: the feed, OTP banner, pasteboard and App
+/// Group "recent" list live here; every protocol rule (E2EE envelope, HMAC
+/// request signing, epoch / mailbox, replay window, quotas, LAN fast path,
+/// pairing) lives in the Foundation-only engine that `ios/tests` runs against
+/// the real Go relay.
+///
+/// Security invariants:
+/// - v3 credentials are stored only in the main-app Keychain group
+///   (`AfterFirstUnlockThisDeviceOnly`), never in the App Group, never in the keyboard.
+/// - There is no bearer token, no `?token=`, no plaintext clip path, no built-in relay domain.
+/// - Every pasteboard write is `localOnly`; OTP / ephemeral text expire after the sender's `ttl_seconds`.
 /// - Detected secrets are never sent unless `syncSecrets` is on and never reach the App Group.
 @MainActor
 final class PolaClipSyncClient: ObservableObject {
-    struct Device: Codable, Identifiable, Hashable {
+    struct Device: Identifiable, Hashable {
         let id: String?
         let name: String
         let platform: String
         let connected_at: String?
+        var lanDirect = false
 
         var identity: String { (id?.isEmpty == false ? id! : name) }
         var icon: String { ["macos": "💻", "windows": "🖥", "android": "🤖", "ios": "📱"][platform.lowercased()] ?? "⚡" }
     }
 
-    struct Clip: Codable, Identifiable, Hashable {
+    struct Clip: Identifiable, Hashable {
         let id: Int64
         let kind: String
         let text: String?
         let mime: String?
-        let data_base64: String?
+        /// Decrypted image bytes (memory only, never written to the App Group).
+        let imageData: Data?
+        /// `b64u(SHA-256(raw))` from the encrypted inner header (§4.3).
         let hash: String?
         let device: String
         let device_id: String?
         let platform: String?
-        let target_device: String?
-        let target_device_id: String?
-        let ttl_seconds: Double?
-        let ephemeral: Bool?
-        // E2EE envelope fields (present when kind == "e2ee")
-        let alg: String?
-        let nonce: String?
-        let ciphertext: String?
-        let meta_kind: String?
 
-        var isOneTime: Bool { kind.lowercased() == "otp" || ttl_seconds != nil || ephemeral == true }
+        var isOneTime: Bool { kind.lowercased() == "otp" }
         var isImage: Bool { kind == "image" }
-
-        init(
-            id: Int64, kind: String, text: String?, mime: String?, data_base64: String?, hash: String?,
-            device: String, device_id: String?, platform: String?, target_device: String?,
-            target_device_id: String?, ttl_seconds: Double?, ephemeral: Bool?,
-            alg: String? = nil, nonce: String? = nil, ciphertext: String? = nil, meta_kind: String? = nil
-        ) {
-            self.id = id; self.kind = kind; self.text = text; self.mime = mime
-            self.data_base64 = data_base64; self.hash = hash; self.device = device
-            self.device_id = device_id; self.platform = platform; self.target_device = target_device
-            self.target_device_id = target_device_id; self.ttl_seconds = ttl_seconds; self.ephemeral = ephemeral
-            self.alg = alg; self.nonce = nonce; self.ciphertext = ciphertext; self.meta_kind = meta_kind
-        }
     }
 
-    private struct ReadyPayload: Codable {
-        let clients: Int?
-        let devices: [Device]?
-        let latest_id: Int64?
-        let instance_id: String?
-    }
-
-    private struct RevokedPayload: Codable {
-        let device_id: String?
-        let reason: String?
-    }
-
-    enum SyncError: LocalizedError {
-        case secretBlocked, unauthorized, notPaired
+    enum SyncError: LocalizedError, Equatable {
+        case secretBlocked, notPaired, rejected(String)
         var errorDescription: String? {
             switch self {
             case .secretBlocked: return "密钥类内容默认不同步（可在设置「剪贴与隐私」开启）"
-            case .unauthorized: return "Token 无效或已被撤销，请重新配对"
-            case .notPaired: return "尚未配对同步主机或 E2EE 房间"
+            case .notPaired: return "尚未加入同步组，请在电脑上打开「添加设备」后扫码配对"
+            case .rejected(let m): return m
             }
         }
     }
-
-    private enum StreamResult { case established, failed, unauthorized }
-
-    typealias Pairing = PolaClipPairing
 
     static let deviceName = "iPhone"
     static let otpDefaultTTL: TimeInterval = 60
     static let syncSecretsKey = "syncSecrets"
     static let stripMarkdownKey = "stripMarkdown"
     static let deviceNameKey = "customDeviceName"
-    private static let e2eeRelayKey = "e2eeRelayURL"
-    private static let e2eeRoomIdKey = "e2eeRoomID"
-    private static let maxSeenNonces = 256
+    static let userRelayKey = "v3.defaultRelayURL"
+
+    let engine: V3SyncEngine
 
     @Published private(set) var devices: [Device] = []
     @Published private(set) var clips: [Clip] = []
     @Published private(set) var connected = false
-    /// Active one-time code, auto-burned after `ttl_seconds` (default 60 s). Never persisted.
+    /// Active one-time code / ephemeral text, auto-burned after its `ttl_seconds`. Never persisted.
     @Published private(set) var lastOTP: String?
     @Published private(set) var otpExpiry: Date?
-    /// Why sync stopped for good (kicked / token revoked / HTTP 401). Cleared by a new pairing.
+    /// Why sync stopped for good (kicked / left / invalid credentials / v2 → v3 upgrade).
     @Published private(set) var authProblem: String?
+    /// Outcome of the last join (shown once by the app root).
+    @Published var joinResult: String?
 
-    private let defaults = PolaClipSharedStore.defaults
-    private var streamTask: Task<Void, Never>?
+    private let defaults: UserDefaults
     private var otpBurnTask: Task<Void, Never>?
-    private var echo = PolaClipSecurity.EchoGuard()
-    private var seenNonces: [String] = []
-    private var seenNonceSet: Set<String> = []
-    private var activeHub: String?
-    /// Keyed by the clip's content hash, never the hub's volatile numeric id (a restarted hub renumbers from 1).
-    private let imageCache = NSCache<NSString, NSData>()
-    private var tokenCache: String?
-    private var e2eeRoomCache: PolaClipRelayCrypto.RoomConfig?
-    private var e2eeRoomLoaded = false
+    private var nextClipID: Int64 = 1
+    private var bag: Set<AnyCancellable> = []
+    private var pathMonitor: NWPathMonitor?
 
-    // MARK: - Connection & Settings State
-
-    var e2eeRoom: PolaClipRelayCrypto.RoomConfig? {
-        if e2eeRoomLoaded { return e2eeRoomCache }
-        e2eeRoomLoaded = true
-        guard let relay = defaults.string(forKey: Self.e2eeRelayKey), !relay.isEmpty,
-              let roomId = defaults.string(forKey: Self.e2eeRoomIdKey), !roomId.isEmpty,
-              let auth = PolaClipKeychain.read(account: PolaClipKeychain.e2eeAuthAccount),
-              let key = PolaClipKeychain.read(account: PolaClipKeychain.e2eeKeyAccount)
-        else {
-            e2eeRoomCache = nil
-            return nil
-        }
-        let cfg = PolaClipRelayCrypto.RoomConfig(relay: relay, roomId: roomId, roomAuth: auth, e2eeKey: key)
-        e2eeRoomCache = cfg.isValid ? cfg : nil
-        return e2eeRoomCache
+    init(store: V3CredentialStore = V3KeychainStore(), defaults: UserDefaults = PolaClipSharedStore.defaults) {
+        self.defaults = defaults
+        let name = (defaults.string(forKey: Self.deviceNameKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        engine = V3SyncEngine(store: store, defaults: defaults, deviceName: name.isEmpty ? Self.deviceName : name,
+                              legacyKeychainWipe: { PolaClipKeychain.wipeLegacyV2() })
+        authProblem = engine.stopReason
+        wire()
     }
 
-    var isE2EE: Bool { e2eeRoom != nil }
-    var isPaired: Bool { isE2EE || (!hubCandidates.isEmpty && !token.isEmpty) }
-    var hubCandidates: [String] { (defaults.string(forKey: "hubURL") ?? "").split(separator: ",").map(String.init) }
-    var hubURL: URL? {
-        if let room = e2eeRoom { return URL(string: room.roomBaseURL) }
-        return URL(string: activeHub ?? hubCandidates.first ?? "")
+    private func wire() {
+        engine.$peers.sink { [weak self] peers in
+            self?.devices = peers.map { Device(id: $0.deviceID, name: $0.name, platform: $0.platform, connected_at: nil, lanDirect: $0.lanURL != nil) }
+        }.store(in: &bag)
+        engine.$state.sink { [weak self] s in self?.connected = s == .connected }.store(in: &bag)
+        engine.$stopReason.sink { [weak self] r in self?.authProblem = r }.store(in: &bag)
+        engine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
+        engine.onText = { [weak self] text, s in self?.ingest(kind: "text", text: text, image: nil, mime: nil, sender: s) }
+        engine.onImage = { [weak self] data, mime, s in self?.ingest(kind: "image", text: nil, image: data, mime: mime, sender: s) }
+        engine.onEphemeral = { [weak self] text, ttl, isOTP, _ in self?.receiveEphemeral(text, ttl: ttl, isOTP: isOTP) }
+    }
+
+    // MARK: - Group & settings state
+
+    var isPaired: Bool { engine.isPaired }
+    /// v3 groups are always end-to-end encrypted.
+    var isE2EE: Bool { engine.isPaired }
+    var group: V3GroupState? { engine.group }
+    var deviceID: String { engine.group?.deviceID ?? "" }
+    var joinerSAS: String? { engine.joinerSAS }
+    var joinStatus: String? { engine.joinStatus }
+    var joinActive: Bool { engine.joinActive }
+    var notice: String? { engine.lastActionMessage }
+    var clockSkewNotice: String? { engine.clockSkewNotice }
+    var crossNetworkUnavailable: Bool { engine.crossNetworkUnavailable }
+    var relayLimits: V3SyncEngine.RelayLimits? { engine.relayLimits }
+
+    /// The relay the group actually uses (grant wins, §11.1), or "" for LAN-only.
+    var effectiveRelay: String {
+        if let g = engine.group { return g.relay }
+        return RelayConfig.effectiveRelay(grant: nil, user: userRelay)
+    }
+
+    /// Settings default relay (used only where no grant / QR relay applies).
+    var userRelay: String {
+        get { defaults.string(forKey: Self.userRelayKey) ?? "" }
+        set {
+            let v = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if v.isEmpty { defaults.removeObject(forKey: Self.userRelayKey) } else { defaults.set(V3.normalizeBase(v) ?? v, forKey: Self.userRelayKey) }
+            objectWillChange.send()
+        }
+    }
+
+    /// One-line cross-network status (§11.1).
+    var crossNetworkStatus: String {
+        guard let g = engine.group else { return effectiveRelay.isEmpty ? RelayConfig.missingRelayNotice : "未加入同步组" }
+        if g.relay.isEmpty { return "局域网同步组（经 \(g.ownerName) 的主机）" }
+        if g.relayClosed { return "中继已关闭此组，跨网络同步不可用" }
+        if engine.crossNetworkUnavailable { return RelayConfig.crossNetworkUnavailableNotice }
+        return engine.isConnected ? "跨网络同步已连接" : "正在连接中继…"
     }
 
     var currentConnectionSummary: String {
-        if let room = e2eeRoom {
-            return "E2EE 房间 \(room.roomPrefix)…（\(room.relay)）"
-        }
-        return hubCandidates.joined(separator: "、")
+        guard let g = engine.group else { return "" }
+        let route = g.relay.isEmpty ? g.hub : g.relay
+        return "E2EE 组 \(g.roomID.prefix(8))…（\(route)）"
     }
 
     var displayDeviceName: String {
@@ -162,19 +160,9 @@ final class PolaClipSyncClient: ObservableObject {
         set {
             let clean = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             defaults.set(clean, forKey: Self.deviceNameKey)
+            engine.deviceName = clean.isEmpty ? Self.deviceName : clean
             objectWillChange.send()
         }
-    }
-
-    /// Keychain-backed. A legacy plaintext App Group `token` is moved into the Keychain (and erased) on first read.
-    var token: String {
-        if let t = tokenCache { return t }
-        if let legacy = defaults.string(forKey: "token"), !legacy.isEmpty, PolaClipKeychain.write(legacy) {
-            defaults.removeObject(forKey: "token")
-        }
-        let t = PolaClipKeychain.read() ?? defaults.string(forKey: "token") ?? ""
-        tokenCache = t
-        return t
     }
 
     /// Detected secrets are sent to other devices only when this is on (default off, like macOS `syncSecrets`).
@@ -192,335 +180,72 @@ final class PolaClipSyncClient: ObservableObject {
         set { defaults.set(newValue, forKey: Self.stripMarkdownKey); objectWillChange.send() }
     }
 
-    /// The canonical pairing code (`polaclip://e2ee?...` in E2EE mode, or `polaclip://pair?hub=...&token=...` in Hub mode).
-    var pairingCode: String {
-        if let room = e2eeRoom { return room.pairingURI }
-        guard !hubCandidates.isEmpty && !token.isEmpty else { return "" }
-        var c = URLComponents()
-        c.scheme = "polaclip"
-        c.host = "pair"
-        c.queryItems = [URLQueryItem(name: "hub", value: hubCandidates.joined(separator: ",")), URLQueryItem(name: "token", value: token)]
-        return c.string ?? ""
-    }
-
-    var deviceID: String {
-        if let v = defaults.string(forKey: "deviceID") { return v }
-        let v = UUID().uuidString.lowercased()
-        defaults.set(v, forKey: "deviceID")
-        return v
-    }
-
-    private var lastClipID: Int64 {
-        get { Int64(defaults.integer(forKey: "lastClipID")) }
-        set { defaults.set(Int(newValue), forKey: "lastClipID") }
-    }
-
-    // MARK: Pairing
-
-    /// Stores a confirmed classic Hub pairing (clears any previous E2EE room).
-    @discardableResult
-    func configure(hub: String, token: String) -> Bool {
-        guard let p = PolaClipPairing.make(hub: hub, token: token) else { return false }
-        clearE2EECredentials()
-        defaults.set(p.hub, forKey: "hubURL")
-        if PolaClipKeychain.write(p.token) { defaults.removeObject(forKey: "token") } else { defaults.set(p.token, forKey: "token") }
-        tokenCache = nil
-        resetSyncSessionState()
-        objectWillChange.send()
-        return true
-    }
-
-    /// Stores a confirmed E2EE blind relay room (clears any previous classic hub).
-    /// `roomAuth` and `e2eeKey` are stored strictly in the dedicated Keychain group.
-    @discardableResult
-    func configureE2EE(_ cfg: PolaClipRelayCrypto.RoomConfig) -> Bool {
-        guard cfg.isValid else { return false }
-        defaults.removeObject(forKey: "hubURL")
-        defaults.removeObject(forKey: "token")
-        PolaClipKeychain.delete()
-        tokenCache = nil
-
-        defaults.set(cfg.relay, forKey: Self.e2eeRelayKey)
-        defaults.set(cfg.roomId, forKey: Self.e2eeRoomIdKey)
-        let okAuth = PolaClipKeychain.write(cfg.roomAuth, account: PolaClipKeychain.e2eeAuthAccount)
-        let okKey = PolaClipKeychain.write(cfg.e2eeKey, account: PolaClipKeychain.e2eeKeyAccount)
-        guard okAuth && okKey else {
-            clearE2EECredentials()
-            return false
-        }
-        e2eeRoomCache = cfg
-        e2eeRoomLoaded = true
-        resetSyncSessionState()
-        objectWillChange.send()
-        return true
-    }
-
-    /// Applies a raw classic hub pairing payload after user confirmation.
-    @discardableResult
-    func pair(from raw: String) -> Bool {
-        if let cfg = PolaClipRelayCrypto.parsePairingURI(raw) {
-            return pairE2EE(cfg)
-        }
-        guard let p = PolaClipPairing.parse(raw), configure(hub: p.hub, token: p.token) else { return false }
-        start()
-        return true
-    }
-
-    @discardableResult
-    func pairE2EE(_ cfg: PolaClipRelayCrypto.RoomConfig) -> Bool {
-        guard configureE2EE(cfg) else { return false }
-        start()
-        return true
-    }
-
-    /// Creates a brand new E2EE room on the public Sydney blind relay and connects immediately.
-    @discardableResult
-    func createE2EERoom(relay: String = PolaClipRelayCrypto.defaultPublicRelay) -> PolaClipRelayCrypto.RoomConfig? {
-        let cfg = PolaClipRelayCrypto.generateRoom(relay: relay)
-        guard pairE2EE(cfg) else { return nil }
-        return cfg
-    }
-
-    /// Disconnects and wipes local hub/E2EE credentials from Keychain and defaults.
-    func unpair() {
-        stop()
-        clearE2EECredentials()
-        defaults.removeObject(forKey: "hubURL")
-        defaults.removeObject(forKey: "token")
-        PolaClipKeychain.delete()
-        tokenCache = nil
-        devices = []
-        resetSyncSessionState()
-        objectWillChange.send()
-    }
-
-    private func clearE2EECredentials() {
-        defaults.removeObject(forKey: Self.e2eeRelayKey)
-        defaults.removeObject(forKey: Self.e2eeRoomIdKey)
-        PolaClipKeychain.delete(account: PolaClipKeychain.e2eeAuthAccount)
-        PolaClipKeychain.delete(account: PolaClipKeychain.e2eeKeyAccount)
-        e2eeRoomCache = nil
-        e2eeRoomLoaded = true
-    }
-
-    private func resetSyncSessionState() {
-        defaults.removeObject(forKey: "lastClipID")
-        defaults.removeObject(forKey: "hubInstanceID")
-        activeHub = nil
-        echo.reset()
-        seenNonces.removeAll()
-        seenNonceSet.removeAll()
-        imageCache.removeAllObjects()
-        authProblem = nil
-    }
-
-    static func parsePairing(_ raw: String) -> Pairing? { PolaClipPairing.parse(raw) }
-
-    // MARK: Stream lifecycle
+    // MARK: - Lifecycle
 
     func start() {
-        streamTask?.cancel()
-        guard authProblem == nil else { streamTask = nil; return } // dead pairing: wait for a re-pair
-        streamTask = Task { [weak self] in await self?.runLoop() }
+        engine.start()
+        guard pathMonitor == nil else { return }
+        let m = NWPathMonitor()
+        m.pathUpdateHandler = { [weak self] _ in
+            Task { @MainActor in self?.engine.networkChanged() }   // §9.3-3: re-probe LAN peers
+        }
+        m.start(queue: DispatchQueue(label: "polaclip.path"))
+        pathMonitor = m
     }
 
-    /// Kicked / revoked / 401: stop reconnecting for good and tell the user to re-pair.
-    private func stopForGood(_ reason: String) {
-        authProblem = reason
-        stop()
-    }
+    func stop() { engine.stop() }
 
-    func stop() {
-        streamTask?.cancel()
-        streamTask = nil
-        connected = false
-    }
+    // MARK: - Pairing (§7, §8) — always behind the confirmation alert
 
-    private func runLoop() async {
-        var idx = 0
-        var backoff: Double = 1
-        while !Task.isCancelled {
-            if let room = e2eeRoom {
-                switch await streamOnce(base: room.roomBaseURL, authToken: room.roomAuth) {
-                case .established: backoff = 1
-                case .failed: break
-                case .unauthorized:
-                    stopForGood(SyncError.unauthorized.errorDescription ?? "")
-                    return
-                }
-                connected = false
-                if Task.isCancelled { break }
-                try? await Task.sleep(for: .seconds(backoff))
-                backoff = min(backoff * 2, 15)
-                continue
-            }
-
-            let candidates = hubCandidates
-            guard !candidates.isEmpty, !token.isEmpty else {
-                connected = false
-                try? await Task.sleep(for: .seconds(2))
-                continue
-            }
-            let base = candidates[idx % candidates.count]
-            idx += 1
-            switch await streamOnce(base: base, authToken: token) {
-            case .established: backoff = 1
-            case .failed: break
-            case .unauthorized:
-                stopForGood(SyncError.unauthorized.errorDescription ?? "")
-                return
-            }
-            connected = false
-            if Task.isCancelled { break }
-            try? await Task.sleep(for: .seconds(candidates.count > 1 && idx % candidates.count != 0 ? 0.5 : backoff))
-            if idx % candidates.count == 0 { backoff = min(backoff * 2, 15) }
+    func join(_ target: V3SyncEngine.JoinTarget) {
+        engine.deviceName = displayDeviceName
+        engine.join(target) { [weak self] ok, msg in
+            if ok { self?.clips.removeAll(); self?.start() }
+            self?.joinResult = msg
         }
     }
 
-    /// `.established` when the stream was up (so the caller resets its backoff); `.unauthorized` on HTTP 401.
-    private func streamOnce(base: String, authToken: String) async -> StreamResult {
-        guard var c = URLComponents(string: base + "/api/events") else { return .failed }
-        var items = [
-            URLQueryItem(name: "device", value: displayDeviceName),
-            URLQueryItem(name: "device_id", value: deviceID),
-            URLQueryItem(name: "platform", value: "ios"),
-            URLQueryItem(name: "meta", value: "1"),
-        ]
-        if lastClipID > 0 { items.append(URLQueryItem(name: "since", value: String(lastClipID))) }
-        c.queryItems = items
-        guard let url = c.url else { return .failed }
-        var req = URLRequest(url: url)
-        req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization")
-        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        req.timeoutInterval = 3600
-        do {
-            let (bytes, response) = try await URLSession.shared.bytes(for: req)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if PolaClipSecurity.isAuthFailure(status: status) { return .unauthorized }
-            guard status == 200 else { return .failed }
-            activeHub = base
-            connected = true
-            var event = ""
-            for try await line in bytes.lines {
-                if line.hasPrefix("event:") {
-                    event = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
-                } else if line.hasPrefix("data:") {
-                    handle(event, line.dropFirst(5).trimmingCharacters(in: .whitespaces))
-                } else if line.isEmpty {
-                    event = ""
-                }
-            }
-            return .established
-        } catch {
-            return .failed
-        }
+    func cancelJoin() { engine.cancelJoin() }
+
+    /// Leaves the group (`POST devices/leave`) and deletes every local key (§6.6, §12).
+    func unpair() {
+        Task { await engine.leave() }
+        clips.removeAll()
+        burnOTP()
     }
 
-    // MARK: Inbound routing
+    // MARK: - Inbound
 
-    private func handle(_ event: String, _ json: String) {
-        guard let data = json.data(using: .utf8) else { return }
-        switch event {
-        case "ready":
-            if let r = try? JSONDecoder().decode(ReadyPayload.self, from: data) {
-                if let d = r.devices { devices = d }
-                let known = defaults.string(forKey: "hubInstanceID")
-                if PolaClipSecurity.instanceChanged(known: known, received: r.instance_id) {
-                    lastClipID = r.latest_id ?? 0
-                    echo.reset()
-                    imageCache.removeAllObjects()
-                } else if let id = r.latest_id, id > lastClipID {
-                    lastClipID = id
-                }
-                if let inst = r.instance_id, !inst.isEmpty { defaults.set(inst, forKey: "hubInstanceID") }
-            }
-        case "revoked":
-            let r = try? JSONDecoder().decode(RevokedPayload.self, from: data)
-            if let target = r?.device_id, !target.isEmpty, target.caseInsensitiveCompare(deviceID) != .orderedSame { return }
-            stopForGood(r?.reason == "token_reset" ? "已被主机断开连接（Token 已重置），请重新配对" : "已被主机断开连接，请重新配对")
-        case "devices":
-            if let d = try? JSONDecoder().decode([Device].self, from: data) { devices = d }
-        case "clip":
-            if let clip = try? JSONDecoder().decode(Clip.self, from: data) { route(clip) }
-        default:
-            break
-        }
-    }
-
-    private func rememberNonce(_ nonce: String) -> Bool {
-        guard !seenNonceSet.contains(nonce) else { return false }
-        seenNonceSet.insert(nonce)
-        seenNonces.append(nonce)
-        if seenNonces.count > Self.maxSeenNonces {
-            let old = seenNonces.removeFirst()
-            seenNonceSet.remove(old)
-        }
-        return true
-    }
-
-    private func route(_ rawClip: Clip) {
-        if rawClip.id > lastClipID { lastClipID = rawClip.id }
-        if rawClip.device_id == deviceID { return } // our own send
-        if let tid = rawClip.target_device_id, !tid.isEmpty {
-            if tid != deviceID { return }
-        } else if let tn = rawClip.target_device, !tn.isEmpty, tn.caseInsensitiveCompare(displayDeviceName) != .orderedSame {
-            return
-        }
-
-        var clip = rawClip
-        if rawClip.kind.lowercased() == "e2ee" {
-            guard let room = e2eeRoom,
-                  let nonce = rawClip.nonce, !nonce.isEmpty,
-                  let ct = rawClip.ciphertext, !ct.isEmpty,
-                  rememberNonce(nonce),
-                  let inner = try? PolaClipRelayCrypto.decryptInner(nonceB64: nonce, ciphertextB64: ct, keyB64url: room.e2eeKey)
-            else { return }
-            let computedHash: String
-            if let h = rawClip.hash, !h.isEmpty {
-                computedHash = h
-            } else {
-                computedHash = PolaClipRelayCrypto.contentHash(roomId: room.roomId, plaintext: inner.contentBytes ?? Data())
-            }
-            clip = Clip(
-                id: rawClip.id,
-                kind: inner.kind,
-                text: inner.text,
-                mime: inner.mime,
-                data_base64: inner.dataBase64,
-                hash: computedHash,
-                device: rawClip.device,
-                device_id: rawClip.device_id,
-                platform: rawClip.platform,
-                target_device: rawClip.target_device,
-                target_device_id: rawClip.target_device_id,
-                ttl_seconds: inner.ttlSeconds ?? rawClip.ttl_seconds,
-                ephemeral: inner.kind == "otp" ? true : rawClip.ephemeral
-            )
-        }
-
-        if clip.isOneTime { // OTP: pasteboard + banner, never history
-            receiveOTP(clip)
-            return
-        }
-        guard echo.acceptInbound(clip.hash) else { return } // replay / our own echo, not A → B → A
+    private func ingest(kind: String, text: String?, image: Data?, mime: String?, sender: V3SyncEngine.Sender) {
+        let hash = V3.b64u(V3.sha256(image ?? Data((text ?? "").utf8)))
+        let linkish = text.map { t in
+            let s = t.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !s.contains(" ") && (s.hasPrefix("http://") || s.hasPrefix("https://"))
+        } ?? false
+        let clip = Clip(id: nextClipID, kind: image != nil ? "image" : (linkish ? "link" : kind), text: text, mime: mime,
+                        imageData: image, hash: hash, device: sender.name, device_id: sender.deviceID, platform: sender.platform)
+        nextClipID += 1
         clips.insert(clip, at: 0)
         clips = Array(clips.prefix(80))
         // Secrets never reach the App Group container (keyboard / intents / backups).
-        if let text = clip.text, !PolaClipSecurity.looksSecret(text) {
-            PolaClipSharedStore.remember(.init(id: clip.id, kind: clip.kind, text: text, device: clip.device))
+        if let t = text, !PolaClipSecurity.looksSecret(t) {
+            PolaClipSharedStore.remember(.init(id: clip.id, kind: clip.kind, text: t, device: clip.device))
         }
     }
 
-    private func receiveOTP(_ clip: Clip) {
-        let raw = (clip.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let code = Self.extractCode(from: raw) ?? (!raw.isEmpty && raw.count <= 12 ? raw : nil) else { return }
-        let ttl = min(max(clip.ttl_seconds ?? Self.otpDefaultTTL, 5), Self.otpDefaultTTL)
+    /// §4.6-8: OTP / ephemeral text → local-only pasteboard that expires after the sender's ttl, never history.
+    private func receiveEphemeral(_ raw: String, ttl: TimeInterval, isOTP: Bool) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let life = min(max(ttl, 5), TimeInterval(V3.maxTTLSeconds))
+        let code = isOTP ? (Self.extractCode(from: text) ?? text) : (Self.extractCode(from: text) ?? (text.count <= 12 ? text : nil))
+        Self.writePasteboard(text: code ?? text, expiresAfter: life)
+        guard let code else { return }
         lastOTP = code
-        otpExpiry = Date().addingTimeInterval(ttl)
-        Self.writePasteboard(text: code, expiresAfter: ttl)
+        otpExpiry = Date().addingTimeInterval(life)
         otpBurnTask?.cancel()
         otpBurnTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(ttl))
+            try? await Task.sleep(for: .seconds(life))
             guard !Task.isCancelled, let self, self.lastOTP == code else { return }
             self.burnOTP()
         }
@@ -536,127 +261,47 @@ final class PolaClipSyncClient: ObservableObject {
         text.range(of: #"(?<!\d)\d{4,8}(?!\d)"#, options: .regularExpression).map { String(text[$0]) }
     }
 
-    // MARK: Outbound
+    // MARK: - Outbound
 
-    func send(text: String, kind: String = "text", targetDevice: Device? = nil, data: Data? = nil) async throws {
+    /// `kind`: "text" | "link" | "image" (links travel as inner `text`, §4.3).
+    func send(text: String, kind: String = "text", targetDevice: Device? = nil, data: Data? = nil, lanOnly: Bool = false) async throws {
         if kind != "image", PolaClipSecurity.looksSecret(text), !syncSecrets { throw SyncError.secretBlocked }
-        guard authProblem == nil else { throw SyncError.unauthorized }
-
-        if let room = e2eeRoom {
-            let inner: PolaClipRelayCrypto.InnerPayload
-            if kind == "image" {
-                guard let data else { throw URLError(.zeroByteResource) }
-                inner = .init(kind: "image", text: nil, mime: "image/png", dataBase64: data.base64EncodedString(), ttlSeconds: nil)
-            } else {
-                // Relay v2.1 inner payload uses "text" (even for links, rendered via URL detection on peers).
-                inner = .init(kind: "text", text: text, mime: nil, dataBase64: nil, ttlSeconds: nil)
-            }
-            let env = try PolaClipRelayCrypto.makeEnvelope(
-                inner: inner,
-                roomId: room.roomId,
-                keyB64url: room.e2eeKey,
-                device: displayDeviceName,
-                deviceId: deviceID,
-                targetId: targetDevice?.id,
-                targetName: targetDevice?.name
-            )
-            guard let base = URL(string: room.roomBaseURL) else { throw URLError(.badURL) }
-            var req = URLRequest(url: base.appendingPathComponent("api/clip"))
-            req.httpMethod = "POST"
-            req.setValue("Bearer \(room.roomAuth)", forHTTPHeaderField: "Authorization")
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = env.jsonBytes
-            let (_, response) = try await URLSession.shared.data(for: req)
-            if let http = response as? HTTPURLResponse {
-                if PolaClipSecurity.isAuthFailure(status: http.statusCode) {
-                    stopForGood(SyncError.unauthorized.errorDescription ?? "")
-                    throw SyncError.unauthorized
-                }
-                if !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
-            }
-            echo.noteOwn(env.hash)
-            return
-        }
-
-        guard let base = hubURL else { throw SyncError.notPaired }
-        var body: [String: Any] = ["kind": kind, "device": displayDeviceName, "device_id": deviceID, "platform": "ios"]
+        guard engine.isPaired else { throw SyncError.notPaired }
+        engine.lastActionMessage = nil
+        await engine.ensureRelayLimits()
+        let r: V3SyncEngine.SendResult
         if kind == "image" {
-            guard let data else { throw URLError(.zeroByteResource) }
-            body["mime"] = "image/png"
-            body["data_base64"] = data.base64EncodedString()
+            guard let data, !data.isEmpty else { throw URLError(.zeroByteResource) }
+            r = await engine.send(kind: "image", mime: "image/png", raw: data, target: targetDevice?.id, lanOnly: lanOnly)
         } else {
-            body["text"] = text
+            r = await engine.send(kind: "text", mime: nil, raw: Data(text.utf8), target: targetDevice?.id, lanOnly: lanOnly)
         }
-        if let targetDevice {
-            body["target_device"] = targetDevice.name
-            if let id = targetDevice.id, !id.isEmpty { body["target_device_id"] = id }
+        switch r {
+        case .sent: return
+        case .notPaired: throw SyncError.notPaired
+        case .quota(let limit):
+            throw SyncError.rejected(engine.lastActionMessage ?? V3SyncEngine.quotaMessage(limit, limits: engine.relayLimits))
+        case .tooLarge:
+            throw SyncError.rejected(engine.lastActionMessage ?? "内容超过中继上限，\(V3SyncEngine.lanAdvice)")
+        case .stale, .failed:
+            throw SyncError.rejected(engine.crossNetworkUnavailable ? RelayConfig.crossNetworkUnavailableNotice : (engine.lastActionMessage ?? "发送失败"))
         }
-        var req = URLRequest(url: base.appendingPathComponent("api/clip"))
-        req.httpMethod = "POST"
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (_, response) = try await URLSession.shared.data(for: req)
-        if let http = response as? HTTPURLResponse {
-            if PolaClipSecurity.isAuthFailure(status: http.statusCode) {
-                stopForGood(SyncError.unauthorized.errorDescription ?? "")
-                throw SyncError.unauthorized
-            }
-            if !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
-        }
-        if kind == "image", let data { echo.noteOwn(Self.contentHash(kind: "image", data)) }
-        else { echo.noteOwn(Self.contentHash(kind: kind, Data(text.utf8))) }
     }
 
-    /// SHA-256 of `kind \0 raw` — the hash every PolaClip hub assigns to a clip.
-    nonisolated static func contentHash(kind: String, _ raw: Data) -> String {
-        var h = SHA256()
-        h.update(data: Data((kind + "\u{0}").utf8))
-        h.update(data: raw)
-        return h.finalize().map { String(format: "%02x", $0) }.joined()
-    }
+    // MARK: - Images & pasteboard
 
-    // MARK: Images (lazy) & pasteboard
+    func imageData(for clip: Clip) async -> Data? { clip.imageData }
 
-    /// Inline `data_base64` if present, otherwise `GET /api/history/{id}/raw`, cached in memory.
-    func imageData(for clip: Clip) async -> Data? {
-        if let raw = clip.data_base64, let d = Data(base64Encoded: raw) { return d }
-        let key = clip.hash.flatMap { $0.isEmpty ? nil : $0 as NSString }
-        if let key, let cached = imageCache.object(forKey: key) { return cached as Data }
-        guard !isE2EE, let base = hubURL else { return nil }
-        var req = URLRequest(url: base.appendingPathComponent("api/history/\(clip.id)/raw"))
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        guard let (data, response) = try? await URLSession.shared.data(for: req),
-              (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }
-        if let h = clip.hash, !h.isEmpty, h.lowercased() != Self.contentHash(kind: "image", data) { return nil }
-        if let key { imageCache.setObject(data as NSData, forKey: key) }
-        return data
-    }
-
-    /// Every write is `localOnly` (never handed to Universal Clipboard, so a remote clip cannot echo back out);
-    /// secrets additionally expire after 60 s and are never altered by Markdown stripping.
+    /// Every write is `localOnly` (never handed to Universal Clipboard); secrets additionally expire after 60 s
+    /// and are never altered by Markdown stripping.
     func copyToPasteboard(_ clip: Clip, raw: Bool = false) async {
         if let text = clip.text {
             let isSecret = PolaClipSecurity.looksSecret(text)
             let outText = (!raw && stripMarkdown && !isSecret) ? PolaClipMarkdownStripper.strip(text) : text
             Self.writePasteboard(text: outText, expiresAfter: isSecret ? PolaClipSecurity.sensitivePasteboardTTL : nil)
-            if let room = e2eeRoom {
-                echo.noteOwn(PolaClipRelayCrypto.contentHash(roomId: room.roomId, plaintext: Data(outText.utf8)))
-            } else {
-                echo.noteOwn(Self.contentHash(kind: clip.kind, Data(outText.utf8)))
-            }
-        } else if clip.isImage, let data = await imageData(for: clip) {
+        } else if clip.isImage, let data = clip.imageData {
             UIPasteboard.general.setItems([[clip.mime ?? UTType.png.identifier: data]], options: [.localOnly: true])
         }
-    }
-
-    /// Pairing code copy: local-only and gone from the pasteboard after 60 s.
-    @discardableResult
-    func copyPairingCode() -> Bool {
-        let code = pairingCode
-        guard !code.isEmpty else { return false }
-        Self.writePasteboard(text: code, expiresAfter: PolaClipSecurity.sensitivePasteboardTTL)
-        return true
     }
 
     nonisolated static func writePasteboard(text: String, expiresAfter ttl: TimeInterval?) {
@@ -679,11 +324,14 @@ final class PolaClipSyncClient: ObservableObject {
         ]
         lastOTP = "482916"
         otpExpiry = Date().addingTimeInterval(52)
+        func demo(_ id: Int64, _ kind: String, _ text: String, _ dev: String, _ devID: String, _ plat: String) -> Clip {
+            Clip(id: id, kind: kind, text: text, mime: nil, imageData: nil, hash: "demo-\(id)", device: dev, device_id: devID, platform: plat)
+        }
         clips = [
-            Clip(id: 101, kind: "text", text: "**构建命令**：`xcodebuild -project PolaClip.xcodeproj -scheme PolaClip -configuration Release archive`", mime: nil, data_base64: nil, hash: "demo-101", device: "MacBook Pro", device_id: "demo-mac", platform: "macos", target_device: nil, target_device_id: nil, ttl_seconds: nil, ephemeral: nil),
-            Clip(id: 102, kind: "link", text: "https://appstoreconnect.apple.com/apps/6839066042/testflight/ios", mime: nil, data_base64: nil, hash: "demo-102", device: "Workstation Win11", device_id: "demo-win", platform: "windows", target_device: nil, target_device_id: nil, ttl_seconds: nil, ephemeral: nil),
-            Clip(id: 103, kind: "text", text: "sk-proj-9f8e7d6c5b4a3210fedcba9876543210", mime: nil, data_base64: nil, hash: "demo-103", device: "MacBook Pro", device_id: "demo-mac", platform: "macos", target_device: nil, target_device_id: nil, ttl_seconds: nil, ephemeral: nil),
-            Clip(id: 104, kind: "text", text: "今晚 8 点测试拍立贴四端局域网直连 + 悉尼盲中继同步体验，确认剪贴板和验证码 60 秒自动焚毁。", mime: nil, data_base64: nil, hash: "demo-104", device: "Galaxy Z Fold 8", device_id: "demo-fold", platform: "android", target_device: nil, target_device_id: nil, ttl_seconds: nil, ephemeral: nil),
+            demo(101, "text", "**构建命令**：`xcodebuild -project PolaClip.xcodeproj -scheme PolaClip -configuration Release archive`", "MacBook Pro", "demo-mac", "macos"),
+            demo(102, "link", "https://appstoreconnect.apple.com/apps/6839066042/testflight/ios", "Workstation Win11", "demo-win", "windows"),
+            demo(103, "text", "sk-proj-9f8e7d6c5b4a3210fedcba9876543210", "MacBook Pro", "demo-mac", "macos"),
+            demo(104, "text", "今晚 8 点测试拍立贴四端局域网直连 + 自建 E2EE 中继同步体验，确认剪贴板和验证码 60 秒自动焚毁。", "Galaxy Z Fold 8", "demo-fold", "android"),
         ]
     }
     #endif

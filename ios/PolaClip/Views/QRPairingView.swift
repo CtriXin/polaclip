@@ -2,10 +2,13 @@ import SwiftUI
 import AVFoundation
 import UIKit
 
-/// 3-tab grouped Settings & Pairing Studio — 1:1 aligned with Android `SettingsActivity` (`8c995be`):
-/// 1. 连接与配对 (QR viewfinder, E2EE room creation/join, classic LAN hub, online devices, 10 s masked reveal)
+/// 3-tab grouped Settings & Pairing Studio (Protocol v3):
+/// 1. 连接与配对 (current E2EE group, nearby LAN hosts, single-shot QR viewfinder, paste link)
 /// 2. 剪贴与隐私 (Auto-strip Markdown, Sync secrets toggle, PolaClip Keyboard guide)
-/// 3. 高级与设备 (Custom device name, disconnect/unpair, supported URI reference)
+/// 3. 高级与设备 (device name, default relay, supported link format, leave group)
+///
+/// iOS is always a joiner: every entry point ends at the confirmation alert (§8.2) and then the
+/// large 6-digit SAS sheet that the user types on the desktop host (§7.3).
 struct QRPairingView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case pairing = "连接与配对"
@@ -15,15 +18,15 @@ struct QRPairingView: View {
     }
 
     @EnvironmentObject private var sync: PolaClipSyncClient
+    @StateObject private var lan = LanHostBrowser()
     @State private var tab: Tab = .pairing
     @State private var code = ""
-    @State private var status = "对准桌面端或 Android 的 E2EE / 局域网配对二维码，或粘贴配对链接"
+    @State private var status = "在电脑上打开「添加设备」，扫描二维码或选择附近的主机"
     @State private var pending: PendingPairing?
-    /// Bumped to re-arm the scanner after a cancelled / failed confirmation.
+    /// Bumped to re-arm the single-shot scanner after a cancelled confirmation.
     @State private var scanGeneration = 0
-    @State private var revealed = false
-    @State private var revealTask: Task<Void, Never>?
     @State private var deviceNameDraft = ""
+    @State private var relayDraft = ""
     @State private var showUnpairConfirm = false
 
     @AppStorage(PolaClipSyncClient.syncSecretsKey, store: PolaClipSharedStore.defaults) private var syncSecrets = false
@@ -34,7 +37,6 @@ struct QRPairingView: View {
             PolaTheme.paper.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                // 3-tab segmented switcher (aligned with Android SettingsActivity)
                 tabSwitcher
                     .padding(.horizontal, 18)
                     .padding(.top, 10)
@@ -43,21 +45,16 @@ struct QRPairingView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if let problem = sync.authProblem {
-                            HStack(spacing: 10) {
-                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                                Text(problem).font(.caption.weight(.semibold)).foregroundStyle(.red)
-                            }
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.red.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            banner(problem, icon: "exclamationmark.triangle.fill", color: .red)
+                        }
+                        if let skew = sync.clockSkewNotice {
+                            banner(skew, icon: "clock.badge.exclamationmark", color: PolaTheme.ochre)
                         }
 
                         switch tab {
                         case .pairing:
-                            if sync.isPaired {
-                                currentPairingCard
-                            }
-                            e2eeQuickCreateCard
+                            if sync.isPaired { currentGroupCard }
+                            nearbyHostsCard
                             viewfinderCard
                             manualPairingCard
                         case .privacy:
@@ -65,10 +62,9 @@ struct QRPairingView: View {
                             keyboardGuideCard
                         case .advanced:
                             deviceIdentityCard
+                            relayCard
                             supportedFormatsCard
-                            if sync.isPaired {
-                                disconnectCard
-                            }
+                            if sync.isPaired { disconnectCard }
                         }
                     }
                     .padding(.horizontal, 18)
@@ -80,22 +76,37 @@ struct QRPairingView: View {
         }
         .navigationTitle("配对与设置")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { deviceNameDraft = sync.displayDeviceName }
-        .pairingConfirmation($pending, sync: sync) { ok, target in
-            if ok { status = "已配对 \(target)" } else { status = "已取消，未更改配对"; scanGeneration += 1 }
+        .onAppear {
+            deviceNameDraft = sync.displayDeviceName
+            relayDraft = sync.userRelay
+            lan.start()
         }
-        .alert("断开当前同步配对？", isPresented: $showUnpairConfirm) {
-            Button("断开并清除本地密钥", role: .destructive) {
+        .onDisappear { lan.stop() }
+        .pairingConfirmation($pending, sync: sync) { ok, target in
+            if ok { status = "正在与 \(target) 配对，请在电脑上输入本机显示的校验码" } else { status = "已取消，未更改配对"; scanGeneration += 1 }
+        }
+        .onChange(of: sync.joinActive) { _, active in
+            if !active { scanGeneration += 1 }   // re-arm the scanner after a finished / failed join
+        }
+        .alert("退出当前同步组？", isPresented: $showUnpairConfirm) {
+            Button("退出并删除本机密钥", role: .destructive) {
                 sync.unpair()
-                mask()
-                status = "已断开连接并清除本地凭据"
+                status = "已退出同步组并删除本机密钥"
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("断开后将停止同步，并从本机 Keychain 删除当前房间/主机密钥。您可以随时重新扫码加入。")
+            Text("退出后将停止同步，并从本机 Keychain 删除该组的全部密钥。之后需要在电脑上重新「添加设备」才能再次加入。")
         }
-        .onDisappear { mask() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in mask() }
+    }
+
+    private func banner(_ text: String, icon: String, color: Color) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(color)
+            Text(text).font(.caption.weight(.semibold)).foregroundStyle(color)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     // MARK: - Top 3-Tab Switcher
@@ -122,60 +133,107 @@ struct QRPairingView: View {
         .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
     }
 
-    // MARK: - Tab 1: Pairing & E2EE
+    // MARK: - Tab 1: Pairing
 
-    private var e2eeQuickCreateCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var currentGroupCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("悉尼 E2EE 端到端加密中继", systemImage: "lock.icloud.fill")
+                Label("当前端到端加密同步组", systemImage: "lock.shield.fill")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(PolaTheme.ink)
                 Spacer()
-                Text("AES-256-GCM")
-                    .font(.system(size: 10, weight: .bold).monospaced())
-                    .foregroundStyle(PolaTheme.emerald)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(PolaTheme.emerald.opacity(0.12), in: Capsule())
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(sync.connected ? PolaTheme.emerald : PolaTheme.ochre)
+                        .frame(width: 7, height: 7)
+                    Text(sync.connected ? "已在线" : "重连中")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(sync.connected ? PolaTheme.emerald : PolaTheme.ochre)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background((sync.connected ? PolaTheme.emerald : PolaTheme.ochre).opacity(0.12), in: Capsule())
             }
 
-            Text(PolaClipRelayCrypto.disclaimer)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 10) {
-                Button {
-                    if let cfg = sync.createE2EERoom() {
-                        status = "已创建并连接 E2EE 房间 \(cfg.roomPrefix)…，可复制配对码给其他设备"
-                    } else {
-                        status = "创建房间失败（Keychain 写入异常）"
-                    }
-                } label: {
-                    Label(sync.isE2EE ? "新建/重置加密房间" : "一键创建 E2EE 房间", systemImage: "plus.circle.fill")
-                        .font(.caption.weight(.bold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(PolaTheme.coral.opacity(0.13), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .foregroundStyle(PolaTheme.coral)
+            if let g = sync.group {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(g.relay.isEmpty ? g.hub : g.relay).font(.system(.caption, design: .monospaced)).foregroundStyle(PolaTheme.ink)
+                    Text("组：\(g.roomID.prefix(8))… · 密钥轮次 \(g.epoch) · 主机 \(g.ownerName)")
+                        .font(.caption2).foregroundStyle(.secondary)
+                    Text(sync.crossNetworkStatus)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(sync.crossNetworkUnavailable ? PolaTheme.ochre : .secondary)
+                    Text("端到端密钥仅存本机 Keychain，键盘扩展无法读取。")
+                        .font(.caption2).foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                Button {
-                    if let paste = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !paste.isEmpty {
-                        code = paste
-                        _ = intake(paste)
-                    } else {
-                        status = "剪贴板里暂时没有配对链接"
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("组内设备（\(g.roster.count)）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(g.roster, id: \.deviceID) { d in
+                        let online = d.deviceID == g.deviceID || sync.devices.contains { $0.id == d.deviceID }
+                        HStack(spacing: 8) {
+                            Image(systemName: PolaTheme.platformSymbol(d.platform))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(PolaTheme.platformColor(d.platform))
+                                .frame(width: 22)
+                            Text(d.deviceID == g.deviceID ? "\(d.name)（本机）" : d.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(PolaTheme.ink)
+                            if d.role == "owner" {
+                                Text("主机").font(.caption2.weight(.bold)).foregroundStyle(PolaTheme.coral)
+                            }
+                            Spacer()
+                            Text(online ? "在线" : "离线")
+                                .font(.caption2)
+                                .foregroundStyle(online ? PolaTheme.emerald : .secondary)
+                        }
+                        .padding(.vertical, 3)
                     }
-                } label: {
-                    Label("粘贴配对码", systemImage: "doc.on.clipboard")
-                        .font(.caption.weight(.bold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                }
+            }
+        }
+        .padding(14)
+        .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+    }
+
+    private var nearbyHostsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("附近正在添加设备的主机", systemImage: "wifi")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(PolaTheme.ink)
+                Spacer()
+                if lan.browsing { ProgressView().controlSize(.small) }
+            }
+            if lan.hosts.isEmpty {
+                Text("在同一 Wi-Fi 下的电脑上点「添加设备」，主机会出现在这里。名字由局域网广播提供、未经验证；安全性来自电脑上输入的 6 位校验码。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(lan.hosts) { h in
+                    Button {
+                        pending = PendingPairing(payload: .lanHost(name: h.name, base: h.base))
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "desktopcomputer").foregroundStyle(PolaTheme.coral)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(h.name).font(.footnote.weight(.semibold)).foregroundStyle(PolaTheme.ink)
+                                Text(h.base).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(10)
                         .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .foregroundStyle(PolaTheme.ink)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(14)
@@ -196,7 +254,7 @@ struct QRPairingView: View {
 
                 VStack {
                     Spacer()
-                    Text("将桌面端或 Android 配对二维码放入取景框")
+                    Text("扫描电脑「添加设备」窗口里的二维码")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12)
@@ -214,7 +272,7 @@ struct QRPairingView: View {
                 Text(status)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .lineLimit(3)
             }
         }
         .padding(12)
@@ -225,7 +283,7 @@ struct QRPairingView: View {
 
     private var manualPairingCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("手动输入配对链接", systemImage: "key.horizontal.fill")
+            Label("粘贴配对链接", systemImage: "link")
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(PolaTheme.ink)
 
@@ -237,123 +295,37 @@ struct QRPairingView: View {
                 .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
 
-            Button {
-                _ = intake(code)
-            } label: {
-                Text("解析并加入同步")
-                    .font(.subheadline.weight(.bold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? PolaTheme.coral.opacity(0.35) : PolaTheme.coral, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .foregroundStyle(.white)
-            }
-            .buttonStyle(.plain)
-            .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .padding(14)
-        .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
-    }
-
-    private var currentPairingCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(sync.isE2EE ? "当前 E2EE 房间" : "当前同步主机", systemImage: sync.isE2EE ? "lock.shield.fill" : "server.rack")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(PolaTheme.ink)
-                Spacer()
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(sync.connected ? PolaTheme.emerald : PolaTheme.ochre)
-                        .frame(width: 7, height: 7)
-                    Text(sync.connected ? "已在线" : "重连中")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(sync.connected ? PolaTheme.emerald : PolaTheme.ochre)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background((sync.connected ? PolaTheme.emerald : PolaTheme.ochre).opacity(0.12), in: Capsule())
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                if let room = sync.e2eeRoom {
-                    Text(room.relay).font(.system(.caption, design: .monospaced)).foregroundStyle(PolaTheme.ink)
-                    Text("房间号：\(room.roomPrefix)…（端到端密钥仅存本机 Keychain）")
-                        .font(.caption2).foregroundStyle(.secondary)
-                } else {
-                    ForEach(sync.hubCandidates, id: \.self) { url in
-                        Text(url).font(.system(.caption, design: .monospaced)).foregroundStyle(PolaTheme.ink)
+            HStack(spacing: 10) {
+                Button {
+                    if let paste = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !paste.isEmpty {
+                        code = paste
+                        _ = intake(paste)
+                    } else {
+                        status = "剪贴板里暂时没有配对链接"
                     }
+                } label: {
+                    Label("从剪贴板粘贴", systemImage: "doc.on.clipboard")
+                        .font(.caption.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(PolaTheme.ink)
                 }
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .buttonStyle(.plain)
 
-            if !sync.devices.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("在线设备（\(sync.devices.count)）")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    ForEach(sync.devices) { d in
-                        HStack(spacing: 8) {
-                            Image(systemName: PolaTheme.platformSymbol(d.platform))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(PolaTheme.platformColor(d.platform))
-                                .frame(width: 22)
-                            Text(d.name)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(PolaTheme.ink)
-                            Spacer()
-                            Text(PolaTheme.platformLabel(d.platform))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 3)
-                    }
+                Button {
+                    _ = intake(code)
+                } label: {
+                    Text("解析并加入")
+                        .font(.caption.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? PolaTheme.coral.opacity(0.35) : PolaTheme.coral,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(.white)
                 }
-            }
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("本机配对码（含同步密钥，仅发给自己的设备）")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                Text(revealed ? sync.pairingCode : PolaClipSecurity.fullMask)
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(revealed ? PolaTheme.ink : PolaTheme.coral)
-                    .textSelection(.disabled)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                HStack(spacing: 10) {
-                    Button {
-                        revealed ? mask() : reveal()
-                    } label: {
-                        Label(revealed ? "立即隐藏" : "显示 \(Int(PolaClipSecurity.pairingRevealSeconds)) 秒", systemImage: revealed ? "eye.slash" : "eye")
-                            .font(.caption.weight(.bold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .foregroundStyle(PolaTheme.ink)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        status = sync.copyPairingCode() ? "已复制配对码（仅本机，60 秒后自动清除）" : "尚未配对"
-                    } label: {
-                        Label("复制配对码", systemImage: "doc.on.doc")
-                            .font(.caption.weight(.bold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(PolaTheme.coral.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .foregroundStyle(PolaTheme.coral)
-                    }
-                    .buttonStyle(.plain)
-                }
+                .buttonStyle(.plain)
+                .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(14)
@@ -425,7 +397,7 @@ struct QRPairingView: View {
                 .foregroundStyle(PolaTheme.ink)
 
             HStack(spacing: 8) {
-                TextField("例如：Xin 的 iPhone", text: $deviceNameDraft)
+                TextField("例如：我的 iPhone", text: $deviceNameDraft)
                     .font(.subheadline)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
@@ -434,8 +406,7 @@ struct QRPairingView: View {
 
                 Button("保存") {
                     sync.displayDeviceName = deviceNameDraft
-                    if sync.isPaired { sync.start() }
-                    status = "设备名称已更新为 \(sync.displayDeviceName)"
+                    status = "设备名称已更新为 \(sync.displayDeviceName)（下次配对时生效）"
                 }
                 .font(.subheadline.weight(.bold))
                 .padding(.horizontal, 16)
@@ -445,8 +416,57 @@ struct QRPairingView: View {
                 .buttonStyle(.plain)
             }
 
-            Text("设备 ID：\(sync.deviceID.prefix(8))…")
-                .font(.caption2.monospaced())
+            if !sync.deviceID.isEmpty {
+                Text("设备 ID：\(sync.deviceID.prefix(8))…（由主机在入组时分配）")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+    }
+
+    private var relayCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("默认中继（跨网络同步）", systemImage: "point.3.connected.trianglepath.dotted")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(PolaTheme.ink)
+
+            HStack(spacing: 8) {
+                TextField(RelayConfig.exampleRelayURL, text: $relayDraft)
+                    .font(.footnote.monospaced())
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+
+                Button("保存") {
+                    let v = relayDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !v.isEmpty && V3.normalizeBase(v) == nil {
+                        status = "中继地址无效（需要 https://…）"
+                        return
+                    }
+                    sync.userRelay = v
+                    relayDraft = sync.userRelay
+                    status = v.isEmpty ? RelayConfig.missingRelayNotice : "默认中继已保存"
+                }
+                .font(.subheadline.weight(.bold))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(PolaTheme.coral, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .foregroundStyle(.white)
+                .buttonStyle(.plain)
+            }
+
+            Text(sync.effectiveRelay.isEmpty ? RelayConfig.missingRelayNotice : "生效中继：\(sync.effectiveRelay)")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(sync.effectiveRelay.isEmpty ? PolaTheme.coral : .secondary)
+            Text("二维码 / 配对授权中携带的中继地址始终优先；这里只是没有携带时的默认值。没有中继时仍可在同一 Wi-Fi 下同步。")
+                .font(.caption2)
                 .foregroundStyle(.secondary)
         }
         .padding(14)
@@ -456,10 +476,10 @@ struct QRPairingView: View {
 
     private var supportedFormatsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("支持的配对格式", systemImage: "doc.plaintext")
+            Label("支持的配对方式", systemImage: "doc.plaintext")
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(PolaTheme.ink)
-            Text("• polaclip://e2ee?relay=…&room=…&auth=…&key=…\n• polaclip://pair?hub=…&token=…\n• http(s)://host:port/#pair=<token>")
+            Text("• 扫码 / 链接：polaclip://v3/pair?via=…（2 分钟内有效，一次性）\n• 附近主机：同一 Wi-Fi 下电脑打开「添加设备」\n• 两种方式都需要在电脑上输入本机显示的 6 位校验码")
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineSpacing(3)
@@ -473,7 +493,7 @@ struct QRPairingView: View {
         Button {
             showUnpairConfirm = true
         } label: {
-            Label("断开当前房间 / 同步主机", systemImage: "rectangle.portrait.and.arrow.right")
+            Label("退出当前同步组", systemImage: "rectangle.portrait.and.arrow.right")
                 .font(.subheadline.weight(.bold))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 13)
@@ -483,7 +503,7 @@ struct QRPairingView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Pairing intake & Secure Reveal
+    // MARK: - Pairing intake (single-shot scanner: true stops the camera)
 
     @discardableResult
     private func intake(_ raw: String) -> Bool {
@@ -493,31 +513,11 @@ struct QRPairingView: View {
             return true
         case .notice(let n):
             status = n
-            return PolaClipPairing.isE2EEInvite(raw)
+            return false
+        case .ignore:
+            status = "无法识别的配对内容"
+            return false
         }
-    }
-
-    private func reveal() {
-        if Self.screenIsCaptured {
-            status = "正在录屏或投屏，已拒绝显示配对码"
-            return
-        }
-        revealed = true
-        revealTask?.cancel()
-        revealTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(PolaClipSecurity.pairingRevealSeconds))
-            if !Task.isCancelled { revealed = false }
-        }
-    }
-
-    private func mask() {
-        revealTask?.cancel()
-        revealed = false
-    }
-
-    private static var screenIsCaptured: Bool {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .contains { $0.traitCollection.sceneCaptureState == .active }
     }
 }
 
