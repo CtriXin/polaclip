@@ -1,10 +1,10 @@
 import Foundation
 
 /// PROTOCOL_V3 §16.1: the one and only default relay URL on iOS.
-/// It stays empty until the user confirms a final public relay domain; every
+/// It points at the built-in best-effort public relay (ciphertext-only); every
 /// other piece of iOS code (Settings, pairing, tests) refers to this constant.
 enum RelayConfig {
-    static let defaultRelayURL = ""
+    static let defaultRelayURL = "https://polaclip.evilsngx.ccwu.cc"
 
     /// Placeholder shown in the relay field and used in examples (§9.1).
     static let exampleRelayURL = "https://relay.example.com"

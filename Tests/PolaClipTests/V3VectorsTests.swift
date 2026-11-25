@@ -333,9 +333,10 @@ final class V3VectorsTests: XCTestCase {
         XCTAssertEqual(V3.sanitizeLanURL("http://192.168.1.20:8766"), "http://192.168.1.20:8766")
         XCTAssertNil(V3.sanitizeLanURL("http://8.8.8.8:80"))
         XCTAssertNil(V3.sanitizeLanURL("http://u@10.0.0.1:1"))
-        XCTAssertEqual(RelayConfig.defaultRelayURL, "")
+        XCTAssertEqual(RelayConfig.defaultRelayURL, "https://polaclip.evilsngx.ccwu.cc")
         XCTAssertEqual(RelayConfig.effectiveRelay(grant: "", user: "https://relay.example.com/"), "https://relay.example.com")
         XCTAssertEqual(RelayConfig.effectiveRelay(grant: "https://a.example.com", user: "https://relay.example.com"), "https://a.example.com")
-        XCTAssertEqual(RelayConfig.effectiveRelay(grant: nil, user: nil), "")
+        XCTAssertEqual(RelayConfig.effectiveRelay(grant: nil, user: nil), "https://polaclip.evilsngx.ccwu.cc")
+        XCTAssertEqual(RelayConfig.effectiveRelay(grant: nil, user: nil, fallback: ""), "")
     }
 }

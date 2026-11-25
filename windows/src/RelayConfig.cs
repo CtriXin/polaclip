@@ -1,11 +1,11 @@
 namespace PolaClip
 {
     /// PROTOCOL_V3 §16.1 (D8): the one and only default relay URL on Windows.
-    /// It stays empty until the user confirms a final public relay domain; every
+    /// It points at the built-in best-effort public relay (ciphertext-only); every
     /// other piece of code (Settings, pairing, tests) refers to this constant.
     static class RelayConfig
     {
-        public const string DefaultRelayUrl = "";
+        public const string DefaultRelayUrl = "https://polaclip.evilsngx.ccwu.cc";
 
         /// Placeholder shown in the relay field and used in examples (§9.1).
         public const string ExampleRelayUrl = "https://relay.example.com";

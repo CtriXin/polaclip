@@ -338,10 +338,11 @@ struct V3VectorsTests {
         s.eq(V3.sanitizeLanURL("http://192.168.1.20:8766"), "http://192.168.1.20:8766", "sanitize private")
         s.check(V3.sanitizeLanURL("http://8.8.8.8:80") == nil && V3.sanitizeLanURL("http://u@10.0.0.1:1") == nil, "sanitize rejects public / userinfo")
         s.eq(V3.normalizeSAS("806 394"), "806394", "SAS ignores spaces"); s.eq(V3.formatSAS("806394"), "806 394", "SAS display")
-        s.eq(RelayConfig.defaultRelayURL, "", "no built-in relay (§16.1)")
+        s.eq(RelayConfig.defaultRelayURL, "https://polaclip.evilsngx.ccwu.cc", "built-in public relay (§16.1)")
         s.eq(RelayConfig.effectiveRelay(grant: "", user: "https://relay.example.com/"), "https://relay.example.com", "settings > constant")
         s.eq(RelayConfig.effectiveRelay(grant: "https://a.example.com", user: "https://relay.example.com"), "https://a.example.com", "grant > settings")
-        s.eq(RelayConfig.effectiveRelay(grant: nil, user: nil), "", "empty → 需要填写中继地址")
+        s.eq(RelayConfig.effectiveRelay(grant: nil, user: nil), "https://polaclip.evilsngx.ccwu.cc", "nothing set → built-in public relay")
+        s.eq(RelayConfig.effectiveRelay(grant: nil, user: nil, fallback: ""), "", "empty → 需要填写中继地址")
     }
 
     mutating func run() -> Suite {

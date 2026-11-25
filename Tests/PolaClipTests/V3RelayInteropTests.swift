@@ -324,6 +324,6 @@ final class V3RelayInteropTests: XCTestCase {
         XCTAssertNil(d.string(forKey: "sync.e2eeRelay"))
         // second launch: nothing left to migrate
         XCTAssertNil(CrossSync(defaults: d, tokenDirectory: dir, observeSystem: false).upgradeNotice)
-        XCTAssertEqual(RelayConfig.defaultRelayURL, "", "no built-in production relay (§16.1)")
+        XCTAssertEqual(RelayConfig.defaultRelayURL, "https://polaclip.evilsngx.ccwu.cc", "built-in public relay (§16.1)")
     }
 }

@@ -326,11 +326,12 @@ public class V3RelayInteropTest {
     // ================================================================== offline / misc
 
     static void misc() throws Exception {
-        check(RelayConfig.defaultRelayUrl().isEmpty() && "需要填写中继地址".equals(RelayConfig.MISSING_RELAY_NOTICE),
-                "§16.1 default relay constant is \"\" → 「需要填写中继地址」");
+        check("https://polaclip.evilsngx.ccwu.cc".equals(RelayConfig.defaultRelayUrl()) && "需要填写中继地址".equals(RelayConfig.MISSING_RELAY_NOTICE),
+                "§16.1 default relay constant is the built-in public relay");
         check(RelayConfig.effectiveRelay("https://grant.example.com", "https://user.example.com").equals("https://grant.example.com")
                 && RelayConfig.effectiveRelay(null, "https://user.example.com/").equals("https://user.example.com")
-                && RelayConfig.effectiveRelay("", "").isEmpty(), "relay precedence grant > settings > constant");
+                && RelayConfig.effectiveRelay("", "").equals("https://polaclip.evilsngx.ccwu.cc")
+                && RelayConfig.effectiveRelay("", "", "").isEmpty(), "relay precedence grant > settings > constant");
         V3Sync lonely = make("Lonely", new Rec("lonely"));
         check(lonely.createGroup("", null) == V3Sync.CreateResult.NEEDS_RELAY && "需要填写中继地址".equals(lonely.lastActionMessage),
                 "creating a relay group with no relay → 「需要填写中继地址」");

@@ -424,7 +424,8 @@ static class V3EngineTests
             Check(!e.Enabled && !e.IsPaired, "migration: sync disabled until the user re-pairs");
             var e2 = new CrossSync(kv, d, 0, false);
             Check(e2.UpgradeNotice == null, "migration: notice shown once");
-            Check(RelayConfig.DefaultRelayUrl == "" && e2.EffectiveRelay == "" && e2.RelayStatusLine == "需要填写中继地址", "§16.1: default relay constant is \"\" → 「需要填写中继地址」");
+            Check(RelayConfig.DefaultRelayUrl == "https://polaclip.evilsngx.ccwu.cc" && e2.EffectiveRelay == "https://polaclip.evilsngx.ccwu.cc" && e2.RelayStatusLine != RelayConfig.MissingRelayNotice, "§16.1: default relay constant is the built-in public relay");
+            Check(RelayConfig.EffectiveRelay(null, "", "") == "" && RelayConfig.MissingRelayNotice == "需要填写中继地址", "§16.1: no relay at all → 「需要填写中继地址」");
             Check(RelayConfig.EffectiveRelay("https://grant.example.com/", "https://user.example.com", "https://const.example.com") == "https://grant.example.com" &&
                   RelayConfig.EffectiveRelay(null, "https://user.example.com", "https://const.example.com") == "https://user.example.com" &&
                   RelayConfig.EffectiveRelay(null, "", "https://const.example.com") == "https://const.example.com", "§11.1 precedence: grant/QR relay > Settings > constant");
