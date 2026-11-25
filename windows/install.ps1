@@ -83,12 +83,13 @@ if ($Uninstall) {
 
 if ($RetireClipline) { Retire-OldClipline }
 
-# 1. Build when there is no fresh binary next to this script.
+# 1. Always compile fresh from src\*.cs when sources are present (zip extraction timestamps may be older than a cached exe).
 $built = Join-Path $PSScriptRoot "build\PolaClip.exe"
-$newest = (Get-ChildItem (Join-Path $PSScriptRoot "src\*.cs") | Measure-Object LastWriteTime -Maximum).Maximum
-if (-not (Test-Path $built) -or (Get-Item $built).LastWriteTime -lt $newest) {
+if ((Test-Path (Join-Path $PSScriptRoot "build.ps1")) -and (Test-Path (Join-Path $PSScriptRoot "src"))) {
   Write-Host "Building PolaClip.exe ..."
   & (Join-Path $PSScriptRoot "build.ps1")
+} elseif (-not (Test-Path $built)) {
+  throw "Neither src\ nor build\PolaClip.exe found next to install.ps1"
 }
 
 # 2. Copy into the per-user install dir (stopping a running copy first, with brief retry for Windows file lock release).
