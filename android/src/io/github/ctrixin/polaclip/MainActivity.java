@@ -69,6 +69,8 @@ public final class MainActivity extends Activity {
     private TextView statusText;
     private FrameLayout topCircleBtn;
     private LinearLayout alertBox;
+    private LinearLayout otpBox;
+    private String copiedOtpCode = "";
     private LinearLayout searchWrap;
     private EditText searchInput;
     private LinearLayout searchClear;
@@ -189,6 +191,12 @@ public final class MainActivity extends Activity {
         alertBox = new LinearLayout(this);
         alertBox.setOrientation(LinearLayout.VERTICAL);
         content.addView(alertBox, ui.fullWidth(12));
+
+        otpBox = new LinearLayout(this);
+        otpBox.setOrientation(LinearLayout.VERTICAL);
+        otpBox.setClipChildren(false);
+        otpBox.setClipToPadding(false);
+        content.addView(otpBox, ui.fullWidth(12));
 
         searchWrap = buildSearchBar();
         content.addView(searchWrap, ui.fullWidth(14));
@@ -437,6 +445,7 @@ public final class MainActivity extends Activity {
 
         refreshHeader(paired);
         rebuildAlertBanner();
+        rebuildOtpBanner();
         searchWrap.setVisibility(showChrome ? View.VISIBLE : View.GONE);
         filterScroll.setVisibility(showChrome ? View.VISIBLE : View.GONE);
         bottomDockWrap.setVisibility(showChrome ? View.VISIBLE : View.GONE);
@@ -521,6 +530,85 @@ public final class MainActivity extends Activity {
         btn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         row.addView(btn);
         alertBox.addView(row);
+    }
+
+    /** Top verification-code hero card (mirrors iOS OTPBanner; stays until replaced or dismissed, no forced burn). */
+    private void rebuildOtpBanner() {
+        if (otpBox == null) return;
+        otpBox.removeAllViews();
+        final SyncEngine.LastOtp otp = SyncEngine.get().getLastOtp();
+        if (otp == null || otp.code == null || otp.code.isEmpty()) {
+            otpBox.setVisibility(View.GONE);
+            return;
+        }
+        otpBox.setVisibility(View.VISIBLE);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
+        card.setBackground(ui.round(ui.surface(), 18, Ui.withAlpha(Ui.CORAL, 110), 1.3f));
+        ui.softCardShadow(card, 4);
+
+        // Top row: bolt icon + source & time | dismiss pill ("收起")
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView bolt = ui.icon(R.drawable.ic_bolt, 15, Ui.CORAL);
+        ((LinearLayout.LayoutParams) bolt.getLayoutParams()).rightMargin = ui.dp(6);
+        top.addView(bolt);
+
+        String who = otp.source.isEmpty() ? "短信通知" : otp.source;
+        String rel = ClipFormat.relativeTime(System.currentTimeMillis(), otp.timeMs);
+        String prefix = otp.fromRemote ? "收到验证码 · " : "短信验证码 · ";
+        TextView headTv = ui.label(prefix + who + (rel.isEmpty() ? "" : " · " + rel), 12.5f, ui.text(), true);
+        headTv.setSingleLine(true);
+        headTv.setEllipsize(TextUtils.TruncateAt.END);
+        top.addView(headTv, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView dismiss = ui.label("收起", 12f, Ui.CORAL, true);
+        dismiss.setPadding(ui.dp(12), ui.dp(5), ui.dp(12), ui.dp(5));
+        dismiss.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 34), 14, 0, 0));
+        dismiss.setOnClickListener(v -> {
+            copiedOtpCode = "";
+            SyncEngine.get().clearLastOtp();
+        });
+        top.addView(dismiss);
+        card.addView(top);
+
+        // Middle row: big bold spaced digits | emerald status/copy pill
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.HORIZONTAL);
+        mid.setGravity(Gravity.CENTER_VERTICAL);
+        mid.setPadding(0, ui.dp(10), 0, ui.dp(12));
+
+        TextView codeTv = ui.label(otp.code, 31f, ui.text(), true);
+        codeTv.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD));
+        codeTv.setLetterSpacing(0.22f);
+        codeTv.setSingleLine(true);
+        mid.addView(codeTv, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        boolean isCopied = otp.code.equals(copiedOtpCode) || (otp.fromRemote && SyncPrefs.isRemoteOverwrite(this));
+        String badgeLabel = isCopied ? "已复制到本机" : (otp.pushedToRemote ? "已直达电脑" : "点按复制");
+        TextView statusBadge = ui.label(badgeLabel, 12f, Ui.EMERALD, true);
+        statusBadge.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6));
+        statusBadge.setBackground(ui.round(Ui.withAlpha(Ui.EMERALD, 32), 14, 0, 0));
+        mid.addView(statusBadge);
+        card.addView(mid);
+
+        // Bottom crisp coral accent bar (mirrors iOS OTPBanner bottom visual bar)
+        View accentBar = new View(this);
+        accentBar.setBackground(ui.round(Ui.CORAL, 3, 0, 0));
+        card.addView(accentBar, new LinearLayout.LayoutParams(-1, ui.dp(4)));
+
+        card.setOnClickListener(v -> {
+            ClipActions.copyText(this, otp.code, true);
+            copiedOtpCode = otp.code;
+            Toast.makeText(this, "验证码已复制到本机剪贴板", Toast.LENGTH_SHORT).show();
+            rebuildOtpBanner();
+        });
+
+        otpBox.addView(card);
     }
 
     /** Single unified horizontal filter shelf with pill counts (mirrors iOS sim-new-feed.png). */

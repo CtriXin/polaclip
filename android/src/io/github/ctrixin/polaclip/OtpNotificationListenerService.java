@@ -4,7 +4,8 @@ import android.app.Notification;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.net.Uri;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -15,9 +16,9 @@ import android.service.notification.StatusBarNotification;
 import android.widget.Toast;
 
 /**
- * P0 — Android verification code → desktop. Watches incoming SMS / app notifications,
- * extracts the 4-8 digit code and pushes it as kind="otp" (ttl 60s). The code is held only
- * in local variables: never logged, never added to history, never queued for retry.
+ * Android verification code extractor: watches incoming SMS / app notifications,
+ * extracts 4-8 digit codes via {@link OtpExtractor}, surfaces them on the home top banner
+ * (in RAM only, never written to disk / history), and immediately pushes them to paired desktops.
  */
 public final class OtpNotificationListenerService extends NotificationListenerService {
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -28,14 +29,15 @@ public final class OtpNotificationListenerService extends NotificationListenerSe
     public void onNotificationPosted(StatusBarNotification sbn) {
         try {
             if (sbn == null || getPackageName().equals(sbn.getPackageName())) return;
-            if (!SyncPrefs.isEnabled(this) || !SyncPrefs.isOtpPushEnabled(this)) return;
+            if (!SyncPrefs.isOtpPushEnabled(this)) return;
             Notification n = sbn.getNotification();
             if (n == null || n.extras == null) return;
             if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
 
             Bundle ex = n.extras;
             StringBuilder sb = new StringBuilder();
-            append(sb, ex.getCharSequence(Notification.EXTRA_TITLE));
+            CharSequence titleCs = ex.getCharSequence(Notification.EXTRA_TITLE);
+            append(sb, titleCs);
             append(sb, ex.getCharSequence(Notification.EXTRA_TEXT));
             append(sb, ex.getCharSequence(Notification.EXTRA_BIG_TEXT));
             append(sb, ex.getCharSequence(Notification.EXTRA_SUB_TEXT));
@@ -50,19 +52,35 @@ public final class OtpNotificationListenerService extends NotificationListenerSe
             lastCode = code;
             lastAt = now;
 
-            SyncEngine.get().pushOtp(this, code);
-            main.post(() -> Toast.makeText(getApplicationContext(),
-                    "✓ 验证码已推送到电脑（60 秒后自动焚毁）", Toast.LENGTH_SHORT).show());
+            String source = resolveSource(sbn.getPackageName(), titleCs);
+            boolean push = SyncPrefs.isEnabled(this);
+            SyncEngine.get().recordDetectedOtp(this, code, source, push);
+            final String toast = push ? "验证码已拾取并直达电脑" : "已拾取验证码";
+            main.post(() -> Toast.makeText(getApplicationContext(), toast, Toast.LENGTH_SHORT).show());
         } catch (Throwable ignored) {
             // never surface notification content in logs
         }
+    }
+
+    private String resolveSource(String pkg, CharSequence titleCs) {
+        if (titleCs != null) {
+            String t = titleCs.toString().trim();
+            if (!t.isEmpty() && t.length() <= 14 && !t.matches(".*\\d{4,}.*")) return t;
+        }
+        try {
+            PackageManager pm = getPackageManager();
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            CharSequence label = pm.getApplicationLabel(ai);
+            if (label != null && label.length() > 0) return label.toString();
+        } catch (Exception ignored) {}
+        return "短信通知";
     }
 
     private static void append(StringBuilder sb, CharSequence cs) {
         if (cs != null && cs.length() > 0) sb.append(cs).append('\n');
     }
 
-    // ---- helpers used by MainActivity ----
+    // ---- helpers used by Settings / MainActivity ----
 
     public static boolean isAccessGranted(Context ctx) {
         String flat = Settings.Secure.getString(ctx.getContentResolver(), "enabled_notification_listeners");
@@ -74,7 +92,7 @@ public final class OtpNotificationListenerService extends NotificationListenerSe
         return false;
     }
 
-    /** One tap → the system "Notification access" page (detail page on Android 11+). */
+    /** One tap -> the system "Notification access" page (detail page on Android 11+). */
     public static Intent accessSettingsIntent(Context ctx) {
         if (Build.VERSION.SDK_INT >= 30) {
             Intent i = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS);

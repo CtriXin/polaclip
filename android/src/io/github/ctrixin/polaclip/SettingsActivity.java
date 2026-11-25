@@ -444,7 +444,7 @@ public final class SettingsActivity extends Activity {
             refreshUi();
         });
         otp.addView(otpSwitch);
-        TextView otpNote = ui.label("识别短信 / App 通知中的 4–8 位验证码，立即推到电脑剪贴板；60 秒自动焚毁，不写入历史。", 12f, ui.muted(), false);
+        TextView otpNote = ui.label("自动拾取短信 / App 通知中的 4–8 位验证码，在首页顶部大字展示并直达电脑剪贴板（仅暂存内存，不写入历史）。", 12f, ui.muted(), false);
         otpNote.setLineSpacing(ui.dp(2.5f), 1f);
         otpNote.setPadding(0, ui.dp(6), 0, ui.dp(8));
         otp.addView(otpNote);

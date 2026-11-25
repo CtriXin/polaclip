@@ -51,6 +51,23 @@ public final class SyncEngine {
         }
     }
 
+    /** Latest verification code held in RAM only (never persisted to disk / PinboardStore). */
+    public static final class LastOtp {
+        public final String code;
+        public final String source;
+        public final long timeMs;
+        public final boolean pushedToRemote;
+        public final boolean fromRemote;
+
+        public LastOtp(String code, String source, long timeMs, boolean pushedToRemote, boolean fromRemote) {
+            this.code = code;
+            this.source = source == null ? "" : source;
+            this.timeMs = timeMs;
+            this.pushedToRemote = pushedToRemote;
+            this.fromRemote = fromRemote;
+        }
+    }
+
     public interface Listener {
         void onStateChanged();
     }
@@ -107,6 +124,25 @@ public final class SyncEngine {
     private volatile Thread sseThread = null;
     private Context appCtx;
     private volatile ImageCache imageCache;
+    private volatile LastOtp lastOtp = null;
+
+    public LastOtp getLastOtp() { return lastOtp; }
+
+    public void clearLastOtp() {
+        lastOtp = null;
+        notifyListeners();
+    }
+
+    /** Records an extracted OTP in RAM for the top banner and optionally pushes it to paired desktops. */
+    public void recordDetectedOtp(Context ctx, String code, String source, boolean pushToRemote) {
+        if (code == null || code.isEmpty()) return;
+        Context c = ctx.getApplicationContext();
+        init(c);
+        boolean push = pushToRemote && SyncPrefs.isEnabled(c);
+        lastOtp = new LastOtp(code, source, System.currentTimeMillis(), push, false);
+        notifyListeners();
+        if (push) pushOtp(c, code);
+    }
 
     private SyncEngine() {}
 
@@ -715,7 +751,15 @@ public final class SyncEngine {
                 String plat = obj.optString("platform", "");
                 if (isSelfSender(devId, dev, localDevId, localDev)) return;
                 if (!isAddressedToMe(obj.optString("target_device_id", ""), obj.optString("target_device", ""), localDevId, localDev)) return;
-                if ("otp".equals(kind)) return;
+                if ("otp".equals(kind)) {
+                    String code = obj.optString("text", "").trim();
+                    if (!code.isEmpty()) {
+                        lastOtp = new LastOtp(code, dev, System.currentTimeMillis(), false, true);
+                        if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx)) writeClipboardText(code);
+                        notifyListeners();
+                    }
+                    return;
+                }
 
                 long now = System.currentTimeMillis();
                 if (!echo.acceptInbound(hash, now)) return;
@@ -761,7 +805,15 @@ public final class SyncEngine {
         String plat = obj.optString("platform", "");
         if (isSelfSender(devId, dev, localDevId, localDev)) return;
         if (!isAddressedToMe(obj.optString("target_device_id", ""), obj.optString("target_device", ""), localDevId, localDev)) return;
-        if ("otp".equals(inner.kind) || obj.optBoolean("ephemeral", false)) return;
+        if ("otp".equals(inner.kind) || obj.optBoolean("ephemeral", false)) {
+            if ("otp".equals(inner.kind) && inner.text != null && !inner.text.trim().isEmpty()) {
+                String code = inner.text.trim();
+                lastOtp = new LastOtp(code, dev, System.currentTimeMillis(), false, true);
+                if (appCtx != null && SyncPrefs.isRemoteOverwrite(appCtx)) writeClipboardText(code);
+                notifyListeners();
+            }
+            return;
+        }
 
         long now = System.currentTimeMillis();
         long hubTime = ClipFormat.parseIso8601(obj.optString("created_at", ""), now);
