@@ -42,7 +42,13 @@ public final class FileProvider extends ContentProvider {
     }
 
     private void loadRoots(Context context, ProviderInfo info) {
-        try (XmlResourceParser xml = info.loadXmlMetaData(context.getPackageManager(), META_PATHS)) {
+        ProviderInfo resolved = info;
+        if (resolved.metaData == null && resolved.authority != null) {
+            ProviderInfo withMeta = context.getPackageManager()
+                    .resolveContentProvider(resolved.authority, PackageManager.GET_META_DATA);
+            if (withMeta != null) resolved = withMeta;
+        }
+        try (XmlResourceParser xml = resolved.loadXmlMetaData(context.getPackageManager(), META_PATHS)) {
             if (xml == null) throw new IllegalArgumentException("Missing " + META_PATHS);
             int type;
             while ((type = xml.next()) != XmlResourceParser.END_DOCUMENT) {
