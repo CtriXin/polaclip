@@ -64,6 +64,16 @@ namespace PolaClip
             }
         }
 
+        /// Stops accepting frames but lets the writer drain what is already queued (used to flush a final `revoked` frame).
+        public void CloseAfterDrain()
+        {
+            lock (gate)
+            {
+                closed = true;
+                Monitor.PulseAll(gate);
+            }
+        }
+
         public void Close()
         {
             lock (gate)

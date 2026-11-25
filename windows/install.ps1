@@ -3,12 +3,17 @@
 #   -AutoStart : also start with Windows (HKCU Run key).
 #   -Uninstall : stop, remove the install dir, shortcut and Run key. Settings in %APPDATA%\PolaClip are kept
 #                unless -Purge is given.
-# Never touches Clipline / Pegline (different folder, exe name, mutex, settings and Run value).
+#   -RetireClipline : safely take the old Clipline / Pegline out of service (see Retire-OldClipline below):
+#                stop the process, drop its Run value, MOVE (never delete) its %LOCALAPPDATA% folder into
+#                %TEMP%\trash-clipline-retired-<timestamp>\. Its settings in %APPDATA% are never touched.
+# Without -RetireClipline this script never touches Clipline / Pegline (different folder, exe, mutex, settings, Run value).
+# Messages are ASCII on purpose: Windows PowerShell 5.1 misreads BOM-less UTF-8 scripts on Chinese (GBK) systems.
 param(
   [switch]$AutoStart,
   [switch]$Uninstall,
   [switch]$Purge,
-  [switch]$NoLaunch
+  [switch]$NoLaunch,
+  [switch]$RetireClipline
 )
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -26,6 +31,42 @@ function Stop-PolaClip {
   }
 }
 
+function Retire-OldClipline {
+  $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+  $trash = Join-Path $env:TEMP ("trash-clipline-retired-" + $stamp)
+  $retired = 0
+  foreach ($name in @("Clipline", "Pegline")) {
+    # 1. Stop a running copy (polite close first, then force as the last resort).
+    Get-Process -Name $name -ErrorAction SilentlyContinue | ForEach-Object {
+      Write-Host "Stopping $name (pid $($_.Id)) ..."
+      try { $_.CloseMainWindow() | Out-Null } catch {}
+      if (-not $_.WaitForExit(2000)) { try { $_ | Stop-Process -Force } catch {} }
+    }
+    # 2. Remove its start-with-Windows entry (only the value named exactly Clipline / Pegline).
+    $prop = Get-ItemProperty -Path $runKey -Name $name -ErrorAction SilentlyContinue
+    if ($prop -ne $null) {
+      Remove-ItemProperty -Path $runKey -Name $name -ErrorAction SilentlyContinue
+      Write-Host "Removed autostart entry '$name'."
+      $retired++
+    }
+    # 3. Move (never delete) its program folder out of the way. %APPDATA% settings are left alone.
+    $dir = Join-Path $env:LOCALAPPDATA $name
+    if (Test-Path -LiteralPath $dir) {
+      Start-Sleep -Milliseconds 400
+      try {
+        New-Item -ItemType Directory -Force $trash | Out-Null
+        Move-Item -LiteralPath $dir -Destination (Join-Path $trash $name)
+        Write-Host "Moved $dir -> $trash\$name"
+        $retired++
+      } catch {
+        Write-Host "WARNING: could not move $dir ($($_.Exception.Message)). It was left in place; nothing was deleted."
+      }
+    }
+  }
+  if ($retired -eq 0) { Write-Host "No old Clipline / Pegline found - nothing to retire." }
+  else { Write-Host "Old Clipline retired. Its settings in %APPDATA% were not touched; the moved folder is in $trash (safe to delete later)." }
+}
+
 if ($Uninstall) {
   Stop-PolaClip
   Remove-ItemProperty -Path $runKey -Name "PolaClip" -ErrorAction SilentlyContinue
@@ -35,6 +76,8 @@ if ($Uninstall) {
   Write-Host "PolaClip removed. (Settings kept in $configDir unless -Purge.)"
   return
 }
+
+if ($RetireClipline) { Retire-OldClipline }
 
 # 1. Build when there is no fresh binary next to this script.
 $built = Join-Path $PSScriptRoot "build\PolaClip.exe"

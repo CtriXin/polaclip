@@ -66,6 +66,13 @@ namespace PolaClip
             sync.MigrateTokenOnStartup();
             sync.OnRemote = c => Dispatch(() => HandleRemote(c));
             sync.Changed += delegate { Dispatch(drawer.Refresh); };
+            // The host disconnected this device: sync is already stopped (no auto-reconnect). Say so discreetly — the
+            // status is also in Settings -> 跨设备同步. BreathOnly / Silent show nothing on screen.
+            sync.OnRevoked = status => Dispatch(() =>
+            {
+                if (Privacy.Mode == SyncFeedbackMode.Capsule)
+                    capsule.Present(PreferredZone(), SyncProtocol.RevokedStatus, 2600);
+            });
             sync.StartIfEnabled();
 
             zipper.StateChanged += OnZipperState;

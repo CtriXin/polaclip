@@ -32,6 +32,7 @@ namespace PolaClip
         readonly TextBox hubBox = new TextBox { Margin = new Thickness(0, 2, 0, 6) };
         readonly PasswordBox tokenBox = new PasswordBox { Margin = new Thickness(0, 2, 0, 6) };
         readonly TextBox deviceBox = new TextBox { Margin = new Thickness(0, 2, 0, 6) };
+        readonly TextBox pairBox = new TextBox { Margin = new Thickness(0, 0, 8, 0), VerticalContentAlignment = VerticalAlignment.Center, Height = 30, ToolTip = "粘贴 polaclip:// 或 clipsync:// 配对码、Hub 链接（含 /#pair=…）或 JSON" };
 
         public static void ShowSingleton(Controller ctl, int tab)
         {
@@ -165,17 +166,36 @@ namespace PolaClip
             root.Children.Add(roleRow);
             root.Children.Add(devicesPanel);
 
-            var btnRow = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
-            btnRow.Children.Add(MakeBtn("粘贴配对码", () =>
+            // 1-click pairing: the prominent button reads the clipboard; the box next to it takes a typed / pasted code too.
+            root.Children.Add(new TextBlock { Text = "配对码", FontSize = 11.5, Foreground = Brushes.Gray, Margin = new Thickness(0, 4, 0, 2) });
+            var pairRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 6) };
+            var importClip = new Button
             {
-                try
-                {
-                    string clip = Clipboard.ContainsText() ? Clipboard.GetText() : "";
-                    if (sync.ImportPairing(clip)) { RefreshSyncFromModel(); feedbackLabel.Text = "已配对并连接"; }
-                    else feedbackLabel.Text = "剪贴板中没有有效的 polaclip:// 配对码";
-                }
-                catch (Exception) { feedbackLabel.Text = "读取剪贴板失败"; }
-            }));
+                Content = "从剪贴板导入配对码",
+                Padding = new Thickness(14, 5, 14, 5),
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                Background = new SolidColorBrush(Color.FromRgb(0x09, 0x69, 0xDA)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x07, 0x55, 0xB0)),
+                Height = 30
+            };
+            importClip.Click += delegate
+            {
+                string clip = "";
+                try { clip = Clipboard.ContainsText() ? Clipboard.GetText() : ""; }
+                catch (Exception) { feedbackLabel.Text = "读取剪贴板失败，请重试或把配对码粘贴到左侧输入框"; return; }
+                DoImport(clip, "剪贴板中没有有效的配对码（支持 polaclip:// 、clipsync:// 、/#pair=… 链接或 JSON）");
+            };
+            DockPanel.SetDock(importClip, Dock.Right);
+            pairRow.Children.Add(importClip);
+            var pairImport = new Button { Content = "导入", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 0), Height = 30 };
+            pairImport.Click += delegate { DoImport(pairBox.Text, "输入框中没有有效的配对码"); };
+            DockPanel.SetDock(pairImport, Dock.Right);
+            pairRow.Children.Add(pairImport);
+            pairRow.Children.Add(pairBox);
+            root.Children.Add(pairRow);
+
+            var btnRow = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
             btnRow.Children.Add(MakeBtn("复制配对码", () =>
             {
                 if (string.IsNullOrEmpty(sync.Token)) { feedbackLabel.Text = "请先配置或开启本机作主机"; return; }
@@ -185,6 +205,9 @@ namespace PolaClip
             }));
             btnRow.Children.Add(MakeBtn("打开网页端", () => { try { Process.Start(sync.PairingWebURL); } catch (Exception) { } }));
             btnRow.Children.Add(MakeBtn("安装 Tailscale ↗", () => { try { Process.Start("https://tailscale.com/download"); } catch (Exception) { } }));
+            var leave = MakeBtn("退出同步并清除配对", ConfirmLeave);
+            leave.Foreground = new SolidColorBrush(Color.FromRgb(0xCF, 0x22, 0x2E));
+            btnRow.Children.Add(leave);
             root.Children.Add(btnRow);
             root.Children.Add(guideLabel);
             root.Children.Add(feedbackLabel);
@@ -212,6 +235,38 @@ namespace PolaClip
             clientRadio.Checked += (s, e) => { if (!loading) { sync.HostMode = false; RefreshSyncFromModel(); } };
             hostRadio.Checked += (s, e) => { if (!loading) { sync.HostMode = true; RefreshSyncFromModel(); } };
             return root;
+        }
+
+        void DoImport(string text, string failMessage)
+        {
+            if (sync.ImportPairing(text))
+            {
+                pairBox.Text = "";
+                RefreshSyncFromModel();
+                feedbackLabel.Text = "已配对并连接";
+            }
+            else feedbackLabel.Text = failMessage;
+        }
+
+        void ConfirmLeave()
+        {
+            var r = MessageBox.Show(this,
+                "将停止同步，并清除本机保存的 Hub 地址、访问 Token 与在线设备列表。\n之后需要重新导入配对码才能再次同步。\n\n确定退出同步并清除配对吗？",
+                "退出同步并清除配对", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
+            if (r != MessageBoxResult.OK) return;
+            sync.LeaveSyncGroup();
+            RefreshSyncFromModel();
+            feedbackLabel.Text = SyncProtocol.LeftStatus;
+        }
+
+        void ConfirmKick(RemoteDevice dev)
+        {
+            var r = MessageBox.Show(this, "断开 " + dev.Name + "？它将停止同步，需要重新配对才能再次加入。", "断开设备",
+                MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+            if (r != MessageBoxResult.OK) return;
+            feedbackLabel.Text = "正在断开 " + dev.Name + "…";
+            sync.KickDevice(dev.Key, ok => Dispatcher.BeginInvoke(new Action(() =>
+                feedbackLabel.Text = ok ? "已断开 " + dev.Name : dev.Name + " 已不在线，或主机不支持断开")));
         }
 
         Button MakeBtn(string text, Action onClick)
@@ -250,21 +305,31 @@ namespace PolaClip
             devicesPanel.Children.Clear();
             foreach (var dev in sync.OnlineDevices)
             {
+                var item = new StackPanel { Orientation = Orientation.Horizontal };
+                bool isSelf = !SyncProtocol.CanKick(dev, sync.DeviceId, sync.DeviceName);
+                item.Children.Add(new TextBlock { Text = DeviceStyle.Glyph(dev.Platform, dev.Name) + " " + dev.Name + (isSelf ? "（本机）" : ""), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+                if (!isSelf)
+                {
+                    var captured = dev;
+                    var kick = new Button { Content = "断开", FontSize = 11, Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(8, 0, 0, 0), Foreground = new SolidColorBrush(Color.FromRgb(0xCF, 0x22, 0x2E)) };
+                    kick.Click += delegate { ConfirmKick(captured); };
+                    item.Children.Add(kick);
+                }
                 devicesPanel.Children.Add(new Border
                 {
                     CornerRadius = new CornerRadius(10),
                     Background = new SolidColorBrush(Color.FromArgb(26, 9, 105, 218)),
                     Padding = new Thickness(8, 2, 8, 2),
                     Margin = new Thickness(0, 0, 6, 4),
-                    Child = new TextBlock { Text = DeviceStyle.Glyph(dev.Platform, dev.Name) + " " + dev.Name, FontSize = 11.5 }
+                    Child = item
                 });
             }
             if (sync.HostMode)
                 guideLabel.Text = sync.HasTailscale ? "已检测到 Tailscale：复制配对码粘贴到其他设备即可互通。" : "同 Wi-Fi 可直连；跨网建议装免费 Tailscale 组网。";
             else if (string.IsNullOrEmpty(sync.Token) || string.IsNullOrEmpty(sync.HubURL))
-                guideLabel.Text = "在另一台电脑点「复制配对码」，再回这里点「粘贴配对码」；手机端用相机扫码。";
+                guideLabel.Text = "在另一台设备复制配对码后，点上方「从剪贴板导入配对码」即可；手机端用相机扫码。";
             else
-                guideLabel.Text = "已配对。手机可用相机扫 Mac 端二维码，或点「打开网页端」查看同步记录。";
+                guideLabel.Text = "已配对。" + (sync.HubSupportsTargets ? "主机支持定向发送。" : "") + "手机可用相机扫 Mac 端二维码，或点「打开网页端」查看同步记录。";
         }
 
         // ------------------------------------------------------------------ preferences tab

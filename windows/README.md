@@ -18,8 +18,13 @@ Standalone client that installs **side by side** with Clipline / Pegline.
 .\build.ps1                 # -> build\PolaClip.exe   (csc.exe from .NET Framework 4.x)
 .\install.ps1               # build if needed, install to %LOCALAPPDATA%\PolaClip, Start Menu shortcut, launch
 .\install.ps1 -AutoStart    # ... and start with Windows
+.\install.ps1 -AutoStart -RetireClipline   # ... and safely retire an old Clipline / Pegline (see below)
 .\uninstall.ps1 [-Purge]    # remove (keep / delete %APPDATA%\PolaClip)
 ```
+
+Double-click bundle: `Install-PolaClip.cmd` (= `install.ps1 -AutoStart -RetireClipline`) / `Uninstall-PolaClip.cmd`, with
+`使用说明.txt`. `-RetireClipline` stops `Clipline` / `Pegline`, removes their `HKCU\…\Run` values and **moves** (never deletes)
+`%LOCALAPPDATA%\Clipline|Pegline` to `%TEMP%\trash-clipline-retired-<timestamp>\`; `%APPDATA%` settings are never touched.
 
 ## Use
 
@@ -59,6 +64,16 @@ Capsules never show a thumbnail, an excerpt or a code. The digits appear in the 
 * The embedded Host hub authenticates **before** reading a body, requires `0 ≤ Content-Length ≤ 16 MiB` (`400` / `413`; chunked → `411`),
   keeps `ephemeral` / `otp` clips out of history, and writes SSE from one bounded outbox + writer thread per subscriber with a
   `SendTimeout`, so a stalled phone can't block the others.
+
+### Protocol v2.1 (kick / leave / revoked, one-click pairing)
+
+* `event: revoked` (kicked by the host, or token reset): sync stops immediately and **does not reconnect**; hub + token are kept so
+  the user can re-pair deliberately; status reads 「已被主机断开连接」 (+ a discreet capsule unless privacy mode is BreathOnly / Silent).
+* `CrossSync.KickDevice(id, done)` → `POST /api/devices/kick {"device_id":…}` (Bearer); `LeaveSyncGroup()` stops sync and clears
+  hub URL, DPAPI token, last-working hub, sticky target and the device list. The embedded Windows host implements kick too and
+  advertises it in `/api/health` (`features` incl. `target_device`, `kick`); client side reads `features` from the hub it connects to.
+* Settings → 跨设备同步: 「从剪贴板导入配对码」 (accepts `polaclip://pair?hub=…&token=…`, `polaclip://<b64>`, `clipsync://<b64>`,
+  `…/#pair=<token>`, JSON), online devices with 「断开」, and 「退出同步并清除配对」 (confirmed). Pure logic: `src/SyncProtocol.cs`.
 
 ## Verify on macOS / Linux
 

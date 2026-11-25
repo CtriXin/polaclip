@@ -20,34 +20,6 @@ namespace PolaClip
         Error
     }
 
-    class RemoteDevice
-    {
-        public string Id = "";
-        public string Name;
-        public string Platform;
-
-        /// The key the UI filters / targets by: the hub's device id, or the name when it gave none.
-        public string Key { get { return string.IsNullOrEmpty(Id) ? Name : Id; } }
-
-        public string Icon
-        {
-            get { return IconFor(Platform); }
-        }
-
-        public static string IconFor(string platform)
-        {
-            switch ((platform ?? "").ToLowerInvariant())
-            {
-                case "macos": return "[Mac]";
-                case "windows": return "[Win]";
-                case "ios": return "[iOS]";
-                case "android": return "[And]";
-                case "web": return "[Web]";
-                default: return "[Sync]";
-            }
-        }
-    }
-
     /// A clip that arrived from another device (text, image, or an ephemeral one-time code).
     sealed class RemoteClip
     {
@@ -94,6 +66,14 @@ namespace PolaClip
         public string ErrorText { get; private set; }
         public List<RemoteDevice> OnlineDevices { get; private set; }
 
+        /// A persistent status line that survives "sync is off": "已被主机断开连接" after a kick, "已退出同步并清除配对" after leaving.
+        /// Cleared the next time sync is switched on or a pairing code is imported.
+        public string Notice { get; private set; }
+        /// Does the connected hub understand targeted sends? (`/api/health` -> features contains "target_device"; v1 hubs: false.)
+        public bool HubSupportsTargets { get; private set; }
+        /// Raised on a worker thread when the hub revoked this device (kicked it / reset the token). Argument: the status text.
+        public Action<string> OnRevoked;
+
         public event Action Changed;
         /// Raised on a worker thread for every clip another device sent to us.
         public Action<RemoteClip> OnRemote;
@@ -107,6 +87,7 @@ namespace PolaClip
             OnlineDevices = new List<RemoteDevice>();
             State = SyncState.Disabled;
             ErrorText = "";
+            Notice = "";
             BootstrapDefaults();
             try
             {
@@ -180,7 +161,7 @@ namespace PolaClip
         public bool Enabled
         {
             get { return Settings.Get("sync.enabled"); }
-            set { Settings.Set("sync.enabled", value); if (value) Restart(); else Stop(); }
+            set { Settings.Set("sync.enabled", value); if (value) { Notice = ""; Restart(); } else Stop(); }
         }
 
         public bool HostMode
@@ -304,7 +285,7 @@ namespace PolaClip
         {
             get
             {
-                if (!Enabled) return Loc.L("Off", "Desactivado", "未开启");
+                if (!Enabled) return string.IsNullOrEmpty(Notice) ? Loc.L("Off", "Desactivado", "未开启") : Notice;
                 switch (State)
                 {
                     case SyncState.Connected:
@@ -374,63 +355,20 @@ namespace PolaClip
             }
         }
 
-        static string ExtractPairParam(string rawPart)
-        {
-            if (string.IsNullOrEmpty(rawPart)) return null;
-            foreach (var kv in rawPart.Split('&'))
-            {
-                int idx = kv.IndexOf('=');
-                if (idx > 0 && kv.Substring(0, idx) == "pair")
-                {
-                    string tok = Uri.UnescapeDataString(kv.Substring(idx + 1)).Trim();
-                    if (!string.IsNullOrWhiteSpace(tok)) return tok;
-                }
-            }
-            return null;
-        }
-
+        /// Imports a pairing code (polaclip://, clipsync://, JSON, or a hub link with /#pair=<token>) and connects.
+        /// Returns false — changing nothing — when the text is not a valid code.
         public bool ImportPairing(string raw)
         {
-            string s = (raw ?? "").Trim();
-            // polaclip:// is our own scheme; clipsync:// is what hub-generated QR codes carry (same payload).
-            string scheme = s.StartsWith("polaclip://", StringComparison.OrdinalIgnoreCase) ? "polaclip://"
-                          : s.StartsWith("clipsync://", StringComparison.OrdinalIgnoreCase) ? "clipsync://" : null;
-            if (scheme != null)
-            {
-                try
-                {
-                    byte[] data = Convert.FromBase64String(s.Substring(scheme.Length));
-                    var dict = json.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(data));
-                    string hub = dict != null && dict.ContainsKey("hub") ? Convert.ToString(dict["hub"]) : "";
-                    string tok = dict != null && dict.ContainsKey("token") ? Convert.ToString(dict["token"]) : "";
-                    if (string.IsNullOrWhiteSpace(hub) || string.IsNullOrWhiteSpace(tok)) return false;
-                    Settings.Set("sync.hostMode", false);
-                    HubURL = hub;
-                    Token = tok;
-                    Settings.Set("sync.enabled", true);
-                    Restart();
-                    return true;
-                }
-                catch (Exception) { return false; }
-            }
-            try
-            {
-                var uri = new Uri(s);
-                string tok = ExtractPairParam(uri.Fragment.TrimStart('#'))
-                          ?? ExtractPairParam(uri.Query.TrimStart('?'));
-                if (!string.IsNullOrWhiteSpace(tok))
-                {
-                    string baseUrl = uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
-                    Settings.Set("sync.hostMode", false);
-                    HubURL = baseUrl;
-                    Token = tok;
-                    Settings.Set("sync.enabled", true);
-                    Restart();
-                    return true;
-                }
-            }
-            catch (Exception) { }
-            return false;
+            var info = SyncProtocol.ParsePairing(raw);
+            if (info == null) return false;
+            Settings.Set("sync.hostMode", false);
+            HubURL = info.Hub;
+            Token = info.Token;
+            LastWorkingHub = "";
+            Notice = "";
+            Settings.Set("sync.enabled", true);
+            Restart();
+            return true;
         }
 
         public void StartIfEnabled()
@@ -452,7 +390,7 @@ namespace PolaClip
             if (HostMode)
             {
                 if (string.IsNullOrWhiteSpace(Token)) Token = GenerateToken();
-                localHub = new LocalWindowsHub(HostPort, Token);
+                localHub = new LocalWindowsHub(HostPort, Token) { OwnerDeviceId = DeviceId };
                 if (!localHub.Start())
                 {
                     State = SyncState.Error;
@@ -473,6 +411,7 @@ namespace PolaClip
 
             State = SyncState.Connecting;
             ErrorText = "";
+            Notice = "";
             Notify();
 
             cts = new CancellationTokenSource();
@@ -493,6 +432,125 @@ namespace PolaClip
         public void Stop()
         {
             StopInternal(true);
+        }
+
+        // ------------------------------------------------------------------ Protocol v2.1: revoked / kick / leave
+
+        /// Adapts the engine's settings to the pure rules in SyncProtocol (writes settings only, never restarts/stops).
+        sealed class GroupStore : ISyncGroupStore
+        {
+            readonly CrossSync o;
+            public GroupStore(CrossSync owner) { o = owner; }
+            public bool Enabled { get { return Settings.Get("sync.enabled"); } set { Settings.Set("sync.enabled", value); } }
+            public string HubURL { get { return o.HubURL; } set { o.HubURL = value; } }
+            public string Token { get { return o.Token; } set { o.Token = value; } }
+            public string LastWorkingHub { get { return o.LastWorkingHub; } set { o.LastWorkingHub = value; } }
+            public string StickyTargetId { get { return o.StickyTargetId; } set { o.StickyTargetId = value; } }
+            public string StickyTargetName { get { return o.StickyTargetName; } set { o.StickyTargetName = value; } }
+            public string Notice { get { return o.Notice; } set { o.Notice = value; } }
+            public void ClearOnlineDevices() { lock (o.stateLock) { o.OnlineDevices = new List<RemoteDevice>(); } }
+        }
+
+        /// The hub sent `event: revoked` (we were kicked, or the token was reset): stop at once, never auto-reconnect,
+        /// keep hub + token for a deliberate re-pair, and tell the user.
+        void HandleRevoked(string reason)
+        {
+            LogDiag("revoked by hub: " + reason);
+            string status = SyncProtocol.ApplyRevoked(new GroupStore(this), reason);
+            lock (pendingOutbound) { pendingOutbound.Clear(); }
+            StopInternal(false);
+            lock (stateLock) { State = SyncState.Error; ErrorText = status; }
+            Notify();
+            var cb = OnRevoked;
+            if (cb != null) { try { cb(status); } catch (Exception) { } }
+        }
+
+        /// 退出同步并清除配对: stops sync, forgets hub, token (DPAPI setting), sticky target and the device list.
+        public void LeaveSyncGroup()
+        {
+            SyncProtocol.ApplyLeave(new GroupStore(this));
+            Interlocked.Exchange(ref lastClipId, 0);
+            lock (pendingOutbound) { pendingOutbound.Clear(); }
+            StopInternal(false);
+            lock (stateLock) { State = SyncState.Disabled; ErrorText = ""; }
+            HubSupportsTargets = false;
+            LogDiag("left sync group");
+            Notify();
+        }
+
+        /// Disconnects one remote device (POST /api/devices/kick, Bearer auth; a host kicks on its own embedded hub).
+        /// <paramref name="done"/> (may be null) runs on a worker thread with true when the hub kicked at least one device.
+        public void KickDevice(string deviceId, Action<bool> done)
+        {
+            string id = (deviceId ?? "").Trim();
+            if (id.Length == 0 || string.Equals(id, DeviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                if (done != null) done(false);   // never kick ourselves
+                return;
+            }
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                bool ok = false;
+                try { ok = KickCore(id); }
+                catch (Exception ex) { LogDiag("kick fail: " + ex.Message); }
+                if (ok)
+                {
+                    lock (stateLock) { OnlineDevices = SyncProtocol.WithoutDevice(OnlineDevices, id); }
+                    Notify();
+                }
+                if (done != null) { try { done(ok); } catch (Exception) { } }
+            });
+        }
+
+        bool KickCore(string id)
+        {
+            var hub = localHub;
+            if (HostMode && hub != null) return hub.Kick(id) > 0;
+            string tok = Token;
+            if (string.IsNullOrEmpty(tok)) return false;
+            var targets = new List<string>();
+            lock (stateLock) { if (!string.IsNullOrEmpty(activeHubURL)) targets.Add(activeHubURL); }
+            foreach (var c in OrderedCandidates()) if (!targets.Contains(c)) targets.Add(c);
+            byte[] body = Encoding.UTF8.GetBytes(SyncProtocol.KickBody(id));
+            foreach (var baseUrl in targets)
+            {
+                try
+                {
+                    var req = CreateRequest(baseUrl + "/api/devices/kick", "POST", tok, 8000);
+                    req.ContentType = "application/json";
+                    req.ContentLength = body.Length;
+                    using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                        return SyncProtocol.ParseKicked(rd.ReadToEnd()) > 0;
+                }
+                catch (WebException ex)
+                {
+                    LogDiag("kick (" + baseUrl + ") " + ex.Message);
+                    var r = ex.Response as HttpWebResponse;
+                    // 404 = an older hub without kick support; 401/403 = we are not allowed to. Neither gets better on another URL.
+                    if (r != null && (int)r.StatusCode >= 400 && (int)r.StatusCode < 500) return false;
+                }
+            }
+            return false;
+        }
+
+        /// Reads `/api/health` once per connection: does the hub advertise `target_device` (Protocol v2.1 targeted sends)?
+        void ProbeFeatures(string baseUrl, string tok)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                bool ok = false;
+                try
+                {
+                    var req = CreateRequest(baseUrl + "/api/health", "GET", tok, 5000);
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                        ok = SyncProtocol.HealthSupportsTargets(rd.ReadToEnd());
+                }
+                catch (Exception) { }
+                if (ok != HubSupportsTargets) { HubSupportsTargets = ok; Notify(); }
+            });
         }
 
         void StopInternal(bool notify)
@@ -715,20 +773,24 @@ namespace PolaClip
                         if (!isHost) LastWorkingHub = baseUrl;
                         LogDiag("SSE connected " + baseUrl);
                         Notify();
+                        ProbeFeatures(baseUrl, tok);
                         FlushPendingOutbound();
 
                         using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                         {
-                            string eventType = "";
+                            var parser = new SyncProtocol.SseLineParser();
                             string line;
                             while (!ct.IsCancellationRequested && (line = reader.ReadLine()) != null)
                             {
-                                if (line.StartsWith("event:"))
-                                    eventType = line.Substring(6).Trim();
-                                else if (line.StartsWith("data:"))
-                                    HandleEvent(eventType, line.Substring(5).Trim(), dev, devId, baseUrl, tok);
-                                else if (line.Length == 0)
-                                    eventType = "";
+                                var frame = parser.Feed(line);
+                                if (frame == null) continue;
+                                if (frame.Type == "revoked")
+                                {
+                                    // The host disconnected us: stop for good — no reconnect, no backoff loop.
+                                    HandleRevoked(SyncProtocol.ParseRevokedReason(frame.Data));
+                                    return;
+                                }
+                                HandleEvent(frame.Type, frame.Data, dev, devId, baseUrl, tok);
                             }
                         }
                     }
@@ -1086,6 +1148,11 @@ namespace PolaClip
             return true;
         }
 
+        public const string HealthJson = "{\"ok\":true,\"app\":\"PolaClip\",\"protocol\":3,\"features\":[\"target_device\",\"otp\",\"meta\",\"ephemeral\",\"kick\"]}";
+
+        /// This machine's own device id: it is never kicked from its own hub.
+        public string OwnerDeviceId = "";
+
         public LocalWindowsHub(int port, string token)
         {
             this.port = port;
@@ -1182,7 +1249,7 @@ namespace PolaClip
 
                 if (path == "/api/health")
                 {
-                    WriteResp(stream, "200 OK", "application/json", Encoding.UTF8.GetBytes("{\"ok\":true}"));
+                    WriteResp(stream, "200 OK", "application/json", Encoding.UTF8.GetBytes(HealthJson));
                     return;
                 }
                 if (path == "/")
@@ -1279,6 +1346,10 @@ namespace PolaClip
                 else if (method == "POST" && path == "/api/clip")
                 {
                     HandlePost(stream, headers, body);
+                }
+                else if (method == "POST" && path == "/api/devices/kick")
+                {
+                    HandleKick(stream, body);
                 }
                 else if (method == "GET" && path == "/api/events")
                 {
@@ -1423,6 +1494,52 @@ namespace PolaClip
             }
             BroadcastClip(entry);
             WriteResp(stream, "200 OK", "application/json", Encoding.UTF8.GetBytes("{\"duplicate\":false}"));
+        }
+
+        void HandleKick(Stream stream, byte[] body)
+        {
+            Dictionary<string, string> obj = SyncProtocol.ParseFlatJson(Encoding.UTF8.GetString(body ?? new byte[0]));
+            string id = "", name = "";
+            if (obj != null)
+            {
+                string v;
+                if (obj.TryGetValue("device_id", out v)) id = (v ?? "").Trim();
+                if (obj.TryGetValue("device", out v)) name = (v ?? "").Trim();
+            }
+            if (id.Length == 0 && name.Length == 0)
+            {
+                WriteResp(stream, "400 Bad Request", "application/json", Encoding.UTF8.GetBytes("{\"error\":\"device_id or device required\"}"));
+                return;
+            }
+            int n = Kick(id.Length > 0 ? id : name);
+            WriteResp(stream, "200 OK", "application/json", Encoding.UTF8.GetBytes("{\"kicked\":" + n + "}"));
+        }
+
+        /// Sends `event: revoked` to every non-owner subscriber whose device id (or, lacking one, name) matches, then
+        /// closes its stream once the frame is flushed. Returns how many were kicked.
+        public int Kick(string idOrName)
+        {
+            string key = (idOrName ?? "").Trim();
+            if (key.Length == 0) return 0;
+            List<Sub> matched;
+            List<Dictionary<string, string>> devs;
+            lock (syncLock)
+            {
+                matched = subs.Where(s =>
+                    !(OwnerDeviceId.Length > 0 && string.Equals(s.DeviceId, OwnerDeviceId, StringComparison.OrdinalIgnoreCase)) &&
+                    (string.Equals(s.DeviceId, key, StringComparison.OrdinalIgnoreCase) ||
+                     (string.IsNullOrEmpty(s.DeviceId) && string.Equals(s.Device, key, StringComparison.OrdinalIgnoreCase)))).ToList();
+                foreach (var m in matched) subs.Remove(m);
+                devs = DevicesListLocked();
+            }
+            foreach (var m in matched)
+            {
+                string payload = "{\"reason\":\"kicked_by_host\"" + (string.IsNullOrEmpty(m.DeviceId) ? "" : ",\"device_id\":" + SyncProtocol.JsonString(m.DeviceId)) + "}";
+                m.Queue.Enqueue(Encoding.UTF8.GetBytes("event: revoked\ndata: " + payload + "\n\n"));
+                m.Queue.CloseAfterDrain();   // the writer thread flushes the frame, then closes the socket
+            }
+            if (matched.Count > 0) SendAll("event: devices\ndata: " + json.Serialize(devs) + "\n\n");
+            return matched.Count;
         }
 
         void HandleSSE(TcpClient client, Stream stream, Dictionary<string, string> headers, Dictionary<string, string> query)

@@ -16,7 +16,7 @@ $refs = @(
   "/r:System.dll", "/r:System.Core.dll", "/r:System.Security.dll", "/r:System.Web.Extensions.dll"
 )
 
-& $csc /nologo /target:winexe /optimize+ /out:build\PolaClip.exe /win32icon:assets\PolaClip.ico /win32manifest:src\app.manifest $refs (Get-ChildItem src\*.cs).FullName
+& $csc /nologo /target:winexe /optimize+ /codepage:65001 /out:build\PolaClip.exe /win32icon:assets\PolaClip.ico /win32manifest:src\app.manifest $refs (Get-ChildItem src\*.cs).FullName
 if ($LASTEXITCODE) { throw "Build failed" }
 Copy-Item assets\PolaClip.ico build\PolaClip.ico -Force
 Write-Host "Built $(Resolve-Path build\PolaClip.exe)"
