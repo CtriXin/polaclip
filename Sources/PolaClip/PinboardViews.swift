@@ -411,7 +411,7 @@ struct PinboardSettingsSection: View {
         } header: {
             Text("常驻分组（Pinboard）")
         } footer: {
-            Text("常驻内容用 AES-GCM 加密保存在 ~/Library/Application Support/PolaClip（密钥文件 0600，不访问钥匙串、不弹系统授权框），退出与重启后依然保留。「密钥」分组中的条目始终显示为未显影 CONFIDENTIAL，复制时带 Concealed 标记。")
+            Text("常驻内容用 AES-GCM 加密保存在 ~/Library/Application Support/PolaClip（签名版密钥由系统钥匙串安全保护且不弹授权框，开发版回退 0600 文件），退出与重启后依然保留。「密钥」分组中的条目始终显示为未显影 CONFIDENTIAL，复制时带 Concealed 标记。")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

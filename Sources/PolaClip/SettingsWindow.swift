@@ -823,6 +823,13 @@ struct SyncTab: View {
         }
     }
 
+    /// Whether this Mac already has a pairing an import would replace.
+    private var hasExistingPairing: Bool {
+        sync.hostMode || sync.e2eeActive
+            || !sync.hubURL.trimmingCharacters(in: .whitespaces).isEmpty
+            || !sync.token.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     private func importFromClipboard() {
         let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if clip.isEmpty {
@@ -849,6 +856,14 @@ struct SyncTab: View {
                 pasteResult = lan.hosts.isEmpty ? "这是 6 位配对码：请先在上方找到主机后点「连接」" : "请在上方选择要连接的主机"
             }
             return
+        }
+        // Same gate as a polaclip:// link (A1): show the full target, E2EE vs
+        // plaintext, any http:// warning and the replace notice; Cancel is default.
+        if let summary = PairingConfirmationSummary(raw: trimmed, alreadyConfigured: hasExistingPairing) {
+            guard PairingConfirmation.confirm(summary) else {
+                pasteResult = "已取消导入配对"
+                return
+            }
         }
         if sync.importPairing(trimmed) {
             let what = sync.e2eeActive ? "E2EE 房间" : "配对码"

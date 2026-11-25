@@ -221,8 +221,14 @@ final class CrossSync: ObservableObject {
     static let deviceNameDebounceSeconds: TimeInterval = 0.8
     private var suppressAutoRestart = false
     private let maxBytes = 10 * 1024 * 1024
-    /// Inbound dedup: every hash seen recently, in either direction.
+    /// Hashes this device just *sent*: a clip bouncing straight back with the
+    /// same content is an echo and is dropped. Inbound clips are NOT recorded
+    /// here, so a legitimate repeat send from another device (A → B → A) lands.
     private var recentHashes: [String: Date] = [:]
+    /// Identity of inbound events already handled (envelope nonce, or hub
+    /// instance + clip id), so one clip arriving over LAN and relay, or replayed
+    /// over SSE, is applied once without swallowing a genuine repeat.
+    private var seenEventKeys: [String: Date] = [:]
     /// Outbound echo suppression (A11): only hashes that just *arrived* from
     /// another device. A local re-copy (A → B → A) is never blocked.
     private var remoteEchoHashes: [String: Date] = [:]
@@ -540,8 +546,8 @@ final class CrossSync: ObservableObject {
     func handleDecryptedClip(_ ev: ClipEvent, _ inner: RelayCrypto.InnerPayload) {
         if let nonce = ev.nonce {
             let key = "nonce:" + nonce
-            guard !seenRecently(key) else { return }
-            markHash(key)
+            guard !seenEvent(key) else { return }
+            markEvent(key)
         }
         let isImage = inner.kind == "image"
         let image = isImage ? inner.contentBytes : nil
@@ -559,15 +565,13 @@ final class CrossSync: ObservableObject {
             onOTP?(code, ttl, sender)
         case .text(let text):
             let hash = Self.computeHash(kind: "text", raw: Data(text.utf8))
-            guard !seenRecently(hash) else { return }
-            markHash(hash)
+            guard !seenRecently(hash) else { return }   // echo of our own send
             markRemoteEcho(hash)
             onRemoteText?(text, sender)
         case .image:
             guard syncImages, let image else { return }
             let hash = Self.computeHash(kind: "image", raw: image)
-            guard !seenRecently(hash) else { return }
-            markHash(hash)
+            guard !seenRecently(hash) else { return }   // echo of our own send
             markRemoteEcho(hash)
             onRemoteImage?(image, sender)
         case .ignoreSelf, .ignoreNotForMe, .ignoreBlocked, .ignoreEmpty:
@@ -697,58 +701,103 @@ final class CrossSync: ObservableObject {
         return "\(shareableHubURL)/#pair=\(encoded)"
     }
 
+    private nonisolated static let pairingStripSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'<>`"))
+
+    /// `polaclip://e2ee?…` relay invites: recognised, but never a hub pairing.
+    nonisolated static func isE2EEInvite(_ raw: String) -> Bool {
+        let s = raw.trimmingCharacters(in: pairingStripSet).lowercased()
+        return s.hasPrefix("polaclip://e2ee?") || s.hasPrefix("polaclip://e2ee/?") || s == "polaclip://e2ee"
+    }
+
+    /// Parses a hub pairing in any accepted shape (same contract as the shared
+    /// vectors in `android/tests/pairing_vectors.tsv`). Every hub must be a
+    /// plain `http`/`https` URL with a host and without userinfo
+    /// (`user@host`, `user:pass@host`); `file:`, `javascript:`, `ftp:` and the
+    /// like are rejected, whichever encoding the pairing arrived in. A pairing
+    /// may carry several comma-separated hubs.
     nonisolated static func parsePairing(_ raw: String) -> (hub: String, token: String)? {
-        let s = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'<>`")))
-        guard !s.isEmpty else { return nil }
-        func decodeBase64Pair(_ b64Raw: String) -> (hub: String, token: String)? {
+        let s = raw.trimmingCharacters(in: pairingStripSet)
+        guard !s.isEmpty, s.count <= 4096, !isE2EEInvite(s) else { return nil }
+        let lower = s.lowercased()
+
+        func decodeBase64(_ b64Raw: String) -> Data? {
             var b64 = b64Raw
                 .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "/")))
                 .replacingOccurrences(of: "-", with: "+")
                 .replacingOccurrences(of: "_", with: "/")
             let rem = b64.count % 4
             if rem != 0 { b64 += String(repeating: "=", count: 4 - rem) }
-            guard let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
-                  let pair = try? JSONDecoder().decode(PairPayload.self, from: data),
-                  !pair.hub.isEmpty, !pair.token.isEmpty else { return nil }
-            return (pair.hub.trimmingCharacters(in: CharacterSet(charactersIn: "/")), pair.token)
+            return Data(base64Encoded: b64, options: .ignoreUnknownCharacters)
         }
-        let lower = s.lowercased()
-        if lower.hasPrefix("\(AppIdentity.urlScheme)://") {
-            if let comps = URLComponents(string: s) {
-                let items = comps.queryItems ?? []
+        func decodeJSON(_ data: Data) -> (hub: String, token: String)? {
+            guard let pair = try? JSONDecoder().decode(PairPayload.self, from: data) else { return nil }
+            return make(hub: pair.hub, token: pair.token)
+        }
+
+        if s.hasPrefix("{") { return decodeJSON(Data(s.utf8)) }
+
+        // "http://host:8765 TOKEN" / two lines: a bare hub URL plus its token.
+        let parts = s.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" || $0 == "\r" }).map(String.init)
+        if parts.count == 2, parts[0].lowercased().hasPrefix("http://") || parts[0].lowercased().hasPrefix("https://") {
+            return make(hub: parts[0], token: parts[1])
+        }
+        guard parts.count == 1 else { return nil }
+
+        for scheme in ["\(AppIdentity.urlScheme)://", "clipsync://"] where lower.hasPrefix(scheme) {
+            let rest = String(s.dropFirst(scheme.count))
+            let restLower = rest.lowercased()
+            if restLower.hasPrefix("pair?") || restLower.hasPrefix("pair/?") {
+                let query = String(rest.drop(while: { $0 != "?" }).dropFirst())
+                let items = URLComponents(string: "x://x?\(query)")?.queryItems ?? []
                 if let hub = items.first(where: { $0.name == "hub" })?.value,
-                   let tok = items.first(where: { $0.name == "token" })?.value, !hub.isEmpty, !tok.isEmpty {
-                    return (hub.trimmingCharacters(in: CharacterSet(charactersIn: "/")), tok)
+                   let tok = items.first(where: { $0.name == "token" })?.value {
+                    return make(hub: hub, token: tok)
                 }
+                if let b64 = items.first(where: { $0.name == "data" })?.value, let data = decodeBase64(b64) {
+                    return decodeJSON(data)
+                }
+                return nil
             }
-            let b64 = String(s.dropFirst("\(AppIdentity.urlScheme)://".count))
-            return decodeBase64Pair(b64)
+            guard let data = decodeBase64(rest) else { return nil }
+            return decodeJSON(data)
         }
-        if lower.hasPrefix("clipsync://") {
-            let b64 = String(s.dropFirst("clipsync://".count))
-            return decodeBase64Pair(b64)
-        }
-        if s.hasPrefix("{"), let data = s.data(using: .utf8),
-           let pair = try? JSONDecoder().decode(PairPayload.self, from: data),
-           !pair.hub.isEmpty, !pair.token.isEmpty {
-            return (pair.hub.trimmingCharacters(in: CharacterSet(charactersIn: "/")), pair.token)
-        }
-        if let comps = URLComponents(string: s), let scheme = comps.scheme, let host = comps.host {
+
+        if let comps = URLComponents(string: s), let scheme = comps.scheme?.lowercased(),
+           scheme == "http" || scheme == "https", let host = comps.host, !host.isEmpty {
             var pairToken: String?
             if let frag = comps.fragment, !frag.isEmpty {
-                pairToken = URLComponents(string: "http://local?\(frag)")?.queryItems?.first(where: { $0.name == "pair" })?.value
+                pairToken = URLComponents(string: "x://x?\(frag)")?.queryItems?.first(where: { $0.name == "pair" })?.value
             }
             if (pairToken ?? "").isEmpty {
                 pairToken = comps.queryItems?.first(where: { $0.name == "pair" })?.value
             }
-            if let tok = pairToken?.trimmingCharacters(in: .whitespacesAndNewlines), !tok.isEmpty {
-                let portPart = comps.port.map { ":\($0)" } ?? ""
-                let pathPart = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                let hub = pathPart.isEmpty ? "\(scheme)://\(host)\(portPart)" : "\(scheme)://\(host)\(portPart)/\(pathPart)"
-                return (hub, tok)
-            }
+            guard let tok = pairToken else { return nil }
+            let portPart = comps.port.map { ":\($0)" } ?? ""
+            let pathPart = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let hub = "\(scheme)://\(host)\(portPart)" + (pathPart.isEmpty ? "" : "/\(pathPart)")
+            return make(hub: hub, token: tok)
         }
         return nil
+    }
+
+    /// nil unless every hub is acceptable and the token is non-empty without whitespace.
+    nonisolated private static func make(hub: String, token: String) -> (hub: String, token: String)? {
+        let tok = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tok.isEmpty, tok.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return nil }
+        let pieces = hub.split(separator: ",")
+        let hubs = pieces.compactMap { normalizeHub(String($0)) }
+        guard !hubs.isEmpty, hubs.count == pieces.count else { return nil }
+        return (hubs.joined(separator: ","), tok)
+    }
+
+    nonisolated static func normalizeHub(_ raw: String) -> String? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let c = URLComponents(string: s), let scheme = c.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = c.host, !host.isEmpty, c.user == nil, c.password == nil else { return nil }
+        // Belt and braces: no '@' anywhere in the authority.
+        let authority = s.dropFirst(scheme.count + 3).prefix(while: { $0 != "/" && $0 != "?" && $0 != "#" })
+        return authority.contains("@") ? nil : s
     }
 
     @discardableResult
@@ -1350,7 +1399,16 @@ final class CrossSync: ObservableObject {
             handleRevoked(reason: obj?["reason"] as? String ?? "kicked_by_host")
         case "clip":
             guard let ev = try? JSONDecoder().decode(ClipEvent.self, from: data) else { return }
-            if let id = ev.id, id > lastClipID { lastClipID = id }
+            if let id = ev.id {
+                // Plaintext hub replays (SSE reconnect) repeat a clip id; a
+                // genuine repeat send gets a new id.
+                if ev.kind != "e2ee" {
+                    let key = "id:\(lastHubInstanceID ?? ""):\(id)"
+                    guard !seenEvent(key) else { return }
+                    markEvent(key)
+                }
+                if id > lastClipID { lastClipID = id }
+            }
             if ev.kind == "e2ee" {
                 let key = e2eeKey.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !key.isEmpty, let nonce = ev.nonce, let ct = ev.ciphertext,
@@ -1379,16 +1437,14 @@ final class CrossSync: ObservableObject {
                 // Codes repeat legitimately, so they skip the hash dedup.
                 onOTP?(code, ttl, sender)
             case .text(let text):
-                guard !seenRecently(evHash) else { return }
-                markHash(evHash)
+                guard !seenRecently(evHash) else { return }   // echo of our own send
                 // The hub's hash and ours agree (same kind\0raw SHA-256); mark
                 // ours too in case an older hub hashed differently.
                 markRemoteEcho(evHash)
                 markRemoteEcho(Self.computeHash(kind: "text", raw: Data(text.utf8)))
                 onRemoteText?(text, sender)
             case .image:
-                guard syncImages, !seenRecently(evHash) else { return }
-                markHash(evHash)
+                guard syncImages, !seenRecently(evHash) else { return }   // echo of our own send
                 markRemoteEcho(evHash)
                 if let b64 = ev.data_base64, let img = Data(base64Encoded: b64), !img.isEmpty {
                     onRemoteImage?(img, sender)
@@ -1426,6 +1482,17 @@ final class CrossSync: ObservableObject {
         let now = Date()
         recentHashes[hash] = now
         recentHashes = recentHashes.filter { now.timeIntervalSince($0.value) <= 20.0 }
+    }
+
+    private func markEvent(_ key: String) {
+        let now = Date()
+        seenEventKeys[key] = now
+        seenEventKeys = seenEventKeys.filter { now.timeIntervalSince($0.value) <= 20.0 }
+    }
+
+    private func seenEvent(_ key: String) -> Bool {
+        guard let ts = seenEventKeys[key] else { return false }
+        return Date().timeIntervalSince(ts) <= 15.0
     }
 
     private func seenRecently(_ hash: String) -> Bool {

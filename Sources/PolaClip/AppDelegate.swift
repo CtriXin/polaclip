@@ -328,10 +328,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             let item = self.store.addText(text, sender: sender, isRemote: true)
             if self.settings.remoteAutoWriteClipboard {
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                pb.setString(text, forType: .string)
-                ClipboardWatcher.ownChangeCount = pb.changeCount
+                let secret = item?.kind == .secret || Secrets.isSecret(text)
+                Self.writeRemoteText(text, concealed: secret)
             }
             if item != nil { self.announce(.remoteArrival(device: self.displayName(sender), isImage: false)) }
         }
@@ -357,6 +355,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sync.startIfEnabled()
     }
 
+    /// Puts a remote text clip on the clipboard. Secrets are marked
+    /// Concealed + Transient (nspasteboard.org) so other clipboard managers
+    /// skip them; our own watcher is told to ignore the write either way.
+    @discardableResult
+    static func writeRemoteText(_ text: String, concealed: Bool, pasteboard pb: NSPasteboard = .general) -> Int {
+        pb.clearContents()
+        if concealed {
+            pb.declareTypes([.string, ClipboardWatcher.concealedType, ClipboardWatcher.transientType], owner: nil)
+            pb.setString(text, forType: .string)
+            pb.setString("", forType: ClipboardWatcher.concealedType)
+            pb.setString("", forType: ClipboardWatcher.transientType)
+        } else {
+            pb.setString(text, forType: .string)
+        }
+        let count = pb.changeCount
+        MainActor.assumeIsolated { ClipboardWatcher.ownChangeCount = count }
+        return count
+    }
+
     // MARK: URL scheme
 
     @objc private func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
@@ -365,7 +382,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         MainActor.assumeIsolated {
             switch url.host?.lowercased() {
             case "open", "drawer":
-                drawer.openAtPointer(reason: .menu)
+                // Deliberately ignored: a web page or any app can fire
+                // polaclip:// URLs, so an external link must never pop the
+                // drawer (clip history) open on screen.
+                break
             case "settings":
                 // polaclip://settings/sync opens a given tab.
                 let tab = SettingsTab(rawValue: url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased())
