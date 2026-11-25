@@ -12,13 +12,14 @@ final class SettingsTabState: ObservableObject {
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// The Settings window shows PINs, QR codes, pairing links and Pinboard
-    /// secrets, so it is invisible to screen sharing and recording (C2).
-    static func makeWindow() -> NSWindow {
+    /// secrets, so by default it is invisible to screen sharing and recording
+    /// (C2). 防投屏隐身 off (remote desktop use) makes it `.readOnly`.
+    static func makeWindow(hide: Bool = ScreenCaptureProtection.storedHide()) -> NSWindow {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 660),
                          styleMask: [.titled, .closable, .miniaturizable],
                          backing: .buffered, defer: false)
         w.title = "PolaClip 设置"
-        w.sharingType = .none
+        w.sharingType = ScreenCaptureProtection.sharingType(hide: hide)
         return w
     }
 
@@ -57,6 +58,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Whether 触发区域's live dual preview (control bar + real tray) should run.
     static func wantsLivePreview(windowVisible: Bool, tab: SettingsTab, livePreview: Bool) -> Bool {
         windowVisible && tab == .edge && livePreview
+    }
+
+    /// Re-applies 防投屏隐身 to the open Settings window at once.
+    func applyScreenCaptureProtection(_ hide: Bool) {
+        window?.sharingType = ScreenCaptureProtection.sharingType(hide: hide)
     }
 
     private func syncLivePreview() {
@@ -125,7 +131,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                                     onShortcutChanged: { [weak self] in self?.onShortcutChanged?() },
                                     onEdgeChanged: { [weak self] in self?.onEdgeSettingsChanged?() },
                                     onTestShutter: { [weak self] in self?.onTestShutter?() })
-            let w = Self.makeWindow()
+            let w = Self.makeWindow(hide: settings.hideFromScreenCapture)
             w.contentViewController = NSHostingController(rootView: root)
             w.isReleasedWhenClosed = false
             w.delegate = self
@@ -1099,6 +1105,9 @@ struct PrivacyTab: View {
             }
             Section("隐私") {
                 Toggle("在卡片与预览中遮挡密钥", isOn: $settings.maskSecrets)
+                Toggle("防投屏隐身（在录屏、投屏与远程桌面中隐藏窗口）", isOn: $settings.hideFromScreenCapture)
+                Text("默认开启；通过屏幕共享、UU远程或 RustDesk 远程控制 Mac 时，可在顶部菜单栏图标中一键关闭。")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("同步密钥卡到其它设备", isOn: $settings.syncSecrets)
                 Text("密钥卡（Token、密码、私钥）默认只留在本机；复制时会带 Concealed 标记，其它剪贴板工具不会记录。")
                     .font(.caption).foregroundStyle(.secondary)

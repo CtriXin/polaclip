@@ -66,7 +66,7 @@ enum PairingConfirmation {
         let cancel = alert.addButton(withTitle: "取消")
         ok.keyEquivalent = ""
         cancel.keyEquivalent = "\r"
-        alert.window.sharingType = .none
+        alert.window.sharingType = PolaSettings.shared.windowSharingType
         NSApp.activate(ignoringOtherApps: true)
         return alert.runModal() == .alertFirstButtonReturn
     }

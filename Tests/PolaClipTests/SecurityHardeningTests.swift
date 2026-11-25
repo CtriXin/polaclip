@@ -498,9 +498,13 @@ final class PrivacyHardeningTests: XCTestCase {
     }
 
     func testWindowsWithSecretsAreHiddenFromScreenSharing() {
-        XCTAssertEqual(DrawerPanel().sharingType, .none, "drawer")
-        XCTAssertEqual(FloatingPanel().sharingType, .none, "hover preview / toast")
-        XCTAssertEqual(SettingsWindowController.makeWindow().sharingType, .none, "settings")
+        // Default on; compare against the stored choice so a Mac that turned
+        // 防投屏隐身 off for remote desktop use does not fail the suite.
+        let expected = ScreenCaptureProtection.sharingType(hide: ScreenCaptureProtection.storedHide())
+        XCTAssertEqual(DrawerPanel().sharingType, expected, "drawer")
+        XCTAssertEqual(FloatingPanel().sharingType, expected, "hover preview / toast")
+        XCTAssertEqual(SettingsWindowController.makeWindow().sharingType, expected, "settings")
+        XCTAssertEqual(SettingsWindowController.makeWindow(hide: true).sharingType, .none, "settings, hidden")
     }
 
     func testSaferPrivacyDefaults() {

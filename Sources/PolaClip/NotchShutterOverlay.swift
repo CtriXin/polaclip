@@ -367,7 +367,7 @@ final class NotchShutterStage {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
-        panel.sharingType = .none
+        panel.sharingType = ScreenCaptureProtection.currentSharingType
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.isReleasedWhenClosed = false
@@ -375,6 +375,10 @@ final class NotchShutterStage {
         panel.animationBehavior = .none
         view.wantsLayer = true
         panel.contentView = view
+    }
+
+    func applyScreenCaptureProtection(_ hide: Bool) {
+        panel.sharingType = ScreenCaptureProtection.sharingType(hide: hide)
     }
 
     var isPlaying: Bool { timer != nil }
@@ -426,6 +430,11 @@ final class NotchShutterOverlay {
     var scope: () -> FeedbackScreenScope = { .default }
 
     init() {}
+
+    /// Re-applies 防投屏隐身 to every pooled panel.
+    func applyScreenCaptureProtection(_ hide: Bool) {
+        for stage in pool { stage.applyScreenCaptureProtection(hide) }
+    }
 
     /// Panels currently allocated (tests / diagnostics).
     var poolSize: Int { pool.count }

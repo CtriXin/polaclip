@@ -179,10 +179,12 @@ struct DiscreetCapsuleView: View {
 @MainActor
 final class DiscreetCapsuleController {
     private let panel: FloatingPanel = {
-        let p = FloatingPanel()
-        p.sharingType = .none
-        return p
+        FloatingPanel()
     }()
+
+    func applyScreenCaptureProtection(_ hide: Bool) {
+        panel.sharingType = ScreenCaptureProtection.sharingType(hide: hide)
+    }
     private var hideWork: DispatchWorkItem?
     private var generation = 0
 

@@ -235,6 +235,9 @@ final class AmbientFeedbackTests: XCTestCase {
 
     func testOverlayPanelsAreInvisibleToScreenSharing() {
         let stage = NotchShutterStage()
+        XCTAssertEqual(stage.panel.sharingType,
+                       ScreenCaptureProtection.sharingType(hide: ScreenCaptureProtection.storedHide()))
+        stage.applyScreenCaptureProtection(true)
         XCTAssertEqual(stage.panel.sharingType, .none)
         XCTAssertTrue(stage.panel.ignoresMouseEvents)
     }

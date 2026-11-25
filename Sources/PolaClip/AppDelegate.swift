@@ -82,6 +82,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.edge.rebuild() }
             .store(in: &bag)
+        // 防投屏隐身 (menu bar or Settings) re-applies to every open window at once.
+        settings.$hideFromScreenCapture
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] hide in self?.applyScreenCaptureProtection(hide) }
+            .store(in: &bag)
         store.$unreadRemote
             .receive(on: RunLoop.main)
             .sink { [weak self] n in
@@ -218,6 +224,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clear.isEnabled = !store.items.isEmpty
         menu.addItem(clear)
         menu.addItem(.separator())
+        let protect = NSMenuItem(title: "防投屏隐身（远程桌面时关闭）", action: #selector(toggleScreenCaptureProtection), keyEquivalent: "")
+        protect.state = settings.hideFromScreenCapture ? .on : .off
+        protect.target = self
+        menu.addItem(protect)
         for (title, sel) in [("设置…", #selector(openSettings)), ("新手引导…", #selector(openOnboarding))] {
             let item = NSMenuItem(title: title, action: sel, keyEquivalent: title == "设置…" ? "," : "")
             item.target = self
@@ -235,6 +245,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if drawer.model.pinned && !drawer.isOpen { drawer.openAtPointer(reason: .menu) }
     }
     @objc private func clearDrawer() { store.clear() }
+    @objc private func toggleScreenCaptureProtection() {
+        // The Combine sink on `$hideFromScreenCapture` applies it; applying
+        // here too keeps the toggle instant and idempotent.
+        settings.hideFromScreenCapture.toggle()
+        applyScreenCaptureProtection(settings.hideFromScreenCapture)
+    }
+
+    /// Settings, tray, hover preview, toast, capsule and shutter panels all
+    /// switch between `.none` and `.readOnly` live: a Settings window already
+    /// open on a remote-controlled Mac appears immediately.
+    private func applyScreenCaptureProtection(_ hide: Bool) {
+        settingsWindow?.applyScreenCaptureProtection(hide)
+        drawer?.applyScreenCaptureProtection(hide)
+        toast.applyScreenCaptureProtection(hide)
+        capsule.applyScreenCaptureProtection(hide)
+        shutter.applyScreenCaptureProtection(hide)
+    }
+
     @objc private func openSettings() { settingsWindow.show() }
     @objc private func openOnboarding() { onboarding.show() }
 

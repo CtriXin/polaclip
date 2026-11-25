@@ -52,8 +52,9 @@ final class DrawerPanel: NSPanel {
         hidesOnDeactivate = false
         isMovable = false
         animationBehavior = .none
-        // Cards, secrets and codes never show up in screen sharing / recording (C2).
-        sharingType = .none
+        // Cards, secrets and codes never show up in screen sharing / recording (C2),
+        // unless 防投屏隐身 is turned off for remote-desktop use.
+        sharingType = ScreenCaptureProtection.currentSharingType
     }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -72,8 +73,9 @@ final class FloatingPanel: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         animationBehavior = .none
-        // Hover preview, toasts and the capsule stay out of screen sharing (C2).
-        sharingType = .none
+        // Hover preview, toasts and the capsule stay out of screen sharing (C2),
+        // unless 防投屏隐身 is turned off for remote-desktop use.
+        sharingType = ScreenCaptureProtection.currentSharingType
     }
     override var canBecomeKey: Bool { false }
 }
@@ -127,6 +129,13 @@ final class DrawerController {
     var toast: ((String, String, String?) -> Void)?
 
     static let width: CGFloat = 320
+
+    /// Re-applies 防投屏隐身 to the tray and the hover preview at once.
+    func applyScreenCaptureProtection(_ hide: Bool) {
+        let t = ScreenCaptureProtection.sharingType(hide: hide)
+        panel.sharingType = t
+        previewPanel.sharingType = t
+    }
 
     init(store: ClipStore, sync: CrossSync, settings: PolaSettings) {
         self.store = store
@@ -896,6 +905,10 @@ final class ToastController {
     private let panel = FloatingPanel()
     private var hideWork: DispatchWorkItem?
     var side: () -> EdgeSide = { .left }
+
+    func applyScreenCaptureProtection(_ hide: Bool) {
+        panel.sharingType = ScreenCaptureProtection.sharingType(hide: hide)
+    }
     /// Top-centre mode: the notch / island the toast drops down from.
     var topAnchor: () -> CGRect? = { nil }
 

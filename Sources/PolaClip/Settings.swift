@@ -42,6 +42,7 @@ final class PolaSettings: ObservableObject {
         static let historyLimit = "clip.historyLimit"
         static let stripMarkdown = "clip.stripMarkdownOnDefaultCopy"
         static let maskSecrets = "privacy.maskSecrets"
+        static let hideFromScreenCapture = ScreenCaptureProtection.defaultsKey
         static let syncSecrets = "privacy.syncSecrets"
         static let loadFavicons = "privacy.loadFavicons"
         static let syncScreenshots = "sync.syncScreenshots"
@@ -139,6 +140,11 @@ final class PolaSettings: ObservableObject {
 
     // Privacy & groups
     @Published var maskSecrets: Bool { didSet { d.set(maskSecrets, forKey: K.maskSecrets) } }
+    /// 防投屏隐身 (default on): every PolaClip window is excluded from screen
+    /// sharing / recording. Turn off when controlling this Mac through a
+    /// remote desktop (Screen Sharing, UU, RustDesk), where excluded windows
+    /// would be invisible to you too. The menu bar icon toggles it live.
+    @Published var hideFromScreenCapture: Bool { didSet { d.set(hideFromScreenCapture, forKey: K.hideFromScreenCapture) } }
     @Published var syncSecrets: Bool { didSet { d.set(syncSecrets, forKey: K.syncSecrets) } }
     /// Off by default (A13): expanding the drawer must not ping an intranet host.
     @Published var loadFavicons: Bool { didSet { d.set(loadFavicons, forKey: K.loadFavicons) } }
@@ -209,6 +215,7 @@ final class PolaSettings: ObservableObject {
         let limit = d.integer(forKey: K.historyLimit)
         historyLimit = limit > 0 ? HistoryLimit.clamp(limit) : HistoryLimit.defaultValue
         maskSecrets = bool(K.maskSecrets, true)
+        hideFromScreenCapture = bool(K.hideFromScreenCapture, ScreenCaptureProtection.defaultHide)
         syncSecrets = bool(K.syncSecrets, false)
         loadFavicons = bool(K.loadFavicons, Self.defaultLoadFavicons)
         syncScreenshots = bool(K.syncScreenshots, Self.defaultSyncScreenshots)
@@ -230,6 +237,10 @@ final class PolaSettings: ObservableObject {
         }
         if defaults === AppIdentity.defaults { ClipStore.shared.limit = historyLimit }
     }
+
+    /// `.none` while 防投屏隐身 is on, `.readOnly` (visible over a remote
+    /// desktop / screen share) while it is off.
+    var windowSharingType: NSWindow.SharingType { ScreenCaptureProtection.sharingType(hide: hideFromScreenCapture) }
 
     var edgeConfig: EdgeHandleConfig {
         EdgeHandleConfig(side: side, verticalCenter: verticalCenter, handleLength: handleLength,
@@ -305,6 +316,24 @@ final class PolaSettings: ObservableObject {
             objectWillChange.send()
         }
     }
+}
+
+/// How every PolaClip window is exposed to screen sharing / recording / remote
+/// desktop. Default hidden (`.none`); readable (`.readOnly`) when the user
+/// controls this Mac remotely. Nonisolated so panels can read it in `init`.
+enum ScreenCaptureProtection {
+    static let defaultsKey = "privacy.hideFromScreenCapture"
+    static let defaultHide = true
+
+    static func sharingType(hide: Bool) -> NSWindow.SharingType { hide ? .none : .readOnly }
+
+    /// The persisted choice (default hidden), for windows created before or
+    /// without a `PolaSettings` instance.
+    static func storedHide(_ defaults: UserDefaults = AppIdentity.defaults) -> Bool {
+        defaults.object(forKey: defaultsKey) == nil ? defaultHide : defaults.bool(forKey: defaultsKey)
+    }
+
+    static var currentSharingType: NSWindow.SharingType { sharingType(hide: storedHide()) }
 }
 
 /// 抽屉保留上限: 20…300 cards in steps of 10, with four quick picks.
