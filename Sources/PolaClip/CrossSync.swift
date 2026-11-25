@@ -157,7 +157,11 @@ final class CrossSync: ObservableObject {
     }
 
     @Published var deviceName: String {
-        didSet { ud.set(deviceName, forKey: Keys.deviceName) }
+        didSet {
+            ud.set(deviceName, forKey: Keys.deviceName)
+            guard deviceName != oldValue, isEnabled, !suppressAutoRestart else { return }
+            scheduleDeviceNameReconnect()
+        }
     }
 
     @Published var syncImages: Bool {
@@ -212,6 +216,9 @@ final class CrossSync: ObservableObject {
     private var pathMonitor: NWPathMonitor?
     private var lastPathSignature: String?
     private var networkDebounceWork: DispatchWorkItem?
+    private var nameChangeDebounceWork: DispatchWorkItem?
+    /// Delay before reconnecting SSE after editing `deviceName` so typing doesn't churn connections.
+    static let deviceNameDebounceSeconds: TimeInterval = 0.8
     private var suppressAutoRestart = false
     private let maxBytes = 10 * 1024 * 1024
     /// Inbound dedup: every hash seen recently, in either direction.
@@ -602,7 +609,19 @@ final class CrossSync: ObservableObject {
         lastRoute = .lanPreferred
     }
 
+    private func scheduleDeviceNameReconnect() {
+        nameChangeDebounceWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isEnabled, !self.suppressAutoRestart else { return }
+            self.restart()
+        }
+        nameChangeDebounceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.deviceNameDebounceSeconds, execute: work)
+    }
+
     func stop() {
+        nameChangeDebounceWork?.cancel()
+        nameChangeDebounceWork = nil
         sseTask?.cancel()
         sseTask = nil
         localHub?.stop()

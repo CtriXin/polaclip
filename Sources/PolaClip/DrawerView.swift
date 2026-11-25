@@ -403,14 +403,29 @@ struct DevicePortsBar: View {
     @ObservedObject var model: DrawerModel
     @ObservedObject var sync: CrossSync
     @ObservedObject var store: ClipStore
+    @ObservedObject private var settings = PolaSettings.shared
+
+    static let maxPillLabelLength = 18
+
+    /// Preferred pill text: user alias if set, otherwise the device's actual
+    /// name (so multiple Macs stay distinguishable), falling back to platform.
+    static func displayLabel(for dev: CrossSync.RemoteDevice, aliases: [String: String]) -> String {
+        let alias = aliases[dev.id]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let raw = alias.isEmpty ? dev.name.trimmingCharacters(in: .whitespacesAndNewlines) : alias
+        let chosen = raw.isEmpty ? dev.sourcePlatform.label(deviceName: dev.name) : raw
+        if chosen.count > maxPillLabelLength {
+            return String(chosen.prefix(maxPillLabelLength - 1)) + "…"
+        }
+        return chosen
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 pill(key: nil, label: "全部", symbol: "square.stack", color: .secondary, device: nil)
                 ForEach(sync.otherDevices) { dev in
-                    let alias = PolaSettings.shared.deviceAliases[dev.id]
-                    pill(key: dev.id, label: alias ?? dev.sourcePlatform.label(deviceName: dev.name),
+                    let label = Self.displayLabel(for: dev, aliases: settings.deviceAliases)
+                    pill(key: dev.id, label: label,
                          symbol: dev.sourcePlatform.symbol, color: dev.sourcePlatform.sprocketColor, device: dev)
                         .help("\(dev.name) · 点击筛选，拖卡片到这里定向发送")
                 }
