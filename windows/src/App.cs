@@ -42,7 +42,7 @@ namespace PolaClip
         int tickCount;
         string otpCode;
         bool otpCopied;
-        Forms.ToolStripMenuItem pinItem, edgeItem, loginItem;
+        Forms.ToolStripMenuItem pinItem, edgeItem, captureItem, loginItem;
         System.Drawing.Icon badgedIcon;
         bool trayBadge;
 
@@ -172,6 +172,27 @@ namespace PolaClip
         public void PreviewTopGlow()
         {
             topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip);
+        }
+
+        public void RefreshCaptureProtection()
+        {
+            try
+            {
+                ApplyWindowCapture(drawer);
+                ApplyWindowCapture(toast);
+                ApplyWindowCapture(capsule);
+                foreach (var h in handles) ApplyWindowCapture(h);
+                SettingsWindow.ApplyCaptureProtectionIfOpen();
+                if (captureItem != null) captureItem.Checked = Privacy.ExcludeFromCapture;
+            }
+            catch (Exception) { }
+        }
+
+        static void ApplyWindowCapture(Window w)
+        {
+            if (w == null) return;
+            var h = new System.Windows.Interop.WindowInteropHelper(w).Handle;
+            if (h != IntPtr.Zero) Native.ExcludeFromCapture(h);
         }
 
         void RebuildHandles()
@@ -708,6 +729,13 @@ namespace PolaClip
                 Dispatch(RebuildHandles);
             };
             menu.Items.Add(edgeItem);
+            captureItem = new Forms.ToolStripMenuItem("防投屏隐藏窗口（会议投屏时开启）") { Checked = Privacy.ExcludeFromCapture };
+            captureItem.Click += delegate
+            {
+                Privacy.ExcludeFromCapture = !Privacy.ExcludeFromCapture;
+                Dispatch(RefreshCaptureProtection);
+            };
+            menu.Items.Add(captureItem);
             loginItem = new Forms.ToolStripMenuItem("开机自动启动");
             loginItem.Click += delegate
             {
@@ -720,6 +748,7 @@ namespace PolaClip
                 try { loginItem.Checked = Settings.OpensAtLogin; } catch (Exception) { }
                 pinItem.Checked = drawer.Pinned;
                 edgeItem.Checked = Settings.Get("edge.enabled", true);
+                captureItem.Checked = Privacy.ExcludeFromCapture;
             };
             menu.Items.Add(new Forms.ToolStripSeparator());
             add("退出 PolaClip", () => Application.Current.Shutdown());

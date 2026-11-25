@@ -228,6 +228,14 @@ namespace PolaClip
             get { return Settings.Get("copy.stripMarkdownDefault", false); }
             set { Settings.Set("copy.stripMarkdownDefault", value); }
         }
+
+        /// Windows WDA_EXCLUDEFROMCAPTURE screen-share hiding. Default off so remote desktop tools
+        /// (UU Remote / ToDesk / Parsec / RustDesk) remain usable; 1-click toggle in tray & Settings for meetings.
+        public static bool ExcludeFromCapture
+        {
+            get { return Settings.Get("privacy.excludeFromCapture", false); }
+            set { Settings.Set("privacy.excludeFromCapture", value); }
+        }
     }
 
     /// Falbe audit #2 & #3: privacy-hardened clipboard writes that exclude Win+V history,

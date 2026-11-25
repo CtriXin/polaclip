@@ -85,6 +85,13 @@ namespace PolaClip
             catch (Exception) { }
         }
 
+        public static void ApplyCaptureProtectionIfOpen()
+        {
+            if (current == null) return;
+            try { Native.ExcludeFromCapture(new WindowInteropHelper(current).Handle); }
+            catch (Exception) { }
+        }
+
         /// Used by --selftest-ui to instantiate and verify every tab cleanly.
         public void SelectTabForTest(int tab) { SwitchTab(tab); }
 
@@ -865,7 +872,13 @@ namespace PolaClip
             // Card 2: Security & Privacy Guards (Falbe audit defaults)
             var c2 = new StackPanel();
             c2.Children.Add(mt.SectionHeader("隐私与同步边界"));
-            CheckBox tSec, tShot, tOtpPlain;
+            CheckBox tCapture, tSec, tShot, tOtpPlain;
+            c2.Children.Add(mt.ToggleRow("防投屏 / 防录屏隐藏窗口（WDA_EXCLUDEFROMCAPTURE）", "开启后会议投屏与录屏不会捕获暗盒与设置页（注意：使用 UU 远程 / ToDesk 等远控时会同步隐藏窗口，远控请保持关闭）", Privacy.ExcludeFromCapture, v =>
+            {
+                Privacy.ExcludeFromCapture = v;
+                ctl.RefreshCaptureProtection();
+            }, out tCapture));
+            c2.Children.Add(mt.Hairline());
             c2.Children.Add(mt.ToggleRow("允许跨设备同步密钥 / Token 内容", "默认关闭：识别为密码/API Key 的条目仅留在本机暗盒并固定全遮罩", Privacy.SyncSecrets, v => Privacy.SyncSecrets = v, out tSec));
             c2.Children.Add(mt.Hairline());
             c2.Children.Add(mt.ToggleRow("自动同步本机截图与图片", "默认关闭：本机截图仅进本机暗盒，可随时右键或拖到设备口手动发送", Privacy.SyncScreenshots, v => Privacy.SyncScreenshots = v, out tShot));

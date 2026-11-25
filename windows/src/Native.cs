@@ -43,6 +43,7 @@ namespace PolaClip
         public const int DWMWCP_ROUND = 2;
 
         // Screen-capture exclusion (Win10 2004+ / Win11)
+        public const uint WDA_NONE = 0x00000000;
         public const uint WDA_MONITOR = 0x00000001;
         public const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
 
@@ -95,12 +96,22 @@ namespace PolaClip
             if (next != style) SetWindowLong(hwnd, GWL_EXSTYLE, next);
         }
 
-        /// Excludes a window from screen recording / screen sharing (WDA_EXCLUDEFROMCAPTURE).
+        /// Applies or clears screen-capture exclusion (WDA_EXCLUDEFROMCAPTURE) based on Privacy.ExcludeFromCapture.
         public static void ExcludeFromCapture(IntPtr hwnd)
+        {
+            SetCaptureExcluded(hwnd, Privacy.ExcludeFromCapture);
+        }
+
+        public static void SetCaptureExcluded(IntPtr hwnd, bool exclude)
         {
             if (hwnd == IntPtr.Zero) return;
             try
             {
+                if (!exclude)
+                {
+                    SetWindowDisplayAffinity(hwnd, WDA_NONE);
+                    return;
+                }
                 if (!SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE))
                     SetWindowDisplayAffinity(hwnd, WDA_MONITOR);
             }
