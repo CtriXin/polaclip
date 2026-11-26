@@ -173,6 +173,36 @@ public final class SyncPrefs {
 
     public static void setPinSyncSecrets(Context ctx, boolean v) { prefs(ctx).edit().putBoolean("sync_pin_secrets", v).apply(); }
 
+    /** Single-device outbound toggle: when OFF, stops pushing local copies outward without leaving the sync group. */
+    public static boolean isOutboundSyncEnabled(Context ctx) { return prefs(ctx).getBoolean("outbound_sync_enabled", true); }
+
+    public static void setOutboundSyncEnabled(Context ctx, boolean v) { prefs(ctx).edit().putBoolean("outbound_sync_enabled", v).apply(); }
+
+    /** Auto-sync newly taken Android screenshots via MediaStore observer (default OFF). */
+    public static boolean isAutoSyncScreenshots(Context ctx) { return prefs(ctx).getBoolean("auto_sync_screenshots", false); }
+
+    public static void setAutoSyncScreenshots(Context ctx, boolean v) { prefs(ctx).edit().putBoolean("auto_sync_screenshots", v).apply(); }
+
+    /** Content hashes explicitly marked by the user as "not a password" so they render in plaintext. */
+    public static boolean isUnhiddenSecret(Context ctx, String hash) {
+        if (ctx == null || hash == null || hash.isEmpty()) return false;
+        java.util.Set<String> set = prefs(ctx).getStringSet("not_secret_hashes", null);
+        return set != null && set.contains(hash);
+    }
+
+    public static void markNotSecret(Context ctx, String hash) {
+        if (ctx == null || hash == null || hash.isEmpty()) return;
+        java.util.Set<String> old = prefs(ctx).getStringSet("not_secret_hashes", null);
+        java.util.Set<String> next = new java.util.LinkedHashSet<>();
+        if (old != null) next.addAll(old);
+        next.add(hash);
+        while (next.size() > 200) {
+            java.util.Iterator<String> it = next.iterator();
+            if (it.hasNext()) { it.next(); it.remove(); } else break;
+        }
+        prefs(ctx).edit().putStringSet("not_secret_hashes", next).apply();
+    }
+
     // ------------------------------------------------------------------ secret copy verification & retention
 
     /** 每次验证 — every concealed secret copy asks for biometric / device credential. */

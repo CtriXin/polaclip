@@ -45,9 +45,15 @@ final class ClipDetailSheet {
     private final Runnable onChanged;
     private final Handler h = new Handler(Looper.getMainLooper());
     private Dialog dialog;
+    private View actionsView;
     private TextView secretText;
     private LinearLayout revealBtn;
     private final Runnable remask = this::mask;
+
+    private boolean effectiveSecret() {
+        if (pin != null && PinboardStore.GROUP_SECRET.equals(pin.groupId)) return true;
+        return SyncEngine.isEffectiveSecret(act, it);
+    }
 
     private ClipDetailSheet(Activity act, ClipItem it, PinboardStore.Pin pin, Runnable onChanged) {
         this.act = act;
@@ -99,7 +105,8 @@ final class ClipDetailSheet {
         slp.topMargin = ui.dp(12);
         root.addView(scroll, slp);
 
-        root.addView(actions(), ui.fullWidth(16));
+        actionsView = actions();
+        root.addView(actionsView, ui.fullWidth(16));
 
         CappedScroll outer = new CappedScroll(act, (int) (dm.heightPixels * 0.9f));
         outer.addView(root);
@@ -112,7 +119,7 @@ final class ClipDetailSheet {
             w.setDimAmount(0.45f);
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             // A secret's sheet (masked or revealed) is never captured: no screenshot, recording, cast or recents thumb.
-            if (it.isSecret()) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            if (effectiveSecret()) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
         dialog.setOnDismissListener(d -> h.removeCallbacksAndMessages(null));
         dialog.show();
@@ -138,7 +145,7 @@ final class ClipDetailSheet {
         who.setSingleLine(true);
         col.addView(who);
         String when = new java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA).format(new java.util.Date(it.timeMs));
-        TextView sub = ui.label(when + (it.isSecret() ? " · 密钥保护" : " · " + ClipFormat.sizeLabel(it)), 12, ui.muted(), false);
+        TextView sub = ui.label(when + (effectiveSecret() ? " · 密钥保护" : " · " + ClipFormat.sizeLabel(it)), 12, ui.muted(), false);
         col.addView(sub);
         row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
 
@@ -166,7 +173,14 @@ final class ClipDetailSheet {
             SyncEngine.get().fetchImage(act, it, uri -> {
                 File f = uri == null ? null : SyncEngine.get().cachedImageFile(act, it);
                 if (f == null) {
-                    status.setText(it.clipId > 0 ? "图片无法获取（服务器已清理或无法连接）" : "这张图片无法再次获取");
+                    status.setText("这张临时图片已过期（中继仅暂存 10 分钟），已自动移出列表");
+                    if (actionsView != null) actionsView.setVisibility(View.GONE);
+                    SyncEngine.get().store().removeHistory(it);
+                    SyncEngine.get().scheduleSave();
+                    h.postDelayed(() -> {
+                        if (dialog != null && dialog.isShowing()) dialog.dismiss();
+                        if (onChanged != null) onChanged.run();
+                    }, 1800);
                     return;
                 }
                 final File file = f;
@@ -182,7 +196,7 @@ final class ClipDetailSheet {
             return holder;
         }
 
-        if (it.isSecret()) {
+        if (effectiveSecret()) {
             LinearLayout col = new LinearLayout(act);
             col.setOrientation(LinearLayout.VERTICAL);
             TextView stamp = ui.label("CONFIDENTIAL", 12, Ui.DANGER, true);
@@ -231,18 +245,31 @@ final class ClipDetailSheet {
         col.setOrientation(LinearLayout.VERTICAL);
         List<LinearLayout> btns = new ArrayList<>();
 
-        if (it.isSecret()) {
+        final boolean sec = effectiveSecret();
+        if (sec) {
             revealBtn = ui.actionButton(R.drawable.ic_eye, "显示 3 秒", 0);
             revealBtn.setOnClickListener(v -> reveal());
             btns.add(revealBtn);
+
+            if (it.isSecret() && !SyncPrefs.isUnhiddenSecret(act, it.hash)
+                    && (pin == null || !PinboardStore.GROUP_SECRET.equals(pin.groupId))) {
+                LinearLayout notSecret = ui.actionButton(R.drawable.ic_eye, "这不是密码（显示原文）", 0);
+                notSecret.setOnClickListener(v -> {
+                    SyncPrefs.markNotSecret(act, it.hash);
+                    Toast.makeText(act, "已解除密码隐藏，将显示原文", Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                    if (onChanged != null) onChanged.run();
+                });
+                btns.add(notSecret);
+            }
         }
 
-        boolean hasMd = it.isText() && !it.isSecret() && !it.isLink() && MarkdownStripper.containsMarkdown(it.text);
+        boolean hasMd = it.isText() && !sec && !it.isLink() && MarkdownStripper.containsMarkdown(it.text);
         boolean autoStrip = SyncPrefs.isAutoStripMarkdown(act);
-        final String copyLabel = it.isImage() ? "复制图片" : (it.isSecret() ? "一键复制（自动清除）" : (hasMd && autoStrip ? "复制纯文本" : "复制原文"));
+        final String copyLabel = it.isImage() ? "复制图片" : (sec ? "一键复制（自动清除）" : (hasMd && autoStrip ? "复制纯文本" : "复制原文"));
         final LinearLayout copy = ui.actionButton(R.drawable.ic_copy, copyLabel, 2);
         copy.setOnClickListener(v -> {
-            if (it.isSecret()) {
+            if (sec) {
                 final String remark = pin != null ? pin.title : "";
                 SecretCopyGate.authorize(act, () -> ClipActions.copyConcealed(act, it.text, remark));
             } else {
@@ -256,7 +283,7 @@ final class ClipDetailSheet {
             final LinearLayout md = ui.actionButton(R.drawable.ic_copy, altLabel, 4);
             md.setOnClickListener(v -> {
                 String payload = autoStrip ? it.text : MarkdownStripper.strip(it.text);
-                ClipActions.copyText(act, payload, it.isSecret());
+                ClipActions.copyText(act, payload, sec);
                 flash(md, autoStrip ? "已复制原文" : "已复制纯文本", altLabel);
             });
             btns.add(md);
@@ -356,8 +383,9 @@ final class ClipDetailSheet {
         title.setSingleLine(true);
         title.setInputType(InputType.TYPE_CLASS_TEXT);
         title.setMaxLines(1);
+        final boolean sec = effectiveSecret();
         String prefill = pin != null ? pin.title
-                : (it.isSecret() ? PinboardStore.suggestRemark(it) : (it.isLink() ? ClipFormat.host(it.text) : ""));
+                : (sec ? PinboardStore.suggestRemark(it) : (it.isLink() ? ClipFormat.host(it.text) : ""));
         title.setText(prefill);
         box.addView(title);
 
@@ -370,7 +398,7 @@ final class ClipDetailSheet {
 
         final RadioGroup rg = new RadioGroup(act);
         rg.setPadding(0, ui.dp(10), 0, 0);
-        String preselect = pin != null ? pin.groupId : (it.isSecret() ? PinboardStore.GROUP_SECRET : PinboardStore.GROUP_FAV);
+        String preselect = pin != null ? pin.groupId : (sec ? PinboardStore.GROUP_SECRET : PinboardStore.GROUP_FAV);
         for (int i = 0; i < groups.size(); i++) {
             PinboardStore.Group g = groups.get(i);
             RadioButton rb = new RadioButton(act);
@@ -387,7 +415,7 @@ final class ClipDetailSheet {
 
         final Runnable refreshWarn = () -> {
             int idx = rg.getCheckedRadioButtonId() - 1000;
-            boolean secretTarget = it.isSecret()
+            boolean secretTarget = sec
                     || (idx >= 0 && idx < groups.size() && PinboardStore.GROUP_SECRET.equals(groups.get(idx).id));
             secretWarn.setVisibility(secretTarget ? View.VISIBLE : View.GONE);
         };
@@ -423,7 +451,7 @@ final class ClipDetailSheet {
             if (idx < 0 || idx >= groups.size()) return;
             PinboardStore.Group g = groups.get(idx);
             String t = title.getText().toString();
-            if ((it.isSecret() || PinboardStore.GROUP_SECRET.equals(g.id)) && !PinboardStore.remarkSafe(t, it)) {
+            if ((sec || PinboardStore.GROUP_SECRET.equals(g.id)) && !PinboardStore.remarkSafe(t, it)) {
                 Toast.makeText(act, "备注名不能包含密钥原文", Toast.LENGTH_SHORT).show();
                 return;
             }

@@ -1,10 +1,12 @@
 package io.github.ctrixin.polaclip;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
@@ -106,6 +108,8 @@ public final class SettingsActivity extends Activity {
     private LinearLayout hostsBox;
     private TextView lanHint;
 
+    private Switch outboundSwitch;
+    private Switch screenshotSwitch;
     private Switch nonClobberSwitch;
     private Switch stripMdSwitch;
     private Switch otpSwitch;
@@ -137,6 +141,7 @@ public final class SettingsActivity extends Activity {
 
     private static final int REQ_VAULT_EXPORT = 401;
     private static final int REQ_VAULT_IMPORT = 402;
+    private static final int REQ_MEDIA_PERM = 403;
 
     private final SyncEngine.Listener syncListener = this::refreshUi;
 
@@ -758,7 +763,47 @@ public final class SettingsActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
 
-        col.addView(sectionLabel("剪贴板与格式策略", 2));
+        col.addView(sectionLabel("发送与截屏", 2));
+        LinearLayout sendCard = ui.panel();
+
+        outboundSwitch = new Switch(this);
+        outboundSwitch.setText("将本机复制同步到其他设备");
+        outboundSwitch.setTextSize(14.5f);
+        outboundSwitch.setTextColor(ui.text());
+        ui.styleSwitch(outboundSwitch);
+        outboundSwitch.setOnCheckedChangeListener((b, checked) -> {
+            if (updatingUi) return;
+            SyncPrefs.setOutboundSyncEnabled(this, checked);
+        });
+        sendCard.addView(outboundSwitch);
+
+        sendCard.addView(divider());
+
+        screenshotSwitch = new Switch(this);
+        screenshotSwitch.setText("自动同步本机截图");
+        screenshotSwitch.setTextSize(14.5f);
+        screenshotSwitch.setTextColor(ui.text());
+        ui.styleSwitch(screenshotSwitch);
+        screenshotSwitch.setOnCheckedChangeListener((b, checked) -> {
+            if (updatingUi) return;
+            if (!checked) {
+                SyncPrefs.setAutoSyncScreenshots(this, false);
+                return;
+            }
+            if (hasMediaReadPermission()) {
+                SyncPrefs.setAutoSyncScreenshots(this, true);
+                ClipSyncService.startOrStop(this);
+            } else {
+                String perm = Build.VERSION.SDK_INT >= 33
+                        ? Manifest.permission.READ_MEDIA_IMAGES
+                        : Manifest.permission.READ_EXTERNAL_STORAGE;
+                requestPermissions(new String[]{perm}, REQ_MEDIA_PERM);
+            }
+        });
+        sendCard.addView(screenshotSwitch);
+        col.addView(sendCard);
+
+        col.addView(sectionLabel("剪贴与密钥", 4));
         LinearLayout policy = ui.panel();
 
         nonClobberSwitch = new Switch(this);
@@ -771,16 +816,11 @@ public final class SettingsActivity extends Activity {
             SyncPrefs.setRemoteOverwrite(this, checked);
         });
         policy.addView(nonClobberSwitch);
-        TextView policyNote = ui.label("开启（默认）：Mac / Windows 复制后自动写入手机系统剪贴板，可在微信等聊天窗口直接粘贴；关闭：仅收入拍立贴暗袋。",
-                12f, ui.muted(), false);
-        policyNote.setLineSpacing(ui.dp(2.5f), 1f);
-        policyNote.setPadding(0, ui.dp(6), 0, 0);
-        policy.addView(policyNote);
 
         policy.addView(divider());
 
         stripMdSwitch = new Switch(this);
-        stripMdSwitch.setText("自动清除 Markdown 格式（纯文本粘贴）");
+        stripMdSwitch.setText("自动清除 Markdown 格式");
         stripMdSwitch.setTextSize(14.5f);
         stripMdSwitch.setTextColor(ui.text());
         ui.styleSwitch(stripMdSwitch);
@@ -789,16 +829,11 @@ public final class SettingsActivity extends Activity {
             SyncPrefs.setAutoStripMarkdown(this, checked);
         });
         policy.addView(stripMdSwitch);
-        TextView stripMdNote = ui.label("开启（默认）：同步到手机或点卡片复制时自动去除 **加粗**、### 标题等符号，发微信更清爽；点开卡片详情仍可复制原文。",
-                12f, ui.muted(), false);
-        stripMdNote.setLineSpacing(ui.dp(2.5f), 1f);
-        stripMdNote.setPadding(0, ui.dp(6), 0, 0);
-        policy.addView(stripMdNote);
 
         policy.addView(divider());
 
         secretsSwitch = new Switch(this);
-        secretsSwitch.setText("同步密钥类内容（密码 / API Key / Token）");
+        secretsSwitch.setText("同步密码与密钥");
         secretsSwitch.setTextSize(14.5f);
         secretsSwitch.setTextColor(ui.text());
         ui.styleSwitch(secretsSwitch);
@@ -807,16 +842,11 @@ public final class SettingsActivity extends Activity {
             SyncPrefs.setSyncSecrets(this, checked);
         });
         policy.addView(secretsSwitch);
-        TextView secretsNote = ui.label("关闭（默认）：识别为密钥的内容仅留在本机（固定全遮罩显示、不落盘），绝不推送给其他设备。",
-                12f, ui.muted(), false);
-        secretsNote.setLineSpacing(ui.dp(2.5f), 1f);
-        secretsNote.setPadding(0, ui.dp(6), 0, 0);
-        policy.addView(secretsNote);
 
         policy.addView(divider());
 
         pinSecretsSwitch = new Switch(this);
-        pinSecretsSwitch.setText("同步密钥分组");
+        pinSecretsSwitch.setText("跨端同步「密钥」分组");
         pinSecretsSwitch.setTextSize(14.5f);
         pinSecretsSwitch.setTextColor(ui.text());
         ui.styleSwitch(pinSecretsSwitch);
@@ -825,11 +855,6 @@ public final class SettingsActivity extends Activity {
             SyncEngine.get().setPinSyncSecrets(this, checked);
         });
         policy.addView(pinSecretsSwitch);
-        TextView pinSecretsNote = ui.label("关闭（默认）：密钥分组内的固定项留在本机；开启后与同样开启此选项的设备端到端同步该分组。被移除的设备不再获得密钥分组数据。",
-                12f, ui.muted(), false);
-        pinSecretsNote.setLineSpacing(ui.dp(2.5f), 1f);
-        pinSecretsNote.setPadding(0, ui.dp(6), 0, 0);
-        policy.addView(pinSecretsNote);
 
         policy.addView(divider());
 
@@ -845,19 +870,13 @@ public final class SettingsActivity extends Activity {
         authRow.addView(secretAuthValue);
         authRow.setOnClickListener(v -> authChoiceDialog());
         policy.addView(authRow);
-        TextView authNote = ui.label("一键复制机密内容 / 查看机密前的验证方式；设备无锁屏或生物识别不可用时自动放行。",
-                11.5f, ui.muted(), false);
-        authNote.setLineSpacing(ui.dp(2.5f), 1f);
-        authNote.setPadding(0, ui.dp(4), 0, 0);
-        policy.addView(authNote);
         col.addView(policy);
 
-        col.addView(sectionLabel("验证码拾取与后台权限", 4));
+        col.addView(sectionLabel("验证码与后台权限", 4));
         LinearLayout otp = ui.panel();
         otpSwitch = new Switch(this);
         otpSwitch.setText("验证码拾取并直达电脑");
-        otpSwitch.setTextSize(15f);
-        otpSwitch.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        otpSwitch.setTextSize(14.5f);
         otpSwitch.setTextColor(ui.text());
         ui.styleSwitch(otpSwitch);
         otpSwitch.setOnCheckedChangeListener((b, checked) -> {
@@ -866,15 +885,11 @@ public final class SettingsActivity extends Activity {
             refreshUi();
         });
         otp.addView(otpSwitch);
-        TextView otpNote = ui.label("自动拾取短信 / App 通知中的 4–8 位验证码，在首页顶部大字展示并直达电脑剪贴板（仅暂存内存，不写入历史）。",
-                12f, ui.muted(), false);
-        otpNote.setLineSpacing(ui.dp(2.5f), 1f);
-        otpNote.setPadding(0, ui.dp(6), 0, ui.dp(8));
-        otp.addView(otpNote);
 
         LinearLayout otpRow = new LinearLayout(this);
         otpRow.setOrientation(LinearLayout.HORIZONTAL);
         otpRow.setGravity(Gravity.CENTER_VERTICAL);
+        otpRow.setPadding(0, ui.dp(8), 0, 0);
         otpIcon = ui.icon(R.drawable.ic_check, 15, ui.muted());
         ((LinearLayout.LayoutParams) otpIcon.getLayoutParams()).rightMargin = ui.dp(6);
         otpRow.addView(otpIcon);
@@ -901,20 +916,44 @@ public final class SettingsActivity extends Activity {
         permBody.setPadding(0, ui.dp(10), 0, 0);
         permOverlayView = ui.label("", 12.5f, ui.muted(), false);
         permBody.addView(permOverlayView);
-        LinearLayout btnOverlay = ui.actionButton(0, "1. 开启悬浮窗（1 像素隐形读剪贴板）", 0);
+        LinearLayout btnOverlay = ui.actionButton(0, "1. 开启悬浮窗（读剪贴板）", 0);
         btnOverlay.setOnClickListener(v -> confirmSystemPermission("悬浮窗权限", "PolaClip 仅使用本机悬浮窗读取剪贴板，数据留在本机并通过 E2EE 同步。", () -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())))));
         LinearLayout.LayoutParams bl = ui.fullWidth(6);
         bl.bottomMargin = ui.dp(10);
         permBody.addView(btnOverlay, bl);
         permAccessView = ui.label("", 12.5f, ui.muted(), false);
         permBody.addView(permAccessView);
-        LinearLayout btnAccess = ui.actionButton(0, "2. 开启无障碍（微信复制自动感应）", 0);
+        LinearLayout btnAccess = ui.actionButton(0, "2. 开启无障碍（微信复制感应）", 0);
         btnAccess.setOnClickListener(v -> confirmSystemPermission("无障碍权限", "PolaClip 仅读取你主动操作的剪贴板内容，数据留在本机并通过 E2EE 同步。", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
         permBody.addView(btnAccess, ui.fullWidth(6));
         permCard.addView(permBody);
         col.addView(permCard);
 
         return col;
+    }
+
+    private boolean hasMediaReadPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED;
+        }
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_MEDIA_PERM) {
+            boolean granted = grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            SyncPrefs.setAutoSyncScreenshots(this, granted);
+            if (granted) {
+                ClipSyncService.startOrStop(this);
+                Toast.makeText(this, "已开启自动同步本机截图", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "需要相册权限才能自动同步截图", Toast.LENGTH_SHORT).show();
+            }
+            refreshUi();
+        }
     }
 
     // ------------------------------------------------------------------ Tab 2: 高级与存储
@@ -1507,6 +1546,8 @@ public final class SettingsActivity extends Activity {
 
         updatingUi = true;
         enableSwitch.setChecked(SyncPrefs.isEnabled(this));
+        if (outboundSwitch != null) outboundSwitch.setChecked(SyncPrefs.isOutboundSyncEnabled(this));
+        if (screenshotSwitch != null) screenshotSwitch.setChecked(SyncPrefs.isAutoSyncScreenshots(this));
         nonClobberSwitch.setChecked(SyncPrefs.isRemoteOverwrite(this));
         stripMdSwitch.setChecked(SyncPrefs.isAutoStripMarkdown(this));
         otpSwitch.setChecked(SyncPrefs.isOtpPushEnabled(this));

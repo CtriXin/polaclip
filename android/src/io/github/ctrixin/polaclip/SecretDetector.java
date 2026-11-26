@@ -39,7 +39,7 @@ public final class SecretDetector {
         String s = t.trim();
         if (s.isEmpty() || s.length() > 16 * 1024) return false;
         if (KNOWN.matcher(s).find()) return true;
-        if (s.length() > 256 || s.length() < 16) return false;
+        if (s.length() > 256 || s.length() < 8) return false;
         return looksRandom(s);
     }
 
@@ -49,7 +49,8 @@ public final class SecretDetector {
      * and passes Shannon entropy + character-class complexity checks.
      */
     static boolean looksRandom(String s) {
-        if (s.contains("://") || s.contains("/")) return false;
+        if (s.contains("://") || s.contains("/") || s.contains("\\")) return false;
+        if (s.matches("(?i).+\\.(txt|pdf|png|jpe?g|gif|webp|zip|tar|gz|json|xml|html?|java|js|ts|exe|apk)")) return false;
         int len = s.length();
         int digits = 0, uppers = 0, lowers = 0, symbols = 0, hyphens = 0;
         boolean allHexOrDash = true;
@@ -61,7 +62,7 @@ public final class SecretDetector {
             if (c >= '0' && c <= '9') digits++;
             else if (c >= 'A' && c <= 'Z') uppers++;
             else if (c >= 'a' && c <= 'z') lowers++;
-            else if (c == '-') hyphens++;
+            else if (c == '-') { hyphens++; symbols++; }
             else symbols++;
         }
         if (allHexOrDash) return false;                       // git SHA / UUID / pure hex
@@ -69,10 +70,11 @@ public final class SecretDetector {
 
         // Ordinary lowercase kebab-case / dot-case identifiers like "fold8-keystore-check" or "polaclip-v2-release":
         // no uppercase, no special symbols, contains '-', and very few digits.
-        if (uppers == 0 && symbols == 0 && hyphens > 0 && digits <= 2) return false;
+        if (uppers == 0 && symbols == hyphens && hyphens > 0 && digits <= 2) return false;
 
         // Require at least 20 chars unless mixed-case + digits + symbols (strong generated password)
-        if (len < 20 && !(uppers > 0 && lowers > 0 && digits >= 2 && symbols > 0)) return false;
+        boolean strongShort = len <= 32 && uppers > 0 && lowers > 0 && digits > 0 && symbols > 0;
+        if (len < 20 && !strongShort) return false;
 
         // Shannon entropy
         Map<Character, Integer> freq = new HashMap<>();
@@ -86,7 +88,7 @@ public final class SecretDetector {
             double p = (double) count / len;
             entropy -= p * (Math.log(p) / Math.log(2.0));
         }
-        double minEntropy = len >= 24 ? 3.6 : 3.4;
+        double minEntropy = strongShort ? 3.2 : (len >= 24 ? 3.6 : 3.4);
         if (entropy < minEntropy) return false;
 
         // If purely lowercase + digits (no upper, no symbol), require >= 24 chars and >= 4 digits

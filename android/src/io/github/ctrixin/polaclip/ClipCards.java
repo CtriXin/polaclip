@@ -60,10 +60,10 @@ final class ClipCards {
                       final boolean compact, final int index, final Callbacks cb) {
         final android.content.Context ctx = ui.ctx;
         final boolean isPinned = pin != null || (tags != null && !tags.isEmpty());
-        // CONFIDENTIAL treatment: a detected secret OR anything pinned into 密钥.
+        // CONFIDENTIAL treatment: a detected secret (unless user marked "这不是密码") OR anything pinned into 密钥.
         boolean taggedSecret = false;
         if (tags != null) for (PinboardStore.Group g : tags) if (PinboardStore.GROUP_SECRET.equals(g.id)) taggedSecret = true;
-        final boolean secretCard = it.isSecret() || (pin != null && pin.isSecretPin()) || taggedSecret;
+        final boolean secretCard = SyncEngine.isEffectiveSecret(ctx, it) || (pin != null && pin.isSecretPin()) || taggedSecret;
         final PolaroidCard card = new PolaroidCard(ctx, ui.dark, isPinned);
         final int pColor = Ui.platformColor(it.platform);
 
@@ -654,7 +654,7 @@ final class ClipCards {
         android.content.Context ctx = ui.ctx;
         if (it.isImage()) return imageBody(ui, it, compact);
 
-        boolean secret = it.isSecret() || (pin != null && pin.isSecretPin());
+        boolean secret = SyncEngine.isEffectiveSecret(ctx, it) || (pin != null && pin.isSecretPin());
         if (secret) {
             // Dark CONFIDENTIAL print: bold 备注名 on top, fixed mask, visible 一键复制 chip.
             LinearLayout col = new LinearLayout(ctx);

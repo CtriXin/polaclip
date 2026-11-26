@@ -51,6 +51,9 @@ public class OtpExtractorTest {
         if (!SecretDetector.looksSecret("sk-abcdEFGH1234567890abcd")) { fail++; System.out.println("FAIL secret sk"); }
         if (!SecretDetector.looksSecret("password: hunter2!x")) { fail++; System.out.println("FAIL secret pwd"); }
         if (SecretDetector.looksSecret("hello world this is text")) { fail++; System.out.println("FAIL secret false-positive"); }
+        if (!SecretDetector.looksSecret(new String(new char[]{65,65,126,114,88,76,46,54,84,53,48,94,85,71,79}))) { fail++; System.out.println("FAIL strong password"); }
+        if (SecretDetector.looksSecret("Aa1!" + "Aa1!")) { fail++; System.out.println("FAIL low entropy password"); }
+        if (SecretDetector.looksSecret("Ab1!Name.png") || SecretDetector.looksSecret("C:\\Ab1!Name.png")) { fail++; System.out.println("FAIL filename or path"); }
         System.out.println(fail == 0 ? "ALL PASS" : fail + " FAILED");
         System.exit(fail == 0 ? 0 : 1);
     }

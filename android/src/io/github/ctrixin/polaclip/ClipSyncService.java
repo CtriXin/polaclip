@@ -9,12 +9,19 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.database.ContentObserver;
+import android.database.Cursor;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.provider.MediaStore;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.util.Locale;
 
 public final class ClipSyncService extends Service {
     public static final String ACTION_PUSH_NOW = "io.github.ctrixin.polaclip.PUSH_NOW";
@@ -28,10 +35,13 @@ public final class ClipSyncService extends Service {
     private ClipboardManager clipboard;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private ContentObserver screenshotObserver;
+    private volatile long lastScreenshotMediaId = -1;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean sawInitialNetwork = false;
     private Network lastNetwork = null;
     private final Runnable reconnectTask = () -> SyncEngine.get().reconnectNow(this);
+    private final Runnable checkScreenshotTask = this::scanLatestScreenshotAsync;
     private final ClipboardManager.OnPrimaryClipChangedListener clipListener =
             () -> OverlayClipboardReader.triggerReadAndPush(this);
     private final SyncEngine.Listener syncListener = this::updateNotification;
@@ -64,9 +74,67 @@ public final class ClipSyncService extends Service {
             try { clipboard.addPrimaryClipChangedListener(clipListener); } catch (Exception ignored) {}
         }
         SyncEngine.get().init(this);
-        SyncEngine.get().clearImageCache(this);   // startup sweep of lazily fetched remote images
+        SyncEngine.get().pruneExpiredImages(this);
         SyncEngine.get().addListener(syncListener);
         registerNetworkWatcher();
+        registerScreenshotWatcher();
+    }
+
+    private void registerScreenshotWatcher() {
+        try {
+            screenshotObserver = new ContentObserver(mainHandler) {
+                @Override public void onChange(boolean selfChange, Uri uri) {
+                    if (!SyncPrefs.isAutoSyncScreenshots(ClipSyncService.this)) return;
+                    if (!SyncPrefs.isEnabled(ClipSyncService.this) || !SyncPrefs.isOutboundSyncEnabled(ClipSyncService.this)) return;
+                    mainHandler.removeCallbacks(checkScreenshotTask);
+                    mainHandler.postDelayed(checkScreenshotTask, 450);
+                }
+            };
+            getContentResolver().registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, screenshotObserver);
+        } catch (Exception ignored) {}
+    }
+
+    private void scanLatestScreenshotAsync() {
+        new Thread(() -> {
+            if (!SyncPrefs.isAutoSyncScreenshots(this) || !SyncPrefs.isEnabled(this) || !SyncPrefs.isOutboundSyncEnabled(this)) return;
+            String[] proj = Build.VERSION.SDK_INT >= 29
+                    ? new String[]{MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.MIME_TYPE, MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.RELATIVE_PATH, MediaStore.Images.Media.SIZE}
+                    : new String[]{MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.MIME_TYPE, MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.DATA, MediaStore.Images.Media.SIZE};
+            try (Cursor c = getContentResolver().query(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, null, null,
+                    MediaStore.Images.Media.DATE_ADDED + " DESC")) {
+                if (c == null || !c.moveToFirst()) return;
+                long id = c.getLong(0);
+                if (id == lastScreenshotMediaId) return;
+                String name = c.getString(1);
+                String mime = c.getString(2);
+                long addedSec = c.getLong(3);
+                String path = c.getString(4);
+                long size = c.getLong(5);
+                long nowSec = System.currentTimeMillis() / 1000L;
+                if (Math.abs(nowSec - addedSec) > 15) return;
+                String hay = ((path == null ? "" : path) + "/" + (name == null ? "" : name)).toLowerCase(Locale.ROOT);
+                if (!hay.contains("screenshot") && !hay.contains("截屏") && !hay.contains("截图")) return;
+                if (size <= 0 || size > V3Crypto.MAX_RAW_BYTES) return;
+                lastScreenshotMediaId = id;
+                Uri itemUri = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, String.valueOf(id));
+                try (InputStream in = getContentResolver().openInputStream(itemUri)) {
+                    if (in == null) return;
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[16384];
+                    int n, total = 0;
+                    while ((n = in.read(buf)) > 0) {
+                        total += n;
+                        if (total > V3Crypto.MAX_RAW_BYTES) return;
+                        out.write(buf, 0, n);
+                    }
+                    byte[] data = out.toByteArray();
+                    if (data.length > 0) {
+                        SyncEngine.get().pushImage(this, data, mime == null ? "image/png" : mime);
+                    }
+                }
+            } catch (Exception ignored) {}
+        }, "PolaScreenshotSync").start();
     }
 
     private void registerNetworkWatcher() {
@@ -126,6 +194,11 @@ public final class ClipSyncService extends Service {
     @Override
     public void onDestroy() {
         mainHandler.removeCallbacks(reconnectTask);
+        mainHandler.removeCallbacks(checkScreenshotTask);
+        if (screenshotObserver != null) {
+            try { getContentResolver().unregisterContentObserver(screenshotObserver); } catch (Exception ignored) {}
+            screenshotObserver = null;
+        }
         if (connectivityManager != null && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             try { connectivityManager.unregisterNetworkCallback(networkCallback); } catch (Exception ignored) {}
         }

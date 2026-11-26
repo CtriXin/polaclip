@@ -533,6 +533,7 @@ public final class SyncEngine {
             return false;
         }
         if (!SyncPrefs.isEnabled(c) || currentGroup() == null) return false;
+        if (!force && !SyncPrefs.isOutboundSyncEnabled(c)) return false;
         if (!echo.shouldPush(hash, now, force)) return false;
         final String target = targetId == null || targetId.isEmpty() ? null : targetId;
         io.execute(() -> {
@@ -548,6 +549,11 @@ public final class SyncEngine {
         return SecretDetector.looksSecret(text) && !SyncPrefs.isSyncSecrets(ctx.getApplicationContext());
     }
 
+    /** Effective secret check respecting the user's explicit 「这不是密码」 override. */
+    public static boolean isEffectiveSecret(Context ctx, ClipItem it) {
+        return it != null && it.isSecret() && !SyncPrefs.isUnhiddenSecret(ctx, it.hash);
+    }
+
     /**
      * OTP: {@code meta_kind="text"}, {@code ephemeral=true}, {@code ttl_seconds=60}, inner {@code kind="otp"}. Never
      * written to local history, never queued, never logged.
@@ -556,7 +562,7 @@ public final class SyncEngine {
         if (code == null || code.isEmpty()) return;
         Context c = ctx.getApplicationContext();
         init(c);
-        if (!SyncPrefs.isEnabled(c) || !SyncPrefs.isOtpPushEnabled(c) || currentGroup() == null) return;
+        if (!SyncPrefs.isEnabled(c) || !SyncPrefs.isOutboundSyncEnabled(c) || !SyncPrefs.isOtpPushEnabled(c) || currentGroup() == null) return;
         String tid = SyncPrefs.getTargetId(c);
         final String target = tid.isEmpty() ? null : tid;
         final byte[] raw = code.getBytes(StandardCharsets.UTF_8);
@@ -573,6 +579,7 @@ public final class SyncEngine {
         Context c = ctx.getApplicationContext();
         init(c);
         if (!SyncPrefs.isEnabled(c) || currentGroup() == null) return false;
+        if (!force && !SyncPrefs.isOutboundSyncEnabled(c)) return false;
         String hash = computeHash("image", bytes);
         if (!echo.shouldPush(hash, System.currentTimeMillis(), force)) return false;
         final String m = normalizeMime(mime);
@@ -847,7 +854,7 @@ public final class SyncEngine {
         if (c == null) {
             synchronized (this) {
                 if (imageCache == null) {
-                    imageCache = new ImageCache(new File(ctx.getApplicationContext().getCacheDir(), "sync_images"), 12, 48L * 1024 * 1024);
+                    imageCache = new ImageCache(new File(ctx.getApplicationContext().getFilesDir(), "img_cache"), 24, 30L * 1024 * 1024);
                 }
                 c = imageCache;
             }
@@ -857,6 +864,24 @@ public final class SyncEngine {
 
     public void clearImageCache(Context ctx) {
         try { imageCache(ctx).clear(); } catch (Exception ignored) {}
+    }
+
+    /** Removes uncached image placeholders older than 12 minutes so expired relay shells never clutter the feed. */
+    public void pruneExpiredImages(Context ctx) {
+        PinboardStore st = store;
+        if (st == null || ctx == null) return;
+        long cutoff = System.currentTimeMillis() - 12L * 60_000L;
+        List<ClipItem> expired = new ArrayList<>();
+        for (ClipItem it : st.history()) {
+            if (it.isImage() && it.timeMs < cutoff && cachedImageFile(ctx, it) == null) {
+                expired.add(it);
+            }
+        }
+        if (!expired.isEmpty()) {
+            for (ClipItem it : expired) st.removeHistory(it);
+            scheduleSave();
+            notifyListeners();
+        }
     }
 
     public File cachedImageFile(Context ctx, ClipItem it) {
