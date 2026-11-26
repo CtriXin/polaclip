@@ -36,6 +36,8 @@ public final class PinSyncAgent {
         void applyState(Map<String, Object> shadow);
         /** §18.9: a batch would tombstone {@code count} live items — needs the user's [删除]/[保留]. */
         void onQuarantine(int count, String deviceName);
+        /** Incoming live records rejected by the local cap. */
+        default void onLimitExceeded(int count) {}
         void log(String message);
     }
 
@@ -73,6 +75,9 @@ public final class PinSyncAgent {
     private final List<PinSyncCore.DeletionEvent> deletionWindow = new ArrayList<>();
     private final Map<String, Map<String, Object>> heldIncoming = new LinkedHashMap<>();
     private final Map<String, Long> peerSeen = new HashMap<>();
+    private final Set<String> incompatiblePinSyncPeers = new HashSet<>();
+    private final Map<String, String> peerScopeDigest = new HashMap<>();
+    private final Map<String, String> limitRejects = new HashMap<>();
     private final Map<String, Long> indexReplyAt = new HashMap<>();       // "peer|scope" -> ts (§18.8.4-1 30 s)
     private final Map<String, Batch> batches = new HashMap<>();           // sender + instance -> delta batch
     private final List<Map<String, Object>> quarantine = new ArrayList<>();
@@ -154,6 +159,10 @@ public final class PinSyncAgent {
 
     boolean hasIdentity(String deviceId) { return selfBy.equals(deviceId); }
 
+    public synchronized boolean incompatiblePeer(String deviceId) {
+        return incompatiblePinSyncPeers.contains(deviceId);
+    }
+
     synchronized boolean matchesEpoch(long epoch) { return lastEpoch == epoch; }
 
     public synchronized void onOutboundChanged(long now) {
@@ -188,8 +197,16 @@ public final class PinSyncAgent {
 
     public synchronized void restore(Map<String, Object> vaultSnapshot) {
         if (restored || !vaultUnlocked.getAsBoolean() || selfBy.isEmpty()) return;
+        byte[] blob;
+        try {
+            blob = persister == null ? null : persister.load();
+        } catch (RuntimeException e) {
+            // A transient IO/crypto failure must leave the agent un-restored. In particular,
+            // do not schedule persistence that could replace a good shadow with an empty one.
+            sink.log("pinsync restore failed");
+            return;
+        }
         restored = true;
-        byte[] blob = persister == null ? null : persister.load();
         if (blob != null) {
             Object o = MiniJson.tryParse(V3Crypto.str(blob));
             Map<String, Object> m = MiniJson.asObject(o);
@@ -605,7 +622,14 @@ public final class PinSyncAgent {
         if (selfBy.isEmpty() || !vaultUnlocked.getAsBoolean() || raw == null
                 || raw.length > PinSyncCore.PIN_MAX_MSG_BYTES || !roster.contains(sender)) return;
         Map<String, Object> m = V3Crypto.parseObject(raw);
-        if (m == null || !Long.valueOf(PinSyncCore.VERSION).equals(V3Crypto.jlong(m.get("v")))) return;
+        if (m == null) return;
+        Long version = V3Crypto.jlong(m.get("v"));
+        if (!Long.valueOf(PinSyncCore.VERSION).equals(version)) {
+            incompatiblePinSyncPeers.add(sender);
+            sink.log("pinsync: 对方版本过旧，常驻条目未同步");
+            return;
+        }
+        incompatiblePinSyncPeers.remove(sender);
         String t = MiniJson.str(m, "t", "");
         if (!"digest".equals(t) && !"index".equals(t) && !"delta".equals(t)) return;
         peerSeen.put(sender, now);
@@ -624,6 +648,15 @@ public final class PinSyncAgent {
         if (hasK && !validScopeDigest(MiniJson.asObject(sc.get("k")))) return;
         if (hasK) peerK.put(sender, lastEpoch);
         else peerK.remove(sender);
+        for (String scope : new String[]{PinSyncCore.SCOPE_COMMON, PinSyncCore.SCOPE_SECRET}) {
+            Map<String, Object> dg = MiniJson.asObject(sc.get(scope));
+            if (dg == null) continue;
+            String key = sender + "|" + scope;
+            String token = MiniJson.lng(dg, "n", -1) + ":" + MiniJson.str(dg, "h", "");
+            if (!token.equals(peerScopeDigest.put(key, token))) {
+                limitRejects.keySet().removeIf(k -> k.startsWith(sender + "|"));
+            }
+        }
         if (!outboundEnabled.getAsBoolean()) return;
         for (final String scope : new String[]{PinSyncCore.SCOPE_COMMON, PinSyncCore.SCOPE_SECRET}) {
             Map<String, Object> remote = MiniJson.asObject(sc.get(scope));
@@ -727,7 +760,8 @@ public final class PinSyncAgent {
         if (l != null && lr > floor && PinSyncCore.newer(lr, lb, lh, rev, by, ch)) push.add(l);
         else if (rev > floor && rev <= now + PinSyncCore.PIN_FUTURE_SKEW_MS
                 && PinSyncCore.newer(rev, by, ch, lr, lb, lh)
-                && !quarantinedKey.contains(id + rev + by + ch) && !inflight.containsKey(key)
+                && !quarantinedKey.contains(id + rev + by + ch) && !limitRejects.containsKey(sender + "|" + type + "|" + id + "|" + rev + "|" + by + "|" + ch)
+                && !inflight.containsKey(key)
                 && !mismatches.containsKey(sender + "|" + key + "|" + ch)) {
             want.add(id);
             rememberWant(key, new Wanted(sender, rev, by, ch, now + WANT_TTL_MS));
@@ -852,11 +886,25 @@ public final class PinSyncAgent {
         Map<String, Object> r = PinSyncCore.applyBatchWindowed(shadow, in, now, peerKNow, deletionWindow);
         shadow = PinSyncCore.sorted((Map<String, Object>) r.get("state"));
         List<?> drops = (List<?>) r.get("drops");
+        int limitDrops = 0;
         for (Object d : drops) {
             Map<String, Object> drop = MiniJson.asObject(d);
+            if ("limit_exceeded".equals(MiniJson.str(drop, "reason", ""))) limitDrops++;
+            if ("limit_exceeded".equals(MiniJson.str(drop, "reason", ""))) {
+                String type = MiniJson.str(drop, "type", ""), id = MiniJson.str(drop, "id", "");
+                Map<String, Object> rejected = "g".equals(type) ? findRecord(in, "g", id) : findRecord(in, "i", id);
+                if (rejected != null) {
+                    String scope = "g".equals(type) ? PinSyncCore.SCOPE_COMMON : PinSyncCore.scope(rejected);
+                    String digest = peerScopeDigest.get(sender + "|" + scope);
+                    if (digest != null) limitRejects.put(sender + "|" + type + "|" + id + "|"
+                            + PinSyncCore.num(rejected, "rev") + "|" + PinSyncCore.str(rejected, "by") + "|"
+                            + PinSyncCore.contentHash(rejected, type), digest);
+                }
+            }
             sink.log("pinsync drop " + MiniJson.str(drop, "type", "") + " " + MiniJson.str(drop, "id", "")
                     + " (" + MiniJson.str(drop, "reason", "") + ")");
         }
+        if (limitDrops > 0) sink.onLimitExceeded(limitDrops);
         if (PinSyncCore.bool(r, "triggered")) {
             boolean changed = false;
             for (Map<String, Object> next : PinSyncCore.list(r, "quarantined")) {
@@ -992,6 +1040,9 @@ public final class PinSyncAgent {
         localDeltaFirst = 0;
         lastLocalIds.clear();
         movedFrom.clear();
+        incompatiblePinSyncPeers.clear();
+        peerScopeDigest.clear();
+        limitRejects.clear();
         quarantine.clear();
         PinSyncCore.copyFloors(PinSyncCore.state(), quarantineFloors);
         quarantinePeer = "";
@@ -1008,4 +1059,10 @@ public final class PinSyncAgent {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> asRec(Object o) { return (Map<String, Object>) o; }
+
+    private static Map<String, Object> findRecord(Map<String, Object> state, String type, String id) {
+        for (Map<String, Object> r : PinSyncCore.list(state, type))
+            if (id.equals(PinSyncCore.str(r, "id"))) return r;
+        return null;
+    }
 }

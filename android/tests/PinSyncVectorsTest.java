@@ -421,6 +421,10 @@ public class PinSyncVectorsTest {
                 + a(bg.get("table")).size() + a(bg.get("scenarios")).size();
         for (String section : Arrays.asList("digest", "merge", "orphan", "scope_move", "dedup", "tombstone_gc"))
             vectorCases += a(v.get(section)).size();
+        Map<String, Object> bulk = o(v.get("bulk_gate"));
+        vectorCases += a(bulk.get("table")).size() + a(bulk.get("scenarios")).size();
+        for (String section : Arrays.asList("peer_k", "mismatch", "inflight", "limit_suppress"))
+            vectorCases += a(v.get(section)).size();
         System.out.println("PinSync fixture cases replayed: " + vectorCases);
         System.out.println("PINSYNC " + pass + "/" + (pass + fail) + " checks passed");
         System.exit(fail == 0 ? 0 : 1);

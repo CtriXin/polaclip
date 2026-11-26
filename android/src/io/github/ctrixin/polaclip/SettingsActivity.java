@@ -1705,6 +1705,8 @@ public final class SettingsActivity extends Activity {
 
         // §18.9 bulk-delete gate: a peer removed too many pinned items at once — require a local decision.
         Map<String, Object> q = eng.pinQuarantine();
+        int pinLimit = eng.consumePinLimitNotice();
+        if (pinLimit > 0) Toast.makeText(this, "已达上限，" + pinLimit + " 条未同步", Toast.LENGTH_LONG).show();
         if (q != null && !quarantineShown) {
             quarantineShown = true;
             long n = q.get("count") instanceof Number ? ((Number) q.get("count")).longValue() : 0;
@@ -1749,6 +1751,7 @@ public final class SettingsActivity extends Activity {
             col.addView(name);
             String sub = (plat.isEmpty() ? "" : plat) + ("owner".equals(d.role) ? " · 组主机" : "") + (hasLan ? " · " + V3Sync.LABEL_LAN_DIRECT : "");
             if (d.relayReportedLeft) sub += (sub.isEmpty() ? "" : " · ") + "中继报告已退出";
+            if (d.incompatiblePinSync) sub += (sub.isEmpty() ? "" : " · ") + "对方版本过旧，常驻条目未同步";
             if (!sub.isEmpty()) col.addView(ui.label(sub, 11f, hasLan ? ui.green() : ui.muted(), false));
             row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
 

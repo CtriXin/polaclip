@@ -34,6 +34,26 @@ enum PinSyncCore {
     /// Inner-frame sizes a PinSync message is padded to (§18.2).
     static let textBuckets = [256, 1024, 4096, 16_384, 65_536, 262_144]
 
+    /// Remembers records rejected only because the local live-cap was full.
+    /// Entries are bound to the peer's scope digest and exact advertised version.
+    struct LimitRejectTable {
+        private struct Entry { let digest: String; let typ: String; let id: String; let rev: Int64; let by: String; let ch: String }
+        private var entries: [String: Entry] = [:]
+        mutating func record(peer: String, scopeDigest: String, typ: String, id: String, rev: Int64, by: String, ch: String) {
+            entries["\(peer)\u{0}\(typ)\u{0}\(id)"] = Entry(digest: scopeDigest, typ: typ, id: id, rev: rev, by: by, ch: ch)
+        }
+        mutating func isSuppressed(peer: String, scopeDigest: String, typ: String, id: String, rev: Int64, by: String, ch: String, localLive: Int, maxCap: Int) -> Bool {
+            if localLive < maxCap { clear(peer: peer); return false }
+            guard let e = entries["\(peer)\u{0}\(typ)\u{0}\(id)"] else { return false }
+            return e.digest == scopeDigest && e.rev == rev && e.by == by && e.ch == ch
+        }
+        mutating func onPeerDigest(_ peer: String, scopeDigest: String) {
+            entries = entries.filter { !$0.key.hasPrefix(peer + "\u{0}") || $0.value.digest == scopeDigest }
+        }
+        mutating func clear(peer: String) { entries = entries.filter { !$0.key.hasPrefix(peer + "\u{0}") } }
+        mutating func clearAll() { entries.removeAll() }
+    }
+
     // `.pcvault` (§18.13)
     static let vaultFormat = "pcvault"
     static let vaultKDF = "PBKDF2-SHA256"
@@ -313,11 +333,30 @@ enum PinSyncCore {
 
         gm = gm.filter { $0.value.rev > result.floorC }
         im = im.filter { $0.value.rev > result.floor($0.value.secret ? scopeSecret : scopeCommon) }
-        let refusedGroups = enforceCap(&gm, limit: maxGroups, deleted: \.del, rev: \.rev, by: \.by, hash: contentHash)
-        let refusedItems = enforceCap(&im, limit: maxItems, deleted: \.del, rev: \.rev, by: \.by,
-                                      hash: contentHash, protected: protected)
-        drops += refusedGroups.filter(incomingGroups.contains).map { Drop(type: "g", id: $0, reason: "limit_exceeded") }
-        drops += refusedItems.filter(incomingItems.contains).map { Drop(type: "i", id: $0, reason: "limit_exceeded") }
+
+        // Caps are admission limits for incoming new live records. Existing
+        // local live records are always preserved, even when they outrank the
+        // cap. Updates and winning tombstones for known IDs were applied above.
+        let localGroupIDs = Set(local.g.filter { !$0.del }.map(\.id))
+        let localItemIDs = Set(local.i.filter { !$0.del }.map(\.id))
+        let liveGroupCount = gm.values.filter { !$0.del }.count
+        let liveItemCount = im.values.filter { !$0.del }.count
+        let newGroups = gm.values.filter { !$0.del && !localGroupIDs.contains($0.id) }
+            .sorted { ($0.rev, $0.by, contentHash($0), $0.id) > ($1.rev, $1.by, contentHash($1), $1.id) }
+        let newItems = im.values.filter { !$0.del && !localItemIDs.contains($0.id) }
+            .sorted { ($0.rev, $0.by, contentHash($0), $0.id) > ($1.rev, $1.by, contentHash($1), $1.id) }
+        let acceptedGroupIDs = Set(newGroups.prefix(max(0, maxGroups - (liveGroupCount - newGroups.count))).map(\.id))
+        let acceptedItemIDs = Set(newItems.prefix(max(0, maxItems - (liveItemCount - newItems.count))).map(\.id))
+        var limitDrops: [Drop] = []
+        for id in newGroups.map(\.id) where !acceptedGroupIDs.contains(id) {
+            gm[id] = nil
+            if incomingGroups.contains(id) { limitDrops.append(Drop(type: "g", id: id, reason: "limit_exceeded")) }
+        }
+        for id in newItems.map(\.id) where !acceptedItemIDs.contains(id) {
+            im[id] = nil
+            if incomingItems.contains(id) { limitDrops.append(Drop(type: "i", id: id, reason: "limit_exceeded")) }
+        }
+        drops += limitDrops.sorted { ($0.type, $0.id) < ($1.type, $1.id) }
         result.g = Array(gm.values)
         result.i = Array(im.values)
         return (sorted(result), drops)

@@ -9,6 +9,7 @@ final class PinboardSync: ObservableObject {
     @Published private(set) var pending: [Pending] = []
     @Published private(set) var oversized: Set<String> = []
     @Published private(set) var error: String?
+    @Published private(set) var incompatiblePinSyncPeers: Set<String> = []
 
     private weak var store: PinboardStore?
     private weak var engine: V3SyncEngine?
@@ -20,6 +21,9 @@ final class PinboardSync: ObservableObject {
     private var roomID: String?
     private var inflight: [RecordKey: Request] = [:]
     private var mismatches: [Mismatch: Int64] = [:]
+    private struct LimitReject: Hashable { let peer: String; let key: RecordKey; let version: PinSyncCore.Version }
+    private var limitRejectTable: [LimitReject: String] = [:]
+    private var peerDigests: [String: String] = [:]
     private static let wantTTL: Int64 = 30_000
     private static let mismatchTTL: Int64 = 600_000
     private var indexSent: [String: Date] = [:]
@@ -109,6 +113,8 @@ final class PinboardSync: ObservableObject {
             self.peerK.formIntersection(roster)
             self.inflight = self.inflight.filter { roster.contains($0.value.peer) }
             self.mismatches = self.mismatches.filter { roster.contains($0.key.peer) }
+            self.incompatiblePinSyncPeers.formIntersection(roster)
+            self.limitRejectTable = self.limitRejectTable.filter { roster.contains($0.key.peer) }
         }.store(in: &subscriptions)
         engine.$peers.sink { [weak self] peers in
             guard let self else { return }
@@ -177,6 +183,7 @@ final class PinboardSync: ObservableObject {
         drain?.cancel(); drain = nil
         queue.removeAll(); peerK.removeAll(); indexSent.removeAll()
         inflight.removeAll()
+        limitRejectTable.removeAll(); peerDigests.removeAll()
         localTask?.cancel(); firstEdit = nil; localGroups.removeAll(); localItems.removeAll()
         digestTask?.cancel()
         for batch in batches.values { batch.timeout?.cancel() }
@@ -322,8 +329,16 @@ final class PinboardSync: ObservableObject {
         -> [RecordKey: PinSyncCore.Version] {
         inflight = inflight.filter { $0.value.expires > now }
         mismatches = mismatches.filter { $0.value > now }
+        let liveCount: (RecordKey) -> Int = { [weak self] _ in
+            guard let snapshot = self?.store?.exportSnapshot() else { return 0 }
+            return snapshot.liveItems.count
+        }
         return proposed.filter { key, version in
-            online.contains(peer) && inflight[key] == nil && mismatches[.init(peer: peer, record: key, ch: version.ch)] == nil
+            let rejected = LimitReject(peer: peer, key: key, version: version)
+            let unchanged = limitRejectTable[rejected] == peerDigests[peer]
+            return online.contains(peer) && inflight[key] == nil
+                && mismatches[.init(peer: peer, record: key, ch: version.ch)] == nil
+                && !(unchanged && liveCount(key) >= PinboardStore.maxItems)
         }
     }
 
@@ -338,8 +353,14 @@ final class PinboardSync: ObservableObject {
     private func receive(kind: String, raw: Data, sender: V3SyncEngine.Sender) {
         let id = sender.deviceID
         guard kind == "pin", raw.count <= PinSyncCore.maxMessageBytes,
-              let message = V3.parseObject(raw), V3.int(message["v"]) == Int64(PinSyncCore.version),
-              roster.contains(id), let store, !prefs.bool(forKey: "polaclip.pin.purgePending"),
+              let message = V3.parseObject(raw), roster.contains(id) else { return }
+        let version = V3.int(message["v"])
+        if version != Int64(PinSyncCore.version) {
+            incompatiblePinSyncPeers.insert(id)
+            return
+        }
+        incompatiblePinSyncPeers.remove(id)
+        guard version == Int64(PinSyncCore.version), let store, !prefs.bool(forKey: "polaclip.pin.purgePending"),
               let snapshot = store.exportSnapshot() else { return }
         switch message["t"] as? String {
         case "digest":
@@ -351,6 +372,11 @@ final class PinboardSync: ObservableObject {
             for (scope, remote) in [("c", common), ("k", secret)] {
                 guard engine?.outboundSyncEnabled == true, let remote, scope == "c" || syncSecrets,
                       PinSyncCore.digest(snapshot, scope: scope).stamp != remote else { continue }
+                let digestKey = "\(remote.h)"
+                if peerDigests[id] != digestKey {
+                    peerDigests[id] = digestKey
+                    limitRejectTable = limitRejectTable.filter { $0.key.peer != id }
+                }
                 let key = "\(id)/\(scope)", now = Date()
                 guard now.timeIntervalSince(indexSent[key] ?? .distantPast) >= 30 else { continue }
                 indexSent[key] = now
@@ -440,6 +466,14 @@ final class PinboardSync: ObservableObject {
         if store.applyRemote(result, quarantine: next) {
             deletionWindow = window
             pending = next
+            let exceeded = result.drops.filter { $0.reason == "limit_exceeded" }
+            if !exceeded.isEmpty { error = "已达上限，\(exceeded.count) 条未同步" }
+            for drop in exceeded {
+                let record: PinSyncCore.Version?
+                if drop.type == "i" { record = batch.items.first(where: { $0.id == drop.id }).map { $0.version } }
+                else { record = batch.groups.first(where: { $0.id == drop.id }).map { $0.version } }
+                if let record { limitRejectTable[.init(peer: sender.deviceID, key: .init(type: drop.type, id: drop.id), version: record)] = peerDigests[sender.deviceID] }
+            }
             if changed && !sender.targetDeviceID.isEmpty { scheduleDigest(after: 5) }
         }
     }

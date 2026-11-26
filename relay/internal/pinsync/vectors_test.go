@@ -256,6 +256,29 @@ type vaultVec struct {
 	NegativeNotes string     `json:"negative_note"`
 }
 
+type trackerStep struct {
+	Op        string `json:"op"`
+	Peer      string `json:"peer,omitempty"`
+	Peer2     string `json:"peer2,omitempty"`
+	Typ       string `json:"typ,omitempty"`
+	ID        string `json:"id,omitempty"`
+	CH        string `json:"ch,omitempty"`
+	Digest    string `json:"digest,omitempty"`
+	Epoch     uint32 `json:"epoch,omitempty"`
+	HasK      bool   `json:"has_k,omitempty"`
+	Now       int64  `json:"now_ms,omitempty"`
+	Rev       int64  `json:"rev,omitempty"`
+	By        string `json:"by,omitempty"`
+	LocalLive int    `json:"local_live,omitempty"`
+	MaxCap    int    `json:"max_cap,omitempty"`
+	Want      bool   `json:"want"`
+}
+type trackerVec struct {
+	ID    string        `json:"id"`
+	Name  string        `json:"name"`
+	Steps []trackerStep `json:"steps"`
+}
+
 type constants struct {
 	MaxItems              int    `json:"PIN_MAX_ITEMS"`
 	MaxGroups             int    `json:"PIN_MAX_GROUPS"`
@@ -311,7 +334,11 @@ type doc struct {
 		Messages []wireMsg      `json:"messages"`
 		Envelope []wireEnvelope `json:"envelopes"`
 	} `json:"wire"`
-	PCVault vaultVec `json:"pcvault"`
+	PCVault       vaultVec     `json:"pcvault"`
+	PeerK         []trackerVec `json:"peer_k"`
+	Mismatch      []trackerVec `json:"mismatch"`
+	Inflight      []trackerVec `json:"inflight"`
+	LimitSuppress []trackerVec `json:"limit_suppress"`
 }
 
 // ---------------------------------------------------------------- builder
@@ -544,30 +571,20 @@ func (b builder) merge() []mergeVec {
 	mk("M17 future floor", "", now, true, stale, State{FloorC: now + FutureSkewMs + 1}, stale, []Drop{{"f", ScopeCommon, DropFuture}})
 	mk("M17 disabled secret floor", "", now, false, stale, State{FloorK: now}, stale, []Drop{{"f", ScopeSecret, DropScopeOff}})
 
-	// Each peer starts at both caps; half of its IDs overlap with the other.
-	capped := func(groupStart, itemStart int, rev int64, by string) State {
+	// Cap preservation: each peer keeps all 250 local live items and admits 150 incoming items.
+	cappedItems := func(start int, rev int64, by string) State {
 		s := st(nil, nil)
-		for n := groupStart; n < groupStart+MaxGroups; n++ {
-			s.Groups = append(s.Groups, grp(n, rev, by, "group", "#AABBCC"))
-		}
-		for n := itemStart; n < itemStart+MaxItems; n++ {
-			it := item(n, rev, by, GroupCommon, "", fmt.Sprintf("text-%d", n))
-			it.Secret = n%2 == 0
-			s.Items = append(s.Items, it)
+		for n := start; n < start+250; n++ {
+			s.Items = append(s.Items, item(n, rev, by, GroupCommon, "", fmt.Sprintf("cap-%d", n)))
 		}
 		return s
 	}
-	a, z := capped(1, 1, 1, devA), capped(7, 201, 2, devB)
-	var capDrops []Drop
-	for _, g := range a.Groups[:6] {
-		capDrops = append(capDrops, Drop{"g", g.ID, DropLimit})
-	}
-	for _, it := range a.Items[:200] {
-		capDrops = append(capDrops, Drop{"i", it.ID, DropLimit})
-	}
-	forward := mk("M18", "both caps: merge A into B; the globally higher-ranked 12 groups and 400 items survive", now, true, z, a, z, capDrops)
-	reverse := mk("M19", "reverse M18: merge B into A; identical kept records and digests in both scopes", now, true, a, z, z, nil)
-	b.eq("M18/M19 digests", digests(forward.Expect), digests(reverse.Expect))
+	a, z := cappedItems(1, 1, devA), cappedItems(1001, 2, devB)
+	forwardState, forwardDrops := Merge(a, z, now, true)
+	forward := mk("M18", "cap preserves all local live items and admits deterministic incoming prefix", now, true, a, z, forwardState, forwardDrops)
+	reverseState, reverseDrops := Merge(z, a, now, true)
+	reverse := mk("M19", "reverse cap preserves the other peer local live items", now, true, z, a, reverseState, reverseDrops)
+	b.eq("M18/M19 local preservation", len(forward.Expect.Items), 400)
 	out = append(out, forward, reverse)
 
 	withFloors := st(nil, is(base, sec))
@@ -997,6 +1014,10 @@ func build(t *testing.T) []byte {
 	b.gate(&d)
 	b.wire(&d)
 	b.pcvault(&d)
+	d.PeerK = trackerVectors(t, "peer_k")
+	d.Mismatch = trackerVectors(t, "mismatch")
+	d.Inflight = trackerVectors(t, "inflight")
+	d.LimitSuppress = trackerVectors(t, "limit_suppress")
 
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -1006,6 +1027,90 @@ func build(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func trackerVectors(t *testing.T, kind string) []trackerVec {
+	base := func(id, name string, s ...trackerStep) trackerVec { return trackerVec{id, name, s} }
+	var out []trackerVec
+	switch kind {
+	case "peer_k":
+		out = []trackerVec{base("PK1", "roster and epoch", trackerStep{Op: "epoch", Epoch: 7}, trackerStep{Op: "set", Peer: devA, HasK: true, Epoch: 7, Want: true}, trackerStep{Op: "send", Peer: devA, Epoch: 7, Want: true}, trackerStep{Op: "set", Peer: devB, HasK: true, Epoch: 7, Want: false}, trackerStep{Op: "send", Peer: devA, Epoch: 6, Want: false}, trackerStep{Op: "roster", Peer: devA, Want: false}, trackerStep{Op: "send", Peer: devA, Epoch: 7, Want: false}), base("PK2", "epoch change", trackerStep{Op: "epoch", Epoch: 8}, trackerStep{Op: "set", Peer: devA, HasK: true, Epoch: 8, Want: true}, trackerStep{Op: "epoch", Epoch: 9}, trackerStep{Op: "send", Peer: devA, Epoch: 8, Want: false})}
+	case "mismatch":
+		out = []trackerVec{base("MM1", "window and clear", trackerStep{Op: "record", Peer: devA, Typ: "i", ID: iid(1), CH: "x", Now: t0}, trackerStep{Op: "check", Peer: devA, Typ: "i", ID: iid(1), CH: "x", Now: t0 + 599999, Want: true}, trackerStep{Op: "check", Peer: devA, Typ: "i", ID: iid(1), CH: "y", Now: t0 + 1, Want: false}, trackerStep{Op: "check", Peer: devA, Typ: "i", ID: iid(1), CH: "x", Now: t0 + 600000, Want: false}, trackerStep{Op: "clear", Want: false}, trackerStep{Op: "check", Peer: devA, Typ: "i", ID: iid(1), CH: "x", Now: t0 + 2, Want: false})}
+	case "inflight":
+		out = []trackerVec{base("IF1", "reserve and release", trackerStep{Op: "reserve", Peer: devA, Typ: "i", ID: iid(1), Now: t0, Want: true}, trackerStep{Op: "elsewhere", Peer: devB, Typ: "i", ID: iid(1), Now: t0 + 1, Want: true}, trackerStep{Op: "reserve", Peer: devB, Typ: "i", ID: iid(1), Now: t0 + 1, Want: false}, trackerStep{Op: "clear_record", Typ: "i", ID: iid(1), Want: false}, trackerStep{Op: "reserve", Peer: devB, Typ: "i", ID: iid(1), Now: t0 + 2, Want: true}, trackerStep{Op: "clear_peer", Peer: devB, Want: false}, trackerStep{Op: "reserve", Peer: devA, Typ: "i", ID: iid(1), Now: t0 + 3, Want: true}, trackerStep{Op: "elsewhere", Peer: devB, Typ: "i", ID: iid(1), Now: t0 + 30000, Want: false}, trackerStep{Op: "clear_all", Want: false})}
+	case "limit_suppress":
+		out = []trackerVec{base("LS1", "capacity suppression", trackerStep{Op: "record", Peer: devA, Digest: "d1", Typ: "i", ID: iid(1), Rev: 2, By: "b", CH: "c"}, trackerStep{Op: "check", Peer: devA, Digest: "d1", Typ: "i", ID: iid(1), Rev: 2, By: "b", CH: "c", LocalLive: 5, MaxCap: 5, Want: true}, trackerStep{Op: "check", Peer: devA, Digest: "d1", Typ: "i", ID: iid(1), Rev: 2, By: "b", CH: "c", LocalLive: 4, MaxCap: 5, Want: false}, trackerStep{Op: "record", Peer: devA, Digest: "d1", Typ: "i", ID: iid(1), Rev: 2, By: "b", CH: "c"}, trackerStep{Op: "digest", Peer: devA, Digest: "d2"}, trackerStep{Op: "check", Peer: devA, Digest: "d1", Typ: "i", ID: iid(1), Rev: 2, By: "b", CH: "c", LocalLive: 5, MaxCap: 5, Want: false}, trackerStep{Op: "record", Peer: devA, Digest: "d1", Typ: "i", ID: iid(1), Rev: 2, By: "b", CH: "c"}, trackerStep{Op: "check", Peer: devA, Digest: "d1", Typ: "i", ID: iid(1), Rev: 3, By: "b", CH: "c", LocalLive: 5, MaxCap: 5, Want: false})}
+	}
+	for vi := range out {
+		runTracker(t, kind, &out[vi])
+	}
+	return out
+}
+
+func runTracker(t *testing.T, kind string, v *trackerVec) {
+	roster := map[string]bool{devA: true}
+	pk := PeerKTable{}
+	mm := MismatchTable{}
+	inf := InflightWantTable{}
+	ls := LimitRejectTable{}
+	for i := range v.Steps {
+		s := &v.Steps[i]
+		var got bool
+		switch kind {
+		case "peer_k":
+			switch s.Op {
+			case "epoch":
+				pk.OnEpochChange(s.Epoch)
+			case "set":
+				pk.Set(s.Peer, s.HasK, s.Epoch, roster)
+				got = pk.peers[s.Peer] == s.Epoch
+			case "send":
+				got = pk.CanSendSecret(s.Peer, s.Epoch, roster)
+			case "roster":
+				delete(roster, s.Peer)
+				pk.OnRosterChange(roster)
+			}
+		case "mismatch":
+			switch s.Op {
+			case "record":
+				mm.Record(s.Peer, s.Typ, s.ID, s.CH, s.Now)
+			case "check":
+				got = mm.IsSuppressed(s.Peer, s.Typ, s.ID, s.CH, s.Now)
+			case "clear":
+				mm.ClearEpoch()
+			}
+		case "inflight":
+			switch s.Op {
+			case "reserve":
+				got = inf.Reserve(s.Peer, s.Typ, s.ID, s.Now)
+			case "elsewhere":
+				got = inf.IsWantedElsewhere(s.Peer, s.Typ, s.ID, s.Now)
+			case "clear_record":
+				inf.ClearRecord(s.Typ, s.ID)
+			case "clear_peer":
+				inf.ClearPeer(s.Peer)
+			case "clear_all":
+				inf.ClearAll()
+			}
+		case "limit_suppress":
+			switch s.Op {
+			case "record":
+				ls.Record(s.Peer, s.Digest, s.Typ, s.ID, s.Rev, s.By, s.CH)
+			case "check":
+				got = ls.IsSuppressed(s.Peer, s.Digest, s.Typ, s.ID, s.Rev, s.By, s.CH, s.LocalLive, s.MaxCap)
+			case "digest":
+				ls.OnPeerDigest(s.Peer, s.Digest)
+			}
+		}
+		if s.Op == "set" {
+			got = pk.peers[s.Peer] == s.Epoch
+		}
+		if strings.Contains(s.Op, "clear") || s.Op == "epoch" || s.Op == "roster" || s.Op == "record" || s.Op == "digest" {
+			got = false
+		}
+		s.Want = got
+	}
 }
 
 // TestVectors rebuilds every vector from the reference implementation (each
@@ -1182,6 +1287,17 @@ func TestVectorsFile(t *testing.T) {
 		b.eq(v.ID, err, want)
 		n++
 	}
+	for kind, vv := range map[string][]trackerVec{"peer_k": d.PeerK, "mismatch": d.Mismatch, "inflight": d.Inflight, "limit_suppress": d.LimitSuppress} {
+		for _, v := range vv {
+			want := append([]trackerStep(nil), v.Steps...)
+			got := v
+			runTracker(t, kind, &got)
+			for i := range want {
+				b.eq(v.ID+fmt.Sprintf(" step %d", i), got.Steps[i].Want, want[i].Want)
+				n++
+			}
+		}
+	}
 	t.Logf("spec/pin-sync-vectors.json: %d cases replayed", n)
 }
 
@@ -1258,14 +1374,14 @@ func TestApplyBatchQuarantinesCapDisplacement(t *testing.T) {
 	}
 	res := ApplyBatch(local, incoming, t0+1, true)
 	b := builder{t}
-	b.eq("gate", res.Triggered, true)
-	b.eq("counts", []int{res.Live, res.Deletions}, []int{MaxItems, MaxItems})
+	b.eq("gate", res.Triggered, false)
+	b.eq("counts", []int{res.Live, res.Deletions}, []int{MaxItems, 0})
 	b.eq("all local live items preserved", res.State, local)
 	b.eq("no tombstones synthesized for cap eviction", res.Quarantined, []Item{})
 
 	local.Items = local.Items[:MaxItems-2]
 	res = ApplyBatch(local, incoming, t0+1, true)
-	b.eq("gate with spare capacity", res.Triggered, true)
+	b.eq("gate with spare capacity", res.Triggered, false)
 	b.eq("only two fresh records admitted", len(res.State.Items), MaxItems)
 	b.eq("original records still present", res.State.Items[:MaxItems-2], local.Items)
 }

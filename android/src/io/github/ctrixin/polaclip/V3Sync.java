@@ -664,12 +664,21 @@ public final class V3Sync {
             Object raw = event.get("devices");
             if (raw instanceof List) {
                 List<Map<String, Object>> list = new ArrayList<>();
+                Set<String> listed = new HashSet<>();
                 for (Object x : MiniJson.asArray(raw)) {
                     Map<String, Object> device = MiniJson.asObject(x);
                     if (device == null) continue;
                     list.add(device);
+                    listed.add(MiniJson.str(device, "device_id", ""));
                     if (Boolean.TRUE.equals(device.get("online"))) {
                         relayReportedLeft.remove(MiniJson.str(device, "device_id", ""));
+                    }
+                }
+                if (g.isOwner()) {
+                    for (V3Crypto.RosterEntry member : g.roster) {
+                        if (!member.deviceId.equals(g.ownerDeviceId) && !listed.contains(member.deviceId))
+                            relayReportedLeft.add(member.deviceId);
+                        else if (listed.contains(member.deviceId)) relayReportedLeft.remove(member.deviceId);
                     }
                 }
                 relayDevices = list;
@@ -1659,16 +1668,21 @@ public final class V3Sync {
             }
             leavingGroup = g;
         }
+        boolean notified = true;
         try {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("v", 3);
             payload.put("device_id", g.deviceId);
             payload.put("epoch", g.epoch);
             payload.put("proof", V3Crypto.leaveProof(g.deviceKeys().wrap, g.roomId, g.deviceId, g.epoch));
-            sendControl(g, "leave", V3Crypto.utf8(MiniJson.stringify(payload)), g.ownerDeviceId);
+            SendResult leaveResult = sendControl(g, "leave", V3Crypto.utf8(MiniJson.stringify(payload)), g.ownerDeviceId);
+            notified = leaveResult != null && leaveResult.sent();
             V3Net.Endpoint ep = controlEndpoint(g);
             if (ep != null) {
-                try { ep.call("POST", "devices/leave", new byte[0], false); } catch (IOException ignored) {}
+                try {
+                    V3Net.Response response = ep.call("POST", "devices/leave", new byte[0], false);
+                    notified = notified && response != null && response.status >= 200 && response.status < 300;
+                } catch (IOException ignored) { notified = false; }
             }
         } finally {
             synchronized (writeLock) {
@@ -1676,6 +1690,10 @@ public final class V3Sync {
                 Group current = group;
                 if (current != null && current.roomId.equals(g.roomId) && current.deviceId.equals(g.deviceId)) {
                     wipe("已退出同步组");
+                    if (!notified) {
+                        lastActionMessage = "未能通知 owner，请在 owner 设备上移除本设备";
+                        changed();
+                    }
                 }
             }
         }

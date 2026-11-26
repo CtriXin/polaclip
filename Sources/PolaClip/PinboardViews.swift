@@ -391,6 +391,11 @@ struct PinboardSettingsSection: View {
     var body: some View {
         if pinboard.isLocked { lockBanner }
         if let gate = sync.pinGate { bulkDeleteBanner(gate) }
+        if let notice = sync.pinLimitNotice {
+            Label(notice, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
         Section("分组与条目") {
             ForEach(pinboard.groups) { g in
                 groupRow(g)
@@ -432,7 +437,7 @@ struct PinboardSettingsSection: View {
                                 groupError = nil
                                 showNewGroup = false
                             } else {
-                                groupError = Pinboard.cleanName(newName).isEmpty ? "请输入名称" : "名称已存在"
+                                groupError = pinboard.groups.filter { !$0.isBuiltIn }.count >= PinSyncCore.maxGroups ? "自定义分组已达上限 12" : (Pinboard.cleanName(newName).isEmpty ? "请输入名称" : "名称已存在")
                             }
                         }
                         .controlSize(.small)
@@ -478,11 +483,16 @@ struct PinboardSettingsSection: View {
                                 addTitle = ""
                                 expanded.insert(addGroup)
                                 showAddItem = false
+                            } else {
+                                groupError = "常驻条目已达上限 400"
                             }
                         }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
                         .disabled(addText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    if let groupError {
+                        Text(groupError).font(.caption).foregroundStyle(.red)
                     }
                 }
                 .padding(.vertical, 2)

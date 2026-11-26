@@ -558,6 +558,8 @@ relay 注册表只存最小集合（不含名称、平台、`device_secret`）�
 
 ## 7. 配对协议：窗口制 + 6 位 SAS（B3，D1）
 
+
+实现要求：成员在本机发起的 leave ALWAYS 成功。通知 owner 仅 best-effort 并有 timeout；失败时提示「未能通知 owner，请在 owner 设备上移除本设备」，随后擦除本机组密钥。owner 在收到 `ready` 或 `devices` 列表时，若本地名册中的 active member 不在 relay device list，必须标记为「中继报告已退出」。
 ### 7.1 窗口
 
 | 规则 | 值 |
@@ -1418,8 +1420,9 @@ created   = old 的副本，改写 { id: <新 UUID>, rev: r, by: self, gid: <目
 
 删除 `rev <= floor` 的本机记录，除非该 ID 有通过上述检查的入站替换版本。比较同一 ID 的版本时，按 `(rev, by, ch)` 取最大值：`rev` 按数值比较，`by` 和 `ch` 按 ASCII 字节序比较。`ch` 是 §18.7 的 `content_hash`。三个值完全相等视为同一版本。
 
-- 应用全部通过校验的入站 LWW 赢家，包括墓碑与 live 记录。
-- 对合并后的全体 live Group 与全体 live Item（两个 scope 合计）分别按 `(rev DESC, by DESC, ch DESC, id DESC)` 排序。`rev` 按数值降序，其他字段按 ASCII 字节序降序。Group 保留最前 12 条，Item 保留最前 400 条。移除其余 live 记录。墓碑不占 live 名额。若被淘汰的 ID 有通过校验的入站记录，则报告 `limit_exceeded`，同类记录按 ID 升序报告。
+- Pass 1 应用全部通过校验的入站墓碑，以及对本机已有 live ID 的 LWW 更新。同步合并 **MUST NEVER 因上限移除本机已有 live Group 或 Item**。
+- Pass 2 只让入站的新 live ID 或复活本机墓碑的 live ID 竞争剩余名额。候选按 `(rev DESC, by DESC, ch DESC, id DESC)` 排序，Group 在当前 live 数 `< 12` 时接纳，Item 在两个 scope 合计 live 数 `< 400` 时接纳。其余入站候选拒绝并报告 `limit_exceeded`，同类记录按 ID 升序报告。上限饱和时双方 digest **允许保持不同**。
+- UI MUST 提示「已达上限，N 条未同步」。为避免 cap 下反熵忙循环，客户端按 peer 记录被拒绝的 `(id, rev, by, ch)`，并绑定该 peer 的 scope digest；digest 未变化时跳过对应 `want`。digest 变化或本机 live 数降到上限以下时清除这些记录。
 - 丢弃只计入诊断。按记录报告时，`type` 为 `g` 或 `i`，`id` 是记录 ID。报告 floor 丢弃时，`type` 为 `f`，`id` 为 `c` 或 `k`。
 
 ### 18.6 归一化（normalization）
@@ -1525,9 +1528,9 @@ PIN_SYSTEM_BY = "00000000000000000000000000000000"
    有 `push`、`want` 或本机 floor 高于对端的有效 floor 时，向 `P` 定向发送 `delta` batch（`push` 放 `g` / `i`，`want` 放第一条消息）。把本机对应 scope 的有效 floor 带入该 batch。只有经 `delta` 收到的 floor 才进入合并及 §18.9 闸门，`index.f` 用于比较版本及过滤记录。
 3. **收到 `P` 的 `delta`**：按 batch 应用（见下）。若 `want` 非空，向 `P` 定向回发本机持有的这些记录（`secret:true` 和 `fk` 仅当满足 §18.4 的当前 epoch 与有效名册约束）；**应答 `want` 的 `delta` 自身的 `want` MUST 为空**，因此一轮同步至多 4 跳：`digest → index → delta(+want) → delta`。
 
-**Index 内容哈希不匹配**：发送 `want` 时 MUST 按对端记录从其 `index` 请求的 `(type, id, rev, by, ch)`。若该对端随后用 `delta` 送达同一 `(type, id)`，实际 `ContentHash` 与所请求的 `ch` 不同，或该记录因 `invalid` 被丢弃，接收端 MUST 在有效期 10 分钟的表中记录 `(peer, type, id, ch)`。该项有效期间，只要对端仍宣告相同 `ch`，MUST NOT 再从该对端请求同一 `(type, id)`。
+**Index 内容哈希不匹配**：发送 `want` 时 MUST 按对端记录从其 `index` 请求的 `(type, id, rev, by, ch)`。若该对端随后用 `delta` 送达同一 `(type, id)`，实际 `ContentHash` 与所请求的 `ch` 不同，或该记录因 `invalid` 被丢弃，接收端 MUST 在有效期 10 分钟的 `mismatch` 表中记录 `(peer, type, id, ch)`。该项有效期间，只要对端仍宣告相同 `ch`，MUST NOT 再从该对端请求同一 `(type, id)`；`ch` 改变或 epoch 改变时清除。
 
-**同一记录只向一个对端请求**：接收端 MUST 维护 `(type, id) -> (peerID, expiresAtMs)` 的 inflight `want` 表，每项有效期 30 秒。处理其他对端的 `index` 时，若该 ID 已有发给在线有效成员的未过期请求，MUST 跳过该 ID。对应记录到达或所选对端断线时 MUST 立即清除该项。
+**同一记录只向一个对端请求**：接收端 MUST 维护 `(type, id) -> (peerID, expiresAtMs)` 的 `inflight` `want` 表，每项有效期 30 秒。处理其他对端的 `index` 时，若该 ID 已有发给在线有效成员的未过期请求，MUST 跳过该 ID。对应记录到达或所选对端断线时 MUST 立即清除该项。
 
 **batch**：来自同一 `(sender_device_id, instance_id)` 的连续 `delta` 消息，直到（含）第一条 `more:false`；最后一条消息之后 30 s 仍未结束的 batch 视为结束。实现 MAY 逐条消息合并，但结果 MUST 等同于把整个 batch 的记录作为一个集合依次执行：§18.5 合并（含 §18.9 闸门）→ §18.6 归一化。每批最多 `PIN_MAX_BATCH_MESSAGES = 64` 条消息。发送端达到 64 条时结束当前 batch，再开启下一批。
 
@@ -1566,8 +1569,8 @@ triggered = D_batch > 0 AND D > 5 AND 100 × D > 25 × L
 
 | 常量 | 值 | 语义 |
 |---|---|---|
-| `PIN_MAX_ITEMS` | 400 | 两个 scope 合计的 live Item 上限。同步合并按 §18.5 全局排序，触发安全闸按 §18.9 保留本机名额，导入按 §18.13 |
-| `PIN_MAX_GROUPS` | 12 | live 自定义分组上限。同步合并按 §18.5 全局排序，导入按 §18.13 |
+| `PIN_MAX_ITEMS` | 400 | 两个 scope 合计的 live Item 上限。同步合并保留本机 live 名额，仅按 §18.5 的确定性顺序接纳入站新 live，超额报告 `limit_exceeded` |
+| `PIN_MAX_GROUPS` | 12 | live 自定义分组上限。同步合并保留本机 live 名额，仅按 §18.5 的确定性顺序接纳入站新 live，超额报告 `limit_exceeded` |
 | `PIN_MAX_TOMBSTONES` | 500 | **每个 scope** 的墓碑数，N2 确定性裁剪 |
 | `PIN_MAX_ITEM_TEXT_BYTES` | 65,536 | `text` 的 UTF-8 字节数（64 KiB） |
 | `PIN_MAX_TITLE_BYTES` / `PIN_MAX_GROUP_NAME_BYTES` / `PIN_MAX_SRC_BYTES` | 256 / 64 / 128 | |

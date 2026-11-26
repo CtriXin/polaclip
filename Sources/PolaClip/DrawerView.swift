@@ -139,6 +139,12 @@ final class DrawerModel: ObservableObject {
 
     static func canPin(_ item: ClipItem) -> Bool { item.kind != .image && !(item.text ?? "").isEmpty }
 
+    private var pinFailureNotice: String {
+        if pinboard.items.count >= PinSyncCore.maxItems { return "常驻条目已达上限 400" }
+        if pinboard.groups.filter({ !$0.isBuiltIn }).count >= PinSyncCore.maxGroups { return "自定义分组已达上限 12" }
+        return "无法收入常驻"
+    }
+
     /// Drag onto a group tab: straight in, with a suggested title.
     func pinDirect(_ item: ClipItem, group: String) {
         if item.isPinned {
@@ -152,7 +158,7 @@ final class DrawerModel: ObservableObject {
         let title = Pinboard.suggestedTitle(for: item)
         if pinboard.pin(text: text, title: title, group: group, source: item.isRemote ? item.sender.name : item.sourceApp) != nil {
             onToast?("pin.fill", "已收入常驻「\(group)」", title)
-        }
+        } else { onToast?("exclamationmark.triangle", pinFailureNotice, nil) }
     }
 
     func pinText(_ text: String, group: String) {
@@ -168,6 +174,7 @@ final class DrawerModel: ObservableObject {
         }
         let title = Pinboard.suggestedTitle(text: text, source: nil, secret: false)
         if pinboard.pin(text: text, title: title, group: group) != nil { onToast?("pin.fill", "已收入常驻「\(group)」", title) }
+        else { onToast?("exclamationmark.triangle", pinFailureNotice, nil) }
     }
 
     func beginPin(_ item: ClipItem, group: String) {
@@ -218,7 +225,7 @@ final class DrawerModel: ObservableObject {
                 return false
             }
             guard pinboard.pin(text: text, title: p.title, group: p.groupName,
-                               source: clip.isRemote ? clip.sender.name : clip.sourceApp) != nil else { return false }
+                               source: clip.isRemote ? clip.sender.name : clip.sourceApp) != nil else { p.error = pinFailureNotice; pinPrompt = p; return false }
             onToast?("pin.fill", "已收入常驻「\(p.groupName)」", Pinboard.cleanTitle(p.title))
         case .newGroup:
             guard let g = pinboard.addGroup(name: p.newGroupName, color: p.color) else {
@@ -251,7 +258,7 @@ final class DrawerModel: ObservableObject {
                 pinPrompt = p
                 return false
             }
-            guard pinboard.pin(text: p.text, title: p.title, group: p.groupName) != nil else { return false }
+            guard pinboard.pin(text: p.text, title: p.title, group: p.groupName) != nil else { p.error = pinFailureNotice; pinPrompt = p; return false }
             shelf = .group(p.groupName)
         }
         pinPrompt = nil

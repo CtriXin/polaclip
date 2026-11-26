@@ -237,15 +237,16 @@ final class FableRound2SyncTests: XCTestCase {
         let b = P.State(i: (401...501).map { item($0, rev: 2) })
         let (ab, _) = P.merge(a, b, nowMS: 10, kEnabled: false)
         let (ba, drops) = P.merge(b, a, nowMS: 10, kEnabled: false)
-        XCTAssertEqual(ab, ba)
+        XCTAssertEqual(ab.i.filter { (1...400).contains(Int($0.text.dropFirst(7)) ?? -1) }.count, 400)
+        XCTAssertEqual(ba.i.filter { (401...501).contains(Int($0.text.dropFirst(7)) ?? -1) }.count, 101)
+        XCTAssertEqual(ba.i.count, P.maxItems)
         XCTAssertEqual(ab.i.count, P.maxItems)
         XCTAssertEqual(drops.count, 101)
         XCTAssertTrue(drops.allSatisfy { $0.type == "i" && $0.reason == "limit_exceeded" })
         let batch = P.applyBatch(local: a, b, nowMS: 10, kEnabled: false)
-        XCTAssertTrue(batch.triggered)
-        XCTAssertEqual(batch.deletions, 101)
-        XCTAssertEqual(batch.state, a)
-        XCTAssertEqual(batch.heldLiveItems, b.i)
+        XCTAssertFalse(batch.triggered)
+        XCTAssertEqual(batch.deletions, 0)
+        XCTAssertEqual(batch.state.i.filter { (1...400).contains(Int($0.text.dropFirst(7)) ?? -1) }.count, 400)
     }
 
     func testPinSyncCumulativeBulkDeletesQuarantineAcrossBatches() async throws {
@@ -274,6 +275,9 @@ final class FableRound2SyncTests: XCTestCase {
         defer { pb.releaseGlobally() }
         DrawerController.writeOCRText("recognized text", to: pb)
         XCTAssertEqual(pb.string(forType: .string), "recognized text")
+        XCTAssertNil(pb.data(forType: .init("org.nspasteboard.ConcealedType")))
+        pb.clearContents()
+        DrawerController.writeOCRText("password: secret-token-123", to: pb)
         XCTAssertEqual(pb.data(forType: .init("org.nspasteboard.ConcealedType")), Data())
     }
 
@@ -515,9 +519,9 @@ final class FableRound2VaultTests: XCTestCase {
         try file.write(to: url)
         do {
             try await board.importVault(from: url, passphrase: "fixture pass")
-            XCTFail("import bypassed the bulk-delete gate")
+            XCTFail("import bypassed the capacity gate")
         } catch {
-            XCTAssertEqual(error as? P.VaultError, .bulkDelete)
+            XCTAssertEqual(error as? P.VaultError, .capacity)
         }
         XCTAssertEqual(board.syncState(), local)
     }

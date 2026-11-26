@@ -755,11 +755,15 @@ final class DrawerController {
         policy.cardCopied(at: ProcessInfo.processInfo.systemUptime, keepOpen: false)
     }
 
-    static func writeOCRText(_ text: String, to pb: NSPasteboard = AppIdentity.pasteboard) {
+    static func writeOCRText(_ text: String, concealed: Bool = true, to pb: NSPasteboard = AppIdentity.pasteboard) {
         pb.clearContents()
-        pb.declareTypes([.string, ClipboardWatcher.concealedType], owner: nil)
-        pb.setString(text, forType: .string)
-        pb.setData(Data(), forType: ClipboardWatcher.concealedType)
+        if concealed && Secrets.isSecret(text) {
+            pb.declareTypes([.string, ClipboardWatcher.concealedType], owner: nil)
+            pb.setString(text, forType: .string)
+            pb.setData(Data(), forType: ClipboardWatcher.concealedType)
+        } else {
+            pb.setString(text, forType: .string)
+        }
     }
 
     private func recognizeText(_ item: ClipItem) {
@@ -778,7 +782,7 @@ final class DrawerController {
                         self.toast?("text.viewfinder", "未在图片中识别到文字", nil)
                         return
                     }
-                    Self.writeOCRText(text)
+                    Self.writeOCRText(text, concealed: Secrets.isSecret(text))
                     let oneLine = text.replacingOccurrences(of: "\n", with: " ")
                     let snippet = oneLine.count > 36 ? String(oneLine.prefix(36)) + "…" : oneLine
                     self.toast?("text.viewfinder", "已识别并复制文字（\(text.count) 字）", snippet)

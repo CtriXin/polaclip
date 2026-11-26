@@ -1209,6 +1209,9 @@ struct SyncTab: View {
                         if isSelf {
                             SyncBadge(icon: nil, text: "本机", tint: .secondary)
                         }
+                        if sync.incompatiblePinSyncPeers.contains(r.deviceID) {
+                            SyncBadge(icon: nil, text: "对方版本过旧，常驻条目未同步", tint: .orange)
+                        }
                         if online?.lanURL != nil {
                             SyncBadge(icon: "bolt.fill", text: "局域网", tint: .green)
                         }

@@ -56,7 +56,7 @@ public final class AndroidRound3RegressionTest {
         final List<String> targets = new ArrayList<>();
         final PinSyncAgent agent;
         Map<String, Object> projected;
-        int loads, prompts, deletionCount;
+        int loads, prompts, deletionCount, limitNotice;
         byte[] saved;
 
         Fixture() { this(() -> true); }
@@ -96,6 +96,7 @@ public final class AndroidRound3RegressionTest {
         @Override public void save(byte[] bytes) { saved = bytes; }
         @Override public void applyState(Map<String, Object> s) { projected = s; }
         @Override public void onQuarantine(int count, String peer) { prompts++; deletionCount = count; }
+        @Override public void onLimitExceeded(int count) { limitNotice += count; }
         @Override public void log(String message) {}
     }
 
@@ -123,27 +124,22 @@ public final class AndroidRound3RegressionTest {
         require(f.secretSends() == 1 && f.wants(PEER, 2) == 1, "valid v2 secret index opts an active peer in");
     }
 
-    static void testPinSyncCapDisplacementsTriggerAndHeldIncomingCanBeApproved() {
+    static void testPinSyncNoEvictKeepsLocalItemsAndRejectsOnlyExcess() {
         Fixture f = new Fixture();
         Map<String, Object> local = PinSyncCore.state();
         List<Map<String, Object>> incoming = new ArrayList<>();
-        for (int n = 1; n <= 400; n++) PinSyncCore.list(local, "i").add(item(n, NOW, false));
-        for (int n = 401; n <= 501; n++) incoming.add(item(n, NOW + 1, false));
+        for (int n = 1; n <= 250; n++) PinSyncCore.list(local, "i").add(item(n, NOW, false));
+        for (int n = 251; n <= 500; n++) incoming.add(item(n, NOW + 1, false));
         f.agent.importLocal(local, NOW);
         Map<String, Object> body = delta(incoming, 0, 0);
         f.receive(body, PEER, NOW + 1);
-        require(f.prompts == 1 && f.deletionCount == 101 && PinSyncCore.list(f.projected, "i").get(0).get("id").equals(id(1)),
-                "101 cap displacements count toward D and local items keep their slots");
-        f.receive(body, PEER, NOW + 2);
-        require(f.prompts == 1, "unchanged quarantine doesn't prompt again");
-        f.receive(delta(List.of(incoming.get(0)), 0, 0), PEER, NOW + 2);
-        require(PinSyncCore.list(f.projected, "i").get(0).get("id").equals(id(1)),
-                "a repeated held record cannot bypass the gate in a smaller batch");
-        f.agent.resolveQuarantine(true, NOW + 3);
         List<Map<String, Object>> after = PinSyncCore.list(f.projected, "i");
-        long newcomers = after.stream().filter(it -> PinSyncCore.num(it, "rev") == NOW + 1).count();
-        require(after.size() == 400 && newcomers == 101 && after.get(399).get("id").equals(id(501)),
-                "approval admits all 101 higher-ranked incoming records");
+        require(after.size() == PinSyncCore.PIN_MAX_ITEMS, "250+250 merge fills cap without eviction");
+        require(after.stream().anyMatch(it -> id(1).equals(it.get("id")))
+                && after.stream().anyMatch(it -> id(500).equals(it.get("id"))),
+                "local and incoming records are both preserved");
+        require(PinSyncCore.list(f.projected, "i").size() == PinSyncCore.PIN_MAX_ITEMS && f.limitNotice == 100,
+                "excess incoming records are dropped and limit notice is surfaced");
     }
 
     static void testPinSyncFutureFloorsIgnoredInMergeAndIndex() {

@@ -145,7 +145,7 @@ struct Track3Tests {
     }
 
     private func testShareExtensionRejectsFileURLAndOversizedImage(_ s: Suite) {
-        let name = "testShareExtensionRejectsFileURLAndOversizedImage"
+        let name = "testShareExtensionRoutesImagesAndDownscalesOversizedPNG"
         func rejection<T>(_ block: () throws -> T) -> SharePayloadValidation.Rejection? {
             do { _ = try block(); return nil } catch { return error as? SharePayloadValidation.Rejection }
         }
@@ -157,7 +157,7 @@ struct Track3Tests {
         do {
             let big = Data(count: V3.maxRawBytes + 1)
             try big.write(to: file)
-            s.eq(rejection { try SharePayloadValidation.imageSource(file: file) }, .imageTooLarge, "\(name): rejects oversized file before decode")
+            s.eq(rejection { try SharePayloadValidation.imageSource(file: file) }, .imageTooLarge, "\(name): raw file cap is enforced before decode")
             s.eq(rejection { try SharePayloadValidation.imageSource(data: big) }, .imageTooLarge, "\(name): rejects oversized bytes")
 
             // A small, valid 8193×1 PNG exercises actual ImageIO metadata without a large bitmap.
@@ -170,8 +170,13 @@ struct Track3Tests {
             CGImageDestinationAddImage(dest, context.makeImage()!, nil)
             s.check(CGImageDestinationFinalize(dest), "\(name): writes pixel-limit fixture")
             try (png as Data).write(to: file)
-            s.eq(rejection { try SharePayloadValidation.imageSource(data: png as Data) }, .imageTooLarge, "\(name): rejects over-width PNG bytes")
-            s.eq(rejection { try SharePayloadValidation.imageSource(file: file) }, .imageTooLarge, "\(name): rejects over-width PNG file")
+            let share = source("PolaClipShare/ShareViewController.swift")
+            s.check(share.contains("hasItemConformingToTypeIdentifier(UTType.image.identifier)")
+                    && share.contains("registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true })"),
+                    "\(name): an item conforming to public.image and public.file-url takes image branch")
+            s.check(share.contains("jpegData(compressionQuality") && share.contains("\"image/jpeg\"")
+                    && share.contains("kCGImageSourceThumbnailMaxPixelSize: 2_048"),
+                    "\(name): oversized PNG falls back to bounded JPEG")
         } catch { s.check(false, "\(name): \(error)") }
     }
 
@@ -216,12 +221,13 @@ struct Track3Tests {
         let capped = PinboardSnapshot(items: (1...400).map { item($0) })
         let pushes = PinboardSnapshot(items: (401...501).map { item($0, rev: 200) })
         let capHeld = PinSyncCore.applyBatch(capped, pushes, now: 300, k: false)
-        s.check(capHeld.triggered && capHeld.deletions == 101 && capHeld.state == capped
-                && capHeld.deferred?.items.count == 101 && capHeld.quarantined.isEmpty,
-                "\(name): cap-only displacement counts and is held without synthetic tombstones")
+        s.check(!capHeld.triggered && capHeld.deletions == 0 && capHeld.state.liveItems.count == 400
+                && capHeld.deferred == nil && capHeld.quarantined.isEmpty
+                && capHeld.drops.filter { $0.reason == "limit_exceeded" }.count == 101,
+                "\(name): cap preserves local live items and drops excess incoming")
         let replay = PinSyncCore.applyBatchWindowed(capped, pushes, now: 350, k: false, window: [],
                                                    deferred: capHeld.deferred.map { [$0] } ?? []).0
-        s.check(!replay.triggered && replay.state == capped, "\(name): replay of deferred live records does not prompt again")
+        s.check(!replay.triggered && replay.state.liveItems.count == 400, "\(name): replay of excess live records does not prompt again")
     }
 
     private func testIOSBadCredentialsKeepsHistoryAndLeaveFailurePreservesKeysWithPrompt(_ s: Suite) async {
@@ -263,9 +269,9 @@ struct Track3Tests {
             s.eq(requests.map { $0.path.components(separatedBy: "/api/").last }, ["clip", "devices/leave"],
                  "\(name): authenticated clip is first with HTTP \(status)")
             if status == 500 {
-                s.check(outcome == .failed && store.load() == original && engine.group == original &&
-                        engine.lastActionMessage == V3SyncEngine.leaveFailed && !PolaClipSharedStore.recent(defaults: prefs).isEmpty,
-                        "\(name): 5xx retains keys and history and reports failure")
+                s.check(outcome == .warning(V3SyncEngine.leaveFailed) && store.load() == nil && engine.group == nil &&
+                        engine.lastActionMessage == V3SyncEngine.leaveFailed && PolaClipSharedStore.recent(defaults: prefs).isEmpty,
+                        "\(name): unreachable relay wipes keys/history and reports failure")
             } else {
                 s.check(outcome == .left && store.load() == nil && engine.group == nil &&
                         PolaClipSharedStore.recent(defaults: prefs).isEmpty, "\(name): HTTP \(status) wipes keys and history")

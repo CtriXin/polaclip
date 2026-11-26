@@ -350,7 +350,7 @@ final class PolaClipSyncClient: ObservableObject {
     // MARK: - Outbound
 
     /// `kind`: "text" | "link" | "image" (links travel as inner `text`, §4.3).
-    func send(text: String, kind: String = "text", targetDevice: Device? = nil, data: Data? = nil, lanOnly: Bool = false) async throws {
+    func send(text: String, kind: String = "text", targetDevice: Device? = nil, data: Data? = nil, lanOnly: Bool = false, mime: String? = nil) async throws {
         guard outboundSyncEnabled else { throw SyncError.outboundPaused }
         if kind != "image", PolaClipSecurity.looksSecret(text), !syncSecrets { throw SyncError.secretBlocked }
         guard engine.isPaired else { throw SyncError.notPaired }
@@ -359,7 +359,7 @@ final class PolaClipSyncClient: ObservableObject {
         let r: V3SyncEngine.SendResult
         if kind == "image" {
             guard let data, !data.isEmpty else { throw URLError(.zeroByteResource) }
-            r = await engine.send(kind: "image", mime: "image/png", raw: data, target: targetDevice?.id, lanOnly: lanOnly)
+            r = await engine.send(kind: "image", mime: mime ?? "image/png", raw: data, target: targetDevice?.id, lanOnly: lanOnly)
         } else {
             r = await engine.send(kind: "text", mime: nil, raw: Data(text.utf8), target: targetDevice?.id, lanOnly: lanOnly)
         }

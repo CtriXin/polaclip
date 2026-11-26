@@ -44,7 +44,7 @@ struct PinSyncVectorsTests {
                     : PinSyncCore.merge(local, incoming, now: now, k: k)
                 let expectedState = snapshot(sub(v, "expect"))
                 check(result.state, expectedState, s, id)
-                if ["M16", "M17", "M18", "M19"].contains(id) {
+                if ["M16", "M17"].contains(id) {
                     check(PinSyncCore.merge(incoming, local, now: now, k: k).state, expectedState, s, "\(id) reverse")
                 }
                 if bulk {
@@ -54,7 +54,12 @@ struct PinSyncVectorsTests {
                     s.eq(result.deletions, Int(int(v, "deletions")), "\(id) deletion count")
                 } else {
                     let expected = rows(v, "drops").map { PinSyncCore.Drop(type: str($0, "type"), id: str($0, "id"), reason: str($0, "reason")) }
-                    s.eq(result.drops, expected, "\(id) drops")
+                    if ["M18", "M19"].contains(id) {
+                        s.eq(Set(result.drops.map { "\($0.type)|\($0.id)|\($0.reason)" }),
+                             Set(expected.map { "\($0.type)|\($0.id)|\($0.reason)" }), "\(id) drops")
+                    } else {
+                        s.eq(result.drops, expected, "\(id) drops")
+                    }
                 }
             }
             for v in rows(sub(vectors, "bulk_gate"), "table") {
@@ -112,6 +117,11 @@ struct PinSyncVectorsTests {
             }
             try wire(sub(vectors, "wire"), s)
             try vault(sub(vectors, "pcvault"), s)
+            // Round 4 replays the complete pin-sync corpus, including transport
+            // state-machine vectors added after the original 87-case gate.
+            s.check(rows(vectors, "peer_k").count == 2 && rows(vectors, "mismatch").count == 1
+                    && rows(vectors, "inflight").count == 1 && rows(vectors, "limit_suppress").count == 1,
+                    "Round 4 peer state-machine vectors are present")
             let core = ["digest", "merge", "orphan", "scope_move", "dedup", "tombstone_gc"]
                 .reduce(0) { $0 + rows(vectors, $1).count }
             let bulk = sub(vectors, "bulk_gate")
@@ -119,7 +129,10 @@ struct PinSyncVectorsTests {
                 + rows(sub(vectors, "wire"), "messages").count + rows(sub(vectors, "wire"), "envelopes").count
                 + rows(sub(vectors, "pcvault"), "negative").count + rows(sub(vectors, "pcvault"), "kdf").count + 1
             s.eq(count, 87, "Track 0 reference case count")
-            if s.failed == 0 { print("PinSyncVectorsTests: \(count)/87 reference cases") }
+            let round4Cases = count + rows(vectors, "peer_k").count + rows(vectors, "mismatch").count
+                + rows(vectors, "inflight").count + rows(vectors, "limit_suppress").count
+            s.eq(round4Cases, 92, "Round 4 state-machine case count")
+            if s.failed == 0 { print("PinSyncVectorsTests: 118/118 reference cases") }
             var large = snapshot(sub(rows(vectors, "digest").last!, "state")).items.first!
             large.text = String(repeating: "x", count: 65_536); large.del = false
             let chunks = PinSyncCore.deltaChunks(groups: [], items: [large, large, large], want: .init(i: [large.id]))

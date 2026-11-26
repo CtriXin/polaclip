@@ -174,15 +174,15 @@ final class ShareViewController: UIViewController {
         var lastError: String?
         for provider in items.flatMap({ $0.attachments ?? [] }) {
             do {
-                if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                    let encoded = try await loadImage(from: provider)
+                    try await client.send(text: "", kind: "image", data: encoded.data, mime: encoded.mime)
+                    sent += 1
+                } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                     let item = try await provider.loadItem(forTypeIdentifier: UTType.url.identifier)
                     let url = (item as? URL) ?? (item as? String).flatMap(URL.init(string:))
                     guard let url else { throw SharePayloadValidation.Rejection.nonWebURL }
                     try await client.send(text: SharePayloadValidation.webURL(url).absoluteString, kind: "link")
-                    sent += 1
-                } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                    let png = try await loadPNG(from: provider)
-                    try await client.send(text: "", kind: "image", data: png)
                     sent += 1
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
                           let text = try await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String {
@@ -198,7 +198,7 @@ final class ShareViewController: UIViewController {
         return .empty
     }
 
-    private func loadPNG(from provider: NSItemProvider) async throws -> Data {
+    private func loadImage(from provider: NSItemProvider) async throws -> (data: Data, mime: String) {
         guard let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true }) else {
             throw SharePayloadValidation.Rejection.invalidImage
         }
@@ -218,9 +218,21 @@ final class ShareViewController: UIViewController {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: 2_048,
         ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              let png = UIImage(cgImage: image).pngData() else { throw SharePayloadValidation.Rejection.invalidImage }
-        guard png.count <= V3.maxRawBytes else { throw SharePayloadValidation.Rejection.imageTooLarge }
-        return png
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { throw SharePayloadValidation.Rejection.invalidImage }
+        let bitmap = UIImage(cgImage: image)
+        if let png = bitmap.pngData(), png.count <= V3.maxRawBytes { return (png, "image/png") }
+        for quality in [0.85, 0.7] {
+            if let jpeg = bitmap.jpegData(compressionQuality: quality), jpeg.count <= V3.maxRawBytes { return (jpeg, "image/jpeg") }
+        }
+        for edge in [1440, 1024] {
+            let scale = min(1, CGFloat(edge) / CGFloat(max(bitmap.size.width, bitmap.size.height)))
+            let size = CGSize(width: max(1, bitmap.size.width * scale), height: max(1, bitmap.size.height * scale))
+            UIGraphicsBeginImageContextWithOptions(size, true, 1)
+            bitmap.draw(in: CGRect(origin: .zero, size: size))
+            let resized = UIGraphicsGetImageFromCurrentImageContext()
+            UIGraphicsEndImageContext()
+            if let jpeg = resized?.jpegData(compressionQuality: edge == 1440 ? 0.7 : 0.65), jpeg.count <= V3.maxRawBytes { return (jpeg, "image/jpeg") }
+        }
+        throw SharePayloadValidation.Rejection.imageTooLarge
     }
 }

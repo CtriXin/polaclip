@@ -278,6 +278,7 @@ public final class PinSyncCore {
                                               boolean kEnabled, Set<String> protectedItems) {
         Map<String, Object> out = state();
         List<Map<String, Object>> drops = new ArrayList<>();
+        List<Map<String, Object>> limitDrops = new ArrayList<>();
         for (String scope : Arrays.asList(SCOPE_COMMON, SCOPE_SECRET)) {
             long proposed = floor(in, scope);
             long previous = floor(local, scope);
@@ -292,10 +293,11 @@ public final class PinSyncCore {
             }
             setFloor(out, scope, previous);
         }
-        List<Map<String, Object>> capDrops = new ArrayList<>();
-        mergeRecords(local, in, out, drops, capDrops, "g", nowMs, kEnabled, PIN_MAX_GROUPS, Collections.emptySet());
-        mergeRecords(local, in, out, drops, capDrops, "i", nowMs, kEnabled, PIN_MAX_ITEMS, protectedItems);
-        drops.addAll(capDrops);
+        mergeRecords(local, in, out, drops, limitDrops, "g", nowMs, kEnabled, PIN_MAX_GROUPS, Collections.emptySet());
+        mergeRecords(local, in, out, drops, limitDrops, "i", nowMs, kEnabled, PIN_MAX_ITEMS, protectedItems);
+        limitDrops.sort(Comparator.comparing((Map<String, Object> d) -> str(d, "type"))
+                .thenComparing(d -> str(d, "id")));
+        drops.addAll(limitDrops);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("state", sorted(out));
         result.put("drops", drops);
@@ -303,11 +305,11 @@ public final class PinSyncCore {
     }
 
     private static void mergeRecords(Map<String, Object> local, Map<String, Object> in, Map<String, Object> out,
-                                     List<Map<String, Object>> drops, List<Map<String, Object>> capDrops,
+                                     List<Map<String, Object>> drops, List<Map<String, Object>> limitDrops,
                                      String type, long now, boolean kEnabled, int cap, Set<String> protectedIds) {
         boolean group = "g".equals(type);
         Map<String, Map<String, Object>> current = new HashMap<>();
-        Set<String> incomingIds = new HashSet<>();
+        Map<String, Map<String, Object>> valid = new HashMap<>();
         for (Map<String, Object> r : list(local, type)) current.put(id(r), r);
         for (Map<String, Object> r : list(in, type)) {
             if (r == null) continue;
@@ -323,27 +325,36 @@ public final class PinSyncCore {
                 drops.add(drop(type, id, reason));
                 continue;
             }
-            incomingIds.add(id);
-            if (existing == null || newer(r, existing, type)) current.put(id, r);
+            Map<String, Object> prior = valid.get(id);
+            if (prior == null || newer(r, prior, type)) valid.put(id, r);
         }
         current.values().removeIf(r -> num(r, "rev") <= floor(out, group ? SCOPE_COMMON : scope(r)));
-        List<Map<String, Object>> live = new ArrayList<>();
-        for (Map<String, Object> r : current.values()) if (!bool(r, "del")) live.add(r);
-        if (live.size() > cap) {
-            Map<String, String> hashes = new HashMap<>();
-            for (Map<String, Object> r : live) hashes.put(id(r), contentHash(r, type));
-            Comparator<Map<String, Object>> rank = Comparator
-                    .comparing((Map<String, Object> r) -> protectedIds.contains(id(r)))
-                    .thenComparingLong(r -> num(r, "rev"))
-                    .thenComparing(r -> str(r, "by"))
-                    .thenComparing(r -> hashes.get(id(r)))
-                    .thenComparing(PinSyncCore::id);
-            live.sort(rank.reversed());
-            List<Map<String, Object>> evicted = live.subList(cap, live.size());
-            evicted.sort(Comparator.comparing(PinSyncCore::id));
-            for (Map<String, Object> r : evicted) {
-                current.remove(id(r));
-                if (incomingIds.contains(id(r))) capDrops.add(drop(type, id(r), "limit_exceeded"));
+        // Pass 1. Apply winning tombstones and updates to IDs already present locally.
+        for (Map.Entry<String, Map<String, Object>> e : valid.entrySet()) {
+            Map<String, Object> r = e.getValue(), existing = current.get(e.getKey());
+            if (bool(r, "del") || (existing != null && !bool(existing, "del"))) {
+                if (existing == null || newer(r, existing, type)) current.put(e.getKey(), r);
+            }
+        }
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        for (Map.Entry<String, Map<String, Object>> e : valid.entrySet()) {
+            Map<String, Object> r = e.getValue(), existing = current.get(e.getKey());
+            if (!bool(r, "del") && (existing == null || bool(existing, "del"))
+                    && (existing == null || newer(r, existing, type))) candidates.add(r);
+        }
+        int liveCount = 0;
+        for (Map<String, Object> r : current.values()) if (!bool(r, "del")) liveCount++;
+        candidates.sort(Comparator
+                .comparingLong((Map<String, Object> r) -> num(r, "rev")).reversed()
+                .thenComparing((Map<String, Object> r) -> str(r, "by"), Comparator.reverseOrder())
+                .thenComparing((Map<String, Object> r) -> contentHash(r, type), Comparator.reverseOrder())
+                .thenComparing(PinSyncCore::id, Comparator.reverseOrder()));
+        for (Map<String, Object> r : candidates) {
+            if (liveCount < cap) {
+                current.put(id(r), r);
+                liveCount++;
+            } else {
+                limitDrops.add(drop(type, id(r), "limit_exceeded"));
             }
         }
         list(out, type).addAll(current.values());

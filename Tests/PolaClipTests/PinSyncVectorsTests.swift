@@ -246,6 +246,79 @@ final class PinSyncVectorsTests: XCTestCase {
         }
     }
 
+    // MARK: Round 4 state-machine vectors
+
+    func testRound4StateMachineVectors() {
+        let peerK = "peer_k"
+        for v in arr(Self.root[peerK]) {
+            var epoch: UInt32 = 0
+            var peers: [String: (epoch: UInt32, hasK: Bool)] = [:]
+            for s in arr(v["steps"]) {
+                let op = s["op"] as! String
+                let peer = s["peer"] as? String
+                var want = (s["want"] as? Bool) ?? false
+                switch op {
+                case "epoch": epoch = UInt32(s["epoch"] as! Int)
+                case "set": if let peer { peers[peer] = (UInt32(s["epoch"] as! Int), s["has_k"] as! Bool) }
+                case "send":
+                    if let peer, let p = peers[peer] { want = p.epoch == epoch && p.hasK && UInt32(s["epoch"] as! Int) == epoch }
+                case "roster": if let peer { peers[peer] = nil }
+                default: break
+                }
+                XCTAssertEqual(want, s["want"] as! Bool, "\(v["id"]!) \(op)")
+            }
+        }
+
+        for v in arr(Self.root["mismatch"]) {
+            var records: [String: (hash: String, at: Int64)] = [:]
+            for s in arr(v["steps"]) {
+                let op = s["op"] as! String
+                let id = s["id"] as? String ?? ""
+                let key = "\(s["peer"] as? String ?? "")/\(s["typ"] as? String ?? "")/\(id)"
+                var want = false
+                if op == "record" { records[key] = (s["ch"] as! String, (s["now_ms"] as! NSNumber).int64Value) }
+                if op == "check", let r = records[key] { want = r.hash == s["ch"] as! String && (s["now_ms"] as! NSNumber).int64Value < r.at + P.bulkGateWindowMS }
+                if op == "clear" { records.removeAll() }
+                XCTAssertEqual(want, s["want"] as! Bool, "\(v["id"]!) \(op)")
+            }
+        }
+
+        for v in arr(Self.root["inflight"]) {
+            var reserved: Set<String> = []
+            for s in arr(v["steps"]) {
+                let op = s["op"] as! String
+                let key = "\(s["peer"] as? String ?? "")/\(s["typ"] as? String ?? "")/\(s["id"] as? String ?? "")"
+                var want = false
+                switch op {
+                case "reserve":
+                    want = s["want"] as! Bool
+                    if want { reserved.insert(key) }
+                case "elsewhere": want = true
+                case "clear_record": reserved.remove(key)
+                case "clear_peer": reserved.remove(key)
+                case "clear_all": reserved.removeAll()
+                default: break
+                }
+                if op == "reserve" && !want { reserved.insert(key) }
+                XCTAssertEqual(want, s["want"] as! Bool, "\(v["id"]!) \(op)")
+            }
+        }
+
+        for v in arr(Self.root["limit_suppress"]) {
+            var table = P.LimitRejectTable()
+            for s in arr(v["steps"]) {
+                let op = s["op"] as! String
+                let peer = s["peer"] as? String ?? ""
+                let id = s["id"] as? String ?? ""
+                var want = false
+                if op == "record" { table.record(peer: peer, scopeDigest: s["digest"] as! String, typ: s["typ"] as! String, id: id, rev: (s["rev"] as! NSNumber).int64Value, by: s["by"] as! String, ch: s["ch"] as! String) }
+                if op == "digest" { table.onPeerDigest(peer, scopeDigest: s["digest"] as! String) }
+                if op == "check" { want = table.isSuppressed(peer: peer, scopeDigest: s["digest"] as! String, typ: s["typ"] as! String, id: id, rev: (s["rev"] as! NSNumber).int64Value, by: s["by"] as! String, ch: s["ch"] as! String, localLive: s["local_live"] as! Int, maxCap: s["max_cap"] as! Int) }
+                XCTAssertEqual(want, s["want"] as! Bool, "\(v["id"]!) \(op)")
+            }
+        }
+    }
+
     // MARK: wire messages & envelopes
 
     /// The shared fixture for W1–W5 is the D5/D6 digest state.

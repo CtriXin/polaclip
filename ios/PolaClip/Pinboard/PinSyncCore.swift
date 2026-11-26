@@ -16,7 +16,7 @@ enum PinSyncCore {
         value.range(of: pattern, options: .regularExpression) != nil
     }
 
-    struct Version: Comparable {
+    struct Version: Comparable, Hashable {
         let rev: Int64
         let by: String
         var ch = ""
@@ -149,28 +149,41 @@ enum PinSyncCore {
         drops: inout [Drop], reject: (R, R?) -> String?
     ) -> [R] {
         var current = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { a, b in a.version < b.version ? b : a })
-        var eligible = Set<String>()
+        var candidates: [String: R] = [:]
+        // Pass one updates records already present locally, including winning tombstones.
         for record in incoming {
-            let id = record.id
-            if let reason = reject(record, current[id]) {
-                drops.append(.init(type: type, id: id, reason: reason))
-                continue
+            if let reason = reject(record, current[record.id]) {
+                drops.append(.init(type: type, id: record.id, reason: reason)); continue
             }
-            eligible.insert(id)
-            if current[id].map({ $0.version < record.version }) ?? true { current[id] = record }
+            if let old = current[record.id] {
+                if old.version < record.version {
+                    if record.del || !old.del { current[record.id] = record }
+                    else { candidates[record.id] = record }
+                }
+            } else if let old = candidates[record.id] {
+                if old.version < record.version { candidates[record.id] = record }
+            } else {
+                candidates[record.id] = record
+            }
         }
         current = current.filter { $0.value.rev > floor($0.value) }
-        let live = current.values.filter { !$0.del }
-        if live.count > cap {
-            let ranked = live.map { (id: $0.id, version: $0.version, protected: protectLive.contains($0.id)) }.sorted {
-                if $0.protected != $1.protected { return $0.protected }
-                return $0.version == $1.version ? $0.id > $1.id : $0.version > $1.version
-            }
-            for id in ranked.dropFirst(cap).map(\.id).sorted() {
-                current.removeValue(forKey: id)
-                if eligible.contains(id) { drops.append(.init(type: type, id: id, reason: "limit_exceeded")) }
+        let used = current.values.filter { !$0.del }.count
+        var remaining = max(0, cap - used)
+        // Pass two ranks only incoming new live records. Existing local live records are never evicted.
+        let ranked = candidates.values.filter { !$0.del }.sorted {
+            if $0.version != $1.version { return $0.version > $1.version }
+            return $0.id > $1.id
+        }
+        for record in ranked {
+            if remaining > 0 {
+                current[record.id] = record
+                remaining -= 1
+            } else {
+                drops.append(.init(type: type, id: record.id, reason: "limit_exceeded"))
             }
         }
+        // Unknown tombstones do not consume the cap and must be retained for convergence.
+        for record in candidates.values where record.del { current[record.id] = record }
         return current.values.sorted { $0.id < $1.id }
     }
 

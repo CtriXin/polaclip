@@ -795,13 +795,13 @@ final class V3SyncEngine: ObservableObject {
     // MARK: Leave (§6.6)
 
     nonisolated static let leftMessage = "已退出同步组并删除本机密钥"
-    nonisolated static let leaveFailed = "未能退出同步组。本机密钥已保留，请检查网络后重试。"
+    nonisolated static let leaveFailed = "未能通知 owner，请在 owner 设备上移除本设备"
 
     nonisolated static func clearsHistory(for reason: String?) -> Bool {
         reason == kickedMessage || reason == leftMessage
     }
 
-    enum LeaveResult: Equatable { case left, failed, inProgress }
+    enum LeaveResult: Equatable { case left, failed, warning(String), inProgress }
 
     @discardableResult
     func leave() async -> LeaveResult {
@@ -811,7 +811,9 @@ final class V3SyncEngine: ObservableObject {
         defer { isLeaving = false }
         func failed() -> LeaveResult {
             lastActionMessage = Self.leaveFailed
-            return .failed
+            wipe(reason: Self.leftMessage)
+            lastActionMessage = Self.leaveFailed
+            return .warning(Self.leaveFailed)
         }
         func sameMembership(_ current: V3GroupState?) -> Bool {
             current?.roomID == original.roomID && current?.deviceID == original.deviceID

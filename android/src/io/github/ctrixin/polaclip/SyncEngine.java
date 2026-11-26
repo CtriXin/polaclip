@@ -37,13 +37,20 @@ public final class SyncEngine {
         public final String lanUrl;
         public final String role;
         public final boolean relayReportedLeft;
+        public final boolean incompatiblePinSync;
 
         public DeviceInfo(String id, String name, String platform, String lanUrl, String role) {
-            this(id, name, platform, lanUrl, role, false);
+            this(id, name, platform, lanUrl, role, false, false);
         }
 
         private DeviceInfo(String id, String name, String platform, String lanUrl, String role, boolean relayReportedLeft) {
+            this(id, name, platform, lanUrl, role, relayReportedLeft, false);
+        }
+
+        private DeviceInfo(String id, String name, String platform, String lanUrl, String role,
+                           boolean relayReportedLeft, boolean incompatiblePinSync) {
             this.relayReportedLeft = relayReportedLeft;
+            this.incompatiblePinSync = incompatiblePinSync;
             this.id = id;
             this.name = name;
             this.platform = platform == null ? "" : platform;
@@ -102,6 +109,7 @@ public final class SyncEngine {
     private volatile V3Sync sync;
     private volatile int pinQuarantineCount;
     private volatile String pinQuarantinePeer = "";
+    private volatile int pinLimitPending;
     private volatile boolean running;
     private long lastNoticeSeq;
 
@@ -197,6 +205,10 @@ public final class SyncEngine {
                             pinQuarantinePeer = deviceName;
                             notifyListeners();
                         }
+                        @Override public void onLimitExceeded(int count) {
+                            pinLimitPending += count;
+                            notifyListeners();
+                        }
                         @Override public void log(String m) { logDiag(m); }
                     }, () -> SyncPrefs.isOutboundSyncEnabled(appCtx) && currentGroup() != null && !store.isLocked(),
                     () -> SyncPrefs.isPinSyncSecrets(appCtx), () -> !store.isLocked());
@@ -275,7 +287,14 @@ public final class SyncEngine {
             Context c = appCtx;
             if (c == null) return true;
             boolean ok = SyncPrefs.saveGroup(c, g);
-            if (!ok) logDiag("Keystore seal failed: credentials not persisted");
+            if (!ok) {
+                logDiag("Keystore seal failed: credentials not persisted");
+                V3Sync s = sync;
+                if (s != null) {
+                    s.notice = "安全存储失败，未能保存同步凭据";
+                    s.noticeSeq++;
+                }
+            }
             return ok;
         }
 
@@ -363,6 +382,7 @@ public final class SyncEngine {
             SyncPrefs.setPinSyncSecrets(c, false);
             pinQuarantineCount = 0;
             pinQuarantinePeer = "";
+            pinLimitPending = 0;
             if (a != null) pinIo.execute(() -> {
                 a.onLeft();
                 if (eraseSecretPins && store != null) {
@@ -496,7 +516,8 @@ public final class SyncEngine {
         List<DeviceInfo> out = new ArrayList<>();
         V3Sync s = sync;
         if (s == null) return out;
-        for (V3Sync.Device d : s.onlineDevices()) out.add(new DeviceInfo(d.id, d.name, d.platform, d.lanUrl, d.role));
+        for (V3Sync.Device d : s.onlineDevices()) out.add(new DeviceInfo(d.id, d.name, d.platform, d.lanUrl, d.role,
+                false, pinAgent != null && pinAgent.incompatiblePeer(d.id)));
         return out;
     }
 
@@ -509,7 +530,8 @@ public final class SyncEngine {
         devices.removeIf(d -> reported.contains(d.id));
         for (V3Crypto.RosterEntry entry : g.roster) {
             if (reported.contains(entry.deviceId)) {
-                devices.add(new DeviceInfo(entry.deviceId, entry.name, entry.platform, "", entry.role, true));
+                devices.add(new DeviceInfo(entry.deviceId, entry.name, entry.platform, "", entry.role, true,
+                        pinAgent != null && pinAgent.incompatiblePeer(entry.deviceId)));
             }
         }
         return devices;
@@ -836,6 +858,12 @@ public final class SyncEngine {
         m.put("count", (long) pinQuarantineCount);
         m.put("peer", pinQuarantinePeer);
         return m;
+    }
+
+    public int consumePinLimitNotice() {
+        int n = pinLimitPending;
+        pinLimitPending = 0;
+        return n;
     }
 
     /** The user's [删除] / [保留] decision on the §18.9 gate. */

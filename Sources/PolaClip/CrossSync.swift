@@ -133,6 +133,7 @@ final class CrossSync: ObservableObject {
     }
 
     @Published private(set) var relayReportedLeft = Set<String>()
+    @Published private(set) var incompatiblePinSyncPeers = Set<String>()
     private var rotating = false
     private var pendingMemberLeaves = Set<String>()
     private var leavingRoom: String?
@@ -228,6 +229,10 @@ final class CrossSync: ObservableObject {
 
     private var pinSentState = PinSyncCore.State()   // what peers last heard
     private(set) var pinPeerK: [String: UInt32] = [:]
+    @Published private(set) var pinLimitNotice: String?
+    private var pinLimitUnsyncedCount = 0
+    private var pinPeerScopeDigest: [String: [String: String]] = [:]
+    private var pinLimitRejects = PinSyncCore.LimitRejectTable()
     private var pinDeletionWindow: [PinSyncCore.DeletionEvent] = []
     private struct PinRecordKey: Hashable {
         var type: String
@@ -395,6 +400,11 @@ final class CrossSync: ObservableObject {
             if wipeSecretPins { Task { @MainActor in (pinboardOverride ?? Pinboard.shared).wipeSecretScope() } }
         }
         pinPeerK.removeAll()
+        pinPeerScopeDigest.removeAll()
+        pinLimitRejects.clearAll()
+        pinLimitUnsyncedCount = 0
+        pinLimitNotice = nil
+        incompatiblePinSyncPeers.removeAll()
         pinSentState = PinSyncCore.State()
         pinGate = nil
     }
@@ -726,6 +736,12 @@ final class CrossSync: ObservableObject {
                                            connectedAt: d["connected_at"] as? String ?? "", lanHint: d["lan_hint"] as? String ?? "")
         }
         if viaRelay { relayDevices = list } else { hubDevices = list }
+        if viaRelay, let g = group, g.isOwner {
+            let present = Set(list.map(\.deviceID))
+            let active = Set(g.activeMembers.map(\.deviceID)).subtracting([g.ownerDeviceID])
+            relayReportedLeft.formUnion(active.subtracting(present))
+            relayReportedLeft.subtract(present)
+        }
         rebuildOnline()
     }
 
@@ -1251,8 +1267,12 @@ final class CrossSync: ObservableObject {
 
     func handlePin(_ raw: Data, from sender: String, instance: String) {
         guard pinSyncActive, let g = group, sender != g.deviceID,
-              g.roster.contains(where: { $0.deviceID == sender }),
-              let msg = PinSyncCore.parseBody(raw) else { return }
+              g.roster.contains(where: { $0.deviceID == sender }) else { return }
+        if let obj = V3.parseObject(raw), let version = V3.int(obj["v"]) {
+            if version != Int64(PinSyncCore.version) { incompatiblePinSyncPeers.insert(sender); return }
+            incompatiblePinSyncPeers.remove(sender)
+        }
+        guard let msg = PinSyncCore.parseBody(raw) else { return }
         switch msg.type {
         case "digest": handlePinDigest(msg.object, from: sender)
         case "index": handlePinIndex(msg.object, from: sender)
@@ -1269,6 +1289,12 @@ final class CrossSync: ObservableObject {
             pinPeerK[sender] = group?.epoch
         } else {
             pinPeerK[sender] = nil
+        }
+        for scope in [PinSyncCore.scopeCommon, PinSyncCore.scopeSecret] {
+            if let h = (sc[scope] as? [String: Any])?["h"] as? String {
+                pinPeerScopeDigest[sender, default: [:]][scope] = h
+                pinLimitRejects.onPeerDigest(sender, scopeDigest: h)
+            }
         }
         guard pinOutboundOn else { return }
         let s = pinboard.syncState()
@@ -1350,6 +1376,11 @@ final class CrossSync: ObservableObject {
                 if let pending = pinInflight[key] {
                     guard pending.peer == sender, pinExpected[request]?.version.ch != version.ch else { return false }
                 }
+                let digest = pinPeerScopeDigest[sender]?[scope] ?? ""
+                let live = s.i.filter { !$0.del && $0.secret == secret }.count
+                if pinLimitRejects.isSuppressed(peer: sender, scopeDigest: digest, typ: type, id: id,
+                                                rev: version.rev, by: version.by, ch: version.ch,
+                                                localLive: live, maxCap: PinSyncCore.maxItems) { return false }
                 pinExpected[request] = (version, now + PinSyncCore.bulkGateWindowMS)
                 pinInflight[key] = (sender, now + 30_000)
                 return true
@@ -1431,6 +1462,19 @@ final class CrossSync: ObservableObject {
         let before = pinboard.syncState()
         guard let res = try? pinboard.mergeSync(inc, kEnabled: pinSecretOn, deletionWindow: &pinDeletionWindow) else {
             return
+        }
+        let scopeDigest = pinPeerScopeDigest[sender]?[PinSyncCore.scopeCommon] ?? ""
+        let limitDrops = res.drops.filter { $0.reason == "limit_exceeded" }
+        for drop in limitDrops {
+            if drop.type == "i", let item = inc.i.first(where: { $0.id == drop.id }) {
+                pinLimitRejects.record(peer: sender, scopeDigest: scopeDigest, typ: "i", id: item.id, rev: item.rev, by: item.by, ch: PinSyncCore.contentHash(item))
+            } else if drop.type == "g", let group = inc.g.first(where: { $0.id == drop.id }) {
+                pinLimitRejects.record(peer: sender, scopeDigest: scopeDigest, typ: "g", id: group.id, rev: group.rev, by: group.by, ch: PinSyncCore.contentHash(group))
+            }
+        }
+        if !limitDrops.isEmpty {
+            pinLimitUnsyncedCount += limitDrops.count
+            pinLimitNotice = "已达上限，\(pinLimitUnsyncedCount) 条未同步"
         }
         // Keep unsent local edits visible to the next proactive diff.
         if pinSentState == before { pinSentState = res.state }
@@ -1863,10 +1907,12 @@ final class CrossSync: ObservableObject {
     private func processMemberLeaves() {
         guard !rotating, !pendingMemberLeaves.isEmpty else { return }
         Task { [weak self] in
-            guard let self, !self.rotating, let id = self.pendingMemberLeaves.popFirst() else { return }
+            guard let self, !self.rotating, let id = self.pendingMemberLeaves.first else { return }
             if self.group?.activeMembers.contains(where: { $0.deviceID == id }) == true {
-                await self.rotate(kicking: id, left: true)
+                if await self.rotate(kicking: id, left: true) { self.pendingMemberLeaves.remove(id) }
+                else { self.processMemberLeaves() }
             } else {
+                self.pendingMemberLeaves.remove(id)
                 self.processMemberLeaves()
             }
         }
@@ -2040,14 +2086,15 @@ final class CrossSync: ObservableObject {
         }
         leavingRoom = g.roomID
         defer { leavingRoom = nil }
+        var notified = false
         if let raw = try? leavePayload(g) {
-            _ = await send(kind: "leave", mime: nil, raw: raw, target: g.ownerDeviceID, ttl: 60)
+            if case .sent = await send(kind: "leave", mime: nil, raw: raw, target: g.ownerDeviceID, ttl: 60) { notified = true }
         }
         if let current = group, current.roomID == g.roomID, let ep = controlEndpoint(current) {
-            _ = try? await ep.call("POST", "devices/leave", body: Data("{}".utf8))
+            if let response = try? await ep.call("POST", "devices/leave", body: Data("{}".utf8)), response.status == 200 { notified = true }
         }
         guard group?.roomID == g.roomID else { return }
-        wipeGroup(message: "已退出同步并清除配对", wipeSecretPins: false)
+        wipeGroup(message: notified ? "已退出同步并清除配对" : "未能通知 owner，请在 owner 设备上移除本设备", wipeSecretPins: false)
     }
 
     // MARK: Copy helpers (§8.3)

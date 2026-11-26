@@ -134,6 +134,7 @@ struct QRPairingView: View {
                     switch await sync.unpair() {
                     case .left: status = V3SyncEngine.leftMessage
                     case .failed: showLeaveFailure = true
+                    case .warning(let message): status = message; showLeaveFailure = true
                     case .inProgress: break
                     }
                 }
@@ -286,6 +287,11 @@ struct QRPairingView: View {
                                 .foregroundStyle(PolaTheme.ink)
                             if d.role == "owner" {
                                 Text("主机").font(.caption2.weight(.bold)).foregroundStyle(PolaTheme.coral)
+                            }
+                            if pinSync.incompatiblePinSyncPeers.contains(d.deviceID) {
+                                Text("对方版本过旧，常驻条目未同步")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(PolaTheme.ochre)
                             }
                             Spacer()
                             let reportedLeft = sync.relayReportedLeft.contains(d.deviceID)

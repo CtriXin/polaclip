@@ -276,41 +276,42 @@ func AcceptWireVersion(v int) bool { return v == Version }
 // Merge reconciles floors, validates incoming records, applies LWW and ranks
 // the resulting live records against the caps. It does not normalize or gate.
 func Merge(local, in State, nowMs int64, kEnabled bool) (State, []Drop) {
-	return merge(local, in, nowMs, kEnabled, nil)
+	return merge(local, in, nowMs, kEnabled)
 }
 
-func merge(local, in State, nowMs int64, kEnabled bool, protectLive map[string]bool) (State, []Drop) {
+// merge applies incoming records in two passes. Existing local live records are
+// never displaced by a cap. Only incoming live IDs that are new (or resurrect
+// a local tombstone) compete for remaining capacity.
+func merge(local, in State, nowMs int64, kEnabled bool) (State, []Drop) {
 	drops := []Drop{}
+	limitDrops := []Drop{}
 	fc, fk := local.FloorC, local.FloorK
-	switch {
-	case in.FloorC > nowMs+FutureSkewMs:
+	if in.FloorC > nowMs+FutureSkewMs {
 		drops = append(drops, Drop{"f", ScopeCommon, DropFuture})
-	case !ValidFloor(in.FloorC, nowMs):
+	} else if !ValidFloor(in.FloorC, nowMs) {
 		drops = append(drops, Drop{"f", ScopeCommon, DropInvalid})
-	case in.FloorC > fc:
+	} else if in.FloorC > fc {
 		fc = in.FloorC
 	}
-	switch {
-	case in.FloorK != 0 && !kEnabled:
+	if in.FloorK != 0 && !kEnabled {
 		drops = append(drops, Drop{"f", ScopeSecret, DropScopeOff})
-	case in.FloorK > nowMs+FutureSkewMs:
+	} else if in.FloorK > nowMs+FutureSkewMs {
 		drops = append(drops, Drop{"f", ScopeSecret, DropFuture})
-	case !ValidFloor(in.FloorK, nowMs):
+	} else if !ValidFloor(in.FloorK, nowMs) {
 		drops = append(drops, Drop{"f", ScopeSecret, DropInvalid})
-	case in.FloorK > fk:
+	} else if in.FloorK > fk {
 		fk = in.FloorK
 	}
 
-	gm := make(map[string]Group, len(local.Groups))
-	im := make(map[string]Item, len(local.Items))
+	gm := map[string]Group{}
+	im := map[string]Item{}
 	for _, g := range local.Groups {
 		gm[g.ID] = g
 	}
 	for _, it := range local.Items {
 		im[it.ID] = it
 	}
-	incomingGroups := map[string]bool{}
-	incomingItems := map[string]bool{}
+	validG, validI := map[string]Group{}, map[string]Item{}
 	for _, g := range in.Groups {
 		switch {
 		case !g.Valid():
@@ -320,13 +321,11 @@ func merge(local, in State, nowMs int64, kEnabled bool, protectLive map[string]b
 		case g.Rev <= fc:
 			drops = append(drops, Drop{"g", g.ID, DropStaleFloor})
 		default:
-			incomingGroups[g.ID] = true
-			if old, ok := gm[g.ID]; !ok || NewerVersion(g.Rev, g.By, g.ContentHash(), old.Rev, old.By, old.ContentHash()) {
-				gm[g.ID] = g
+			if old, ok := validG[g.ID]; !ok || NewerVersion(g.Rev, g.By, g.ContentHash(), old.Rev, old.By, old.ContentHash()) {
+				validG[g.ID] = g
 			}
 		}
 	}
-	out := State{FloorC: fc, FloorK: fk}
 	for _, it := range in.Items {
 		old, known := im[it.ID]
 		switch {
@@ -338,44 +337,130 @@ func merge(local, in State, nowMs int64, kEnabled bool, protectLive map[string]b
 			drops = append(drops, Drop{"i", it.ID, DropFuture})
 		case known && old.Secret != it.Secret:
 			drops = append(drops, Drop{"i", it.ID, DropSecret})
-		case it.Rev <= itemFloor(out, it):
+		case it.Rev <= func() int64 {
+			if it.Secret {
+				return fk
+			}
+			return fc
+		}():
 			drops = append(drops, Drop{"i", it.ID, DropStaleFloor})
 		default:
-			incomingItems[it.ID] = true
-			if !known || NewerVersion(it.Rev, it.By, it.ContentHash(), old.Rev, old.By, old.ContentHash()) {
-				im[it.ID] = it
+			if prior, ok := validI[it.ID]; !ok || NewerVersion(it.Rev, it.By, it.ContentHash(), prior.Rev, prior.By, prior.ContentHash()) {
+				validI[it.ID] = it
+			}
+		}
+	}
+	// Prune local records at the merged floor, while allowing a valid incoming
+	// version above that floor to replace the local record.
+	for id, g := range gm {
+		if g.Rev <= fc {
+			if x, ok := validG[id]; !ok || x.Rev <= fc {
+				delete(gm, id)
+			}
+		}
+	}
+	for id, it := range im {
+		floor := fc
+		if it.Secret {
+			floor = fk
+		}
+		if it.Rev <= floor {
+			if x, ok := validI[id]; !ok || x.Rev <= floor {
+				delete(im, id)
 			}
 		}
 	}
 
-	// Eligible incoming replacements already beat any version below the floor.
-	var groups, items []capRank
-	for id, g := range gm {
-		if g.Rev <= fc {
-			delete(gm, id)
-		} else if !g.Del {
-			groups = append(groups, capRank{id, g.Rev, g.By, g.ContentHash()})
+	// Pass 1: tombstones and updates to IDs already present in the replica.
+	for id, g := range validG {
+		old, ok := gm[id]
+		if g.Del || (ok && !old.Del) {
+			if !ok || NewerVersion(g.Rev, g.By, g.ContentHash(), old.Rev, old.By, old.ContentHash()) {
+				gm[id] = g
+			}
 		}
 	}
-	for id, it := range im {
-		if it.Rev <= itemFloor(out, it) {
-			delete(im, id)
-		} else if !it.Del {
-			items = append(items, capRank{id, it.Rev, it.By, it.ContentHash()})
+	for id, it := range validI {
+		old, ok := im[id]
+		if it.Del || (ok && !old.Del) {
+			if !ok || NewerVersion(it.Rev, it.By, it.ContentHash(), old.Rev, old.By, old.ContentHash()) {
+				im[id] = it
+			}
 		}
 	}
-	for _, id := range capEvictions(groups, MaxGroups, nil) {
-		delete(gm, id)
-		if incomingGroups[id] {
-			drops = append(drops, Drop{"g", id, DropLimit})
+
+	// Pass 2: new live IDs and resurrection of local tombstones compete only
+	// for free slots. Incoming candidates use deterministic descending rank.
+	gr := []capRank{}
+	ir := []capRank{}
+	for id, g := range validG {
+		if g.Del {
+			continue
+		}
+		old, ok := gm[id]
+		if !ok || (old.Del && NewerVersion(g.Rev, g.By, g.ContentHash(), old.Rev, old.By, old.ContentHash())) {
+			gr = append(gr, capRank{id, g.Rev, g.By, g.ContentHash()})
 		}
 	}
-	for _, id := range capEvictions(items, MaxItems, protectLive) {
-		delete(im, id)
-		if incomingItems[id] {
-			drops = append(drops, Drop{"i", id, DropLimit})
+	for id, it := range validI {
+		if it.Del {
+			continue
+		}
+		old, ok := im[id]
+		if !ok || (old.Del && NewerVersion(it.Rev, it.By, it.ContentHash(), old.Rev, old.By, old.ContentHash())) {
+			ir = append(ir, capRank{id, it.Rev, it.By, it.ContentHash()})
 		}
 	}
+	rankDesc := func(a, b capRank) bool {
+		if a.rev != b.rev {
+			return a.rev > b.rev
+		}
+		if a.by != b.by {
+			return a.by > b.by
+		}
+		if a.ch != b.ch {
+			return a.ch > b.ch
+		}
+		return a.id > b.id
+	}
+	sort.Slice(gr, func(i, j int) bool { return rankDesc(gr[i], gr[j]) })
+	sort.Slice(ir, func(i, j int) bool { return rankDesc(ir[i], ir[j]) })
+	liveG := 0
+	for _, g := range gm {
+		if !g.Del {
+			liveG++
+		}
+	}
+	for _, r := range gr {
+		if liveG < MaxGroups {
+			gm[r.id] = validG[r.id]
+			liveG++
+		} else {
+			limitDrops = append(limitDrops, Drop{"g", r.id, DropLimit})
+		}
+	}
+	liveI := 0
+	for _, it := range im {
+		if !it.Del {
+			liveI++
+		}
+	}
+	for _, r := range ir {
+		if liveI < MaxItems {
+			im[r.id] = validI[r.id]
+			liveI++
+		} else {
+			limitDrops = append(limitDrops, Drop{"i", r.id, DropLimit})
+		}
+	}
+	sort.Slice(limitDrops, func(i, j int) bool {
+		if limitDrops[i].Type != limitDrops[j].Type {
+			return limitDrops[i].Type < limitDrops[j].Type
+		}
+		return limitDrops[i].ID < limitDrops[j].ID
+	})
+	drops = append(drops, limitDrops...)
+	out := State{FloorC: fc, FloorK: fk}
 	for _, g := range gm {
 		out.Groups = append(out.Groups, g)
 	}
@@ -686,7 +771,7 @@ func ApplyBatchWindowed(local, in State, nowMs int64, kEnabled bool, window []De
 		}
 		// Reserve slots for local live IDs. Fill any remaining slots using
 		// the same rank as the ordinary merge.
-		merged, _ = merge(local, kept, nowMs, kEnabled, live)
+		merged, _ = merge(local, kept, nowMs, kEnabled)
 		sort.Slice(res.Quarantined, func(a, b int) bool { return res.Quarantined[a].ID < res.Quarantined[b].ID })
 	} else {
 		res.Quarantined = []Item{}
