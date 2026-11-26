@@ -157,14 +157,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 }
 
 enum SettingsTab: String, CaseIterable, Hashable, Identifiable {
-    case general, edge, sync, privacy
+    case general, edge, sync, pinboard, privacy
     var id: String { rawValue }
     var title: String {
         switch self {
         case .general: return "通用"
         case .edge: return "触发区域"
         case .sync: return "跨设备同步"
-        case .privacy: return "隐私与分组"
+        case .pinboard: return "收藏分组"
+        case .privacy: return "隐私与提示"
         }
     }
     var symbol: String {
@@ -172,6 +173,7 @@ enum SettingsTab: String, CaseIterable, Hashable, Identifiable {
         case .general: return "gearshape"
         case .edge: return "rectangle.tophalf.inset.filled"
         case .sync: return "arrow.triangle.2.circlepath"
+        case .pinboard: return "pin"
         case .privacy: return "lock.shield"
         }
     }
@@ -228,6 +230,8 @@ struct SettingsView: View {
                     EdgeTriggerTab(settings: settings, edge: edge, onChanged: onEdgeChanged, onTestShutter: onTestShutter)
                 case .sync:
                     SyncTab(sync: sync, settings: settings)
+                case .pinboard:
+                    PinboardTab(settings: settings, sync: sync)
                 case .privacy:
                     PrivacyTab(settings: settings, sync: sync)
                 }
@@ -628,9 +632,8 @@ struct SyncTab: View {
             Section("偏好") {
                 TextField("本机名称", text: $sync.deviceName)
                     .textFieldStyle(.roundedBorder)
+                Toggle("将本机复制同步到其他设备", isOn: $settings.outboundSyncEnabled)
                 Toggle("远端内容自动写入本机剪贴板", isOn: $settings.remoteAutoWriteClipboard)
-                Text("默认关闭：其它设备的内容只进抽屉，不覆盖本机剪贴板，避免双机互冲。验证码始终直达剪贴板，60 秒后自动清除且不进历史。")
-                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("同步图片", isOn: $sync.syncImages)
                 Toggle("自动同步本机截图到其他设备", isOn: $settings.syncScreenshots)
                     .disabled(!sync.syncImages)
@@ -1463,7 +1466,19 @@ struct PairingCard: View {
     }
 }
 
-// MARK: Privacy & groups
+// MARK: Pinboard & Privacy
+
+struct PinboardTab: View {
+    @ObservedObject var settings: PolaSettings
+    @ObservedObject var sync: CrossSync
+
+    var body: some View {
+        Form {
+            PinboardSettingsSection(pinboard: .shared, settings: settings, sync: sync)
+        }
+        .formStyle(.grouped)
+    }
+}
 
 struct PrivacyTab: View {
     @ObservedObject var settings: PolaSettings
@@ -1472,33 +1487,30 @@ struct PrivacyTab: View {
 
     var body: some View {
         Form {
-            Section("到达提示（防投屏 / 防旁窥）") {
+            Section("到达提示") {
                 FeedbackModePicker(settings: settings)
-                Toggle("提示胶囊中显示明文验证码", isOn: $settings.showPlaintextOTPInToast)
-                    .disabled(settings.syncFeedbackMode != .capsule)
-                Text("提醒，但不要太明确：默认只在屏幕顶边（或刘海边缘）轻轻亮起一次朱红微光，约 0.6 秒淡入淡出；外接屏不会画假刘海、不飞卡片、不显示文字。抽屉从不自动弹出；胶囊模式也只显示「已收入拍立贴」或「来自 <设备> · 收到 1 项新内容」，验证码默认不显示数字。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("本机复制文字时轻闪", isOn: $settings.flashOnLocalText)
-                Toggle("本机截图 / 复制图片时轻闪", isOn: $settings.flashOnLocalImage)
-                Toggle("远端同步到达时轻闪", isOn: $settings.flashOnRemoteArrival)
-                Picker("提示显示在", selection: $settings.feedbackScreenScope) {
-                    ForEach(FeedbackScreenScope.allCases) { Text($0.label).tag($0) }
+                if settings.syncFeedbackMode == .capsule {
+                    Toggle("提示胶囊中显示明文验证码", isOn: $settings.showPlaintextOTPInToast)
                 }
-                Text("「所有屏幕」会让每块屏幕按各自硬件同时呼吸：MacBook 沿刘海边缘，外接屏是顶边细光条。屏幕共享与录屏中不可见。")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .disabled(settings.syncFeedbackMode == .silent)
+                if settings.syncFeedbackMode != .silent {
+                    Toggle("本机复制文字时提示", isOn: $settings.flashOnLocalText)
+                    Toggle("本机截图或复制图片时提示", isOn: $settings.flashOnLocalImage)
+                    Toggle("远端内容到达时提示", isOn: $settings.flashOnRemoteArrival)
+                    Picker("提示显示在", selection: $settings.feedbackScreenScope) {
+                        ForEach(FeedbackScreenScope.allCases) { Text($0.label).tag($0) }
+                    }
+                }
             }
-            Section("隐私") {
-                Toggle("在卡片与预览中遮挡密钥", isOn: $settings.maskSecrets)
-                Toggle("防投屏隐身（在录屏、投屏与远程桌面中隐藏窗口）", isOn: $settings.hideFromScreenCapture)
-                Text("默认开启；通过屏幕共享、UU远程或 RustDesk 远程控制 Mac 时，可在顶部菜单栏图标中一键关闭。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("同步密钥卡到其它设备", isOn: $settings.syncSecrets)
-                Text("密钥卡（Token、密码、私钥）默认只留在本机；复制时会带 Concealed 标记，其它剪贴板工具不会记录。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("链接卡加载网站图标", isOn: $settings.loadFavicons)
+            Section("隐私与安全") {
+                Toggle("自动遮挡密码与密钥", isOn: $settings.maskSecrets)
+                Toggle("同步密码与密钥到其他设备", isOn: $settings.syncSecrets)
+                VStack(alignment: .leading, spacing: 3) {
+                    Toggle("防投屏隐身", isOn: $settings.hideFromScreenCapture)
+                    Text("在录屏、投屏与远程桌面中隐藏窗口，可在顶部菜单栏一键开关。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Toggle("链接卡片显示网站图标", isOn: $settings.loadFavicons)
             }
-            PinboardSettingsSection(pinboard: .shared, settings: settings, sync: sync)
             Section("不记录这些 App") {
                 ForEach(settings.excludedApps, id: \.self) { bid in
                     HStack {
@@ -1521,7 +1533,7 @@ struct PrivacyTab: View {
             }
             Section {
                 if sync.otherDevices.isEmpty && settings.blockedDevices.isEmpty {
-                    Text("连接同步后，这里会列出其它设备。").foregroundStyle(.secondary)
+                    Text("连接同步后，这里会列出其他设备。").foregroundStyle(.secondary)
                 }
                 ForEach(sync.otherDevices) { dev in
                     DeviceGroupRow(settings: settings, key: dev.id, name: dev.name, platform: dev.sourcePlatform)
@@ -1535,7 +1547,7 @@ struct PrivacyTab: View {
                 }
             } header: {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("设备分组")
+                    Text("已配对设备")
                     Text(DeviceGroupRow.subtitle)
                         .font(.caption).fontWeight(.regular).foregroundStyle(.secondary)
                         .textCase(nil)

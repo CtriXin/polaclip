@@ -11,7 +11,7 @@ APP="build/PolaClip.app"
 NAME="PolaClip"
 BUNDLE_ID="io.github.ctrixin.polaclip"
 VERSION="1.0.0"
-BUILD_NUMBER="${BUILD_NUMBER:-7}"
+BUILD_NUMBER="${BUILD_NUMBER:-8}"
 GIT_COMMIT="${GIT_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo dev)}"
 ICON="assets/brand/PolaClip.icns"
 
@@ -95,7 +95,7 @@ PLIST
 IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application/{print $2; exit}')}"
 if [ -n "$IDENTITY" ]; then
   codesign --force --options runtime --timestamp --identifier "$BUNDLE_ID" --sign "$IDENTITY" "$APP"
-  echo "Signed with $IDENTITY"
+  echo "Signed with Developer ID"
 else
   codesign --force --deep --identifier "$BUNDLE_ID" --sign - "$APP" >/dev/null
   echo "WARNING: Signed ad hoc (no Developer ID found). Keychain-backed vault access and release acceptance are unavailable." >&2

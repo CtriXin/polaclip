@@ -96,6 +96,7 @@ struct PolaroidCardView: View {
     var fixedHeight: CGFloat? = nil
 
     @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var settings = PolaSettings.shared
     @State private var hovering = false
     @State private var stampVisible = false
     @State private var frameBox = FrameBox()
@@ -121,18 +122,23 @@ struct PolaroidCardView: View {
         let wobble = Double(abs(item.id.hashValue) % 5) / 10.0 - 0.2
         return base * (1 - abs(wobble) * 0.5)
     }
+    private var effectiveSecret: Bool { item.isEffectiveSecret }
+    private var isMultiSelected: Bool { model.multiSelectedIDs.contains(item.id) }
     private var revealed: Bool { model.revealedID == item.id }
     private var peel: CGFloat { hovering ? Self.peelHover : Self.peelRest }
     private var innerWidth: CGFloat { width - Self.border * 2 }
 
     var body: some View {
+        let _ = settings.notSecretHashes.count
         ZStack {
-            if item.kind == .secret {
+            if effectiveSecret {
                 // Face down until ⌥ flips it; flips back by itself after 3 s.
                 front
                     .opacity(revealed ? 1 : 0)
                     .rotation3DEffect(.degrees(revealed ? 0 : -180), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-                SecretBackFace(width: width, height: frontHeight, title: item.title, tint: pinTint)
+                SecretBackFace(width: width, height: frontHeight, title: item.title, tint: pinTint,
+                               showNotSecret: hovering && item.canMarkNotSecret,
+                               onNotSecret: { model.markNotSecret(item) })
                     .opacity(revealed ? 0 : 1)
                     .rotation3DEffect(.degrees(revealed ? 180 : 0), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
             } else {
@@ -144,6 +150,16 @@ struct PolaroidCardView: View {
         // the flap lifts up-left, its ink side showing.
         .mask(PeeledCardShape(peel: peel))
         .overlay(PeelFlap(peel: peel, lifted: hovering).allowsHitTesting(false))
+        .overlay(alignment: .topLeading) {
+            if isMultiSelected {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white, Paper.accent)
+                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                    .padding(5)
+                    .allowsHitTesting(false)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if stampVisible {
                 CopiedStamp(compact: compact)
@@ -153,8 +169,8 @@ struct PolaroidCardView: View {
             }
         }
         .overlay {
-            if model.selectedID == item.id {
-                RoundedRectangle(cornerRadius: 3).strokeBorder(Paper.accent, lineWidth: 2)
+            if model.selectedID == item.id || isMultiSelected {
+                RoundedRectangle(cornerRadius: 3).strokeBorder(Paper.accent, lineWidth: isMultiSelected ? 2.4 : 2)
             }
         }
         .background(GeometryReader { g in
@@ -173,7 +189,16 @@ struct PolaroidCardView: View {
             hovering = inside
             model.hover(item, inside: inside, frame: frameBox.rect)
         }
-        .onTapGesture { model.copy(item) }
+        .onTapGesture {
+            let flags = NSEvent.modifierFlags
+            if flags.contains(.command) {
+                model.toggleMultiSelect(item, shift: false, store: ClipStore.shared)
+            } else if flags.contains(.shift) && !model.multiSelectedIDs.isEmpty {
+                model.toggleMultiSelect(item, shift: true, store: ClipStore.shared)
+            } else {
+                model.copy(item)
+            }
+        }
         .onDrag { model.beginDrag(item) }
         .contextMenu { CardPinMenu(item: item, model: model) }
         .onChange(of: item.copiedAt) { _, newValue in
@@ -266,7 +291,8 @@ struct PolaroidCardView: View {
         case .image: imageBody
         case .text: textBody
         case .link: linkBody
-        case .secret: secretFrontBody
+        case .secret:
+            if effectiveSecret { secretFrontBody } else { textBody }
         }
     }
 
@@ -281,6 +307,24 @@ struct PolaroidCardView: View {
         }
         .frame(width: innerWidth, height: contentHeight)
         .clipped()
+        .overlay(alignment: .bottomLeading) {
+            if hovering {
+                Button {
+                    model.recognizeText(item)
+                } label: {
+                    Label("识别文字", systemImage: "text.viewfinder")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .padding(.horizontal, 7).padding(.vertical, 3.5)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.3), lineWidth: 0.6))
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+                .padding(6)
+                .help("离线识别图片中的文字并复制到剪贴板")
+                .transition(.opacity)
+            }
+        }
     }
 
     /// Warm ruled index paper inside the photo window, SF Mono on the lines.
@@ -538,6 +582,8 @@ struct SecretBackFace: View {
     /// 常驻 secrets show their readable label, never the secret.
     var title: String? = nil
     var tint: Color? = nil
+    var showNotSecret: Bool = false
+    var onNotSecret: (() -> Void)? = nil
     @Environment(\.colorScheme) private var scheme
 
     private var paper: Color { scheme == .dark ? Paper.dark : Paper.light }
@@ -576,6 +622,21 @@ struct SecretBackFace: View {
                     .minimumScaleFactor(0.6)
             }
             .frame(width: window.width, height: window.height)
+            .overlay(alignment: .bottomLeading) {
+                if showNotSecret, let onNotSecret {
+                    Button(action: onNotSecret) {
+                        Label("非密码", systemImage: "eye")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .padding(.horizontal, 6.5).padding(.vertical, 3)
+                            .background(Capsule().fill(Paper.accent.opacity(0.18)))
+                            .overlay(Capsule().strokeBorder(Paper.accent.opacity(0.45), lineWidth: 0.6))
+                            .foregroundStyle(Paper.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(6)
+                    .help("这不是密码：永久解除隐藏并显示原文")
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 Label("复制", systemImage: "doc.on.doc")
                     .font(.system(size: 9, weight: .semibold))

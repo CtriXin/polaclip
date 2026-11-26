@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 scripts/build-app.sh release
 APP="build/PolaClip.app"
 NAME="PolaClip"
-codesign -dvvv "$APP" 2>&1 | grep -q 'Authority=Developer ID Application:' || {
+codesign -dvvv "$APP" 2>&1 | grep 'Authority=Developer ID Application:' >/dev/null || {
   echo "ERROR: $APP is not Developer ID signed; refusing to make a release DMG." >&2
   exit 1
 }
@@ -69,7 +69,7 @@ PROFILE="${NOTARY_PROFILE:-clipline-notary}"
 NOTARIZED=0
 if [ -n "$IDENTITY" ]; then
   codesign --force --timestamp --sign "$IDENTITY" "$DMG"
-  echo "Signed $DMG with $IDENTITY"
+  echo "Signed $DMG with Developer ID"
   if PROBE="$(xcrun notarytool history --keychain-profile "$PROFILE" 2>&1)"; then
     echo "Notarizing with profile $PROFILE, this usually takes a few minutes..."
     if xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait >"$WORK/notary.log" 2>&1 && grep -q "status: Accepted" "$WORK/notary.log"; then

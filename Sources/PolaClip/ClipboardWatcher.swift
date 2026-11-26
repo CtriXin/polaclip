@@ -247,6 +247,10 @@ final class ClipboardWatcher {
         case .link:
             pb.setString(item.text ?? "", forType: .string)
         case .secret:
+            guard item.isEffectiveSecret else {
+                pb.setString(copyString(item.text ?? "", mode: mode), forType: .string)
+                break
+            }
             // Concealed + Transient (nspasteboard.org): clipboard managers,
             // the app switcher preview and our own watcher all skip it —
             // and the copy self-destructs after 60 s.

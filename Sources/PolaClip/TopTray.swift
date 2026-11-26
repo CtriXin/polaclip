@@ -46,6 +46,14 @@ struct TopTrayView: View {
                     .padding(.bottom, 10)
             }
         }
+        .overlay(alignment: .bottom) {
+            if !model.multiSelectedIDs.isEmpty {
+                BatchActionBar(model: model, store: store)
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: model.multiSelectedIDs.isEmpty)
         .animation(.spring(response: 0.26, dampingFraction: 0.85), value: model.pinPrompt != nil)
         .onDrop(of: DrawerView.dropTypes, isTargeted: $model.drawerDropTargeted) { providers in
             guard model.draggingItemID == nil else { return false }

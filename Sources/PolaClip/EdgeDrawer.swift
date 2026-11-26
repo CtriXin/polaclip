@@ -172,6 +172,9 @@ final class DrawerController {
 
         model.onCopy = { [weak self] item, mode in self?.copy(item, mode: mode) }
         model.onDragStart = { [weak self] _ in self?.dragOutActive = true; self?.policy.draggingOut = true; self?.hidePreview() }
+        model.onBatchDragStart = { [weak self] in self?.dragOutActive = true; self?.policy.draggingOut = true; self?.hidePreview() }
+        model.onBatchCopy = { [weak self] items in self?.batchCopy(items) }
+        model.onOCR = { [weak self] item in self?.recognizeText(item) }
         model.onHover = { [weak self] item, inside, frame in self?.hoverChanged(item, inside: inside, cardFrame: frame) }
         model.onSendToDevice = { [weak self] item, dev in self?.send(item, to: dev) }
         model.onDropProviders = { [weak self] providers, dev in self?.ingest(providers, target: dev) }
@@ -294,6 +297,7 @@ final class DrawerController {
         model.layout = layout
         model.presented = false
         model.selectedID = reason == .hotkey ? model.visibleItems(store).first?.id : nil
+        model.clearMultiSelect()
         model.revealedID = nil
         policy = .forDrawer(top: layout == .top, sideHover: settings.sideHoverActive)
         policy.pinned = model.pinned
@@ -695,6 +699,10 @@ final class DrawerController {
         let items = model.visibleItems(store)
         switch Int(e.keyCode) {
         case kVK_Escape:
+            if !model.multiSelectedIDs.isEmpty {
+                model.clearMultiSelect()
+                return true
+            }
             close()
             return true
         case kVK_DownArrow, kVK_UpArrow, kVK_LeftArrow, kVK_RightArrow:
@@ -724,11 +732,52 @@ final class DrawerController {
     private func copy(_ item: ClipItem, mode: CopyMode? = nil) {
         ClipboardWatcher.copy(item, mode: mode)
         model.selectedID = item.id
-        if item.kind == .secret {
+        if item.isEffectiveSecret {
             toast?("doc.on.doc", "已复制「\(item.title ?? "密钥")」· 60 秒后清除", nil)
         }
         // ⇧ keeps the tray open for copying several cards in a row.
         policy.cardCopied(at: ProcessInfo.processInfo.systemUptime, keepOpen: NSEvent.modifierFlags.contains(.shift))
+    }
+
+    private func batchCopy(_ items: [ClipItem]) {
+        let pb = AppIdentity.pasteboard
+        pb.clearContents()
+        let imageURLs = items.compactMap { $0.kind == .image ? $0.imageURL : nil }
+        let texts = items.compactMap { $0.kind != .image ? $0.text : nil }.filter { !$0.isEmpty }
+        var objects: [NSPasteboardWriting] = imageURLs.map { $0 as NSURL }
+        if !texts.isEmpty {
+            objects.append(texts.joined(separator: "\n") as NSString)
+        }
+        guard !objects.isEmpty else { return }
+        pb.writeObjects(objects)
+        toast?("doc.on.doc", "已批量复制 \(items.count) 项", nil)
+        model.clearMultiSelect()
+        policy.cardCopied(at: ProcessInfo.processInfo.systemUptime, keepOpen: false)
+    }
+
+    private func recognizeText(_ item: ClipItem) {
+        guard item.kind == .image, let url = item.imageURL else { return }
+        toast?("text.viewfinder", "正在识别图片文字…", nil)
+        ImageOCR.recognize(url: url) { [weak self] result in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch result {
+                case .success(let text):
+                    guard !text.isEmpty else {
+                        self.toast?("text.viewfinder", "未在图片中识别到文字", nil)
+                        return
+                    }
+                    let pb = AppIdentity.pasteboard
+                    pb.clearContents()
+                    pb.setString(text, forType: .string)
+                    let oneLine = text.replacingOccurrences(of: "\n", with: " ")
+                    let snippet = oneLine.count > 36 ? String(oneLine.prefix(36)) + "…" : oneLine
+                    self.toast?("text.viewfinder", "已识别并复制文字（\(text.count) 字）", snippet)
+                case .failure(let err):
+                    self.toast?("exclamationmark.triangle", "文字识别失败", err.localizedDescription)
+                }
+            }
+        }
     }
 
     func send(_ item: ClipItem, to device: CrossSync.RemoteDevice) {

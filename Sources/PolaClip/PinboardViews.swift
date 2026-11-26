@@ -303,6 +303,19 @@ struct CardPinMenu: View {
 
     var body: some View {
         let pinboard = model.pinboard
+        if model.multiSelectedIDs.count > 1 && model.multiSelectedIDs.contains(item.id) {
+            Button("批量复制已选 \(model.multiSelectedIDs.count) 项") { model.batchCopy(store: ClipStore.shared) }
+            Button("取消多选") { model.clearMultiSelect() }
+            Divider()
+        }
+        if item.kind == .image {
+            Button("识别文字并复制（OCR）") { model.recognizeText(item) }
+            Divider()
+        }
+        if item.canMarkNotSecret {
+            Button("这不是密码（显示原文）") { model.markNotSecret(item) }
+            Divider()
+        }
         if item.isPinned {
             Button("重命名标签…") { model.beginRename(item) }
             Menu("移动到其他分组") {
@@ -355,15 +368,17 @@ struct TextCopyMenuItems: View {
     }
 }
 
-// MARK: - Settings → 隐私与分组
+// MARK: - Settings → 收藏分组
 
 struct PinboardSettingsSection: View {
     @ObservedObject var pinboard: Pinboard
     @ObservedObject var settings: PolaSettings
     @ObservedObject var sync: CrossSync
+    @State private var showNewGroup = false
     @State private var newName = ""
     @State private var newColor: PinColor = .emerald
     @State private var groupError: String?
+    @State private var showAddItem = false
     @State private var addTitle = ""
     @State private var addText = ""
     @State private var addGroup = Pinboard.commonGroupName
@@ -375,103 +390,144 @@ struct PinboardSettingsSection: View {
     var body: some View {
         if pinboard.isLocked { lockBanner }
         if let gate = sync.pinGate { bulkDeleteBanner(gate) }
-        Section {
+        Section("分组与条目") {
             ForEach(pinboard.groups) { g in
                 groupRow(g)
                 if expanded.contains(g.name) {
-                    ForEach(pinboard.items(in: g.name)) { item in
-                        PinnedItemRow(pinboard: pinboard, item: item,
-                                      requestDelete: { deleteTarget = $0 })
-                            .padding(.leading, 22)
-                    }
-                }
-            }
-            HStack(spacing: 8) {
-                TextField("", text: $newName, prompt: Text("新分组名"))
-                    .textFieldStyle(.roundedBorder)
-                    .labelsHidden()
-                    .frame(width: 150)
-                ColorChips(selection: $newColor)
-                Spacer()
-                if let groupError { Text(groupError).font(.caption).foregroundStyle(.red) }
-                Button("新建分组") {
-                    if pinboard.addGroup(name: newName, color: newColor) != nil {
-                        newName = ""; groupError = nil
+                    let list = pinboard.items(in: g.name)
+                    if list.isEmpty {
+                        Text("暂无条目")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .padding(.leading, 26)
                     } else {
-                        groupError = Pinboard.cleanName(newName).isEmpty ? "请输入名称" : "名称已存在"
-                    }
-                }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("添加常驻条目").font(.system(size: 12, weight: .semibold))
-                HStack(spacing: 8) {
-                    TextField("", text: $addTitle, prompt: Text("标签（可留空）"))
-                        .textFieldStyle(.roundedBorder)
-                        .labelsHidden()
-                        .frame(width: 180)
-                    Picker("", selection: $addGroup) {
-                        ForEach(pinboard.groups) { Text($0.name).tag($0.name) }
-                    }
-                    .labelsHidden()
-                    .frame(width: 120)
-                    Spacer(minLength: 0)
-                }
-                HStack(spacing: 8) {
-                    if addGroup == Pinboard.secretGroupName {
-                        SecureField("", text: $addText, prompt: Text("密码 / Token"))
-                            .textFieldStyle(.roundedBorder)
-                            .labelsHidden()
-                    } else {
-                        TextField("", text: $addText, prompt: Text("文字或链接"))
-                            .textFieldStyle(.roundedBorder)
-                            .labelsHidden()
-                    }
-                    Button("添加") {
-                        if pinboard.pin(text: addText, title: addTitle, group: addGroup) != nil {
-                            addText = ""; addTitle = ""
-                            expanded.insert(addGroup)
+                        ForEach(list) { item in
+                            PinnedItemRow(pinboard: pinboard, item: item,
+                                          requestDelete: { deleteTarget = $0 })
+                                .padding(.leading, 22)
                         }
                     }
-                    .disabled(addText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+
+            if showNewGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        TextField("", text: $newName, prompt: Text("输入新分组名称"))
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
+                            .frame(width: 170)
+                        ColorChips(selection: $newColor)
+                        Spacer()
+                        Button("取消") {
+                            showNewGroup = false
+                            newName = ""
+                            groupError = nil
+                        }
+                        .controlSize(.small)
+                        Button("创建") {
+                            if pinboard.addGroup(name: newName, color: newColor) != nil {
+                                newName = ""
+                                groupError = nil
+                                showNewGroup = false
+                            } else {
+                                groupError = Pinboard.cleanName(newName).isEmpty ? "请输入名称" : "名称已存在"
+                            }
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    }
+                    if let groupError {
+                        Text(groupError).font(.caption).foregroundStyle(.red)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            if showAddItem {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        Picker("放入分组", selection: $addGroup) {
+                            ForEach(pinboard.groups) { Text($0.name).tag($0.name) }
+                        }
+                        .frame(width: 170)
+                        TextField("", text: $addTitle, prompt: Text("备注名（可选）"))
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
+                    }
+                    HStack(spacing: 8) {
+                        if addGroup == Pinboard.secretGroupName {
+                            SecureField("", text: $addText, prompt: Text("密码或密钥内容"))
+                                .textFieldStyle(.roundedBorder)
+                                .labelsHidden()
+                        } else {
+                            TextField("", text: $addText, prompt: Text("输入要收藏的文字或链接"))
+                                .textFieldStyle(.roundedBorder)
+                                .labelsHidden()
+                        }
+                        Button("取消") {
+                            showAddItem = false
+                            addTitle = ""
+                            addText = ""
+                        }
+                        .controlSize(.small)
+                        Button("添加") {
+                            if pinboard.pin(text: addText, title: addTitle, group: addGroup) != nil {
+                                addText = ""
+                                addTitle = ""
+                                expanded.insert(addGroup)
+                                showAddItem = false
+                            }
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(addText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
             HStack(spacing: 10) {
-                Button("导出加密备份…") { exportVault() }
-                Button("导入加密备份…") { importVault() }
-                if let vaultNotice { Text(vaultNotice).font(.caption).foregroundStyle(.orange) }
+                Button {
+                    showAddItem = false
+                    showNewGroup.toggle()
+                    groupError = nil
+                } label: {
+                    Label("新建分组", systemImage: "folder.badge.plus")
+                }
+                Button {
+                    showNewGroup = false
+                    showAddItem.toggle()
+                } label: {
+                    Label("添加条目", systemImage: "plus")
+                }
+                Spacer()
             }
             .controlSize(.small)
-            Text("诊断：导出内容先经 PBKDF2-SHA256(600k) 派生密钥再 AES-GCM 加密；备份文件与日志中永不出现任何常驻明文。")
-                .font(.caption2).foregroundStyle(.tertiary)
-        } header: {
-            Text("常驻分组（Pinboard）")
-        } footer: {
-            Text("常驻内容用 AES-GCM 加密保存在 ~/Library/Application Support/PolaClip（签名版密钥由系统钥匙串安全保护且不弹授权框，开发版回退 0600 文件），退出与重启后依然保留。「密钥」分组中的条目始终显示为未显影 CONFIDENTIAL，复制时带 Concealed 标记。")
-                .font(.caption).foregroundStyle(.secondary)
         }
-        .alert("删除常驻条目？", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
+        .alert("删除收藏条目？", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
             Button("删除", role: .destructive) { if let t = deleteTarget { pinboard.remove(t.id) }; deleteTarget = nil }
             Button("取消", role: .cancel) { deleteTarget = nil }
         } message: {
-            Text("「\(deleteTarget?.title ?? "")」将从本机常驻库移除，并同步删除到其它设备。")
+            Text("「\(deleteTarget?.title ?? "")」将从本机移除，并同步删除到其他设备。")
         }
         syncSection
-        retentionSection
+        backupAndRetentionSection
     }
 
     /// 锁定横幅：库打不开时绝不覆盖，只给出恢复路径。
     private var lockBanner: some View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
-                Label("本机常驻库已锁定\(pinboard.lockReason.map { "：\($0)" } ?? "")", systemImage: "lock.trianglebadge.exclamationmark.fill")
+                Label("本机收藏库已锁定\(pinboard.lockReason.map { "：\($0)" } ?? "")", systemImage: "lock.trianglebadge.exclamationmark.fill")
                     .font(.callout.weight(.semibold)).foregroundStyle(.orange)
-                Text("现有文件保持原样、不会被覆盖。你可以重试、从每日备份恢复、导入加密备份，或新建空库（旧文件改名保留）。")
+                Text("现有文件保持原样、不会被覆盖。你可以重试、从自动备份恢复、导入备份文件或新建空库。")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 10) {
                     Button("重试") { pinboard.retryUnlock() }
                     Button("从备份恢复") { _ = pinboard.restoreLatestBackup() }
-                    Button("导入加密备份…") { importVault() }
-                    Button("新建空库（旧文件改名保留）") { pinboard.resetVault() }
+                    Button("导入备份…") { importVault() }
+                    Button("新建空库") { pinboard.resetVault() }
                 }
                 .controlSize(.small)
             }
@@ -483,14 +539,14 @@ struct PinboardSettingsSection: View {
     private func bulkDeleteBanner(_ gate: CrossSync.PinGate) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
-                Label("「\(gate.senderName)」请求批量删除 \(gate.deletions) 条常驻记录（占 \(gate.live) 条中的大比例）",
+                Label("「\(gate.senderName)」请求批量删除 \(gate.deletions) 条收藏",
                       systemImage: "exclamationmark.shield.fill")
                     .font(.callout.weight(.semibold)).foregroundStyle(.orange)
-                Text("已暂时恢复这些条目——仅在确认这是本人操作时选择「应用」。")
+                Text("已暂时保留这些条目，确认是本人操作后再点「应用」。")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 10) {
                     Button("应用") { sync.resolvePinGate(true) }.buttonStyle(.borderedProminent)
-                    Button("忽略并恢复") { sync.resolvePinGate(false) }
+                    Button("忽略并保留") { sync.resolvePinGate(false) }
                 }
                 .controlSize(.small)
             }
@@ -499,37 +555,43 @@ struct PinboardSettingsSection: View {
     }
 
     private var syncSection: some View {
-        Section("跨端常驻库同步") {
-            Toggle("常用分组同步（默认开）", isOn: $settings.pinSyncCommon)
-            Toggle("密钥分组同步（默认关，逐设备开启）", isOn: $settings.pinSyncSecrets)
-            Text("常驻库通过端到端加密的 PinSync 通道同步，不经过普通剪贴板、不进入历史记录；密钥分组仅在你逐台开启的设备之间同步。")
-                .font(.caption).foregroundStyle(.secondary)
+        Section("跨端同步") {
+            Toggle("同步「常用」与自定义分组", isOn: $settings.pinSyncCommon)
+            Toggle("同步「密钥」分组", isOn: $settings.pinSyncSecrets)
         }
     }
 
-    private var retentionSection: some View {
-        Section("保留策略") {
-            Picker("本机常驻库", selection: $settings.pinRetention) {
-                Text("保留（默认，更新/重启不清空）").tag(0)
-                Text("每次启动清空本机常驻库").tag(1)
-                Text("版本升级后清空（高敏模式）").tag(2)
+    private var backupAndRetentionSection: some View {
+        Section("备份与清理") {
+            Picker("保留策略", selection: $settings.pinRetention) {
+                Text("始终保留（默认）").tag(0)
+                Text("每次启动清空").tag(1)
+                Text("版本升级后清空").tag(2)
             }
-            HStack(spacing: 10) {
-                Button(role: .destructive) { confirmWipe = true } label: { Text("安全擦除本机常驻库…") }
+            LabeledContent("加密备份") {
+                HStack(spacing: 8) {
+                    Button("导出备份…") { exportVault() }
+                    Button("导入备份…") { importVault() }
+                }
+                .controlSize(.small)
+            }
+            if let vaultNotice {
+                Text(vaultNotice).font(.caption).foregroundStyle(.secondary)
+            }
+            LabeledContent("清空本机数据") {
+                Button(role: .destructive) { confirmWipe = true } label: { Text("清空收藏库…") }
                     .controlSize(.small)
             }
-            Text("安全擦除会删除 v2/v1 加密库、全部每日备份与密钥文件，并关闭本机的常驻库同步。")
-                .font(.caption).foregroundStyle(.secondary)
         }
-        .alert("安全擦除本机常驻库？", isPresented: $confirmWipe) {
-            Button("擦除", role: .destructive) {
+        .alert("清空本机收藏库？", isPresented: $confirmWipe) {
+            Button("清空", role: .destructive) {
                 pinboard.secureWipe()
                 settings.pinSyncCommon = false
                 settings.pinSyncSecrets = false
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将永久删除本机的常驻库文件、每日备份与密钥，且无法恢复。")
+            Text("将永久删除本机所有收藏与备份文件，并关闭跨端收藏同步，且无法恢复。")
         }
     }
 

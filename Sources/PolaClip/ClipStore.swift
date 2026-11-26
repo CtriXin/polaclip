@@ -124,10 +124,23 @@ final class ClipItem: ObservableObject, Identifiable {
     /// A text card whose text reads as Markdown.
     var looksLikeMarkdown: Bool { kind == .text && MarkdownStripper.looksLikeMarkdown(text ?? "") }
 
-    /// Text shown on the card and in previews: secrets masked unless revealed.
+    /// True when the card should still be concealed as a secret (not overridden via 「这不是密码」).
+    var isEffectiveSecret: Bool {
+        guard kind == .secret else { return false }
+        if pinGroup == Pinboard.secretGroupName { return true }
+        return !PolaSettings.shared.isNotSecret(contentHash)
+    }
+
+    /// True when an auto-detected secret card can be permanently unhidden by the user.
+    var canMarkNotSecret: Bool {
+        kind == .secret && pinGroup != Pinboard.secretGroupName && !PolaSettings.shared.isNotSecret(contentHash)
+    }
+
+    /// Text shown on the card and in previews: secrets masked unless revealed or marked not-secret.
     var displayText: String {
         guard let text else { return "" }
-        if kind == .secret { return Secrets.conceal(text) }
+        if isEffectiveSecret { return Secrets.conceal(text) }
+        if kind == .secret { return text }
         return Secrets.mask(text).0
     }
 }

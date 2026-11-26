@@ -37,11 +37,13 @@ final class PolaSettings: ObservableObject {
         static let excludeInner = "edge.excludeInnerEdges"
         static let edgeEnabled = "edge.enabled"
         static let remoteAutoWrite = "sync.remoteAutoWriteClipboard"
+        static let outboundSync = "sync.outboundEnabled"
         static let watchClipboard = "clip.watchClipboard"
         static let watchScreenshots = "clip.watchScreenshots"
         static let historyLimit = "clip.historyLimit"
         static let stripMarkdown = "clip.stripMarkdownOnDefaultCopy"
         static let maskSecrets = "privacy.maskSecrets"
+        static let notSecretHashes = "privacy.notSecretHashes"
         static let hideFromScreenCapture = ScreenCaptureProtection.defaultsKey
         static let syncSecrets = "privacy.syncSecrets"
         /// PinSync v1 (§18.10): 常用分组同步 default on, 密钥分组同步
@@ -130,6 +132,9 @@ final class PolaSettings: ObservableObject {
     /// Off by default: remote clips land in the drawer without overwriting
     /// this Mac's clipboard, so two machines never fight over it.
     @Published var remoteAutoWriteClipboard: Bool { didSet { d.set(remoteAutoWriteClipboard, forKey: K.remoteAutoWrite) } }
+    /// On by default: local clipboard changes sync out to paired devices.
+    /// Turn off to keep this Mac's copies local-only while still receiving remote clips.
+    @Published var outboundSyncEnabled: Bool { didSet { d.set(outboundSyncEnabled, forKey: K.outboundSync) } }
     @Published var watchClipboard: Bool { didSet { d.set(watchClipboard, forKey: K.watchClipboard) } }
     @Published var watchScreenshots: Bool { didSet { d.set(watchScreenshots, forKey: K.watchScreenshots) } }
     /// Off by default: a left click copies text exactly as it was copied.
@@ -145,6 +150,20 @@ final class PolaSettings: ObservableObject {
 
     // Privacy & groups
     @Published var maskSecrets: Bool { didSet { d.set(maskSecrets, forKey: K.maskSecrets) } }
+    /// Content hashes explicitly marked by the user as "这不是密码", capped at 200.
+    @Published var notSecretHashes: [String] { didSet { d.set(notSecretHashes, forKey: K.notSecretHashes) } }
+
+    func isNotSecret(_ hash: String) -> Bool {
+        !hash.isEmpty && notSecretHashes.contains(hash)
+    }
+
+    func markNotSecret(_ hash: String) {
+        guard !hash.isEmpty, !notSecretHashes.contains(hash) else { return }
+        var next = notSecretHashes
+        next.append(hash)
+        if next.count > 200 { next.removeFirst(next.count - 200) }
+        notSecretHashes = next
+    }
     /// 防投屏隐身 (default on): every PolaClip window is excluded from screen
     /// sharing / recording. Turn off when controlling this Mac through a
     /// remote desktop (Screen Sharing, UU, RustDesk), where excluded windows
@@ -220,12 +239,14 @@ final class PolaSettings: ObservableObject {
         pullDistance = double(K.pull, 56, EdgeHandleConfig.pullDistanceRange)
         excludeInnerEdges = bool(K.excludeInner, true)
         remoteAutoWriteClipboard = bool(K.remoteAutoWrite, false)
+        outboundSyncEnabled = bool(K.outboundSync, true)
         watchClipboard = bool(K.watchClipboard, true)
         watchScreenshots = bool(K.watchScreenshots, true)
         stripMarkdownOnDefaultCopy = bool(K.stripMarkdown, false)
         let limit = d.integer(forKey: K.historyLimit)
         historyLimit = limit > 0 ? HistoryLimit.clamp(limit) : HistoryLimit.defaultValue
         maskSecrets = bool(K.maskSecrets, true)
+        notSecretHashes = d.stringArray(forKey: K.notSecretHashes) ?? []
         hideFromScreenCapture = bool(K.hideFromScreenCapture, ScreenCaptureProtection.defaultHide)
         syncSecrets = bool(K.syncSecrets, false)
         pinSyncCommon = bool(K.pinSyncCommon, true)

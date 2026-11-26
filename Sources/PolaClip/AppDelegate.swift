@@ -242,6 +242,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                 action: nil, keyEquivalent: "")
         status.isEnabled = false
         menu.addItem(status)
+        let outbound = NSMenuItem(title: "将本机复制同步到其他设备", action: #selector(toggleOutboundSync), keyEquivalent: "")
+        outbound.state = settings.outboundSyncEnabled ? .on : .off
+        outbound.target = self
+        menu.addItem(outbound)
         let clear = NSMenuItem(title: "清空抽屉（\(store.items.count)）", action: #selector(clearDrawer), keyEquivalent: "")
         clear.target = self
         clear.isEnabled = !store.items.isEmpty
@@ -271,6 +275,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if drawer.model.pinned && !drawer.isOpen { drawer.openAtPointer(reason: .menu) }
     }
     @objc private func clearDrawer() { store.clear() }
+    @objc private func toggleOutboundSync() {
+        settings.outboundSyncEnabled.toggle()
+    }
     @objc private func toggleScreenCaptureProtection() {
         // The Combine sink on `$hideFromScreenCapture` applies it; applying
         // here too keeps the toggle instant and idempotent.
@@ -318,8 +325,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func pushLocal(text: String?, png: Data?, item: ClipItem?) {
-        guard sync.isEnabled else { return }
-        if let item, item.kind == .secret, !settings.syncSecrets { return }
+        guard sync.isEnabled, settings.outboundSyncEnabled else { return }
+        if let item, item.isEffectiveSecret, !settings.syncSecrets { return }
         item?.syncing = true
         let done: (Bool) -> Void = { [weak item] _ in item?.syncing = false }
         var started = false

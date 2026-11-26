@@ -36,12 +36,12 @@ enum Secrets {
         if let m = bearer.firstMatch(in: t, range: all), Double(m.range.length) >= Double(ns.length) * 0.6 { return true }
         if !t.contains(where: \.isWhitespace) {
             if t.count >= 16, looksRandom(t) { return true }
-            if (12...15).contains(t.count), looksStrongShortPassword(t) { return true }
+            if (8...32).contains(t.count), looksStrongShortPassword(t) { return true }
         }
         return false
     }
 
-    /// Catches 12–15 char random passwords (e.g. `AA~rXL.6T50^UGO`) that contain
+    /// Catches 8–32 char random passwords (e.g. `AA~rXL.6T50^UGO`, `Ab1!Cd2@`) that contain
     /// uppercase + lowercase + digits + symbols with high entropy, while ignoring
     /// filenames, URLs, paths, and ordinary words.
     static func looksStrongShortPassword(_ s: String) -> Bool {
@@ -62,7 +62,8 @@ enum Secrets {
             let p = Double(k) / n
             return e - p * log2(p)
         }
-        return entropy >= 3.2
+        let minEntropy = s.count >= 12 ? 3.2 : 2.85
+        return entropy >= minEntropy
     }
 
     /// Returns the text with secrets masked, and whether anything was masked.

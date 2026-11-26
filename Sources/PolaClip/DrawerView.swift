@@ -9,6 +9,8 @@ final class DrawerModel: ObservableObject {
     /// nil = 全部; otherwise a sender key (device id or name).
     @Published var filterKey: String?
     @Published var selectedID: UUID?
+    @Published var multiSelectedIDs: Set<UUID> = []
+    private var lastMultiSelectID: UUID?
     @Published var hoveredID: UUID?
     /// Drives the 40 ms staggered landing of the cards.
     @Published var presented = false
@@ -42,11 +44,56 @@ final class DrawerModel: ObservableObject {
     /// nil mode = the left-click default.
     var onCopy: ((ClipItem, CopyMode?) -> Void)?
     var onDragStart: ((ClipItem) -> Void)?
+    var onBatchDragStart: (() -> Void)?
+    var onBatchCopy: (([ClipItem]) -> Void)?
+    var onOCR: ((ClipItem) -> Void)?
     var onHover: ((ClipItem, Bool, CGRect) -> Void)?
     var onSendToDevice: ((ClipItem, CrossSync.RemoteDevice) -> Void)?
     var onDropProviders: (([NSItemProvider], CrossSync.RemoteDevice?) -> Void)?
     var onPinChanged: ((Bool) -> Void)?
     var onOpenSettings: (() -> Void)?
+
+    func toggleMultiSelect(_ item: ClipItem, shift: Bool, store: ClipStore) {
+        let items = visibleItems(store)
+        if shift, let anchorID = lastMultiSelectID,
+           let a = items.firstIndex(where: { $0.id == anchorID }),
+           let b = items.firstIndex(where: { $0.id == item.id }) {
+            let lo = min(a, b), hi = max(a, b)
+            for idx in lo...hi { multiSelectedIDs.insert(items[idx].id) }
+        } else if multiSelectedIDs.contains(item.id) {
+            multiSelectedIDs.remove(item.id)
+        } else {
+            multiSelectedIDs.insert(item.id)
+        }
+        lastMultiSelectID = item.id
+        selectedID = item.id
+    }
+
+    func selectedItems(in store: ClipStore) -> [ClipItem] {
+        visibleItems(store).filter { multiSelectedIDs.contains($0.id) }
+    }
+
+    func clearMultiSelect() {
+        multiSelectedIDs.removeAll()
+        lastMultiSelectID = nil
+    }
+
+    func markNotSecret(_ item: ClipItem) {
+        PolaSettings.shared.markNotSecret(item.contentHash)
+        if revealedID == item.id { revealedID = nil }
+        objectWillChange.send()
+        onToast?("eye", "已解除密码隐藏，将显示原文", nil)
+    }
+
+    func recognizeText(_ item: ClipItem) {
+        onOCR?(item)
+    }
+
+    func batchCopy(store: ClipStore) {
+        let items = selectedItems(in: store)
+        guard !items.isEmpty else { return }
+        onBatchCopy?(items)
+    }
 
     func visibleItems(_ store: ClipStore) -> [ClipItem] {
         if case .group(let name) = shelf {
@@ -323,6 +370,14 @@ struct DrawerView: View {
                 PinPromptView(model: model, pinboard: pinboard).padding(12)
             }
         }
+        .overlay(alignment: .bottom) {
+            if !model.multiSelectedIDs.isEmpty {
+                BatchActionBar(model: model, store: store)
+                    .padding(.bottom, 26)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: model.multiSelectedIDs.isEmpty)
         .onDrop(of: Self.dropTypes, isTargeted: $model.drawerDropTargeted) { providers in
             guard model.draggingItemID == nil, model.shelf == .recent else { return false }
             model.onDropProviders?(providers, nil)
@@ -401,6 +456,135 @@ struct EmptyDrawer: View {
             Text("还没有拍立贴").font(.system(size: 13, weight: .semibold))
             Text("复制文字、截图，或把图片拖进来\n其它设备复制的内容也会出现在这里")
                 .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+    }
+}
+
+/// Floating pill bar shown when cards are multi-selected via ⌘+click / ⇧+click.
+/// Includes a native AppKit multi-file/multi-text `NSDraggingSession` handle.
+struct BatchActionBar: View {
+    @ObservedObject var model: DrawerModel
+    @ObservedObject var store: ClipStore
+
+    var body: some View {
+        let items = model.selectedItems(in: store)
+        HStack(spacing: 8) {
+            Text("已选 \(items.count) 项")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.primary)
+            MultiDragHandle(items: items, onStart: { model.onBatchDragStart?() })
+                .frame(width: 82, height: 22)
+            Button {
+                model.batchCopy(store: store)
+            } label: {
+                Label("复制", systemImage: "doc.on.doc")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 3.5)
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+            }
+            .buttonStyle(.plain)
+            Button {
+                model.clearMultiSelect()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .help("取消多选 (Esc)")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Paper.accent.opacity(0.35), lineWidth: 1))
+        .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+    }
+}
+
+/// Native AppKit dragging source that exports multiple selected cards (file URLs and/or text)
+/// in a single `NSDraggingSession` so WeChat, Finder, and Slack receive all items at once.
+struct MultiDragHandle: NSViewRepresentable {
+    let items: [ClipItem]
+    let onStart: () -> Void
+
+    func makeNSView(context: Context) -> MultiDragView {
+        let v = MultiDragView()
+        v.items = items
+        v.onStart = onStart
+        return v
+    }
+
+    func updateNSView(_ nsView: MultiDragView, context: Context) {
+        nsView.items = items
+        nsView.onStart = onStart
+        nsView.needsDisplay = true
+    }
+
+    final class MultiDragView: NSView, NSDraggingSource {
+        var items: [ClipItem] = []
+        var onStart: (() -> Void)?
+        private var downPoint: NSPoint?
+
+        override var isFlipped: Bool { true }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let path = NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
+            Paper.accentNS.setFill()
+            path.fill()
+            let title = "拖出 \(items.count) 项" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
+                .foregroundColor: NSColor.white,
+            ]
+            let sz = title.size(withAttributes: attrs)
+            title.draw(at: NSPoint(x: (bounds.width - sz.width) / 2, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            downPoint = convert(event.locationInWindow, from: nil)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let start = downPoint else { return }
+            let cur = convert(event.locationInWindow, from: nil)
+            guard hypot(cur.x - start.x, cur.y - start.y) >= 3 else { return }
+            downPoint = nil
+            var dragItems: [NSDraggingItem] = []
+            for (idx, item) in items.enumerated() {
+                let writer: NSPasteboardWriting?
+                if item.kind == .image, let url = item.imageURL {
+                    writer = url as NSURL
+                } else if let text = item.text, !text.isEmpty {
+                    writer = text as NSString
+                } else {
+                    writer = nil
+                }
+                guard let w = writer else { continue }
+                let di = NSDraggingItem(pasteboardWriter: w)
+                let offset = CGFloat(min(idx, 5)) * 4
+                let img = NSImage(size: NSSize(width: 84, height: 24), flipped: true) { r in
+                    Paper.accentNS.withAlphaComponent(0.9).setFill()
+                    NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12).fill()
+                    let s = "拖出 \(self.items.count) 项" as NSString
+                    let a: [NSAttributedString.Key: Any] = [
+                        .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
+                        .foregroundColor: NSColor.white,
+                    ]
+                    let sz = s.size(withAttributes: a)
+                    s.draw(at: NSPoint(x: (r.width - sz.width) / 2, y: (r.height - sz.height) / 2), withAttributes: a)
+                    return true
+                }
+                di.setDraggingFrame(NSRect(x: cur.x - 42 + offset, y: cur.y - 12 + offset, width: 84, height: 24), contents: img)
+                dragItems.append(di)
+            }
+            guard !dragItems.isEmpty else { return }
+            onStart?()
+            beginDraggingSession(with: dragItems, event: event, source: self)
+        }
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            .copy
         }
     }
 }
