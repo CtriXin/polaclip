@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PolaClip 拍立贴 — 藏在屏幕顶边的拍立得剪贴板</title>
 <meta name="description" content="PolaClip 拍立贴：支持 Mac、Windows、Android 和 iPhone 的端到端加密跨端剪贴板。截完图自动收进顶边，鼠标停一下落出抽屉，同一 Wi-Fi 自动局域网直连。">
+<meta property="og:image" content="https://polaclip.evilsngx.ccwu.cc/assets/media/hero-desktop-poster.jpg">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/brand/web/favicon-32.png">
 <link rel="apple-touch-icon" href="assets/brand/web/apple-touch-icon.png">
 <style>
@@ -139,10 +140,17 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   border-radius:var(--radius-stage);
   overflow:hidden;
   border:1px solid var(--line);
-  background:#EEF2F6;
+  /* The poster is the video's first frame: it shows until playback starts,
+     and stays when the video is not played (reduced motion, no autoplay). */
+  background:#EEF2F6 url("assets/media/hero-desktop-poster.jpg") center/cover no-repeat;
+  aspect-ratio:16/9;
   box-shadow:var(--shadow-lg);
 }
-.hero-stage img{width:100%;aspect-ratio:16/9;object-fit:cover}
+.hero-stage video{display:block;width:100%;height:100%;object-fit:cover}
+@media(max-width:640px){
+  .hero-stage{aspect-ratio:4/5;background-image:url("assets/media/hero-mobile-poster.jpg")}
+}
+@media(prefers-reduced-motion:reduce){.hero-stage video{display:none}}
 
 /* Section base */
 .sec{padding:76px 0;border-top:1px solid var(--line)}
@@ -442,7 +450,49 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
 
       <!-- Studio Hero Stage -->
       <figure class="hero-stage" style="margin:0">
-        <img src="assets/media/hero-macbook-tray.jpg" alt="PolaClip 顶部毛玻璃拍立得抽屉在 MacBook Pro 上展开效果" width="1408" height="792">
+        <video id="heroVideo" autoplay loop muted playsinline preload="metadata" aria-label="PolaClip 顶部毛玻璃拍立得抽屉在 MacBook Pro 上展开效果">
+          <source media="(max-width:640px)" src="assets/media/hero-mobile.webm" type='video/webm; codecs="vp9"'>
+          <source media="(max-width:640px)" src="assets/media/hero-mobile.mp4" type="video/mp4">
+          <source src="assets/media/hero-desktop.webm" type='video/webm; codecs="vp9"'>
+          <source src="assets/media/hero-desktop.mp4" type="video/mp4">
+        </video>
+        <script>
+        (function(){
+          "use strict";
+          var v=document.getElementById("heroVideo");
+          if(!v)return;
+          var mm=window.matchMedia?function(q){return window.matchMedia(q)}:null;
+          /* Reduced motion: never play, never download; the CSS poster stays. */
+          if(mm&&mm("(prefers-reduced-motion: reduce)").matches){
+            v.removeAttribute("autoplay");
+            v.pause();
+            while(v.firstChild)v.removeChild(v.firstChild);
+            v.removeAttribute("src");
+            v.load();
+            v.hidden=true;
+            return;
+          }
+          /* Browsers that ignore <source media> take the first (4:5) source on a
+             wide screen, and none re-pick on resize or rotation: keep the framing
+             in step with the layout. */
+          var narrow=mm?mm("(max-width:640px)"):null;
+          function sync(){
+            var want=narrow&&narrow.matches?"hero-mobile":"hero-desktop";
+            var cur=v.currentSrc||"";
+            if(!cur||cur.indexOf(want)>=0)return;
+            var webm=v.canPlayType('video/webm; codecs="vp9"');
+            v.src="assets/media/"+want+(webm?".webm":".mp4");
+            v.load();
+            var p=v.play();
+            if(p&&p.catch)p.catch(function(){});
+          }
+          v.addEventListener("loadedmetadata",sync);
+          if(narrow){
+            if(narrow.addEventListener)narrow.addEventListener("change",sync);
+            else if(narrow.addListener)narrow.addListener(sync);
+          }
+        })();
+        </script>
       </figure>
     </div>
   </section>
