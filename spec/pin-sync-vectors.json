@@ -1,0 +1,4882 @@
+{
+  "schema": "polaclip-pinsync-vectors/1",
+  "protocol": 3,
+  "pinsync": 1,
+  "spec": "PROTOCOL_V3.md §18 (PinSync v1)",
+  "generator": "relay/internal/pinsync (Go stdlib): go test ./internal/pinsync -run TestVectors -update",
+  "notes": [
+    "Byte-exact across platforms: digest lines / canonical / h, every expect state, drops, quarantined, effective_gid, pcvault key / aad / file, wire envelopes (aad, ciphertext).",
+    "NOT byte-exact: the member order and whitespace of PinSync message bodies and of record objects. wire.messages[].body is the reference encoder's output; receivers parse JSON, they never compare bodies.",
+    "State = {g: [Group], i: [Item]}; arrays are sorted by id in this file for readability only.",
+    "drops[] lists records that were not merged, with the reason; order is groups first, then items, each in incoming order (order is informative).",
+    "rev, cat, exported_at and now_ms are Unix milliseconds. ids: 67…… = groups ('g'), 69…… = items ('i').",
+    "All crypto values were cross-checked against an independent implementation (Python hashlib PBKDF2 / SHA-256, Apple CryptoKit AES-GCM) when this file was generated."
+  ],
+  "constants": {
+    "PIN_MAX_ITEMS": 400,
+    "PIN_MAX_GROUPS": 12,
+    "PIN_MAX_TOMBSTONES_PER_SCOPE": 500,
+    "PIN_MAX_ITEM_TEXT_BYTES": 65536,
+    "PIN_MAX_TITLE_BYTES": 256,
+    "PIN_MAX_GROUP_NAME_BYTES": 64,
+    "PIN_MAX_SRC_BYTES": 128,
+    "PIN_MAX_MSG_BYTES": 180000,
+    "PIN_FUTURE_SKEW_MS": 600000,
+    "PIN_SYSTEM_BY": "00000000000000000000000000000000",
+    "PIN_TEXT_BUCKETS": [
+      256,
+      1024,
+      4096,
+      16384,
+      65536,
+      262144
+    ],
+    "PIN_RATE_MAX_PER_MIN": 12,
+    "PIN_429_BACKOFF_SECONDS": 120,
+    "PIN_GATE_MIN_DELETES": 5,
+    "PIN_GATE_PERCENT": 25,
+    "PIN_TTL_SECONDS": 60,
+    "PCVAULT_ITERATIONS": 600000,
+    "PCVAULT_MAX_ITERATIONS": 10000000,
+    "PCVAULT_AAD": "PCVAULT1"
+  },
+  "devices": {
+    "A": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "B": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+    "C": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+    "system": "00000000000000000000000000000000",
+    "note": "bytewise order: system < A < B < C"
+  },
+  "digest": [
+    {
+      "id": "D1",
+      "name": "empty scope c",
+      "scope": "c",
+      "state": {
+        "g": [],
+        "i": []
+      },
+      "lines": [],
+      "canonical": "",
+      "sha256_hex": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "n": 0,
+      "h": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+    },
+    {
+      "id": "D2",
+      "name": "empty scope k",
+      "scope": "k",
+      "state": {
+        "g": [],
+        "i": []
+      },
+      "lines": [],
+      "canonical": "",
+      "sha256_hex": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "n": 0,
+      "h": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+    },
+    {
+      "id": "D3",
+      "name": "populated scope c: every group + items with secret=false",
+      "scope": "c",
+      "state": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "Home address",
+            "text": "1 Infinite Loop, Cupertino",
+            "secret": false,
+            "src": "MacBook · Safari",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "部署命令",
+            "text": "ssh deploy@staging.example.com",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057604000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "API key",
+            "text": "sk-test-0123456789abcdef",
+            "secret": true,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "DB password",
+            "text": "correct horse battery staple",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          }
+        ]
+      },
+      "lines": [
+        "g\t67000001-0000-4000-8000-000000000000\t1764057601000\tc0c1c2c3c4c5c6c7c8c9cacbcccdcecf\t0",
+        "i\t69000001-0000-4000-8000-000000000000\t1764057602000\ta0a1a2a3a4a5a6a7a8a9aaabacadaeaf\t0",
+        "i\t69000002-0000-4000-8000-000000000000\t1764057603000\tc0c1c2c3c4c5c6c7c8c9cacbcccdcecf\t0"
+      ],
+      "canonical": "g\t67000001-0000-4000-8000-000000000000\t1764057601000\tc0c1c2c3c4c5c6c7c8c9cacbcccdcecf\t0\ni\t69000001-0000-4000-8000-000000000000\t1764057602000\ta0a1a2a3a4a5a6a7a8a9aaabacadaeaf\t0\ni\t69000002-0000-4000-8000-000000000000\t1764057603000\tc0c1c2c3c4c5c6c7c8c9cacbcccdcecf\t0\n",
+      "sha256_hex": "c78606f283212e8413998e99a0a466c93fa30bd8776aa09edfb45464c2572535",
+      "n": 3,
+      "h": "x4YG8oMhLoQTmY6ZoKRmyT-jC9h3aqCe37RUZMJXJTU"
+    },
+    {
+      "id": "D4",
+      "name": "populated scope k: items with secret=true (regardless of gid), no groups",
+      "scope": "k",
+      "state": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "Home address",
+            "text": "1 Infinite Loop, Cupertino",
+            "secret": false,
+            "src": "MacBook · Safari",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "部署命令",
+            "text": "ssh deploy@staging.example.com",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057604000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "API key",
+            "text": "sk-test-0123456789abcdef",
+            "secret": true,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "DB password",
+            "text": "correct horse battery staple",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          }
+        ]
+      },
+      "lines": [
+        "i\t69000003-0000-4000-8000-000000000000\t1764057604000\ta0a1a2a3a4a5a6a7a8a9aaabacadaeaf\t0",
+        "i\t69000004-0000-4000-8000-000000000000\t1764057605000\td0d1d2d3d4d5d6d7d8d9dadbdcdddedf\t0"
+      ],
+      "canonical": "i\t69000003-0000-4000-8000-000000000000\t1764057604000\ta0a1a2a3a4a5a6a7a8a9aaabacadaeaf\t0\ni\t69000004-0000-4000-8000-000000000000\t1764057605000\td0d1d2d3d4d5d6d7d8d9dadbdcdddedf\t0\n",
+      "sha256_hex": "aa58907a86f0bdb8130450d74cbb33c04c42d28156cc9fb533c21ad5424be37b",
+      "n": 2,
+      "h": "qliQeobwvbgTBFDXTLszwExC0oFWzJ-1M8Ia1UJL43s"
+    },
+    {
+      "id": "D5",
+      "name": "scope c with a group tombstone and an item tombstone",
+      "scope": "c",
+      "state": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          },
+          {
+            "id": "67000002-0000-4000-8000-000000000000",
+            "rev": 1764057606000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "name": "",
+            "color": "",
+            "ord": 0
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "Home address",
+            "text": "1 Infinite Loop, Cupertino",
+            "secret": false,
+            "src": "MacBook · Safari",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "部署命令",
+            "text": "ssh deploy@staging.example.com",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057604000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "API key",
+            "text": "sk-test-0123456789abcdef",
+            "secret": true,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "DB password",
+            "text": "correct horse battery staple",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          },
+          {
+            "id": "69000005-0000-4000-8000-000000000000",
+            "rev": 1764057607000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000006-0000-4000-8000-000000000000",
+            "rev": 1764057608000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": true,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "lines": [
+        "g\t67000001-0000-4000-8000-000000000000\t1764057601000\tc0c1c2c3c4c5c6c7c8c9cacbcccdcecf\t0",
+        "g\t67000002-0000-4000-8000-000000000000\t1764057606000\ta0a1a2a3a4a5a6a7a8a9aaabacadaeaf\t1",
+        "i\t69000001-0000-4000-8000-000000000000\t1764057602000\ta0a1a2a3a4a5a6a7a8a9aaabacadaeaf\t0",
+        "i\t69000002-0000-4000-8000-000000000000\t1764057603000\tc0c1c2c3c4c5c6c7c8c9cacbcccdcecf\t0",
+        "i\t69000005-0000-4000-8000-000000000000\t1764057607000\tc0c1c2c3c4c5c6c7c8c9cacbcccdcecf\t1"
+      ],
+      "canonical": "g\t67000001-0000-4000-8000-000000000000\t1764057601000\tc0c1c2c3c4c5c6c7c8c9cacbcccdcecf\t0\ng\t67000002-0000-4000-8000-000000000000\t1764057606000\ta0a1a2a3a4a5a6a7a8a9aaabacadaeaf\t1\ni\t69000001-0000-4000-8000-000000000000\t1764057602000\ta0a1a2a3a4a5a6a7a8a9aaabacadaeaf\t0\ni\t69000002-0000-4000-8000-000000000000\t1764057603000\tc0c1c2c3c4c5c6c7c8c9cacbcccdcecf\t0\ni\t69000005-0000-4000-8000-000000000000\t1764057607000\tc0c1c2c3c4c5c6c7c8c9cacbcccdcecf\t1\n",
+      "sha256_hex": "acc707c31e1d64fac8ae3ce7ebc83d73167556f2b3bea4e4a52927f1f7cd340e",
+      "n": 5,
+      "h": "rMcHwx4dZPrIrjzn68g9cxZ1VvKzvqTkpSkn8ffNNA4"
+    },
+    {
+      "id": "D6",
+      "name": "scope k with an item tombstone (a tombstone keeps `secret`, which fixes its scope)",
+      "scope": "k",
+      "state": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          },
+          {
+            "id": "67000002-0000-4000-8000-000000000000",
+            "rev": 1764057606000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "name": "",
+            "color": "",
+            "ord": 0
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "Home address",
+            "text": "1 Infinite Loop, Cupertino",
+            "secret": false,
+            "src": "MacBook · Safari",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "部署命令",
+            "text": "ssh deploy@staging.example.com",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057604000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "API key",
+            "text": "sk-test-0123456789abcdef",
+            "secret": true,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "DB password",
+            "text": "correct horse battery staple",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          },
+          {
+            "id": "69000005-0000-4000-8000-000000000000",
+            "rev": 1764057607000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000006-0000-4000-8000-000000000000",
+            "rev": 1764057608000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": true,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "lines": [
+        "i\t69000003-0000-4000-8000-000000000000\t1764057604000\ta0a1a2a3a4a5a6a7a8a9aaabacadaeaf\t0",
+        "i\t69000004-0000-4000-8000-000000000000\t1764057605000\td0d1d2d3d4d5d6d7d8d9dadbdcdddedf\t0",
+        "i\t69000006-0000-4000-8000-000000000000\t1764057608000\td0d1d2d3d4d5d6d7d8d9dadbdcdddedf\t1"
+      ],
+      "canonical": "i\t69000003-0000-4000-8000-000000000000\t1764057604000\ta0a1a2a3a4a5a6a7a8a9aaabacadaeaf\t0\ni\t69000004-0000-4000-8000-000000000000\t1764057605000\td0d1d2d3d4d5d6d7d8d9dadbdcdddedf\t0\ni\t69000006-0000-4000-8000-000000000000\t1764057608000\td0d1d2d3d4d5d6d7d8d9dadbdcdddedf\t1\n",
+      "sha256_hex": "324a0844cc3f9d8f97fb1b9b7d5a4e1516074d765ab9ee57bd70619b8046492c",
+      "n": 3,
+      "h": "MkoIRMw_nY-X-xubfVpOFRYHTXZaue5XvXBhm4BGSSw"
+    }
+  ],
+  "merge": [
+    {
+      "id": "M1",
+      "name": "higher rev wins even though its `by` is smaller",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "incoming": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v2 from A",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v2 from A",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "drops": []
+    },
+    {
+      "id": "M2",
+      "name": "lower rev loses even though its `by` is larger",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "incoming": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057600500,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "stale from C",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "drops": []
+    },
+    {
+      "id": "M3",
+      "name": "equal rev: bytewise larger `by` wins (incoming C > local B)",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "incoming": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "same rev from C",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "same rev from C",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "drops": []
+    },
+    {
+      "id": "M4",
+      "name": "equal rev: bytewise smaller `by` loses (incoming A < local B)",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "incoming": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "same rev from A",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "drops": []
+    },
+    {
+      "id": "M5",
+      "name": "identical (rev, by) is the same version: no-op",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "incoming": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "drops": []
+    },
+    {
+      "id": "M6",
+      "name": "tombstone beats an older edit",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "incoming": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601500,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601500,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "drops": []
+    },
+    {
+      "id": "M7",
+      "name": "older edit does not undo a newer tombstone",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601500,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "incoming": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601500,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "drops": []
+    },
+    {
+      "id": "M8",
+      "name": "newer edit resurrects an older tombstone",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601500,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "incoming": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057609000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "edited after the delete",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057609000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "edited after the delete",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "drops": []
+    },
+    {
+      "id": "M9",
+      "name": "groups use the same LWW: tie on rev → larger `by`; tombstone beats older edit",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          },
+          {
+            "id": "67000002-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "name": "Travel",
+            "color": "#F5A623",
+            "ord": 2
+          }
+        ],
+        "i": []
+      },
+      "incoming": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "name": "Office",
+            "color": "#2BB673",
+            "ord": 1
+          },
+          {
+            "id": "67000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "name": "",
+            "color": "",
+            "ord": 0
+          }
+        ],
+        "i": []
+      },
+      "expect": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "name": "Office",
+            "color": "#2BB673",
+            "ord": 1
+          },
+          {
+            "id": "67000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "name": "",
+            "color": "",
+            "ord": 0
+          }
+        ],
+        "i": []
+      },
+      "drops": []
+    },
+    {
+      "id": "M10",
+      "name": "future-clock guard: rev > now + 600000 ms is ignored, rev = now + 600000 is accepted",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "incoming": {
+        "g": [
+          {
+            "id": "67000003-0000-4000-8000-000000000000",
+            "rev": 1764058300001,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "name": "Future",
+            "color": "#9B6CFF",
+            "ord": 3
+          }
+        ],
+        "i": [
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764058300000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "rev = now + 600000 (accepted)",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764058300001,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "rev = now + 600001 (ignored)",
+            "secret": false,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          },
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764058300001,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "future edit of an existing item (ignored)",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764058300000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "rev = now + 600000 (accepted)",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          }
+        ]
+      },
+      "drops": [
+        {
+          "type": "g",
+          "id": "67000003-0000-4000-8000-000000000000",
+          "reason": "future_rev"
+        },
+        {
+          "type": "i",
+          "id": "69000003-0000-4000-8000-000000000000",
+          "reason": "future_rev"
+        },
+        {
+          "type": "i",
+          "id": "69000001-0000-4000-8000-000000000000",
+          "reason": "future_rev"
+        }
+      ]
+    },
+    {
+      "id": "M11",
+      "name": "scope k not enabled: secret=true records are dropped, the rest applies",
+      "now_ms": 1764057700000,
+      "k_enabled": false,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "incoming": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "token",
+            "text": "s3cr3t",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          },
+          {
+            "id": "69000005-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "plain",
+            "secret": false,
+            "src": "",
+            "cat": 1764054005000,
+            "ord": 5
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000005-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "plain",
+            "secret": false,
+            "src": "",
+            "cat": 1764054005000,
+            "ord": 5
+          }
+        ]
+      },
+      "drops": [
+        {
+          "type": "i",
+          "id": "69000004-0000-4000-8000-000000000000",
+          "reason": "scope_disabled"
+        }
+      ]
+    },
+    {
+      "id": "M12",
+      "name": "scope k enabled: the same delta applies in full",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "incoming": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "token",
+            "text": "s3cr3t",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          },
+          {
+            "id": "69000005-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "plain",
+            "secret": false,
+            "src": "",
+            "cat": 1764054005000,
+            "ord": 5
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "token",
+            "text": "s3cr3t",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          },
+          {
+            "id": "69000005-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "plain",
+            "secret": false,
+            "src": "",
+            "cat": 1764054005000,
+            "ord": 5
+          }
+        ]
+      },
+      "drops": []
+    },
+    {
+      "id": "M13",
+      "name": "`secret` of an existing id never changes: a record that flips it is dropped (cross-scope moves re-ID instead)",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "incoming": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": true,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "drops": [
+        {
+          "type": "i",
+          "id": "69000001-0000-4000-8000-000000000000",
+          "reason": "secret_changed"
+        }
+      ]
+    },
+    {
+      "id": "M14",
+      "name": "a tombstone with the other `secret` value is dropped too",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "incoming": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": true,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "common",
+            "title": "note",
+            "text": "v1",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "drops": [
+        {
+          "type": "i",
+          "id": "69000001-0000-4000-8000-000000000000",
+          "reason": "secret_changed"
+        }
+      ]
+    },
+    {
+      "id": "M15",
+      "name": "invalid records are dropped one by one; the valid record in the same delta still applies",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [],
+        "i": []
+      },
+      "incoming": {
+        "g": [
+          {
+            "id": "common",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "name": "常用",
+            "color": "#3D8FFF",
+            "ord": 0
+          },
+          {
+            "id": "67000004-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "name": "Lower",
+            "color": "#3d8fff",
+            "ord": 4
+          },
+          {
+            "id": "67000005-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "name": "",
+            "color": "#3D8FFF",
+            "ord": 5
+          }
+        ],
+        "i": [
+          {
+            "id": "69000009-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "the only valid record",
+            "secret": false,
+            "src": "",
+            "cat": 1764054009000,
+            "ord": 9
+          },
+          {
+            "id": "6900000a-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "",
+            "text": "gid secret but secret=false",
+            "secret": false,
+            "src": "",
+            "cat": 1764054010000,
+            "ord": 10
+          },
+          {
+            "id": "6900000B-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "uppercase id",
+            "secret": false,
+            "src": "",
+            "cat": 1764054011000,
+            "ord": 11
+          },
+          {
+            "id": "6900000c-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "tombstone carrying payload",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "6900000d-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 1764054013000,
+            "ord": 13
+          },
+          {
+            "id": "6900000e-0000-4000-8000-000000000000",
+            "rev": 0,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "rev 0",
+            "secret": false,
+            "src": "",
+            "cat": 1764054014000,
+            "ord": 14
+          },
+          {
+            "id": "6900000f-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "A0A1A2A3A4A5A6A7A8A9AAABACADAEAF",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "uppercase by",
+            "secret": false,
+            "src": "",
+            "cat": 1764054015000,
+            "ord": 15
+          },
+          {
+            "id": "69000010-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "work",
+            "title": "",
+            "text": "gid is neither built-in nor a uuid",
+            "secret": false,
+            "src": "",
+            "cat": 1764054016000,
+            "ord": 16
+          },
+          {
+            "id": "69000011-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "negative cat",
+            "secret": false,
+            "src": "",
+            "cat": -1,
+            "ord": 17
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000009-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "the only valid record",
+            "secret": false,
+            "src": "",
+            "cat": 1764054009000,
+            "ord": 9
+          }
+        ]
+      },
+      "drops": [
+        {
+          "type": "g",
+          "id": "common",
+          "reason": "invalid"
+        },
+        {
+          "type": "g",
+          "id": "67000004-0000-4000-8000-000000000000",
+          "reason": "invalid"
+        },
+        {
+          "type": "g",
+          "id": "67000005-0000-4000-8000-000000000000",
+          "reason": "invalid"
+        },
+        {
+          "type": "i",
+          "id": "6900000a-0000-4000-8000-000000000000",
+          "reason": "invalid"
+        },
+        {
+          "type": "i",
+          "id": "6900000B-0000-4000-8000-000000000000",
+          "reason": "invalid"
+        },
+        {
+          "type": "i",
+          "id": "6900000c-0000-4000-8000-000000000000",
+          "reason": "invalid"
+        },
+        {
+          "type": "i",
+          "id": "6900000d-0000-4000-8000-000000000000",
+          "reason": "invalid"
+        },
+        {
+          "type": "i",
+          "id": "6900000e-0000-4000-8000-000000000000",
+          "reason": "invalid"
+        },
+        {
+          "type": "i",
+          "id": "6900000f-0000-4000-8000-000000000000",
+          "reason": "invalid"
+        },
+        {
+          "type": "i",
+          "id": "69000010-0000-4000-8000-000000000000",
+          "reason": "invalid"
+        },
+        {
+          "type": "i",
+          "id": "69000011-0000-4000-8000-000000000000",
+          "reason": "invalid"
+        }
+      ]
+    }
+  ],
+  "orphan": [
+    {
+      "id": "O1",
+      "name": "group tombstone relocates its items to \"common\" as a read-time view; item records (rev, by, gid) are NOT rewritten",
+      "now_ms": 1764057700000,
+      "k_enabled": true,
+      "local": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          },
+          {
+            "id": "67000002-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "name": "Travel",
+            "color": "#F5A623",
+            "ord": 2
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "",
+            "text": "in Work",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "67000002-0000-4000-8000-000000000000",
+            "title": "",
+            "text": "in Travel",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "67000009-0000-4000-8000-000000000000",
+            "title": "",
+            "text": "its group record never arrived",
+            "secret": false,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "",
+            "text": "secret item in Work",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          },
+          {
+            "id": "69000005-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "",
+            "text": "in the built-in secret group",
+            "secret": true,
+            "src": "",
+            "cat": 1764054005000,
+            "ord": 5
+          },
+          {
+            "id": "69000006-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "steps": [
+        {
+          "note": "initial view: an item whose gid names no known group already shows in common",
+          "incoming": {
+            "g": [],
+            "i": []
+          },
+          "expect": {
+            "g": [
+              {
+                "id": "67000001-0000-4000-8000-000000000000",
+                "rev": 1764057601000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "name": "Work",
+                "color": "#3D8FFF",
+                "ord": 1
+              },
+              {
+                "id": "67000002-0000-4000-8000-000000000000",
+                "rev": 1764057601000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "name": "Travel",
+                "color": "#F5A623",
+                "ord": 2
+              }
+            ],
+            "i": [
+              {
+                "id": "69000001-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "67000001-0000-4000-8000-000000000000",
+                "title": "",
+                "text": "in Work",
+                "secret": false,
+                "src": "",
+                "cat": 1764054001000,
+                "ord": 1
+              },
+              {
+                "id": "69000002-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "67000002-0000-4000-8000-000000000000",
+                "title": "",
+                "text": "in Travel",
+                "secret": false,
+                "src": "",
+                "cat": 1764054002000,
+                "ord": 2
+              },
+              {
+                "id": "69000003-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "67000009-0000-4000-8000-000000000000",
+                "title": "",
+                "text": "its group record never arrived",
+                "secret": false,
+                "src": "",
+                "cat": 1764054003000,
+                "ord": 3
+              },
+              {
+                "id": "69000004-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "67000001-0000-4000-8000-000000000000",
+                "title": "",
+                "text": "secret item in Work",
+                "secret": true,
+                "src": "",
+                "cat": 1764054004000,
+                "ord": 4
+              },
+              {
+                "id": "69000005-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "secret",
+                "title": "",
+                "text": "in the built-in secret group",
+                "secret": true,
+                "src": "",
+                "cat": 1764054005000,
+                "ord": 5
+              },
+              {
+                "id": "69000006-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": true,
+                "gid": "",
+                "title": "",
+                "text": "",
+                "secret": false,
+                "src": "",
+                "cat": 0,
+                "ord": 0
+              }
+            ]
+          },
+          "effective": [
+            {
+              "id": "69000001-0000-4000-8000-000000000000",
+              "gid": "67000001-0000-4000-8000-000000000000",
+              "effective_gid": "67000001-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "69000002-0000-4000-8000-000000000000",
+              "gid": "67000002-0000-4000-8000-000000000000",
+              "effective_gid": "67000002-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "69000003-0000-4000-8000-000000000000",
+              "gid": "67000009-0000-4000-8000-000000000000",
+              "effective_gid": "common"
+            },
+            {
+              "id": "69000004-0000-4000-8000-000000000000",
+              "gid": "67000001-0000-4000-8000-000000000000",
+              "effective_gid": "67000001-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "69000005-0000-4000-8000-000000000000",
+              "gid": "secret",
+              "effective_gid": "secret"
+            }
+          ],
+          "digests": {
+            "c": {
+              "n": 6,
+              "h": "KCd41lqLXN7UwddPx7of8nS3pj0vaHF7RYYMZ1BVrsc"
+            },
+            "k": {
+              "n": 2,
+              "h": "8JHVfiogD7w1HUayLQneC3wwq_xs1LYl_rfNH2b0e84"
+            }
+          }
+        },
+        {
+          "note": "group Work is tombstoned: its items (secret or not) show in common, stored gid unchanged",
+          "incoming": {
+            "g": [
+              {
+                "id": "67000001-0000-4000-8000-000000000000",
+                "rev": 1764057605000,
+                "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+                "del": true,
+                "name": "",
+                "color": "",
+                "ord": 0
+              }
+            ],
+            "i": []
+          },
+          "expect": {
+            "g": [
+              {
+                "id": "67000001-0000-4000-8000-000000000000",
+                "rev": 1764057605000,
+                "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+                "del": true,
+                "name": "",
+                "color": "",
+                "ord": 0
+              },
+              {
+                "id": "67000002-0000-4000-8000-000000000000",
+                "rev": 1764057601000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "name": "Travel",
+                "color": "#F5A623",
+                "ord": 2
+              }
+            ],
+            "i": [
+              {
+                "id": "69000001-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "67000001-0000-4000-8000-000000000000",
+                "title": "",
+                "text": "in Work",
+                "secret": false,
+                "src": "",
+                "cat": 1764054001000,
+                "ord": 1
+              },
+              {
+                "id": "69000002-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "67000002-0000-4000-8000-000000000000",
+                "title": "",
+                "text": "in Travel",
+                "secret": false,
+                "src": "",
+                "cat": 1764054002000,
+                "ord": 2
+              },
+              {
+                "id": "69000003-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "67000009-0000-4000-8000-000000000000",
+                "title": "",
+                "text": "its group record never arrived",
+                "secret": false,
+                "src": "",
+                "cat": 1764054003000,
+                "ord": 3
+              },
+              {
+                "id": "69000004-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "67000001-0000-4000-8000-000000000000",
+                "title": "",
+                "text": "secret item in Work",
+                "secret": true,
+                "src": "",
+                "cat": 1764054004000,
+                "ord": 4
+              },
+              {
+                "id": "69000005-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "secret",
+                "title": "",
+                "text": "in the built-in secret group",
+                "secret": true,
+                "src": "",
+                "cat": 1764054005000,
+                "ord": 5
+              },
+              {
+                "id": "69000006-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": true,
+                "gid": "",
+                "title": "",
+                "text": "",
+                "secret": false,
+                "src": "",
+                "cat": 0,
+                "ord": 0
+              }
+            ]
+          },
+          "effective": [
+            {
+              "id": "69000001-0000-4000-8000-000000000000",
+              "gid": "67000001-0000-4000-8000-000000000000",
+              "effective_gid": "common"
+            },
+            {
+              "id": "69000002-0000-4000-8000-000000000000",
+              "gid": "67000002-0000-4000-8000-000000000000",
+              "effective_gid": "67000002-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "69000003-0000-4000-8000-000000000000",
+              "gid": "67000009-0000-4000-8000-000000000000",
+              "effective_gid": "common"
+            },
+            {
+              "id": "69000004-0000-4000-8000-000000000000",
+              "gid": "67000001-0000-4000-8000-000000000000",
+              "effective_gid": "common"
+            },
+            {
+              "id": "69000005-0000-4000-8000-000000000000",
+              "gid": "secret",
+              "effective_gid": "secret"
+            }
+          ],
+          "digests": {
+            "c": {
+              "n": 6,
+              "h": "67Fa0W3qeydY2IveDKJY96Vy7ht9wCE7SZ0wJJctqE4"
+            },
+            "k": {
+              "n": 2,
+              "h": "8JHVfiogD7w1HUayLQneC3wwq_xs1LYl_rfNH2b0e84"
+            }
+          }
+        },
+        {
+          "note": "a newer edit resurrects the group: the items are back in it",
+          "incoming": {
+            "g": [
+              {
+                "id": "67000001-0000-4000-8000-000000000000",
+                "rev": 1764057609000,
+                "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+                "del": false,
+                "name": "Work (restored)",
+                "color": "#3D8FFF",
+                "ord": 1
+              }
+            ],
+            "i": []
+          },
+          "expect": {
+            "g": [
+              {
+                "id": "67000001-0000-4000-8000-000000000000",
+                "rev": 1764057609000,
+                "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+                "del": false,
+                "name": "Work (restored)",
+                "color": "#3D8FFF",
+                "ord": 1
+              },
+              {
+                "id": "67000002-0000-4000-8000-000000000000",
+                "rev": 1764057601000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "name": "Travel",
+                "color": "#F5A623",
+                "ord": 2
+              }
+            ],
+            "i": [
+              {
+                "id": "69000001-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "67000001-0000-4000-8000-000000000000",
+                "title": "",
+                "text": "in Work",
+                "secret": false,
+                "src": "",
+                "cat": 1764054001000,
+                "ord": 1
+              },
+              {
+                "id": "69000002-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "67000002-0000-4000-8000-000000000000",
+                "title": "",
+                "text": "in Travel",
+                "secret": false,
+                "src": "",
+                "cat": 1764054002000,
+                "ord": 2
+              },
+              {
+                "id": "69000003-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "67000009-0000-4000-8000-000000000000",
+                "title": "",
+                "text": "its group record never arrived",
+                "secret": false,
+                "src": "",
+                "cat": 1764054003000,
+                "ord": 3
+              },
+              {
+                "id": "69000004-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "67000001-0000-4000-8000-000000000000",
+                "title": "",
+                "text": "secret item in Work",
+                "secret": true,
+                "src": "",
+                "cat": 1764054004000,
+                "ord": 4
+              },
+              {
+                "id": "69000005-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": false,
+                "gid": "secret",
+                "title": "",
+                "text": "in the built-in secret group",
+                "secret": true,
+                "src": "",
+                "cat": 1764054005000,
+                "ord": 5
+              },
+              {
+                "id": "69000006-0000-4000-8000-000000000000",
+                "rev": 1764057602000,
+                "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+                "del": true,
+                "gid": "",
+                "title": "",
+                "text": "",
+                "secret": false,
+                "src": "",
+                "cat": 0,
+                "ord": 0
+              }
+            ]
+          },
+          "effective": [
+            {
+              "id": "69000001-0000-4000-8000-000000000000",
+              "gid": "67000001-0000-4000-8000-000000000000",
+              "effective_gid": "67000001-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "69000002-0000-4000-8000-000000000000",
+              "gid": "67000002-0000-4000-8000-000000000000",
+              "effective_gid": "67000002-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "69000003-0000-4000-8000-000000000000",
+              "gid": "67000009-0000-4000-8000-000000000000",
+              "effective_gid": "common"
+            },
+            {
+              "id": "69000004-0000-4000-8000-000000000000",
+              "gid": "67000001-0000-4000-8000-000000000000",
+              "effective_gid": "67000001-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "69000005-0000-4000-8000-000000000000",
+              "gid": "secret",
+              "effective_gid": "secret"
+            }
+          ],
+          "digests": {
+            "c": {
+              "n": 6,
+              "h": "1wOxKkZHtYrsg_XHfpYUQqA3Aqvhsp7zq_f2U3BEk5Q"
+            },
+            "k": {
+              "n": 2,
+              "h": "8JHVfiogD7w1HUayLQneC3wwq_xs1LYl_rfNH2b0e84"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "scope_move": [
+    {
+      "id": "X1",
+      "name": "c → k: a plain item is marked secret and moved into the built-in secret group",
+      "now_ms": 1764057660000,
+      "self": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "before": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "Home address",
+            "text": "1 Infinite Loop, Cupertino",
+            "secret": false,
+            "src": "MacBook · Safari",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "部署命令",
+            "text": "ssh deploy@staging.example.com",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057604000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "API key",
+            "text": "sk-test-0123456789abcdef",
+            "secret": true,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "DB password",
+            "text": "correct horse battery staple",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          }
+        ]
+      },
+      "old_id": "69000001-0000-4000-8000-000000000000",
+      "new_id": "69000065-0000-4000-8000-000000000000",
+      "to_gid": "secret",
+      "to_secret": true,
+      "expect_tombstone": {
+        "id": "69000001-0000-4000-8000-000000000000",
+        "rev": 1764057660000,
+        "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+        "del": true,
+        "gid": "",
+        "title": "",
+        "text": "",
+        "secret": false,
+        "src": "",
+        "cat": 0,
+        "ord": 0
+      },
+      "expect_created": {
+        "id": "69000065-0000-4000-8000-000000000000",
+        "rev": 1764057660000,
+        "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+        "del": false,
+        "gid": "secret",
+        "title": "Home address",
+        "text": "1 Infinite Loop, Cupertino",
+        "secret": true,
+        "src": "MacBook · Safari",
+        "cat": 1764054001000,
+        "ord": 1
+      },
+      "after": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057660000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "部署命令",
+            "text": "ssh deploy@staging.example.com",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057604000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "API key",
+            "text": "sk-test-0123456789abcdef",
+            "secret": true,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "DB password",
+            "text": "correct horse battery staple",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          },
+          {
+            "id": "69000065-0000-4000-8000-000000000000",
+            "rev": 1764057660000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "Home address",
+            "text": "1 Infinite Loop, Cupertino",
+            "secret": true,
+            "src": "MacBook · Safari",
+            "cat": 1764054001000,
+            "ord": 1
+          }
+        ]
+      },
+      "digests_before": {
+        "c": {
+          "n": 3,
+          "h": "x4YG8oMhLoQTmY6ZoKRmyT-jC9h3aqCe37RUZMJXJTU"
+        },
+        "k": {
+          "n": 2,
+          "h": "qliQeobwvbgTBFDXTLszwExC0oFWzJ-1M8Ia1UJL43s"
+        }
+      },
+      "digests_after": {
+        "c": {
+          "n": 3,
+          "h": "EW_nr4yxSi5uJjsKhAhiYpkM8MRJ6Gfr97vSm2QMcFM"
+        },
+        "k": {
+          "n": 3,
+          "h": "LXmuBLQhjn0e7xNANVsZnSCEwOIv2MiC1ds8DWhzgnk"
+        }
+      }
+    },
+    {
+      "id": "X2",
+      "name": "k → c: a secret item is declassified into the custom group",
+      "now_ms": 1764057660000,
+      "self": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "before": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "Home address",
+            "text": "1 Infinite Loop, Cupertino",
+            "secret": false,
+            "src": "MacBook · Safari",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "部署命令",
+            "text": "ssh deploy@staging.example.com",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057604000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "API key",
+            "text": "sk-test-0123456789abcdef",
+            "secret": true,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "DB password",
+            "text": "correct horse battery staple",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          }
+        ]
+      },
+      "old_id": "69000003-0000-4000-8000-000000000000",
+      "new_id": "69000067-0000-4000-8000-000000000000",
+      "to_gid": "67000001-0000-4000-8000-000000000000",
+      "to_secret": false,
+      "expect_tombstone": {
+        "id": "69000003-0000-4000-8000-000000000000",
+        "rev": 1764057660000,
+        "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+        "del": true,
+        "gid": "",
+        "title": "",
+        "text": "",
+        "secret": true,
+        "src": "",
+        "cat": 0,
+        "ord": 0
+      },
+      "expect_created": {
+        "id": "69000067-0000-4000-8000-000000000000",
+        "rev": 1764057660000,
+        "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+        "del": false,
+        "gid": "67000001-0000-4000-8000-000000000000",
+        "title": "API key",
+        "text": "sk-test-0123456789abcdef",
+        "secret": false,
+        "src": "",
+        "cat": 1764054003000,
+        "ord": 3
+      },
+      "after": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "Home address",
+            "text": "1 Infinite Loop, Cupertino",
+            "secret": false,
+            "src": "MacBook · Safari",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "部署命令",
+            "text": "ssh deploy@staging.example.com",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057660000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": true,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "DB password",
+            "text": "correct horse battery staple",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          },
+          {
+            "id": "69000067-0000-4000-8000-000000000000",
+            "rev": 1764057660000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "API key",
+            "text": "sk-test-0123456789abcdef",
+            "secret": false,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          }
+        ]
+      },
+      "digests_before": {
+        "c": {
+          "n": 3,
+          "h": "x4YG8oMhLoQTmY6ZoKRmyT-jC9h3aqCe37RUZMJXJTU"
+        },
+        "k": {
+          "n": 2,
+          "h": "qliQeobwvbgTBFDXTLszwExC0oFWzJ-1M8Ia1UJL43s"
+        }
+      },
+      "digests_after": {
+        "c": {
+          "n": 4,
+          "h": "930Py5JikmlJTBl3vYb6NJty5O926rHYPB4y1_FmQQQ"
+        },
+        "k": {
+          "n": 2,
+          "h": "WpleyAv7a2utg7_JshBm2Ha1uXymxqgVH_IUaqNclRY"
+        }
+      }
+    },
+    {
+      "id": "X3",
+      "name": "writer clock behind the record: both records get rev = old.rev + 1 (k → c inside the same custom group)",
+      "now_ms": 1764057604500,
+      "self": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "before": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "Home address",
+            "text": "1 Infinite Loop, Cupertino",
+            "secret": false,
+            "src": "MacBook · Safari",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "部署命令",
+            "text": "ssh deploy@staging.example.com",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057604000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "API key",
+            "text": "sk-test-0123456789abcdef",
+            "secret": true,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "DB password",
+            "text": "correct horse battery staple",
+            "secret": true,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          }
+        ]
+      },
+      "old_id": "69000004-0000-4000-8000-000000000000",
+      "new_id": "69000068-0000-4000-8000-000000000000",
+      "to_gid": "67000001-0000-4000-8000-000000000000",
+      "to_secret": false,
+      "expect_tombstone": {
+        "id": "69000004-0000-4000-8000-000000000000",
+        "rev": 1764057605001,
+        "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+        "del": true,
+        "gid": "",
+        "title": "",
+        "text": "",
+        "secret": true,
+        "src": "",
+        "cat": 0,
+        "ord": 0
+      },
+      "expect_created": {
+        "id": "69000068-0000-4000-8000-000000000000",
+        "rev": 1764057605001,
+        "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+        "del": false,
+        "gid": "67000001-0000-4000-8000-000000000000",
+        "title": "DB password",
+        "text": "correct horse battery staple",
+        "secret": false,
+        "src": "",
+        "cat": 1764054004000,
+        "ord": 4
+      },
+      "after": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "Home address",
+            "text": "1 Infinite Loop, Cupertino",
+            "secret": false,
+            "src": "MacBook · Safari",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "部署命令",
+            "text": "ssh deploy@staging.example.com",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057604000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "secret",
+            "title": "API key",
+            "text": "sk-test-0123456789abcdef",
+            "secret": true,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057605001,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": true,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000068-0000-4000-8000-000000000000",
+            "rev": 1764057605001,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "DB password",
+            "text": "correct horse battery staple",
+            "secret": false,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          }
+        ]
+      },
+      "digests_before": {
+        "c": {
+          "n": 3,
+          "h": "x4YG8oMhLoQTmY6ZoKRmyT-jC9h3aqCe37RUZMJXJTU"
+        },
+        "k": {
+          "n": 2,
+          "h": "qliQeobwvbgTBFDXTLszwExC0oFWzJ-1M8Ia1UJL43s"
+        }
+      },
+      "digests_after": {
+        "c": {
+          "n": 4,
+          "h": "cauGZcnBVdma7eWmVjAEp5tFw_KrjmOfuIjX-Lbl8MI"
+        },
+        "k": {
+          "n": 2,
+          "h": "3xPfD9E4IyCfN0PTxKCQd15-1NTBcI2lrcnprYcpQUA"
+        }
+      }
+    }
+  ],
+  "dedup": [
+    {
+      "id": "U1",
+      "name": "same (secret, gid, text): the larger id is tombstoned with rev = max(rev) + 1, by = PIN_SYSTEM_BY",
+      "state": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "common",
+            "title": "newer, smaller id",
+            "text": "same text",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "older, larger id",
+            "text": "same text",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "common",
+            "title": "newer, smaller id",
+            "text": "same text",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057605001,
+            "by": "00000000000000000000000000000000",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "synthesized": [
+        {
+          "id": "69000002-0000-4000-8000-000000000000",
+          "rev": 1764057605001,
+          "by": "00000000000000000000000000000000",
+          "del": true,
+          "gid": "",
+          "title": "",
+          "text": "",
+          "secret": false,
+          "src": "",
+          "cat": 0,
+          "ord": 0
+        }
+      ]
+    },
+    {
+      "id": "U2",
+      "name": "the survivor is chosen by id only, never by rev",
+      "state": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "older, smaller id survives",
+            "text": "same text",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "common",
+            "title": "newer, larger id is removed",
+            "text": "same text",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          }
+        ]
+      },
+      "expect": {
+        "g": [],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "older, smaller id survives",
+            "text": "same text",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057605001,
+            "by": "00000000000000000000000000000000",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "synthesized": [
+        {
+          "id": "69000002-0000-4000-8000-000000000000",
+          "rev": 1764057605001,
+          "by": "00000000000000000000000000000000",
+          "del": true,
+          "gid": "",
+          "title": "",
+          "text": "",
+          "secret": false,
+          "src": "",
+          "cat": 0,
+          "ord": 0
+        }
+      ]
+    },
+    {
+      "id": "U3",
+      "name": "three-way duplicate; other gid / other text bytes / other scope are not duplicates; scope k dedups on its own",
+      "state": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "",
+            "text": "dup",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057603000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "",
+            "text": "dup",
+            "secret": false,
+            "src": "",
+            "cat": 1764054002000,
+            "ord": 2
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "",
+            "text": "dup",
+            "secret": false,
+            "src": "",
+            "cat": 1764054003000,
+            "ord": 3
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "dup",
+            "secret": false,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          },
+          {
+            "id": "69000005-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "title differs",
+            "text": "DUP",
+            "secret": false,
+            "src": "",
+            "cat": 1764054005000,
+            "ord": 5
+          },
+          {
+            "id": "69000006-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "",
+            "text": "dup",
+            "secret": true,
+            "src": "",
+            "cat": 1764054006000,
+            "ord": 6
+          },
+          {
+            "id": "69000007-0000-4000-8000-000000000000",
+            "rev": 1764057604000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "",
+            "text": "dup",
+            "secret": true,
+            "src": "",
+            "cat": 1764054007000,
+            "ord": 7
+          },
+          {
+            "id": "69000008-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "expect": {
+        "g": [
+          {
+            "id": "67000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "name": "Work",
+            "color": "#3D8FFF",
+            "ord": 1
+          }
+        ],
+        "i": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057601000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "",
+            "text": "dup",
+            "secret": false,
+            "src": "",
+            "cat": 1764054001000,
+            "ord": 1
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057603001,
+            "by": "00000000000000000000000000000000",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057602001,
+            "by": "00000000000000000000000000000000",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "common",
+            "title": "",
+            "text": "dup",
+            "secret": false,
+            "src": "",
+            "cat": 1764054004000,
+            "ord": 4
+          },
+          {
+            "id": "69000005-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "title differs",
+            "text": "DUP",
+            "secret": false,
+            "src": "",
+            "cat": 1764054005000,
+            "ord": 5
+          },
+          {
+            "id": "69000006-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": false,
+            "gid": "67000001-0000-4000-8000-000000000000",
+            "title": "",
+            "text": "dup",
+            "secret": true,
+            "src": "",
+            "cat": 1764054006000,
+            "ord": 6
+          },
+          {
+            "id": "69000007-0000-4000-8000-000000000000",
+            "rev": 1764057604001,
+            "by": "00000000000000000000000000000000",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": true,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000008-0000-4000-8000-000000000000",
+            "rev": 1764057602000,
+            "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ]
+      },
+      "synthesized": [
+        {
+          "id": "69000002-0000-4000-8000-000000000000",
+          "rev": 1764057603001,
+          "by": "00000000000000000000000000000000",
+          "del": true,
+          "gid": "",
+          "title": "",
+          "text": "",
+          "secret": false,
+          "src": "",
+          "cat": 0,
+          "ord": 0
+        },
+        {
+          "id": "69000003-0000-4000-8000-000000000000",
+          "rev": 1764057602001,
+          "by": "00000000000000000000000000000000",
+          "del": true,
+          "gid": "",
+          "title": "",
+          "text": "",
+          "secret": false,
+          "src": "",
+          "cat": 0,
+          "ord": 0
+        },
+        {
+          "id": "69000007-0000-4000-8000-000000000000",
+          "rev": 1764057604001,
+          "by": "00000000000000000000000000000000",
+          "del": true,
+          "gid": "",
+          "title": "",
+          "text": "",
+          "secret": true,
+          "src": "",
+          "cat": 0,
+          "ord": 0
+        }
+      ]
+    }
+  ],
+  "tombstone_gc": [
+    {
+      "id": "T1",
+      "name": "502 tombstones in scope c: the 2 with the smallest (rev, by, id) are removed; the 3 in scope k are untouched (limit is per scope)",
+      "max": 500,
+      "generate": [
+        {
+          "count": 502,
+          "id_format": "74%06x-0000-4000-8000-000000000000",
+          "rev_base": 1764057600000,
+          "rev_step": 1,
+          "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+          "secret": false,
+          "note": "record i = 1..count: item tombstone {id: sprintf(id_format, i) (i as 6 lowercase hex digits), rev: rev_base + i × rev_step, by, del: true, secret}"
+        },
+        {
+          "count": 3,
+          "id_format": "6b%06x-0000-4000-8000-000000000000",
+          "rev_base": 1764057600000,
+          "rev_step": 1,
+          "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+          "secret": true,
+          "note": "record i = 1..count: item tombstone {id: sprintf(id_format, i) (i as 6 lowercase hex digits), rev: rev_base + i × rev_step, by, del: true, secret}"
+        }
+      ],
+      "expect_removed_ids": [
+        "74000001-0000-4000-8000-000000000000",
+        "74000002-0000-4000-8000-000000000000"
+      ],
+      "digests_before": {
+        "c": {
+          "n": 502,
+          "h": "YJ0zFPvWdKJXMCoHMotwHPR86Zm1iBCUYIpLbDGFR58"
+        },
+        "k": {
+          "n": 3,
+          "h": "GZGoevFeYf8emHniU3BJsmXBzn_-B9wsddsPqYD7QgI"
+        }
+      },
+      "digests_after": {
+        "c": {
+          "n": 500,
+          "h": "1hmtmlVVJROPAQO71t8lYULbPGCDao7Lyj63XqisgM8"
+        },
+        "k": {
+          "n": 3,
+          "h": "GZGoevFeYf8emHniU3BJsmXBzn_-B9wsddsPqYD7QgI"
+        }
+      }
+    },
+    {
+      "id": "T2",
+      "name": "all 501 share (rev, by): the tie is broken by id, the smallest id is removed",
+      "max": 500,
+      "generate": [
+        {
+          "count": 501,
+          "id_format": "74%06x-0000-4000-8000-000000000000",
+          "rev_base": 1764057600007,
+          "rev_step": 0,
+          "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "secret": false,
+          "note": "record i = 1..count: item tombstone {id: sprintf(id_format, i) (i as 6 lowercase hex digits), rev: rev_base + i × rev_step, by, del: true, secret}"
+        }
+      ],
+      "expect_removed_ids": [
+        "74000001-0000-4000-8000-000000000000"
+      ],
+      "digests_before": {
+        "c": {
+          "n": 501,
+          "h": "sYsJ8IeKy88I1ot5vkq40Z_n_7-mbMfV-5VdHrUfLO8"
+        },
+        "k": {
+          "n": 0,
+          "h": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+        }
+      },
+      "digests_after": {
+        "c": {
+          "n": 500,
+          "h": "BnAXWVmJTZgo-pnmJ2-jgvvdKvP4wq57CdCoevKcMBY"
+        },
+        "k": {
+          "n": 0,
+          "h": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+        }
+      }
+    },
+    {
+      "id": "T3",
+      "name": "exactly 500: nothing is removed",
+      "max": 500,
+      "generate": [
+        {
+          "count": 500,
+          "id_format": "74%06x-0000-4000-8000-000000000000",
+          "rev_base": 1764057600000,
+          "rev_step": 1,
+          "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+          "secret": false,
+          "note": "record i = 1..count: item tombstone {id: sprintf(id_format, i) (i as 6 lowercase hex digits), rev: rev_base + i × rev_step, by, del: true, secret}"
+        }
+      ],
+      "expect_removed_ids": [],
+      "digests_before": {
+        "c": {
+          "n": 500,
+          "h": "dBFb-HZsgouEfwA3HAIHI_5sZpeWpGcrbQxAcDSCqmY"
+        },
+        "k": {
+          "n": 0,
+          "h": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+        }
+      },
+      "digests_after": {
+        "c": {
+          "n": 500,
+          "h": "dBFb-HZsgouEfwA3HAIHI_5sZpeWpGcrbQxAcDSCqmY"
+        },
+        "k": {
+          "n": 0,
+          "h": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+        }
+      }
+    }
+  ],
+  "bulk_gate": {
+    "formula": "L = local live items before the batch; D = local live items the batch would turn into tombstones (after validation, scope, future guard and LWW). triggered = D > 5 AND 100·D > 25·L  (i.e. D > max(5, 25% of L))",
+    "table": [
+      {
+        "live": 0,
+        "deletions": 0,
+        "triggered": false
+      },
+      {
+        "live": 4,
+        "deletions": 4,
+        "triggered": false
+      },
+      {
+        "live": 5,
+        "deletions": 5,
+        "triggered": false
+      },
+      {
+        "live": 6,
+        "deletions": 6,
+        "triggered": true
+      },
+      {
+        "live": 8,
+        "deletions": 5,
+        "triggered": false
+      },
+      {
+        "live": 8,
+        "deletions": 6,
+        "triggered": true
+      },
+      {
+        "live": 20,
+        "deletions": 5,
+        "triggered": false
+      },
+      {
+        "live": 20,
+        "deletions": 6,
+        "triggered": true
+      },
+      {
+        "live": 23,
+        "deletions": 6,
+        "triggered": true
+      },
+      {
+        "live": 24,
+        "deletions": 6,
+        "triggered": false
+      },
+      {
+        "live": 24,
+        "deletions": 7,
+        "triggered": true
+      },
+      {
+        "live": 40,
+        "deletions": 10,
+        "triggered": false
+      },
+      {
+        "live": 40,
+        "deletions": 11,
+        "triggered": true
+      },
+      {
+        "live": 41,
+        "deletions": 10,
+        "triggered": false
+      },
+      {
+        "live": 41,
+        "deletions": 11,
+        "triggered": true
+      },
+      {
+        "live": 44,
+        "deletions": 11,
+        "triggered": false
+      },
+      {
+        "live": 44,
+        "deletions": 12,
+        "triggered": true
+      },
+      {
+        "live": 100,
+        "deletions": 6,
+        "triggered": false
+      },
+      {
+        "live": 100,
+        "deletions": 25,
+        "triggered": false
+      },
+      {
+        "live": 100,
+        "deletions": 26,
+        "triggered": true
+      },
+      {
+        "live": 400,
+        "deletions": 100,
+        "triggered": false
+      },
+      {
+        "live": 400,
+        "deletions": 101,
+        "triggered": true
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "B1",
+        "name": "L=8, D=6 > max(5, 2): gate fires — the 6 tombstones are quarantined, the edit and the new item in the same batch still apply",
+        "now_ms": 1764057700000,
+        "k_enabled": true,
+        "local": {
+          "g": [],
+          "i": [
+            {
+              "id": "69000001-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 1",
+              "secret": false,
+              "src": "",
+              "cat": 1764054001000,
+              "ord": 1
+            },
+            {
+              "id": "69000002-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 2",
+              "secret": false,
+              "src": "",
+              "cat": 1764054002000,
+              "ord": 2
+            },
+            {
+              "id": "69000003-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 3",
+              "secret": false,
+              "src": "",
+              "cat": 1764054003000,
+              "ord": 3
+            },
+            {
+              "id": "69000004-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 4",
+              "secret": false,
+              "src": "",
+              "cat": 1764054004000,
+              "ord": 4
+            },
+            {
+              "id": "69000005-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 5",
+              "secret": false,
+              "src": "",
+              "cat": 1764054005000,
+              "ord": 5
+            },
+            {
+              "id": "69000006-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 6",
+              "secret": false,
+              "src": "",
+              "cat": 1764054006000,
+              "ord": 6
+            },
+            {
+              "id": "69000007-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 7",
+              "secret": false,
+              "src": "",
+              "cat": 1764054007000,
+              "ord": 7
+            },
+            {
+              "id": "69000008-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 8",
+              "secret": false,
+              "src": "",
+              "cat": 1764054008000,
+              "ord": 8
+            }
+          ]
+        },
+        "incoming": {
+          "g": [],
+          "i": [
+            {
+              "id": "69000001-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000002-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000003-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000004-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000005-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000006-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000007-0000-4000-8000-000000000000",
+              "rev": 1764057606000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": false,
+              "gid": "common",
+              "title": "edited",
+              "text": "pinned text 7 (edited on B)",
+              "secret": false,
+              "src": "",
+              "cat": 1764054007000,
+              "ord": 7
+            },
+            {
+              "id": "69000009-0000-4000-8000-000000000000",
+              "rev": 1764057606000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "new on B",
+              "secret": false,
+              "src": "",
+              "cat": 1764054009000,
+              "ord": 9
+            }
+          ]
+        },
+        "live": 8,
+        "deletions": 6,
+        "triggered": true,
+        "quarantined": [
+          {
+            "id": "69000001-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000002-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000003-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000004-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000005-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          },
+          {
+            "id": "69000006-0000-4000-8000-000000000000",
+            "rev": 1764057605000,
+            "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "del": true,
+            "gid": "",
+            "title": "",
+            "text": "",
+            "secret": false,
+            "src": "",
+            "cat": 0,
+            "ord": 0
+          }
+        ],
+        "expect": {
+          "g": [],
+          "i": [
+            {
+              "id": "69000001-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 1",
+              "secret": false,
+              "src": "",
+              "cat": 1764054001000,
+              "ord": 1
+            },
+            {
+              "id": "69000002-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 2",
+              "secret": false,
+              "src": "",
+              "cat": 1764054002000,
+              "ord": 2
+            },
+            {
+              "id": "69000003-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 3",
+              "secret": false,
+              "src": "",
+              "cat": 1764054003000,
+              "ord": 3
+            },
+            {
+              "id": "69000004-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 4",
+              "secret": false,
+              "src": "",
+              "cat": 1764054004000,
+              "ord": 4
+            },
+            {
+              "id": "69000005-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 5",
+              "secret": false,
+              "src": "",
+              "cat": 1764054005000,
+              "ord": 5
+            },
+            {
+              "id": "69000006-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 6",
+              "secret": false,
+              "src": "",
+              "cat": 1764054006000,
+              "ord": 6
+            },
+            {
+              "id": "69000007-0000-4000-8000-000000000000",
+              "rev": 1764057606000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": false,
+              "gid": "common",
+              "title": "edited",
+              "text": "pinned text 7 (edited on B)",
+              "secret": false,
+              "src": "",
+              "cat": 1764054007000,
+              "ord": 7
+            },
+            {
+              "id": "69000008-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 8",
+              "secret": false,
+              "src": "",
+              "cat": 1764054008000,
+              "ord": 8
+            },
+            {
+              "id": "69000009-0000-4000-8000-000000000000",
+              "rev": 1764057606000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "new on B",
+              "secret": false,
+              "src": "",
+              "cat": 1764054009000,
+              "ord": 9
+            }
+          ]
+        }
+      },
+      {
+        "id": "B2",
+        "name": "L=8, D=5 is not > 5: below threshold — the tombstones apply",
+        "now_ms": 1764057700000,
+        "k_enabled": true,
+        "local": {
+          "g": [],
+          "i": [
+            {
+              "id": "69000001-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 1",
+              "secret": false,
+              "src": "",
+              "cat": 1764054001000,
+              "ord": 1
+            },
+            {
+              "id": "69000002-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 2",
+              "secret": false,
+              "src": "",
+              "cat": 1764054002000,
+              "ord": 2
+            },
+            {
+              "id": "69000003-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 3",
+              "secret": false,
+              "src": "",
+              "cat": 1764054003000,
+              "ord": 3
+            },
+            {
+              "id": "69000004-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 4",
+              "secret": false,
+              "src": "",
+              "cat": 1764054004000,
+              "ord": 4
+            },
+            {
+              "id": "69000005-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 5",
+              "secret": false,
+              "src": "",
+              "cat": 1764054005000,
+              "ord": 5
+            },
+            {
+              "id": "69000006-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 6",
+              "secret": false,
+              "src": "",
+              "cat": 1764054006000,
+              "ord": 6
+            },
+            {
+              "id": "69000007-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 7",
+              "secret": false,
+              "src": "",
+              "cat": 1764054007000,
+              "ord": 7
+            },
+            {
+              "id": "69000008-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 8",
+              "secret": false,
+              "src": "",
+              "cat": 1764054008000,
+              "ord": 8
+            }
+          ]
+        },
+        "incoming": {
+          "g": [],
+          "i": [
+            {
+              "id": "69000001-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000002-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000003-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000004-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000005-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000007-0000-4000-8000-000000000000",
+              "rev": 1764057606000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": false,
+              "gid": "common",
+              "title": "edited",
+              "text": "pinned text 7 (edited on B)",
+              "secret": false,
+              "src": "",
+              "cat": 1764054007000,
+              "ord": 7
+            },
+            {
+              "id": "69000009-0000-4000-8000-000000000000",
+              "rev": 1764057606000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "new on B",
+              "secret": false,
+              "src": "",
+              "cat": 1764054009000,
+              "ord": 9
+            }
+          ]
+        },
+        "live": 8,
+        "deletions": 5,
+        "triggered": false,
+        "quarantined": [],
+        "expect": {
+          "g": [],
+          "i": [
+            {
+              "id": "69000001-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000002-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000003-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000004-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000005-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000006-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 6",
+              "secret": false,
+              "src": "",
+              "cat": 1764054006000,
+              "ord": 6
+            },
+            {
+              "id": "69000007-0000-4000-8000-000000000000",
+              "rev": 1764057606000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": false,
+              "gid": "common",
+              "title": "edited",
+              "text": "pinned text 7 (edited on B)",
+              "secret": false,
+              "src": "",
+              "cat": 1764054007000,
+              "ord": 7
+            },
+            {
+              "id": "69000008-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 8",
+              "secret": false,
+              "src": "",
+              "cat": 1764054008000,
+              "ord": 8
+            },
+            {
+              "id": "69000009-0000-4000-8000-000000000000",
+              "rev": 1764057606000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "new on B",
+              "secret": false,
+              "src": "",
+              "cat": 1764054009000,
+              "ord": 9
+            }
+          ]
+        }
+      },
+      {
+        "id": "B3",
+        "name": "7 tombstones arrive but 2 lose LWW: only effective deletions count, D=5 → not triggered",
+        "now_ms": 1764057700000,
+        "k_enabled": true,
+        "local": {
+          "g": [],
+          "i": [
+            {
+              "id": "69000001-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 1",
+              "secret": false,
+              "src": "",
+              "cat": 1764054001000,
+              "ord": 1
+            },
+            {
+              "id": "69000002-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 2",
+              "secret": false,
+              "src": "",
+              "cat": 1764054002000,
+              "ord": 2
+            },
+            {
+              "id": "69000003-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 3",
+              "secret": false,
+              "src": "",
+              "cat": 1764054003000,
+              "ord": 3
+            },
+            {
+              "id": "69000004-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 4",
+              "secret": false,
+              "src": "",
+              "cat": 1764054004000,
+              "ord": 4
+            },
+            {
+              "id": "69000005-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 5",
+              "secret": false,
+              "src": "",
+              "cat": 1764054005000,
+              "ord": 5
+            },
+            {
+              "id": "69000006-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 6",
+              "secret": false,
+              "src": "",
+              "cat": 1764054006000,
+              "ord": 6
+            },
+            {
+              "id": "69000007-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 7",
+              "secret": false,
+              "src": "",
+              "cat": 1764054007000,
+              "ord": 7
+            },
+            {
+              "id": "69000008-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 8",
+              "secret": false,
+              "src": "",
+              "cat": 1764054008000,
+              "ord": 8
+            }
+          ]
+        },
+        "incoming": {
+          "g": [],
+          "i": [
+            {
+              "id": "69000001-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000002-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000003-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000004-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000005-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000006-0000-4000-8000-000000000000",
+              "rev": 1764057600500,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000007-0000-4000-8000-000000000000",
+              "rev": 1764057600500,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            }
+          ]
+        },
+        "live": 8,
+        "deletions": 5,
+        "triggered": false,
+        "quarantined": [],
+        "expect": {
+          "g": [],
+          "i": [
+            {
+              "id": "69000001-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000002-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000003-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000004-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000005-0000-4000-8000-000000000000",
+              "rev": 1764057605000,
+              "by": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+              "del": true,
+              "gid": "",
+              "title": "",
+              "text": "",
+              "secret": false,
+              "src": "",
+              "cat": 0,
+              "ord": 0
+            },
+            {
+              "id": "69000006-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 6",
+              "secret": false,
+              "src": "",
+              "cat": 1764054006000,
+              "ord": 6
+            },
+            {
+              "id": "69000007-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 7",
+              "secret": false,
+              "src": "",
+              "cat": 1764054007000,
+              "ord": 7
+            },
+            {
+              "id": "69000008-0000-4000-8000-000000000000",
+              "rev": 1764057601000,
+              "by": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+              "del": false,
+              "gid": "common",
+              "title": "",
+              "text": "pinned text 8",
+              "secret": false,
+              "src": "",
+              "cat": 1764054008000,
+              "ord": 8
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "wire": {
+    "messages": [
+      {
+        "id": "W1",
+        "name": "digest of fixture D5/D6 with scope k enabled",
+        "t": "digest",
+        "body": "{\"v\":1,\"t\":\"digest\",\"sc\":{\"c\":{\"n\":5,\"h\":\"rMcHwx4dZPrIrjzn68g9cxZ1VvKzvqTkpSkn8ffNNA4\"},\"k\":{\"n\":3,\"h\":\"MkoIRMw_nY-X-xubfVpOFRYHTXZaue5XvXBhm4BGSSw\"}}}",
+        "body_len": 151,
+        "header_json": "{\"v\":3,\"kind\":\"pin\",\"len\":151,\"sha256\":\"kb00SCWjuB9E-QIekKe4-JXjmEqYz4vZXc2XtL29xik\"}",
+        "inner_unpadded_len": 240,
+        "inner_padded_len": 256
+      },
+      {
+        "id": "W2",
+        "name": "digest of the same replica with scope k not enabled: `sc` has no `k` member",
+        "t": "digest",
+        "body": "{\"v\":1,\"t\":\"digest\",\"sc\":{\"c\":{\"n\":5,\"h\":\"rMcHwx4dZPrIrjzn68g9cxZ1VvKzvqTkpSkn8ffNNA4\"}}}",
+        "body_len": 89,
+        "header_json": "{\"v\":3,\"kind\":\"pin\",\"len\":89,\"sha256\":\"Y01C1TL9qY_YdKvf9Z1D2CXDQB9cXnpUsAoIEXopE-I\"}",
+        "inner_unpadded_len": 177,
+        "inner_padded_len": 256
+      },
+      {
+        "id": "W3",
+        "name": "index of scope c (tuples [id, rev, by, del 0|1], sorted by id)",
+        "t": "index",
+        "body": "{\"v\":1,\"t\":\"index\",\"s\":\"c\",\"g\":[[\"67000001-0000-4000-8000-000000000000\",1764057601000,\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecf\",0],[\"67000002-0000-4000-8000-000000000000\",1764057606000,\"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf\",1]],\"i\":[[\"69000001-0000-4000-8000-000000000000\",1764057602000,\"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf\",0],[\"69000002-0000-4000-8000-000000000000\",1764057603000,\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecf\",0],[\"69000005-0000-4000-8000-000000000000\",1764057607000,\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecf\",1]]}",
+        "body_len": 499,
+        "header_json": "{\"v\":3,\"kind\":\"pin\",\"len\":499,\"sha256\":\"xIcsvhbWs_OjWaxkDHtyxAyNtO7zBTK-j0YC21h5azc\"}",
+        "inner_unpadded_len": 588,
+        "inner_padded_len": 1024
+      },
+      {
+        "id": "W4",
+        "name": "index of scope k: `g` is always empty",
+        "t": "index",
+        "body": "{\"v\":1,\"t\":\"index\",\"s\":\"k\",\"g\":[],\"i\":[[\"69000003-0000-4000-8000-000000000000\",1764057604000,\"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf\",0],[\"69000004-0000-4000-8000-000000000000\",1764057605000,\"d0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",0],[\"69000006-0000-4000-8000-000000000000\",1764057608000,\"d0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",1]]}",
+        "body_len": 316,
+        "header_json": "{\"v\":3,\"kind\":\"pin\",\"len\":316,\"sha256\":\"-vGn-XXdxt0LCm9C-E9CoOhg2prTstENiStAY07EmFQ\"}",
+        "inner_unpadded_len": 405,
+        "inner_padded_len": 1024
+      },
+      {
+        "id": "W5",
+        "name": "delta: one group, one live item, one tombstone, plus `want`",
+        "t": "delta",
+        "body": "{\"v\":1,\"t\":\"delta\",\"g\":[{\"id\":\"67000001-0000-4000-8000-000000000000\",\"rev\":1764057601000,\"by\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecf\",\"del\":false,\"name\":\"Work\",\"color\":\"#3D8FFF\",\"ord\":1}],\"i\":[{\"id\":\"69000001-0000-4000-8000-000000000000\",\"rev\":1764057602000,\"by\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf\",\"del\":false,\"gid\":\"common\",\"title\":\"Home address\",\"text\":\"1 Infinite Loop, Cupertino\",\"secret\":false,\"src\":\"MacBook · Safari\",\"cat\":1764054001000,\"ord\":1},{\"id\":\"69000005-0000-4000-8000-000000000000\",\"rev\":1764057607000,\"by\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecf\",\"del\":true,\"gid\":\"\",\"title\":\"\",\"text\":\"\",\"secret\":false,\"src\":\"\",\"cat\":0,\"ord\":0}],\"want\":{\"g\":[\"67000002-0000-4000-8000-000000000000\"],\"i\":[\"69000002-0000-4000-8000-000000000000\"]},\"more\":false}",
+        "body_len": 749,
+        "header_json": "{\"v\":3,\"kind\":\"pin\",\"len\":749,\"sha256\":\"ZzfSJlTzyv2NeM6ungt_qmq1TFpQSypLCIR1IYquJ9I\"}",
+        "inner_unpadded_len": 838,
+        "inner_padded_len": 1024
+      }
+    ],
+    "envelopes": [
+      {
+        "id": "E1",
+        "name": "broadcast: meta_kind text, ephemeral true, ttl_seconds 60, inner kind \"pin\" zero-padded to the 256-byte bucket",
+        "message": "W1",
+        "content_key_hex": "d7205a81b1990043b51e7e26cdf20d41a5f1469c5628675a77e0c7b433e47e67",
+        "aad": "POLA3-AAD\n00112233445566778899aabbccddeeff\n1\na0a1a2a3a4a5a6a7a8a9aaabacadaeaf\nsLGys7S1trc\n45\n1764057600\ntext\n1\n60\n",
+        "header_json": "{\"v\":3,\"kind\":\"pin\",\"len\":151,\"sha256\":\"kb00SCWjuB9E-QIekKe4-JXjmEqYz4vZXc2XtL29xik\"}",
+        "inner_sha256_hex": "b47e663c4f850f80c9dc9e03aeb07251f44a87c7bb3cf9e817ea15943b3fb46f",
+        "inner_len": 256,
+        "nonce": "YGFiY2RlZmdoaWpr",
+        "ciphertext": "gx_BJZ5YHt-TNW_r5oxwGbeXR8iYc_tI1Tk163NglAu3nRLlWFPv7Gz-yISlw23dVtXVzbfpM6_IYwJ90w5mbIxkHmPHzxhrVgm_9sosRfh_BOofKjBCcqexbSfF7Gzuft8Dcob8AXdPdcK3AWdYAiOl-ciOhzdTswOkXSmFn8BZCC45mwVvHYIS_A9xzhb5vrEF0qWNx5LCYg-9tYjxnvYKsB97TuMFBCn064xHSoA6wdvkSO56G73yNgVGJB1BCCVStngSXNDhZWeWJdfaO4ikzBunQ512CNMi2OcKSQy8aqOmMrsoZBoh9poX6hgc1pvngqXUhwigaTmzYlP_T8cm3D-DaxdbAKuqf_o0Yhg",
+        "envelope_json": "{\"v\":3,\"kind\":\"e2ee\",\"alg\":\"A256GCM\",\"room_id\":\"00112233445566778899aabbccddeeff\",\"key_epoch\":1,\"sender_device_id\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf\",\"instance_id\":\"sLGys7S1trc\",\"seq\":45,\"ts\":1764057600,\"meta_kind\":\"text\",\"ephemeral\":true,\"ttl_seconds\":60,\"target_device_id\":\"\",\"nonce\":\"YGFiY2RlZmdoaWpr\",\"ciphertext\":\"gx_BJZ5YHt-TNW_r5oxwGbeXR8iYc_tI1Tk163NglAu3nRLlWFPv7Gz-yISlw23dVtXVzbfpM6_IYwJ90w5mbIxkHmPHzxhrVgm_9sosRfh_BOofKjBCcqexbSfF7Gzuft8Dcob8AXdPdcK3AWdYAiOl-ciOhzdTswOkXSmFn8BZCC45mwVvHYIS_A9xzhb5vrEF0qWNx5LCYg-9tYjxnvYKsB97TuMFBCn064xHSoA6wdvkSO56G73yNgVGJB1BCCVStngSXNDhZWeWJdfaO4ikzBunQ512CNMi2OcKSQy8aqOmMrsoZBoh9poX6hgc1pvngqXUhwigaTmzYlP_T8cm3D-DaxdbAKuqf_o0Yhg\"}"
+      },
+      {
+        "id": "E2",
+        "name": "the same message targeted to device B (target_device_id is bound by the AAD)",
+        "message": "W1",
+        "content_key_hex": "d7205a81b1990043b51e7e26cdf20d41a5f1469c5628675a77e0c7b433e47e67",
+        "aad": "POLA3-AAD\n00112233445566778899aabbccddeeff\n1\na0a1a2a3a4a5a6a7a8a9aaabacadaeaf\nsLGys7S1trc\n46\n1764057600\ntext\n1\n60\nc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "header_json": "{\"v\":3,\"kind\":\"pin\",\"len\":151,\"sha256\":\"kb00SCWjuB9E-QIekKe4-JXjmEqYz4vZXc2XtL29xik\"}",
+        "inner_sha256_hex": "b47e663c4f850f80c9dc9e03aeb07251f44a87c7bb3cf9e817ea15943b3fb46f",
+        "inner_len": 256,
+        "nonce": "cHFyc3R1dnd4eXp7",
+        "ciphertext": "uTwRzskZlQHrSwP357DCDrNIRxky_iM_kMosmfX38xc-Me57UPW-h0P0w1bWqdTGXkLXFxD9mTrvPzIkDVN5gypZuKjCYn5i7mf-y0u6KMcUPWS8NZ3_Y2NsbAR1RZkRWncqvqjLR6uh074Bwj5NpcngiUCq-Ppw1-uI3GvfFJ8XwS8S-IEY2X2YiISOLxIHLpDoT0I4GXT1ZPk_gxPDxnSl__8sVdfwe3v-RRf6kUbUGD5y_0zLp7Ee9tkVETy6ylTYKfzKZQtipOdgMSUKeFRn3VoMBFnEz2jrfbrQH73bqgSVSk82FybW78DxCkCan8sH2VcupJ31OJUkoT7RpaYXEcbkVn0ZIjsQu-JIH_M",
+        "envelope_json": "{\"v\":3,\"kind\":\"e2ee\",\"alg\":\"A256GCM\",\"room_id\":\"00112233445566778899aabbccddeeff\",\"key_epoch\":1,\"sender_device_id\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf\",\"instance_id\":\"sLGys7S1trc\",\"seq\":46,\"ts\":1764057600,\"meta_kind\":\"text\",\"ephemeral\":true,\"ttl_seconds\":60,\"target_device_id\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecf\",\"nonce\":\"cHFyc3R1dnd4eXp7\",\"ciphertext\":\"uTwRzskZlQHrSwP357DCDrNIRxky_iM_kMosmfX38xc-Me57UPW-h0P0w1bWqdTGXkLXFxD9mTrvPzIkDVN5gypZuKjCYn5i7mf-y0u6KMcUPWS8NZ3_Y2NsbAR1RZkRWncqvqjLR6uh074Bwj5NpcngiUCq-Ppw1-uI3GvfFJ8XwS8S-IEY2X2YiISOLxIHLpDoT0I4GXT1ZPk_gxPDxnSl__8sVdfwe3v-RRf6kUbUGD5y_0zLp7Ee9tkVETy6ylTYKfzKZQtipOdgMSUKeFRn3VoMBFnEz2jrfbrQH73bqgSVSk82FybW78DxCkCan8sH2VcupJ31OJUkoT7RpaYXEcbkVn0ZIjsQu-JIH_M\"}"
+      }
+    ]
+  },
+  "pcvault": {
+    "password": "PolaClip 测试 café 2026",
+    "password_nfd_input": "PolaClip 测试 café 2026",
+    "password_utf8_hex": "506f6c61436c697020e6b58be8af9520636166c3a92032303236",
+    "salt_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "nonce_hex": "b0b1b2b3b4b5b6b7b8b9babb",
+    "iterations": 600000,
+    "key_hex": "80908ad4a6c382a0de88f32768c6df0f36c3e7f0326e5c17122680536429fea4",
+    "aad": "PCVAULT1",
+    "plaintext": "{\"v\":1,\"exported_at\":1764144000000,\"sc\":[\"c\",\"k\"],\"g\":[{\"id\":\"67000001-0000-4000-8000-000000000000\",\"rev\":1764057601000,\"by\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecf\",\"del\":false,\"name\":\"Work\",\"color\":\"#3D8FFF\",\"ord\":1}],\"i\":[{\"id\":\"69000001-0000-4000-8000-000000000000\",\"rev\":1764057602000,\"by\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf\",\"del\":false,\"gid\":\"common\",\"title\":\"Home address\",\"text\":\"1 Infinite Loop, Cupertino\",\"secret\":false,\"src\":\"MacBook · Safari\",\"cat\":1764054001000,\"ord\":1},{\"id\":\"69000002-0000-4000-8000-000000000000\",\"rev\":1764057603000,\"by\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecf\",\"del\":false,\"gid\":\"67000001-0000-4000-8000-000000000000\",\"title\":\"部署命令\",\"text\":\"ssh deploy@staging.example.com\",\"secret\":false,\"src\":\"\",\"cat\":1764054002000,\"ord\":2},{\"id\":\"69000003-0000-4000-8000-000000000000\",\"rev\":1764057604000,\"by\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf\",\"del\":false,\"gid\":\"secret\",\"title\":\"API key\",\"text\":\"sk-test-0123456789abcdef\",\"secret\":true,\"src\":\"\",\"cat\":1764054003000,\"ord\":3},{\"id\":\"69000004-0000-4000-8000-000000000000\",\"rev\":1764057605000,\"by\":\"d0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"del\":false,\"gid\":\"67000001-0000-4000-8000-000000000000\",\"title\":\"DB password\",\"text\":\"correct horse battery staple\",\"secret\":true,\"src\":\"\",\"cat\":1764054004000,\"ord\":4}]}",
+    "plaintext_sha256_hex": "05013c2fe654582fa2ce18b60f0a577ce4e6961207ce8499cae860a0a3a796ea",
+    "file": "{\"format\":\"pcvault\",\"v\":1,\"kdf\":\"PBKDF2-SHA256\",\"iterations\":600000,\"salt\":\"oKGio6SlpqeoqaqrrK2urw\",\"nonce\":\"sLGys7S1tre4ubq7\",\"payload\":\"ki_p-qk3yZgeoWS6HcLnayhCpHYNSIR0c-smAcls5ZbpWqa1xt2z2PoF2E9osHFwi5plGwrSYkJeeenWgMBpjBAFM9ri8ce7fqdayoPhATEKuDv-zwbn0qbwd44xQQWnmHcLBCiq2-buUl08IvRbibn4Bi4eO0stz2SCfVodNvPeq-kUxO3unSnJMlXM6fw5B4P3JmHNd06nduJQn0Fz8dRboYqXntdxMk8K-L9eH7QCOebmWCWXGDj6m_sQIwv9nwD3kYWitW1TYcO85Ogt_YE_yucyJz80R6hunhN3J-k7jkV5AMveKhkU03pHCk2e9hvUuDNYdv1gebZdscNFW5_bBJAZY8-8xf5Y8rCjEehL7SzMgBgdzaZ1JA0_i7olgVu1RxwMrY-EnlFSWG0TIZAmCu4IZNUVVnyeqrd3GneS2_YkBpVYRSJEh970Ir7DbXX_vQ11SsEwv2G0R1wKJKMeKkEtGoGx_ynenG_gahEgHrOL1wSrWg9YcB32nOuKbTFUDRXJJvreF1tPAUxnQxoPUq1_rbkjoOIsrxE1-pM4AS8ruiy1bDxPsYvB3gR7A_o2NTG1t5PzPjxh9Q-NP8eR56AmVWJUGFQKjJEOtSbBAsJjBbLcY61VEqC7Z7NDQifTaE9hyvVBhdwchFQwj747sZrLijxhxhGbRGv1jhKnzPPrFhi-FVHamDGWE7vacxw7ituhEEsdOyWTr2jM0BYzrmQjZAZqSfgJeZXHLOJvUhCcgXDUkn_mmO00k7Nn7ERKfkzUyy1dcjYy0qzvKRfryLxZ5r28rJe_10UhyHV8vOBg2qPX7tiqgC8q5Ve52MQ-tNFYBEpWewoU35GPoiwRT-h1ut9PfjanyUCmtGsj3TlXnp8WaMWsCO3Zg9Huot2skqWM83k2uaM3fHSc4_FnwZm566nK276Bfx2FWgp54mmKG6m_GV7_ANYXtkgsWwnCn6SmTAOWu7ZtqxL6ChgGulj2g5hKY35P5Jfp6yYgaBmMlwx5nBeP2mrkn-YmhWBy5ry6_5DXfFuUajNpXt620YxJlI14412jMPf--uLfoKe_uEMjCG0CkNBfpIwjKSImEPbnvteaEGT7UXyzuUHGXhPXh4D0RSzwmTVQo3wmXb8gtxLZYC5OLbBltgLIBxpH7HkMEe9r0FljAwQ0oM8oqoFhvy0yE8bz2LyvEmn3sEBPZVqt79xMpiCyFAOotqO5EBRK1X5dNr4rgq8ElE_EuhXKVIAbw1iRzAQicvVhP0Vj8bXdyP6NkCqRyklVvxnON0j5vUD8gjZOdw7hKiJx5Y_wDdDWLtP2w9Zr2LTXJ1XBOM4eNflzEAZSBUu9l_M8sNKadJFL01brLKd710nt6NhqfZeCwwS0tYQVHbMTyXN5nFUoD_DBJGxDxQiSxGnMRP61l5H0J0N58oRcr1qxXumlxaAHMnomBFtLzXmIa7d3A_x8VzHCWzgMKlUPq1D3fjfjnNCt5P9Bj8If8wN-AfIxDHOKOtQnucGZ_TVnvyHj0m9I13URQd-7p85ICT_N7j4EegkxoEoQMZC6HsARP2uq9osCmdIndPqUH9Q0WlZ0l82YdlpCEDokBH7DKwydVdv35-PqlHcZI8-C9mGgFrYWrPWGKEhonXB9GVq52Dj0sYpYFQIs6PUxwDbtoXCINKCm5_q_GXhVD3McdjKxCJSY_-0yW8MqcVlHGtdksrT4jQ\"}",
+    "file_sha256_hex": "9e54d8c9225f47ff314cf48eb0e4f4fc3288cf338d3a267894f0dc7a7b7a5a33",
+    "kdf": [
+      {
+        "id": "V1",
+        "password_hex": "70617373776f7264",
+        "salt_hex": "73616c74",
+        "iterations": 1,
+        "dk_len": 32,
+        "dk_hex": "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b",
+        "note": "low-iteration primitive check only (password \"password\", salt \"salt\"); a .pcvault reader MUST reject iterations < 600000"
+      },
+      {
+        "id": "V2",
+        "password_hex": "70617373776f7264",
+        "salt_hex": "73616c74",
+        "iterations": 4096,
+        "dk_len": 32,
+        "dk_hex": "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a",
+        "note": "low-iteration primitive check only; fast enough for every unit-test run"
+      },
+      {
+        "id": "V3",
+        "password_hex": "506f6c61436c697020e6b58be8af9520636166c3a92032303236",
+        "salt_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+        "iterations": 600000,
+        "dk_len": 32,
+        "dk_hex": "80908ad4a6c382a0de88f32768c6df0f36c3e7f0326e5c17122680536429fea4",
+        "note": "the exact 600000-iteration key of the file vector below"
+      }
+    ],
+    "negative": [
+      {
+        "id": "N1",
+        "desc": "wrong passphrase",
+        "password": "PolaClip 测试 cafe 2026",
+        "file": "{\"format\":\"pcvault\",\"v\":1,\"kdf\":\"PBKDF2-SHA256\",\"iterations\":600000,\"salt\":\"oKGio6SlpqeoqaqrrK2urw\",\"nonce\":\"sLGys7S1tre4ubq7\",\"payload\":\"ki_p-qk3yZgeoWS6HcLnayhCpHYNSIR0c-smAcls5ZbpWqa1xt2z2PoF2E9osHFwi5plGwrSYkJeeenWgMBpjBAFM9ri8ce7fqdayoPhATEKuDv-zwbn0qbwd44xQQWnmHcLBCiq2-buUl08IvRbibn4Bi4eO0stz2SCfVodNvPeq-kUxO3unSnJMlXM6fw5B4P3JmHNd06nduJQn0Fz8dRboYqXntdxMk8K-L9eH7QCOebmWCWXGDj6m_sQIwv9nwD3kYWitW1TYcO85Ogt_YE_yucyJz80R6hunhN3J-k7jkV5AMveKhkU03pHCk2e9hvUuDNYdv1gebZdscNFW5_bBJAZY8-8xf5Y8rCjEehL7SzMgBgdzaZ1JA0_i7olgVu1RxwMrY-EnlFSWG0TIZAmCu4IZNUVVnyeqrd3GneS2_YkBpVYRSJEh970Ir7DbXX_vQ11SsEwv2G0R1wKJKMeKkEtGoGx_ynenG_gahEgHrOL1wSrWg9YcB32nOuKbTFUDRXJJvreF1tPAUxnQxoPUq1_rbkjoOIsrxE1-pM4AS8ruiy1bDxPsYvB3gR7A_o2NTG1t5PzPjxh9Q-NP8eR56AmVWJUGFQKjJEOtSbBAsJjBbLcY61VEqC7Z7NDQifTaE9hyvVBhdwchFQwj747sZrLijxhxhGbRGv1jhKnzPPrFhi-FVHamDGWE7vacxw7ituhEEsdOyWTr2jM0BYzrmQjZAZqSfgJeZXHLOJvUhCcgXDUkn_mmO00k7Nn7ERKfkzUyy1dcjYy0qzvKRfryLxZ5r28rJe_10UhyHV8vOBg2qPX7tiqgC8q5Ve52MQ-tNFYBEpWewoU35GPoiwRT-h1ut9PfjanyUCmtGsj3TlXnp8WaMWsCO3Zg9Huot2skqWM83k2uaM3fHSc4_FnwZm566nK276Bfx2FWgp54mmKG6m_GV7_ANYXtkgsWwnCn6SmTAOWu7ZtqxL6ChgGulj2g5hKY35P5Jfp6yYgaBmMlwx5nBeP2mrkn-YmhWBy5ry6_5DXfFuUajNpXt620YxJlI14412jMPf--uLfoKe_uEMjCG0CkNBfpIwjKSImEPbnvteaEGT7UXyzuUHGXhPXh4D0RSzwmTVQo3wmXb8gtxLZYC5OLbBltgLIBxpH7HkMEe9r0FljAwQ0oM8oqoFhvy0yE8bz2LyvEmn3sEBPZVqt79xMpiCyFAOotqO5EBRK1X5dNr4rgq8ElE_EuhXKVIAbw1iRzAQicvVhP0Vj8bXdyP6NkCqRyklVvxnON0j5vUD8gjZOdw7hKiJx5Y_wDdDWLtP2w9Zr2LTXJ1XBOM4eNflzEAZSBUu9l_M8sNKadJFL01brLKd710nt6NhqfZeCwwS0tYQVHbMTyXN5nFUoD_DBJGxDxQiSxGnMRP61l5H0J0N58oRcr1qxXumlxaAHMnomBFtLzXmIa7d3A_x8VzHCWzgMKlUPq1D3fjfjnNCt5P9Bj8If8wN-AfIxDHOKOtQnucGZ_TVnvyHj0m9I13URQd-7p85ICT_N7j4EegkxoEoQMZC6HsARP2uq9osCmdIndPqUH9Q0WlZ0l82YdlpCEDokBH7DKwydVdv35-PqlHcZI8-C9mGgFrYWrPWGKEhonXB9GVq52Dj0sYpYFQIs6PUxwDbtoXCINKCm5_q_GXhVD3McdjKxCJSY_-0yW8MqcVlHGtdksrT4jQ\"}",
+        "expect": "auth_fail"
+      },
+      {
+        "id": "N2",
+        "desc": "NFD passphrase bytes used without NFC normalization",
+        "password": "PolaClip 测试 café 2026",
+        "file": "{\"format\":\"pcvault\",\"v\":1,\"kdf\":\"PBKDF2-SHA256\",\"iterations\":600000,\"salt\":\"oKGio6SlpqeoqaqrrK2urw\",\"nonce\":\"sLGys7S1tre4ubq7\",\"payload\":\"ki_p-qk3yZgeoWS6HcLnayhCpHYNSIR0c-smAcls5ZbpWqa1xt2z2PoF2E9osHFwi5plGwrSYkJeeenWgMBpjBAFM9ri8ce7fqdayoPhATEKuDv-zwbn0qbwd44xQQWnmHcLBCiq2-buUl08IvRbibn4Bi4eO0stz2SCfVodNvPeq-kUxO3unSnJMlXM6fw5B4P3JmHNd06nduJQn0Fz8dRboYqXntdxMk8K-L9eH7QCOebmWCWXGDj6m_sQIwv9nwD3kYWitW1TYcO85Ogt_YE_yucyJz80R6hunhN3J-k7jkV5AMveKhkU03pHCk2e9hvUuDNYdv1gebZdscNFW5_bBJAZY8-8xf5Y8rCjEehL7SzMgBgdzaZ1JA0_i7olgVu1RxwMrY-EnlFSWG0TIZAmCu4IZNUVVnyeqrd3GneS2_YkBpVYRSJEh970Ir7DbXX_vQ11SsEwv2G0R1wKJKMeKkEtGoGx_ynenG_gahEgHrOL1wSrWg9YcB32nOuKbTFUDRXJJvreF1tPAUxnQxoPUq1_rbkjoOIsrxE1-pM4AS8ruiy1bDxPsYvB3gR7A_o2NTG1t5PzPjxh9Q-NP8eR56AmVWJUGFQKjJEOtSbBAsJjBbLcY61VEqC7Z7NDQifTaE9hyvVBhdwchFQwj747sZrLijxhxhGbRGv1jhKnzPPrFhi-FVHamDGWE7vacxw7ituhEEsdOyWTr2jM0BYzrmQjZAZqSfgJeZXHLOJvUhCcgXDUkn_mmO00k7Nn7ERKfkzUyy1dcjYy0qzvKRfryLxZ5r28rJe_10UhyHV8vOBg2qPX7tiqgC8q5Ve52MQ-tNFYBEpWewoU35GPoiwRT-h1ut9PfjanyUCmtGsj3TlXnp8WaMWsCO3Zg9Huot2skqWM83k2uaM3fHSc4_FnwZm566nK276Bfx2FWgp54mmKG6m_GV7_ANYXtkgsWwnCn6SmTAOWu7ZtqxL6ChgGulj2g5hKY35P5Jfp6yYgaBmMlwx5nBeP2mrkn-YmhWBy5ry6_5DXfFuUajNpXt620YxJlI14412jMPf--uLfoKe_uEMjCG0CkNBfpIwjKSImEPbnvteaEGT7UXyzuUHGXhPXh4D0RSzwmTVQo3wmXb8gtxLZYC5OLbBltgLIBxpH7HkMEe9r0FljAwQ0oM8oqoFhvy0yE8bz2LyvEmn3sEBPZVqt79xMpiCyFAOotqO5EBRK1X5dNr4rgq8ElE_EuhXKVIAbw1iRzAQicvVhP0Vj8bXdyP6NkCqRyklVvxnON0j5vUD8gjZOdw7hKiJx5Y_wDdDWLtP2w9Zr2LTXJ1XBOM4eNflzEAZSBUu9l_M8sNKadJFL01brLKd710nt6NhqfZeCwwS0tYQVHbMTyXN5nFUoD_DBJGxDxQiSxGnMRP61l5H0J0N58oRcr1qxXumlxaAHMnomBFtLzXmIa7d3A_x8VzHCWzgMKlUPq1D3fjfjnNCt5P9Bj8If8wN-AfIxDHOKOtQnucGZ_TVnvyHj0m9I13URQd-7p85ICT_N7j4EegkxoEoQMZC6HsARP2uq9osCmdIndPqUH9Q0WlZ0l82YdlpCEDokBH7DKwydVdv35-PqlHcZI8-C9mGgFrYWrPWGKEhonXB9GVq52Dj0sYpYFQIs6PUxwDbtoXCINKCm5_q_GXhVD3McdjKxCJSY_-0yW8MqcVlHGtdksrT4jQ\"}",
+        "expect": "auth_fail"
+      },
+      {
+        "id": "N3",
+        "desc": "payload: first ciphertext byte flipped",
+        "password": "PolaClip 测试 café 2026",
+        "file": "{\"format\":\"pcvault\",\"v\":1,\"kdf\":\"PBKDF2-SHA256\",\"iterations\":600000,\"salt\":\"oKGio6SlpqeoqaqrrK2urw\",\"nonce\":\"sLGys7S1tre4ubq7\",\"payload\":\"ky_p-qk3yZgeoWS6HcLnayhCpHYNSIR0c-smAcls5ZbpWqa1xt2z2PoF2E9osHFwi5plGwrSYkJeeenWgMBpjBAFM9ri8ce7fqdayoPhATEKuDv-zwbn0qbwd44xQQWnmHcLBCiq2-buUl08IvRbibn4Bi4eO0stz2SCfVodNvPeq-kUxO3unSnJMlXM6fw5B4P3JmHNd06nduJQn0Fz8dRboYqXntdxMk8K-L9eH7QCOebmWCWXGDj6m_sQIwv9nwD3kYWitW1TYcO85Ogt_YE_yucyJz80R6hunhN3J-k7jkV5AMveKhkU03pHCk2e9hvUuDNYdv1gebZdscNFW5_bBJAZY8-8xf5Y8rCjEehL7SzMgBgdzaZ1JA0_i7olgVu1RxwMrY-EnlFSWG0TIZAmCu4IZNUVVnyeqrd3GneS2_YkBpVYRSJEh970Ir7DbXX_vQ11SsEwv2G0R1wKJKMeKkEtGoGx_ynenG_gahEgHrOL1wSrWg9YcB32nOuKbTFUDRXJJvreF1tPAUxnQxoPUq1_rbkjoOIsrxE1-pM4AS8ruiy1bDxPsYvB3gR7A_o2NTG1t5PzPjxh9Q-NP8eR56AmVWJUGFQKjJEOtSbBAsJjBbLcY61VEqC7Z7NDQifTaE9hyvVBhdwchFQwj747sZrLijxhxhGbRGv1jhKnzPPrFhi-FVHamDGWE7vacxw7ituhEEsdOyWTr2jM0BYzrmQjZAZqSfgJeZXHLOJvUhCcgXDUkn_mmO00k7Nn7ERKfkzUyy1dcjYy0qzvKRfryLxZ5r28rJe_10UhyHV8vOBg2qPX7tiqgC8q5Ve52MQ-tNFYBEpWewoU35GPoiwRT-h1ut9PfjanyUCmtGsj3TlXnp8WaMWsCO3Zg9Huot2skqWM83k2uaM3fHSc4_FnwZm566nK276Bfx2FWgp54mmKG6m_GV7_ANYXtkgsWwnCn6SmTAOWu7ZtqxL6ChgGulj2g5hKY35P5Jfp6yYgaBmMlwx5nBeP2mrkn-YmhWBy5ry6_5DXfFuUajNpXt620YxJlI14412jMPf--uLfoKe_uEMjCG0CkNBfpIwjKSImEPbnvteaEGT7UXyzuUHGXhPXh4D0RSzwmTVQo3wmXb8gtxLZYC5OLbBltgLIBxpH7HkMEe9r0FljAwQ0oM8oqoFhvy0yE8bz2LyvEmn3sEBPZVqt79xMpiCyFAOotqO5EBRK1X5dNr4rgq8ElE_EuhXKVIAbw1iRzAQicvVhP0Vj8bXdyP6NkCqRyklVvxnON0j5vUD8gjZOdw7hKiJx5Y_wDdDWLtP2w9Zr2LTXJ1XBOM4eNflzEAZSBUu9l_M8sNKadJFL01brLKd710nt6NhqfZeCwwS0tYQVHbMTyXN5nFUoD_DBJGxDxQiSxGnMRP61l5H0J0N58oRcr1qxXumlxaAHMnomBFtLzXmIa7d3A_x8VzHCWzgMKlUPq1D3fjfjnNCt5P9Bj8If8wN-AfIxDHOKOtQnucGZ_TVnvyHj0m9I13URQd-7p85ICT_N7j4EegkxoEoQMZC6HsARP2uq9osCmdIndPqUH9Q0WlZ0l82YdlpCEDokBH7DKwydVdv35-PqlHcZI8-C9mGgFrYWrPWGKEhonXB9GVq52Dj0sYpYFQIs6PUxwDbtoXCINKCm5_q_GXhVD3McdjKxCJSY_-0yW8MqcVlHGtdksrT4jQ\"}",
+        "expect": "auth_fail"
+      },
+      {
+        "id": "N4",
+        "desc": "iterations raised to 600001 (the derived key changes)",
+        "password": "PolaClip 测试 café 2026",
+        "file": "{\"format\":\"pcvault\",\"v\":1,\"kdf\":\"PBKDF2-SHA256\",\"iterations\":600001,\"salt\":\"oKGio6SlpqeoqaqrrK2urw\",\"nonce\":\"sLGys7S1tre4ubq7\",\"payload\":\"ki_p-qk3yZgeoWS6HcLnayhCpHYNSIR0c-smAcls5ZbpWqa1xt2z2PoF2E9osHFwi5plGwrSYkJeeenWgMBpjBAFM9ri8ce7fqdayoPhATEKuDv-zwbn0qbwd44xQQWnmHcLBCiq2-buUl08IvRbibn4Bi4eO0stz2SCfVodNvPeq-kUxO3unSnJMlXM6fw5B4P3JmHNd06nduJQn0Fz8dRboYqXntdxMk8K-L9eH7QCOebmWCWXGDj6m_sQIwv9nwD3kYWitW1TYcO85Ogt_YE_yucyJz80R6hunhN3J-k7jkV5AMveKhkU03pHCk2e9hvUuDNYdv1gebZdscNFW5_bBJAZY8-8xf5Y8rCjEehL7SzMgBgdzaZ1JA0_i7olgVu1RxwMrY-EnlFSWG0TIZAmCu4IZNUVVnyeqrd3GneS2_YkBpVYRSJEh970Ir7DbXX_vQ11SsEwv2G0R1wKJKMeKkEtGoGx_ynenG_gahEgHrOL1wSrWg9YcB32nOuKbTFUDRXJJvreF1tPAUxnQxoPUq1_rbkjoOIsrxE1-pM4AS8ruiy1bDxPsYvB3gR7A_o2NTG1t5PzPjxh9Q-NP8eR56AmVWJUGFQKjJEOtSbBAsJjBbLcY61VEqC7Z7NDQifTaE9hyvVBhdwchFQwj747sZrLijxhxhGbRGv1jhKnzPPrFhi-FVHamDGWE7vacxw7ituhEEsdOyWTr2jM0BYzrmQjZAZqSfgJeZXHLOJvUhCcgXDUkn_mmO00k7Nn7ERKfkzUyy1dcjYy0qzvKRfryLxZ5r28rJe_10UhyHV8vOBg2qPX7tiqgC8q5Ve52MQ-tNFYBEpWewoU35GPoiwRT-h1ut9PfjanyUCmtGsj3TlXnp8WaMWsCO3Zg9Huot2skqWM83k2uaM3fHSc4_FnwZm566nK276Bfx2FWgp54mmKG6m_GV7_ANYXtkgsWwnCn6SmTAOWu7ZtqxL6ChgGulj2g5hKY35P5Jfp6yYgaBmMlwx5nBeP2mrkn-YmhWBy5ry6_5DXfFuUajNpXt620YxJlI14412jMPf--uLfoKe_uEMjCG0CkNBfpIwjKSImEPbnvteaEGT7UXyzuUHGXhPXh4D0RSzwmTVQo3wmXb8gtxLZYC5OLbBltgLIBxpH7HkMEe9r0FljAwQ0oM8oqoFhvy0yE8bz2LyvEmn3sEBPZVqt79xMpiCyFAOotqO5EBRK1X5dNr4rgq8ElE_EuhXKVIAbw1iRzAQicvVhP0Vj8bXdyP6NkCqRyklVvxnON0j5vUD8gjZOdw7hKiJx5Y_wDdDWLtP2w9Zr2LTXJ1XBOM4eNflzEAZSBUu9l_M8sNKadJFL01brLKd710nt6NhqfZeCwwS0tYQVHbMTyXN5nFUoD_DBJGxDxQiSxGnMRP61l5H0J0N58oRcr1qxXumlxaAHMnomBFtLzXmIa7d3A_x8VzHCWzgMKlUPq1D3fjfjnNCt5P9Bj8If8wN-AfIxDHOKOtQnucGZ_TVnvyHj0m9I13URQd-7p85ICT_N7j4EegkxoEoQMZC6HsARP2uq9osCmdIndPqUH9Q0WlZ0l82YdlpCEDokBH7DKwydVdv35-PqlHcZI8-C9mGgFrYWrPWGKEhonXB9GVq52Dj0sYpYFQIs6PUxwDbtoXCINKCm5_q_GXhVD3McdjKxCJSY_-0yW8MqcVlHGtdksrT4jQ\"}",
+        "expect": "auth_fail"
+      },
+      {
+        "id": "N5",
+        "desc": "iterations lowered to 4096: rejected before any key derivation",
+        "password": "PolaClip 测试 café 2026",
+        "file": "{\"format\":\"pcvault\",\"v\":1,\"kdf\":\"PBKDF2-SHA256\",\"iterations\":4096,\"salt\":\"oKGio6SlpqeoqaqrrK2urw\",\"nonce\":\"sLGys7S1tre4ubq7\",\"payload\":\"ki_p-qk3yZgeoWS6HcLnayhCpHYNSIR0c-smAcls5ZbpWqa1xt2z2PoF2E9osHFwi5plGwrSYkJeeenWgMBpjBAFM9ri8ce7fqdayoPhATEKuDv-zwbn0qbwd44xQQWnmHcLBCiq2-buUl08IvRbibn4Bi4eO0stz2SCfVodNvPeq-kUxO3unSnJMlXM6fw5B4P3JmHNd06nduJQn0Fz8dRboYqXntdxMk8K-L9eH7QCOebmWCWXGDj6m_sQIwv9nwD3kYWitW1TYcO85Ogt_YE_yucyJz80R6hunhN3J-k7jkV5AMveKhkU03pHCk2e9hvUuDNYdv1gebZdscNFW5_bBJAZY8-8xf5Y8rCjEehL7SzMgBgdzaZ1JA0_i7olgVu1RxwMrY-EnlFSWG0TIZAmCu4IZNUVVnyeqrd3GneS2_YkBpVYRSJEh970Ir7DbXX_vQ11SsEwv2G0R1wKJKMeKkEtGoGx_ynenG_gahEgHrOL1wSrWg9YcB32nOuKbTFUDRXJJvreF1tPAUxnQxoPUq1_rbkjoOIsrxE1-pM4AS8ruiy1bDxPsYvB3gR7A_o2NTG1t5PzPjxh9Q-NP8eR56AmVWJUGFQKjJEOtSbBAsJjBbLcY61VEqC7Z7NDQifTaE9hyvVBhdwchFQwj747sZrLijxhxhGbRGv1jhKnzPPrFhi-FVHamDGWE7vacxw7ituhEEsdOyWTr2jM0BYzrmQjZAZqSfgJeZXHLOJvUhCcgXDUkn_mmO00k7Nn7ERKfkzUyy1dcjYy0qzvKRfryLxZ5r28rJe_10UhyHV8vOBg2qPX7tiqgC8q5Ve52MQ-tNFYBEpWewoU35GPoiwRT-h1ut9PfjanyUCmtGsj3TlXnp8WaMWsCO3Zg9Huot2skqWM83k2uaM3fHSc4_FnwZm566nK276Bfx2FWgp54mmKG6m_GV7_ANYXtkgsWwnCn6SmTAOWu7ZtqxL6ChgGulj2g5hKY35P5Jfp6yYgaBmMlwx5nBeP2mrkn-YmhWBy5ry6_5DXfFuUajNpXt620YxJlI14412jMPf--uLfoKe_uEMjCG0CkNBfpIwjKSImEPbnvteaEGT7UXyzuUHGXhPXh4D0RSzwmTVQo3wmXb8gtxLZYC5OLbBltgLIBxpH7HkMEe9r0FljAwQ0oM8oqoFhvy0yE8bz2LyvEmn3sEBPZVqt79xMpiCyFAOotqO5EBRK1X5dNr4rgq8ElE_EuhXKVIAbw1iRzAQicvVhP0Vj8bXdyP6NkCqRyklVvxnON0j5vUD8gjZOdw7hKiJx5Y_wDdDWLtP2w9Zr2LTXJ1XBOM4eNflzEAZSBUu9l_M8sNKadJFL01brLKd710nt6NhqfZeCwwS0tYQVHbMTyXN5nFUoD_DBJGxDxQiSxGnMRP61l5H0J0N58oRcr1qxXumlxaAHMnomBFtLzXmIa7d3A_x8VzHCWzgMKlUPq1D3fjfjnNCt5P9Bj8If8wN-AfIxDHOKOtQnucGZ_TVnvyHj0m9I13URQd-7p85ICT_N7j4EegkxoEoQMZC6HsARP2uq9osCmdIndPqUH9Q0WlZ0l82YdlpCEDokBH7DKwydVdv35-PqlHcZI8-C9mGgFrYWrPWGKEhonXB9GVq52Dj0sYpYFQIs6PUxwDbtoXCINKCm5_q_GXhVD3McdjKxCJSY_-0yW8MqcVlHGtdksrT4jQ\"}",
+        "expect": "format_reject"
+      },
+      {
+        "id": "N6",
+        "desc": "v = 2",
+        "password": "PolaClip 测试 café 2026",
+        "file": "{\"format\":\"pcvault\",\"v\":2,\"kdf\":\"PBKDF2-SHA256\",\"iterations\":600000,\"salt\":\"oKGio6SlpqeoqaqrrK2urw\",\"nonce\":\"sLGys7S1tre4ubq7\",\"payload\":\"ki_p-qk3yZgeoWS6HcLnayhCpHYNSIR0c-smAcls5ZbpWqa1xt2z2PoF2E9osHFwi5plGwrSYkJeeenWgMBpjBAFM9ri8ce7fqdayoPhATEKuDv-zwbn0qbwd44xQQWnmHcLBCiq2-buUl08IvRbibn4Bi4eO0stz2SCfVodNvPeq-kUxO3unSnJMlXM6fw5B4P3JmHNd06nduJQn0Fz8dRboYqXntdxMk8K-L9eH7QCOebmWCWXGDj6m_sQIwv9nwD3kYWitW1TYcO85Ogt_YE_yucyJz80R6hunhN3J-k7jkV5AMveKhkU03pHCk2e9hvUuDNYdv1gebZdscNFW5_bBJAZY8-8xf5Y8rCjEehL7SzMgBgdzaZ1JA0_i7olgVu1RxwMrY-EnlFSWG0TIZAmCu4IZNUVVnyeqrd3GneS2_YkBpVYRSJEh970Ir7DbXX_vQ11SsEwv2G0R1wKJKMeKkEtGoGx_ynenG_gahEgHrOL1wSrWg9YcB32nOuKbTFUDRXJJvreF1tPAUxnQxoPUq1_rbkjoOIsrxE1-pM4AS8ruiy1bDxPsYvB3gR7A_o2NTG1t5PzPjxh9Q-NP8eR56AmVWJUGFQKjJEOtSbBAsJjBbLcY61VEqC7Z7NDQifTaE9hyvVBhdwchFQwj747sZrLijxhxhGbRGv1jhKnzPPrFhi-FVHamDGWE7vacxw7ituhEEsdOyWTr2jM0BYzrmQjZAZqSfgJeZXHLOJvUhCcgXDUkn_mmO00k7Nn7ERKfkzUyy1dcjYy0qzvKRfryLxZ5r28rJe_10UhyHV8vOBg2qPX7tiqgC8q5Ve52MQ-tNFYBEpWewoU35GPoiwRT-h1ut9PfjanyUCmtGsj3TlXnp8WaMWsCO3Zg9Huot2skqWM83k2uaM3fHSc4_FnwZm566nK276Bfx2FWgp54mmKG6m_GV7_ANYXtkgsWwnCn6SmTAOWu7ZtqxL6ChgGulj2g5hKY35P5Jfp6yYgaBmMlwx5nBeP2mrkn-YmhWBy5ry6_5DXfFuUajNpXt620YxJlI14412jMPf--uLfoKe_uEMjCG0CkNBfpIwjKSImEPbnvteaEGT7UXyzuUHGXhPXh4D0RSzwmTVQo3wmXb8gtxLZYC5OLbBltgLIBxpH7HkMEe9r0FljAwQ0oM8oqoFhvy0yE8bz2LyvEmn3sEBPZVqt79xMpiCyFAOotqO5EBRK1X5dNr4rgq8ElE_EuhXKVIAbw1iRzAQicvVhP0Vj8bXdyP6NkCqRyklVvxnON0j5vUD8gjZOdw7hKiJx5Y_wDdDWLtP2w9Zr2LTXJ1XBOM4eNflzEAZSBUu9l_M8sNKadJFL01brLKd710nt6NhqfZeCwwS0tYQVHbMTyXN5nFUoD_DBJGxDxQiSxGnMRP61l5H0J0N58oRcr1qxXumlxaAHMnomBFtLzXmIa7d3A_x8VzHCWzgMKlUPq1D3fjfjnNCt5P9Bj8If8wN-AfIxDHOKOtQnucGZ_TVnvyHj0m9I13URQd-7p85ICT_N7j4EegkxoEoQMZC6HsARP2uq9osCmdIndPqUH9Q0WlZ0l82YdlpCEDokBH7DKwydVdv35-PqlHcZI8-C9mGgFrYWrPWGKEhonXB9GVq52Dj0sYpYFQIs6PUxwDbtoXCINKCm5_q_GXhVD3McdjKxCJSY_-0yW8MqcVlHGtdksrT4jQ\"}",
+        "expect": "format_reject"
+      },
+      {
+        "id": "N7",
+        "desc": "unknown top-level field",
+        "password": "PolaClip 测试 café 2026",
+        "file": "{\"format\":\"pcvault\",\"v\":1,\"kdf\":\"PBKDF2-SHA256\",\"iterations\":600000,\"salt\":\"oKGio6SlpqeoqaqrrK2urw\",\"nonce\":\"sLGys7S1tre4ubq7\",\"payload\":\"ki_p-qk3yZgeoWS6HcLnayhCpHYNSIR0c-smAcls5ZbpWqa1xt2z2PoF2E9osHFwi5plGwrSYkJeeenWgMBpjBAFM9ri8ce7fqdayoPhATEKuDv-zwbn0qbwd44xQQWnmHcLBCiq2-buUl08IvRbibn4Bi4eO0stz2SCfVodNvPeq-kUxO3unSnJMlXM6fw5B4P3JmHNd06nduJQn0Fz8dRboYqXntdxMk8K-L9eH7QCOebmWCWXGDj6m_sQIwv9nwD3kYWitW1TYcO85Ogt_YE_yucyJz80R6hunhN3J-k7jkV5AMveKhkU03pHCk2e9hvUuDNYdv1gebZdscNFW5_bBJAZY8-8xf5Y8rCjEehL7SzMgBgdzaZ1JA0_i7olgVu1RxwMrY-EnlFSWG0TIZAmCu4IZNUVVnyeqrd3GneS2_YkBpVYRSJEh970Ir7DbXX_vQ11SsEwv2G0R1wKJKMeKkEtGoGx_ynenG_gahEgHrOL1wSrWg9YcB32nOuKbTFUDRXJJvreF1tPAUxnQxoPUq1_rbkjoOIsrxE1-pM4AS8ruiy1bDxPsYvB3gR7A_o2NTG1t5PzPjxh9Q-NP8eR56AmVWJUGFQKjJEOtSbBAsJjBbLcY61VEqC7Z7NDQifTaE9hyvVBhdwchFQwj747sZrLijxhxhGbRGv1jhKnzPPrFhi-FVHamDGWE7vacxw7ituhEEsdOyWTr2jM0BYzrmQjZAZqSfgJeZXHLOJvUhCcgXDUkn_mmO00k7Nn7ERKfkzUyy1dcjYy0qzvKRfryLxZ5r28rJe_10UhyHV8vOBg2qPX7tiqgC8q5Ve52MQ-tNFYBEpWewoU35GPoiwRT-h1ut9PfjanyUCmtGsj3TlXnp8WaMWsCO3Zg9Huot2skqWM83k2uaM3fHSc4_FnwZm566nK276Bfx2FWgp54mmKG6m_GV7_ANYXtkgsWwnCn6SmTAOWu7ZtqxL6ChgGulj2g5hKY35P5Jfp6yYgaBmMlwx5nBeP2mrkn-YmhWBy5ry6_5DXfFuUajNpXt620YxJlI14412jMPf--uLfoKe_uEMjCG0CkNBfpIwjKSImEPbnvteaEGT7UXyzuUHGXhPXh4D0RSzwmTVQo3wmXb8gtxLZYC5OLbBltgLIBxpH7HkMEe9r0FljAwQ0oM8oqoFhvy0yE8bz2LyvEmn3sEBPZVqt79xMpiCyFAOotqO5EBRK1X5dNr4rgq8ElE_EuhXKVIAbw1iRzAQicvVhP0Vj8bXdyP6NkCqRyklVvxnON0j5vUD8gjZOdw7hKiJx5Y_wDdDWLtP2w9Zr2LTXJ1XBOM4eNflzEAZSBUu9l_M8sNKadJFL01brLKd710nt6NhqfZeCwwS0tYQVHbMTyXN5nFUoD_DBJGxDxQiSxGnMRP61l5H0J0N58oRcr1qxXumlxaAHMnomBFtLzXmIa7d3A_x8VzHCWzgMKlUPq1D3fjfjnNCt5P9Bj8If8wN-AfIxDHOKOtQnucGZ_TVnvyHj0m9I13URQd-7p85ICT_N7j4EegkxoEoQMZC6HsARP2uq9osCmdIndPqUH9Q0WlZ0l82YdlpCEDokBH7DKwydVdv35-PqlHcZI8-C9mGgFrYWrPWGKEhonXB9GVq52Dj0sYpYFQIs6PUxwDbtoXCINKCm5_q_GXhVD3McdjKxCJSY_-0yW8MqcVlHGtdksrT4jQ\",\"hint\":\"x\"}",
+        "expect": "format_reject"
+      },
+      {
+        "id": "N8",
+        "desc": "salt with base64 padding",
+        "password": "PolaClip 测试 café 2026",
+        "file": "{\"format\":\"pcvault\",\"v\":1,\"kdf\":\"PBKDF2-SHA256\",\"iterations\":600000,\"salt\":\"oKGio6SlpqeoqaqrrK2urw==\",\"nonce\":\"sLGys7S1tre4ubq7\",\"payload\":\"ki_p-qk3yZgeoWS6HcLnayhCpHYNSIR0c-smAcls5ZbpWqa1xt2z2PoF2E9osHFwi5plGwrSYkJeeenWgMBpjBAFM9ri8ce7fqdayoPhATEKuDv-zwbn0qbwd44xQQWnmHcLBCiq2-buUl08IvRbibn4Bi4eO0stz2SCfVodNvPeq-kUxO3unSnJMlXM6fw5B4P3JmHNd06nduJQn0Fz8dRboYqXntdxMk8K-L9eH7QCOebmWCWXGDj6m_sQIwv9nwD3kYWitW1TYcO85Ogt_YE_yucyJz80R6hunhN3J-k7jkV5AMveKhkU03pHCk2e9hvUuDNYdv1gebZdscNFW5_bBJAZY8-8xf5Y8rCjEehL7SzMgBgdzaZ1JA0_i7olgVu1RxwMrY-EnlFSWG0TIZAmCu4IZNUVVnyeqrd3GneS2_YkBpVYRSJEh970Ir7DbXX_vQ11SsEwv2G0R1wKJKMeKkEtGoGx_ynenG_gahEgHrOL1wSrWg9YcB32nOuKbTFUDRXJJvreF1tPAUxnQxoPUq1_rbkjoOIsrxE1-pM4AS8ruiy1bDxPsYvB3gR7A_o2NTG1t5PzPjxh9Q-NP8eR56AmVWJUGFQKjJEOtSbBAsJjBbLcY61VEqC7Z7NDQifTaE9hyvVBhdwchFQwj747sZrLijxhxhGbRGv1jhKnzPPrFhi-FVHamDGWE7vacxw7ituhEEsdOyWTr2jM0BYzrmQjZAZqSfgJeZXHLOJvUhCcgXDUkn_mmO00k7Nn7ERKfkzUyy1dcjYy0qzvKRfryLxZ5r28rJe_10UhyHV8vOBg2qPX7tiqgC8q5Ve52MQ-tNFYBEpWewoU35GPoiwRT-h1ut9PfjanyUCmtGsj3TlXnp8WaMWsCO3Zg9Huot2skqWM83k2uaM3fHSc4_FnwZm566nK276Bfx2FWgp54mmKG6m_GV7_ANYXtkgsWwnCn6SmTAOWu7ZtqxL6ChgGulj2g5hKY35P5Jfp6yYgaBmMlwx5nBeP2mrkn-YmhWBy5ry6_5DXfFuUajNpXt620YxJlI14412jMPf--uLfoKe_uEMjCG0CkNBfpIwjKSImEPbnvteaEGT7UXyzuUHGXhPXh4D0RSzwmTVQo3wmXb8gtxLZYC5OLbBltgLIBxpH7HkMEe9r0FljAwQ0oM8oqoFhvy0yE8bz2LyvEmn3sEBPZVqt79xMpiCyFAOotqO5EBRK1X5dNr4rgq8ElE_EuhXKVIAbw1iRzAQicvVhP0Vj8bXdyP6NkCqRyklVvxnON0j5vUD8gjZOdw7hKiJx5Y_wDdDWLtP2w9Zr2LTXJ1XBOM4eNflzEAZSBUu9l_M8sNKadJFL01brLKd710nt6NhqfZeCwwS0tYQVHbMTyXN5nFUoD_DBJGxDxQiSxGnMRP61l5H0J0N58oRcr1qxXumlxaAHMnomBFtLzXmIa7d3A_x8VzHCWzgMKlUPq1D3fjfjnNCt5P9Bj8If8wN-AfIxDHOKOtQnucGZ_TVnvyHj0m9I13URQd-7p85ICT_N7j4EegkxoEoQMZC6HsARP2uq9osCmdIndPqUH9Q0WlZ0l82YdlpCEDokBH7DKwydVdv35-PqlHcZI8-C9mGgFrYWrPWGKEhonXB9GVq52Dj0sYpYFQIs6PUxwDbtoXCINKCm5_q_GXhVD3McdjKxCJSY_-0yW8MqcVlHGtdksrT4jQ\"}",
+        "expect": "format_reject"
+      },
+      {
+        "id": "N9",
+        "desc": "other member names (iter / ciphertext) and kdf label: not a v1 file",
+        "password": "PolaClip 测试 café 2026",
+        "file": "{\"ciphertext\":\"ki_p-qk3yZgeoWS6HcLnayhCpHYNSIR0c-smAcls5ZbpWqa1xt2z2PoF2E9osHFwi5plGwrSYkJeeenWgMBpjBAFM9ri8ce7fqdayoPhATEKuDv-zwbn0qbwd44xQQWnmHcLBCiq2-buUl08IvRbibn4Bi4eO0stz2SCfVodNvPeq-kUxO3unSnJMlXM6fw5B4P3JmHNd06nduJQn0Fz8dRboYqXntdxMk8K-L9eH7QCOebmWCWXGDj6m_sQIwv9nwD3kYWitW1TYcO85Ogt_YE_yucyJz80R6hunhN3J-k7jkV5AMveKhkU03pHCk2e9hvUuDNYdv1gebZdscNFW5_bBJAZY8-8xf5Y8rCjEehL7SzMgBgdzaZ1JA0_i7olgVu1RxwMrY-EnlFSWG0TIZAmCu4IZNUVVnyeqrd3GneS2_YkBpVYRSJEh970Ir7DbXX_vQ11SsEwv2G0R1wKJKMeKkEtGoGx_ynenG_gahEgHrOL1wSrWg9YcB32nOuKbTFUDRXJJvreF1tPAUxnQxoPUq1_rbkjoOIsrxE1-pM4AS8ruiy1bDxPsYvB3gR7A_o2NTG1t5PzPjxh9Q-NP8eR56AmVWJUGFQKjJEOtSbBAsJjBbLcY61VEqC7Z7NDQifTaE9hyvVBhdwchFQwj747sZrLijxhxhGbRGv1jhKnzPPrFhi-FVHamDGWE7vacxw7ituhEEsdOyWTr2jM0BYzrmQjZAZqSfgJeZXHLOJvUhCcgXDUkn_mmO00k7Nn7ERKfkzUyy1dcjYy0qzvKRfryLxZ5r28rJe_10UhyHV8vOBg2qPX7tiqgC8q5Ve52MQ-tNFYBEpWewoU35GPoiwRT-h1ut9PfjanyUCmtGsj3TlXnp8WaMWsCO3Zg9Huot2skqWM83k2uaM3fHSc4_FnwZm566nK276Bfx2FWgp54mmKG6m_GV7_ANYXtkgsWwnCn6SmTAOWu7ZtqxL6ChgGulj2g5hKY35P5Jfp6yYgaBmMlwx5nBeP2mrkn-YmhWBy5ry6_5DXfFuUajNpXt620YxJlI14412jMPf--uLfoKe_uEMjCG0CkNBfpIwjKSImEPbnvteaEGT7UXyzuUHGXhPXh4D0RSzwmTVQo3wmXb8gtxLZYC5OLbBltgLIBxpH7HkMEe9r0FljAwQ0oM8oqoFhvy0yE8bz2LyvEmn3sEBPZVqt79xMpiCyFAOotqO5EBRK1X5dNr4rgq8ElE_EuhXKVIAbw1iRzAQicvVhP0Vj8bXdyP6NkCqRyklVvxnON0j5vUD8gjZOdw7hKiJx5Y_wDdDWLtP2w9Zr2LTXJ1XBOM4eNflzEAZSBUu9l_M8sNKadJFL01brLKd710nt6NhqfZeCwwS0tYQVHbMTyXN5nFUoD_DBJGxDxQiSxGnMRP61l5H0J0N58oRcr1qxXumlxaAHMnomBFtLzXmIa7d3A_x8VzHCWzgMKlUPq1D3fjfjnNCt5P9Bj8If8wN-AfIxDHOKOtQnucGZ_TVnvyHj0m9I13URQd-7p85ICT_N7j4EegkxoEoQMZC6HsARP2uq9osCmdIndPqUH9Q0WlZ0l82YdlpCEDokBH7DKwydVdv35-PqlHcZI8-C9mGgFrYWrPWGKEhonXB9GVq52Dj0sYpYFQIs6PUxwDbtoXCINKCm5_q_GXhVD3McdjKxCJSY_-0yW8MqcVlHGtdksrT4jQ\",\"format\":\"pcvault\",\"iter\":600000,\"kdf\":\"PBKDF2-HMAC-SHA256\",\"nonce\":\"sLGys7S1tre4ubq7\",\"salt\":\"oKGio6SlpqeoqaqrrK2urw\",\"v\":1}",
+        "expect": "format_reject"
+      }
+    ],
+    "negative_note": "auth_fail = AES-256-GCM authentication fails (indistinguishable from a wrong passphrase); format_reject = refused by the §18.13 reader rules before decryption. N2 holds because the reader must NFC-normalize: feeding password_nfd_input through NFC yields password, which opens the file."
+  }
+}

@@ -1,0 +1,724 @@
+// Package pinsync is the Go reference implementation of PinSync v1
+// (PROTOCOL_V3.md §18). It is NOT linked into polaclip-relay: the relay
+// forwards PinSync traffic as ordinary opaque v3 envelopes and never sees a
+// record. The package exists so that spec/pin-sync-vectors.json is generated
+// and verified by code (go test ./internal/pinsync), the same way cmd/v3vec
+// backs spec/v3/vectors.json. Go stdlib only.
+package pinsync
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// §18.11 constants.
+const (
+	Version = 1
+
+	MaxItems          = 400   // live items visible on one device (writer-enforced)
+	MaxGroups         = 12    // live custom groups (built-ins not counted)
+	MaxTombstones     = 500   // per scope, deterministic trim (§18.6 N2)
+	MaxItemTextBytes  = 65536 // 64 KiB, UTF-8
+	MaxTitleBytes     = 256
+	MaxGroupNameBytes = 64
+	MaxSrcBytes       = 128
+	MaxMsgBytes       = 180000 // raw_bytes of one PinSync message
+	FutureSkewMs      = 600000 // 10 min
+	MaxRev            = 1<<53 - 1
+
+	GroupCommon = "common"
+	GroupSecret = "secret"
+	// SystemBy is the `by` of tombstones synthesized by duplicate removal. No
+	// device can own it, and it loses every (rev, by) tie against a real writer.
+	SystemBy = "00000000000000000000000000000000"
+
+	ScopeCommon = "c"
+	ScopeSecret = "k"
+
+	GateMinDeletes = 5
+	GatePercent    = 25
+)
+
+// TextBuckets are the inner-frame sizes a PinSync message is padded to (§18.2).
+var TextBuckets = []int{256, 1024, 4096, 16384, 65536, 262144}
+
+var (
+	uuidRe  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	byRe    = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	colorRe = regexp.MustCompile(`^#[0-9A-F]{6}$`)
+)
+
+// Group is a custom pin group record. Field order is the reference wire order.
+type Group struct {
+	ID    string `json:"id"`
+	Rev   int64  `json:"rev"`
+	By    string `json:"by"`
+	Del   bool   `json:"del"`
+	Name  string `json:"name"`
+	Color string `json:"color"`
+	Ord   int64  `json:"ord"`
+}
+
+// Item is a pinned item record. Cat is the creation time (Unix ms), set once
+// by the creating device and carried unchanged by every later version.
+type Item struct {
+	ID     string `json:"id"`
+	Rev    int64  `json:"rev"`
+	By     string `json:"by"`
+	Del    bool   `json:"del"`
+	Gid    string `json:"gid"`
+	Title  string `json:"title"`
+	Text   string `json:"text"`
+	Secret bool   `json:"secret"`
+	Src    string `json:"src"`
+	Cat    int64  `json:"cat"`
+	Ord    int64  `json:"ord"`
+}
+
+// State is a replica: every record keyed by id. Slices are kept sorted by id.
+type State struct {
+	Groups []Group `json:"g"`
+	Items  []Item  `json:"i"`
+}
+
+func textOK(s string, min, max int) bool {
+	return utf8.ValidString(s) && len(s) >= min && len(s) <= max
+}
+
+func headOK(id string, rev int64, by string) bool {
+	return uuidRe.MatchString(id) && rev >= 1 && rev <= MaxRev && byRe.MatchString(by)
+}
+
+// Valid applies the §18.3 record rules.
+func (g Group) Valid() bool {
+	if !headOK(g.ID, g.Rev, g.By) {
+		return false
+	}
+	if g.Del {
+		return g.Name == "" && g.Color == "" && g.Ord == 0
+	}
+	return textOK(g.Name, 1, MaxGroupNameBytes) && colorRe.MatchString(g.Color) && g.Ord >= 0 && g.Ord <= MaxRev
+}
+
+// Valid applies the §18.3 record rules.
+func (it Item) Valid() bool {
+	if !headOK(it.ID, it.Rev, it.By) {
+		return false
+	}
+	if it.Del {
+		return it.Gid == "" && it.Title == "" && it.Text == "" && it.Src == "" && it.Cat == 0 && it.Ord == 0
+	}
+	if it.Gid != GroupCommon && it.Gid != GroupSecret && !uuidRe.MatchString(it.Gid) {
+		return false
+	}
+	if it.Gid == GroupSecret && !it.Secret {
+		return false
+	}
+	return textOK(it.Title, 0, MaxTitleBytes) && textOK(it.Text, 1, MaxItemTextBytes) &&
+		textOK(it.Src, 0, MaxSrcBytes) && it.Cat >= 0 && it.Cat <= MaxRev && it.Ord >= 0 && it.Ord <= MaxRev
+}
+
+// Newer reports whether version (revA, byA) beats (revB, byB): higher rev,
+// then bytewise-larger by (§18.5).
+func Newer(revA int64, byA string, revB int64, byB string) bool {
+	if revA != revB {
+		return revA > revB
+	}
+	return byA > byB
+}
+
+// LocalRev is the rev a device assigns to its own write (§18.3).
+func LocalRev(nowMs, oldRev int64) int64 {
+	if oldRev+1 > nowMs {
+		return oldRev + 1
+	}
+	return nowMs
+}
+
+func (s State) sorted() State {
+	g := append([]Group{}, s.Groups...)
+	i := append([]Item{}, s.Items...)
+	sort.Slice(g, func(a, b int) bool { return g[a].ID < g[b].ID })
+	sort.Slice(i, func(a, b int) bool { return i[a].ID < i[b].ID })
+	return State{g, i}
+}
+
+// ---------------------------------------------------------------- digest
+
+func bit(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
+}
+
+// DigestLines returns the sorted canonical lines of one scope (§18.7), each
+// WITHOUT its trailing "\n". Scope "c" = every group + items with
+// secret=false; scope "k" = items with secret=true.
+func DigestLines(s State, scope string) []string {
+	var out []string
+	line := func(typ, id string, rev int64, by string, del bool) {
+		out = append(out, typ+"\t"+id+"\t"+strconv.FormatInt(rev, 10)+"\t"+by+"\t"+bit(del))
+	}
+	if scope == ScopeCommon {
+		for _, g := range s.Groups {
+			line("g", g.ID, g.Rev, g.By, g.Del)
+		}
+	}
+	for _, it := range s.Items {
+		if it.Secret == (scope == ScopeSecret) {
+			line("i", it.ID, it.Rev, it.By, it.Del)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Canonical is the exact byte string that is hashed: every line + "\n".
+func Canonical(lines []string) string {
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString(l)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// B64u is base64url without padding (§2).
+func B64u(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+// Digest returns (n, h) of one scope.
+func Digest(s State, scope string) (int, string) {
+	lines := DigestLines(s, scope)
+	sum := sha256.Sum256([]byte(Canonical(lines)))
+	return len(lines), B64u(sum[:])
+}
+
+// ---------------------------------------------------------------- merge
+
+// Drop records why an incoming record was not merged.
+type Drop struct {
+	Type   string `json:"type"` // "g" | "i"
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
+}
+
+// Drop reasons (§18.5).
+const (
+	DropInvalid  = "invalid"
+	DropScopeOff = "scope_disabled"
+	DropFuture   = "future_rev"
+	DropSecret   = "secret_changed"
+)
+
+// Merge applies incoming records to local with the §18.5 rules, in order:
+// validate → scope → future-clock guard → secret immutability → LWW.
+// It performs no normalization and no bulk-delete gating.
+func Merge(local, in State, nowMs int64, kEnabled bool) (State, []Drop) {
+	gm := map[string]Group{}
+	im := map[string]Item{}
+	for _, g := range local.Groups {
+		gm[g.ID] = g
+	}
+	for _, it := range local.Items {
+		im[it.ID] = it
+	}
+	drops := []Drop{}
+	for _, g := range in.Groups {
+		switch {
+		case !g.Valid():
+			drops = append(drops, Drop{"g", g.ID, DropInvalid})
+			continue
+		case g.Rev > nowMs+FutureSkewMs:
+			drops = append(drops, Drop{"g", g.ID, DropFuture})
+			continue
+		}
+		if l, ok := gm[g.ID]; !ok || Newer(g.Rev, g.By, l.Rev, l.By) {
+			gm[g.ID] = g
+		}
+	}
+	for _, it := range in.Items {
+		switch {
+		case !it.Valid():
+			drops = append(drops, Drop{"i", it.ID, DropInvalid})
+			continue
+		case it.Secret && !kEnabled:
+			drops = append(drops, Drop{"i", it.ID, DropScopeOff})
+			continue
+		case it.Rev > nowMs+FutureSkewMs:
+			drops = append(drops, Drop{"i", it.ID, DropFuture})
+			continue
+		}
+		l, ok := im[it.ID]
+		if ok && l.Secret != it.Secret {
+			drops = append(drops, Drop{"i", it.ID, DropSecret})
+			continue
+		}
+		if !ok || Newer(it.Rev, it.By, l.Rev, l.By) {
+			im[it.ID] = it
+		}
+	}
+	out := State{Groups: []Group{}, Items: []Item{}}
+	for _, g := range gm {
+		out.Groups = append(out.Groups, g)
+	}
+	for _, it := range im {
+		out.Items = append(out.Items, it)
+	}
+	return out.sorted(), drops
+}
+
+// ---------------------------------------------------------------- normalization
+
+// Tombstone clears an item to its tombstone form, keeping id and secret.
+func Tombstone(it Item, rev int64, by string) Item {
+	return Item{ID: it.ID, Rev: rev, By: by, Del: true, Secret: it.Secret}
+}
+
+// Dedup implements §18.6 N1: among live items with identical
+// (secret, gid, text) the smallest id survives; every other one becomes a
+// tombstone {rev = max(winner.rev, loser.rev) + 1, by = SystemBy}.
+// It returns the new state and the synthesized tombstones (sorted by id).
+func Dedup(s State) (State, []Item) {
+	s = s.sorted()
+	type key struct {
+		secret    bool
+		gid, text string
+	}
+	winner := map[key]int{}
+	synth := []Item{}
+	for i := range s.Items {
+		it := s.Items[i]
+		if it.Del {
+			continue
+		}
+		k := key{it.Secret, it.Gid, it.Text}
+		w, seen := winner[k]
+		if !seen {
+			winner[k] = i // items are sorted by id: first seen = smallest id
+			continue
+		}
+		rev := s.Items[w].Rev
+		if it.Rev > rev {
+			rev = it.Rev
+		}
+		t := Tombstone(it, rev+1, SystemBy)
+		s.Items[i] = t
+		synth = append(synth, t)
+	}
+	return s, synth
+}
+
+type tomb struct {
+	typ, id, by string
+	rev         int64
+}
+
+// TrimTombstones implements §18.6 N2: per scope keep only the MaxTombstones
+// tombstones with the largest (rev, by, id); the rest are removed outright.
+// It returns the new state and the removed "type\tid" keys, sorted.
+func TrimTombstones(s State, max int) (State, []string) {
+	s = s.sorted()
+	removed := map[string]bool{}
+	for _, scope := range []string{ScopeCommon, ScopeSecret} {
+		var ts []tomb
+		if scope == ScopeCommon {
+			for _, g := range s.Groups {
+				if g.Del {
+					ts = append(ts, tomb{"g", g.ID, g.By, g.Rev})
+				}
+			}
+		}
+		for _, it := range s.Items {
+			if it.Del && it.Secret == (scope == ScopeSecret) {
+				ts = append(ts, tomb{"i", it.ID, it.By, it.Rev})
+			}
+		}
+		if len(ts) <= max {
+			continue
+		}
+		sort.Slice(ts, func(a, b int) bool { // newest first
+			x, y := ts[a], ts[b]
+			if x.rev != y.rev {
+				return x.rev > y.rev
+			}
+			if x.by != y.by {
+				return x.by > y.by
+			}
+			if x.id != y.id {
+				return x.id > y.id
+			}
+			return x.typ > y.typ
+		})
+		for _, t := range ts[max:] {
+			removed[t.typ+"\t"+t.id] = true
+		}
+	}
+	out := State{Groups: []Group{}, Items: []Item{}}
+	for _, g := range s.Groups {
+		if !removed["g\t"+g.ID] {
+			out.Groups = append(out.Groups, g)
+		}
+	}
+	for _, it := range s.Items {
+		if !removed["i\t"+it.ID] {
+			out.Items = append(out.Items, it)
+		}
+	}
+	keys := make([]string, 0, len(removed))
+	for k := range removed {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return out, keys
+}
+
+// Normalize runs N1 then N2.
+func Normalize(s State) State {
+	s, _ = Dedup(s)
+	s, _ = TrimTombstones(s, MaxTombstones)
+	return s
+}
+
+// EffectiveGid implements §18.6 N3 (a read-time view, never written back):
+// a live item whose gid is not a built-in and does not name a live group is
+// shown in "common".
+func EffectiveGid(s State, it Item) string {
+	if it.Gid == GroupCommon || it.Gid == GroupSecret {
+		return it.Gid
+	}
+	for _, g := range s.Groups {
+		if g.ID == it.Gid && !g.Del {
+			return it.Gid
+		}
+	}
+	return GroupCommon
+}
+
+// MoveScope implements §18.4: changing `secret` re-IDs the item. It returns
+// the tombstone of the old id (old scope) and the new record (new scope),
+// both at rev = LocalRev(now, old.rev) written by self.
+func MoveScope(old Item, newID, toGid string, toSecret bool, nowMs int64, self string) (Item, Item) {
+	rev := LocalRev(nowMs, old.Rev)
+	created := old
+	created.ID, created.Rev, created.By, created.Gid, created.Secret = newID, rev, self, toGid, toSecret
+	return Tombstone(old, rev, self), created
+}
+
+// ---------------------------------------------------------------- bulk-delete gate
+
+// GateTriggered implements §18.9: D > max(5, 25% of L), in integers.
+func GateTriggered(live, deletions int) bool {
+	return deletions > GateMinDeletes && deletions*100 > live*GatePercent
+}
+
+// BatchResult is the outcome of ApplyBatch.
+type BatchResult struct {
+	State       State
+	Drops       []Drop
+	Live        int    // L: local live items before the batch
+	Deletions   int    // D: local live items the batch would tombstone
+	Triggered   bool   // gate fired: those tombstones are quarantined
+	Quarantined []Item // held-back tombstones (sorted by id)
+}
+
+// ApplyBatch applies one incoming delta batch end to end: merge with the
+// bulk-delete gate, then Normalize.
+func ApplyBatch(local, in State, nowMs int64, kEnabled bool) BatchResult {
+	merged, drops := Merge(local, in, nowMs, kEnabled)
+	res := BatchResult{Drops: drops, Quarantined: []Item{}}
+	after := map[string]Item{}
+	for _, it := range merged.Items {
+		after[it.ID] = it
+	}
+	var killed []Item
+	for _, it := range local.Items {
+		if it.Del {
+			continue
+		}
+		res.Live++
+		if a := after[it.ID]; a.Del {
+			killed = append(killed, a)
+		}
+	}
+	res.Deletions = len(killed)
+	res.Triggered = GateTriggered(res.Live, res.Deletions)
+	if res.Triggered {
+		// re-merge without the quarantined tombstones
+		hold := map[string]bool{}
+		for _, t := range killed {
+			hold[t.ID] = true
+		}
+		kept := State{Groups: in.Groups}
+		for _, it := range in.Items {
+			if !(it.Del && hold[it.ID]) {
+				kept.Items = append(kept.Items, it)
+			}
+		}
+		merged, _ = Merge(local, kept, nowMs, kEnabled)
+		sort.Slice(killed, func(a, b int) bool { return killed[a].ID < killed[b].ID })
+		res.Quarantined = killed
+	}
+	res.State = Normalize(merged)
+	return res
+}
+
+// ---------------------------------------------------------------- messages (§18.8)
+
+// ScopeDigest is one entry of digest.sc.
+type ScopeDigest struct {
+	N int    `json:"n"`
+	H string `json:"h"`
+}
+
+// DigestMsg is `t:"digest"`. K is nil when scope k is not enabled.
+type DigestMsg struct {
+	V  int    `json:"v"`
+	T  string `json:"t"`
+	Sc struct {
+		C ScopeDigest  `json:"c"`
+		K *ScopeDigest `json:"k,omitempty"`
+	} `json:"sc"`
+}
+
+// NewDigestMsg builds the digest message of a replica.
+func NewDigestMsg(s State, kEnabled bool) DigestMsg {
+	m := DigestMsg{V: Version, T: "digest"}
+	m.Sc.C.N, m.Sc.C.H = Digest(s, ScopeCommon)
+	if kEnabled {
+		k := ScopeDigest{}
+		k.N, k.H = Digest(s, ScopeSecret)
+		m.Sc.K = &k
+	}
+	return m
+}
+
+// IndexMsg is `t:"index"`: one scope, tuples [id, rev, by, del(0|1)] sorted by id.
+type IndexMsg struct {
+	V int     `json:"v"`
+	T string  `json:"t"`
+	S string  `json:"s"`
+	G [][]any `json:"g"`
+	I [][]any `json:"i"`
+}
+
+// NewIndexMsg builds the index of one scope.
+func NewIndexMsg(s State, scope string) IndexMsg {
+	s = s.sorted()
+	m := IndexMsg{V: Version, T: "index", S: scope, G: [][]any{}, I: [][]any{}}
+	d := func(b bool) int {
+		if b {
+			return 1
+		}
+		return 0
+	}
+	if scope == ScopeCommon {
+		for _, g := range s.Groups {
+			m.G = append(m.G, []any{g.ID, g.Rev, g.By, d(g.Del)})
+		}
+	}
+	for _, it := range s.Items {
+		if it.Secret == (scope == ScopeSecret) {
+			m.I = append(m.I, []any{it.ID, it.Rev, it.By, d(it.Del)})
+		}
+	}
+	return m
+}
+
+// Want lists record ids the sender asks the receiver to send back.
+type Want struct {
+	G []string `json:"g"`
+	I []string `json:"i"`
+}
+
+// DeltaMsg is `t:"delta"`.
+type DeltaMsg struct {
+	V    int     `json:"v"`
+	T    string  `json:"t"`
+	G    []Group `json:"g"`
+	I    []Item  `json:"i"`
+	Want Want    `json:"want"`
+	More bool    `json:"more"`
+}
+
+// NewDeltaMsg builds a delta message (nil slices become []).
+func NewDeltaMsg(g []Group, i []Item, want Want, more bool) DeltaMsg {
+	if g == nil {
+		g = []Group{}
+	}
+	if i == nil {
+		i = []Item{}
+	}
+	if want.G == nil {
+		want.G = []string{}
+	}
+	if want.I == nil {
+		want.I = []string{}
+	}
+	return DeltaMsg{V: Version, T: "delta", G: g, I: i, Want: want, More: more}
+}
+
+// Encode is compact JSON without HTML escaping (the reference byte form;
+// member order is not normative for receivers).
+func Encode(v any) []byte {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		panic(err)
+	}
+	return []byte(strings.TrimRight(b.String(), "\n"))
+}
+
+// Bucket returns the padded inner-frame size for an unpadded inner of n
+// bytes (§18.2), or 0 when n exceeds the largest bucket.
+func Bucket(n int) int {
+	for _, b := range TextBuckets {
+		if n <= b {
+			return b
+		}
+	}
+	return 0
+}
+
+// ---------------------------------------------------------------- .pcvault v1 (§18.13)
+
+// Vault file constants. The cipher is fixed by v = 1: AES-256-GCM with the
+// constant AAD VaultAAD (salt and iterations are bound through the key).
+const (
+	VaultFormat  = "pcvault"
+	VaultKDF     = "PBKDF2-SHA256" // PBKDF2 with HMAC-SHA256 (RFC 8018)
+	VaultAAD     = "PCVAULT1"
+	VaultIter    = 600000
+	VaultMaxIter = 10000000
+)
+
+// PBKDF2SHA256 is RFC 8018 PBKDF2 with HMAC-SHA256 (hand-written: the relay
+// module targets Go 1.22, crypto/pbkdf2 needs 1.24).
+func PBKDF2SHA256(password, salt []byte, iter, dkLen int) []byte {
+	prf := hmac.New(sha256.New, password)
+	var out []byte
+	for block := uint32(1); len(out) < dkLen; block++ {
+		prf.Reset()
+		prf.Write(salt)
+		var ib [4]byte
+		binary.BigEndian.PutUint32(ib[:], block)
+		prf.Write(ib[:])
+		u := prf.Sum(nil)
+		t := append([]byte{}, u...)
+		for i := 1; i < iter; i++ {
+			prf.Reset()
+			prf.Write(u)
+			u = prf.Sum(u[:0])
+			for j := range t {
+				t[j] ^= u[j]
+			}
+		}
+		out = append(out, t...)
+	}
+	return out[:dkLen]
+}
+
+// VaultFile is the on-disk JSON object. Field order is the reference order.
+type VaultFile struct {
+	Format     string `json:"format"`
+	V          int    `json:"v"`
+	KDF        string `json:"kdf"`
+	Iterations int    `json:"iterations"`
+	Salt       string `json:"salt"`
+	Nonce      string `json:"nonce"`
+	Payload    string `json:"payload"`
+}
+
+// VaultPlain is the decrypted payload: live records only. Sc lists the scopes
+// the export covers ("c" always; "k" when secret items were included).
+type VaultPlain struct {
+	V          int      `json:"v"`
+	ExportedAt int64    `json:"exported_at"`
+	Sc         []string `json:"sc"`
+	G          []Group  `json:"g"`
+	I          []Item   `json:"i"`
+}
+
+func gcm(key []byte) cipher.AEAD {
+	blk, err := aes.NewCipher(key)
+	if err != nil {
+		panic(err)
+	}
+	a, err := cipher.NewGCM(blk)
+	if err != nil {
+		panic(err)
+	}
+	return a
+}
+
+// SealVault encrypts plaintext. password is the UTF-8 encoding of the
+// NFC-normalized passphrase; salt is 16 bytes, nonce 12 bytes.
+func SealVault(password, salt, nonce, plaintext []byte, iterations int) VaultFile {
+	key := PBKDF2SHA256(password, salt, iterations, 32)
+	ct := gcm(key).Seal(nil, nonce, plaintext, []byte(VaultAAD))
+	return VaultFile{VaultFormat, 1, VaultKDF, iterations, B64u(salt), B64u(nonce), B64u(ct)}
+}
+
+// Vault errors. ErrVaultAuth covers a wrong passphrase and any tampering.
+var (
+	ErrVaultFormat = errors.New("pinsync: bad .pcvault")
+	ErrVaultAuth   = errors.New("pinsync: wrong passphrase or corrupted .pcvault")
+)
+
+func decB64u(s string, n int) ([]byte, bool) {
+	if strings.ContainsAny(s, "=+/ \t\r\n") {
+		return nil, false
+	}
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || (n >= 0 && len(b) != n) {
+		return nil, false
+	}
+	return b, true
+}
+
+var vaultFields = []string{"format", "v", "kdf", "iterations", "salt", "nonce", "payload"}
+
+// OpenVault parses and decrypts a .pcvault file with the §18.13 reader rules
+// (exactly the seven members, v = 1, 600000 ≤ iterations ≤ 10000000).
+func OpenVault(file, password []byte) ([]byte, error) {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(file, &top) != nil || len(top) != len(vaultFields) {
+		return nil, ErrVaultFormat
+	}
+	for _, k := range vaultFields {
+		if _, ok := top[k]; !ok {
+			return nil, ErrVaultFormat
+		}
+	}
+	var f VaultFile
+	if json.Unmarshal(file, &f) != nil {
+		return nil, ErrVaultFormat
+	}
+	if f.Format != VaultFormat || f.V != 1 || f.KDF != VaultKDF || f.Iterations < VaultIter || f.Iterations > VaultMaxIter {
+		return nil, ErrVaultFormat
+	}
+	salt, ok1 := decB64u(f.Salt, 16)
+	nonce, ok2 := decB64u(f.Nonce, 12)
+	ct, ok3 := decB64u(f.Payload, -1)
+	if !ok1 || !ok2 || !ok3 || len(ct) < 16 {
+		return nil, ErrVaultFormat
+	}
+	key := PBKDF2SHA256(password, salt, f.Iterations, 32)
+	pt, err := gcm(key).Open(nil, nonce, ct, []byte(VaultAAD))
+	if err != nil {
+		return nil, ErrVaultAuth
+	}
+	return pt, nil
+}
