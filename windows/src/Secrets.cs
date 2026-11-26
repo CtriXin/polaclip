@@ -83,9 +83,9 @@ namespace PolaClip
 
         public static bool LooksSecret(string text)
         {
-            if (string.IsNullOrEmpty(text)) return false;
+            if (string.IsNullOrEmpty(text) || text.Length > 4096) return false;
             string s = text.Trim();
-            if (s.Length == 0 || s.Length > 4096) return false;
+            if (s.Length == 0) return false;
             if (Known.IsMatch(s)) return true;
             if (s != text || Regex.IsMatch(s, @"\s|[/\\]|^[a-zA-Z]:|\.[a-zA-Z]{1,5}$")) return false;
             if (s.Length >= 8 && s.Length <= 32 && s == text &&

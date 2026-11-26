@@ -544,27 +544,38 @@ func (b builder) merge() []mergeVec {
 	mk("M17 future floor", "", now, true, stale, State{FloorC: now + FutureSkewMs + 1}, stale, []Drop{{"f", ScopeCommon, DropFuture}})
 	mk("M17 disabled secret floor", "", now, false, stale, State{FloorK: now}, stale, []Drop{{"f", ScopeSecret, DropScopeOff}})
 
-	atCap := st(nil, nil)
-	for n := 10; n < 10+MaxGroups; n++ {
-		atCap.Groups = append(atCap.Groups, grp(n, 1, devA, "group", "#AABBCC"))
+	// Each peer starts at both caps; half of its IDs overlap with the other.
+	capped := func(groupStart, itemStart int, rev int64, by string) State {
+		s := st(nil, nil)
+		for n := groupStart; n < groupStart+MaxGroups; n++ {
+			s.Groups = append(s.Groups, grp(n, rev, by, "group", "#AABBCC"))
+		}
+		for n := itemStart; n < itemStart+MaxItems; n++ {
+			it := item(n, rev, by, GroupCommon, "", fmt.Sprintf("text-%d", n))
+			it.Secret = n%2 == 0
+			s.Items = append(s.Items, it)
+		}
+		return s
 	}
-	for n := 10; n < 10+MaxItems; n++ {
-		it := item(n, 1, devA, GroupCommon, "", fmt.Sprintf("text-%d", n))
-		it.Secret = n%2 == 0
-		atCap.Items = append(atCap.Items, it)
+	a, z := capped(1, 1, 1, devA), capped(7, 201, 2, devB)
+	var capDrops []Drop
+	for _, g := range a.Groups[:6] {
+		capDrops = append(capDrops, Drop{"g", g.ID, DropLimit})
 	}
-	atCap.Groups = append(atCap.Groups, gtomb(3, 1, devA))
-	atCap.Items = append(atCap.Items, itomb(3, 1, devA, false))
-	gNew, gEdit := grp(1, 2, devB, "new", "#AABBCC"), grp(11, 2, devB, "edited", "#AABBCC")
-	iNew, iEdit := item(1, 2, devB, GroupCommon, "", "new"), item(11, 2, devB, GroupCommon, "", "edited")
-	gDel, iDel := gtomb(10, 2, devB), itomb(10, 2, devB, true)
-	capIncoming := st(
-		gs(grp(3, 2, devB, "resurrection", "#AABBCC"), grp(2, 2, devB, "excess", "#AABBCC"), gNew, gEdit, gDel),
-		is(item(3, 2, devB, GroupCommon, "", "resurrection"), item(2, 2, devB, GroupCommon, "", "excess"), iNew, iEdit, iDel, itomb(2, 1, devA, false)))
-	capWant := st(append(gs(gNew, atCap.Groups[MaxGroups], gDel, gEdit), atCap.Groups[2:MaxGroups]...),
-		append(is(iNew, itomb(2, 1, devA, false), atCap.Items[MaxItems], iDel, iEdit), atCap.Items[2:MaxItems]...))
-	out = append(out, mk("M18", "both caps: tombstones free slots; updates and existing live IDs survive; lower new ID wins over excess and resurrection", now, true,
-		atCap.sorted(), capIncoming, capWant, []Drop{{"g", gid(2), DropLimit}, {"g", gid(3), DropLimit}, {"i", iid(2), DropLimit}, {"i", iid(3), DropLimit}}))
+	for _, it := range a.Items[:200] {
+		capDrops = append(capDrops, Drop{"i", it.ID, DropLimit})
+	}
+	forward := mk("M18", "both caps: merge A into B; the globally higher-ranked 12 groups and 400 items survive", now, true, z, a, z, capDrops)
+	reverse := mk("M19", "reverse M18: merge B into A; identical kept records and digests in both scopes", now, true, a, z, z, nil)
+	b.eq("M18/M19 digests", digests(forward.Expect), digests(reverse.Expect))
+	out = append(out, forward, reverse)
+
+	withFloors := st(nil, is(base, sec))
+	withFloors.FloorC, withFloors.FloorK = 1, 2
+	futureFloors := State{FloorC: now + FutureSkewMs + 1, FloorK: now + FutureSkewMs + 2}
+	out = append(out, mk("M20", "future common and secret floors leave both local floors and live items untouched",
+		now, true, withFloors, futureFloors, withFloors,
+		[]Drop{{"f", ScopeCommon, DropFuture}, {"f", ScopeSecret, DropFuture}}))
 
 	return out
 }
@@ -750,7 +761,7 @@ func (b builder) tombstoneGC() []gcVec {
 }
 
 func (b builder) gate(d *doc) {
-	d.BulkGate.Formula = "L = local live items before the batch; D = local live items the batch would tombstone or prune via an incoming floor. triggered = D > 5 AND 100·D > 25·L  (i.e. D > max(5, 25% of L))"
+	d.BulkGate.Formula = "L = local live items before the batch; D = local live items the batch would tombstone, prune via a floor, or evict via the cap. triggered = D > 5 AND 100·D > 25·L  (i.e. D > max(5, 25% of L))"
 	for _, r := range []gateRow{
 		{0, 0, false}, {4, 4, false}, {5, 5, false}, {6, 6, true}, {8, 5, false}, {8, 6, true},
 		{20, 5, false}, {20, 6, true}, {23, 6, true}, {24, 6, false}, {24, 7, true},
@@ -845,8 +856,8 @@ func (b builder) wire(d *doc) {
 	floorState.FloorC, floorState.FloorK = t0, t0+1
 	w6, _ := msg("W6", "common index advertises a nonzero floor with no records", "index", NewIndexMsg(floorState, ScopeCommon))
 	w7, _ := msg("W7", "directed delta carrying common and secret floors", "delta", NewDeltaMsgWithFloor(nil, nil, Want{}, false, floorState.FloorC, floorState.FloorK, true))
-	b.eq("W6 floor", w6.Body, fmt.Sprintf(`{"v":1,"t":"index","s":"c","g":[],"i":[],"f":%d}`, t0))
-	b.eq("W7 floors", w7.Body, fmt.Sprintf(`{"v":1,"t":"delta","g":[],"i":[],"want":{"g":[],"i":[]},"more":false,"fc":%d,"fk":%d}`, t0, t0+1))
+	b.eq("W6 floor", w6.Body, fmt.Sprintf(`{"v":2,"t":"index","s":"c","g":[],"i":[],"f":%d}`, t0))
+	b.eq("W7 floors", w7.Body, fmt.Sprintf(`{"v":2,"t":"delta","g":[],"i":[],"want":{"g":[],"i":[]},"more":false,"fc":%d,"fk":%d}`, t0, t0+1))
 	b.eq("W7 secret floor disabled", NewDeltaMsgWithFloor(nil, nil, Want{}, false, t0, t0+1, false).Fk, int64(0))
 	d.Wire.Messages = []wireMsg{w1, w2, w3, w4, w5, w6, w7}
 	b.eq("W1 bucket", w1.Bucket, 256)
@@ -962,8 +973,8 @@ func (b builder) pcvault(d *doc) {
 func build(t *testing.T) []byte {
 	b := builder{t}
 	var d doc
-	d.Schema, d.Protocol, d.PinSync = "polaclip-pinsync-vectors/1", 3, 1
-	d.Spec = "PROTOCOL_V3.md §18 (PinSync v1)"
+	d.Schema, d.Protocol, d.PinSync = "polaclip-pinsync-vectors/1", 3, Version
+	d.Spec = "PROTOCOL_V3.md §18 (PinSync v2)"
 	d.Generator = "relay/internal/pinsync (Go stdlib): go test ./internal/pinsync -run TestVectors -update"
 	d.Notes = []string{
 		"Byte-exact across platforms: digest lines / canonical / h, every expect state, drops, quarantined, effective_gid, pcvault key / aad / file, wire envelopes (aad, ciphertext).",
@@ -1118,6 +1129,13 @@ func TestVectorsFile(t *testing.T) {
 		b.eq(v.ID+" triggered", res.Triggered, v.Triggered)
 		n++
 	}
+	for _, v := range d.Wire.Messages {
+		version, typ, ok := ParseWireVersion([]byte(v.Body))
+		b.eq(v.ID+" compatible wire header", ok, true)
+		b.eq(v.ID+" wire version", version, 2)
+		b.eq(v.ID+" wire type", typ, v.Type)
+		n++
+	}
 	for _, v := range d.Wire.Envelope {
 		var e v3proto.Envelope
 		if err := json.Unmarshal([]byte(v.EnvelopeJSON), &e); err != nil {
@@ -1204,4 +1222,104 @@ func TestApplyBatchQuarantinesFloorDeletes(t *testing.T) {
 	b.eq("single deletion does not trigger", result.Triggered, false)
 	b.eq("single deletion count", result.Deletions, 1)
 	b.eq("floor accepted", result.State, State{Groups: []Group{}, Items: is(private), FloorC: in.FloorC, FloorK: in.FloorK})
+}
+
+func TestPinSyncV2SkipsIncompatiblePeerVersion(t *testing.T) {
+	for _, typ := range []string{"digest", "index", "delta"} {
+		for _, v := range []int{1, 2, 3} {
+			raw := []byte(fmt.Sprintf(`{"v":%d,"t":%q}`, v, typ))
+			got, gotType, ok := ParseWireVersion(raw)
+			if got != v || gotType != typ || ok != (v == 2) {
+				t.Errorf("ParseWireVersion(%s) = (%d, %q, %t)", raw, got, gotType, ok)
+			}
+		}
+	}
+}
+
+func TestCapRankTieBreaks(t *testing.T) {
+	ranks := []capRank{
+		{"a", 1, "b", "b"},
+		{"b", 1, "b", "b"},
+		{"c", 1, "b", "a"},
+		{"d", 1, "a", "z"},
+		{"e", 0, "z", "z"},
+	}
+	b := builder{t}
+	for limit, want := range [][]string{{"a", "b", "c", "d", "e"}, {"a", "c", "d", "e"}, {"c", "d", "e"}, {"d", "e"}, {"e"}} {
+		b.eq(fmt.Sprintf("cap %d", limit), capEvictions(ranks, limit, nil), want)
+	}
+}
+
+func TestApplyBatchQuarantinesCapDisplacement(t *testing.T) {
+	local, incoming := st(nil, nil), st(nil, nil)
+	for n := 1; n <= MaxItems; n++ {
+		local.Items = append(local.Items, item(n, t0, devA, GroupCommon, "", fmt.Sprintf("local %d", n)))
+		incoming.Items = append(incoming.Items, item(n+MaxItems, t0+1, devB, GroupCommon, "", fmt.Sprintf("incoming %d", n)))
+	}
+	res := ApplyBatch(local, incoming, t0+1, true)
+	b := builder{t}
+	b.eq("gate", res.Triggered, true)
+	b.eq("counts", []int{res.Live, res.Deletions}, []int{MaxItems, MaxItems})
+	b.eq("all local live items preserved", res.State, local)
+	b.eq("no tombstones synthesized for cap eviction", res.Quarantined, []Item{})
+
+	local.Items = local.Items[:MaxItems-2]
+	res = ApplyBatch(local, incoming, t0+1, true)
+	b.eq("gate with spare capacity", res.Triggered, true)
+	b.eq("only two fresh records admitted", len(res.State.Items), MaxItems)
+	b.eq("original records still present", res.State.Items[:MaxItems-2], local.Items)
+}
+
+func TestApplyBatchWindowedCumulativeGate(t *testing.T) {
+	local := st(nil, nil)
+	for n := 1; n <= 20; n++ {
+		local.Items = append(local.Items, item(n, t0-1, devA, GroupCommon, "", fmt.Sprintf("text %d", n)))
+	}
+	batch := func(first int) State {
+		s := st(nil, nil)
+		for n := first; n < first+3; n++ {
+			s.Items = append(s.Items, itomb(n, t0, devB, false))
+		}
+		return s
+	}
+	b := builder{t}
+	res, prior := ApplyBatchWindowed(local, batch(1), t0, true, nil)
+	b.eq("first batch accepted", res.Triggered, false)
+	b.eq("first batch deletions", res.Deletions, 3)
+	b.eq("events", prior, []DeletionEvent{{t0, iid(1)}, {t0, iid(2)}, {t0, iid(3)}})
+
+	// At the inclusive boundary, 6 deletions out of the original 20 fire
+	// the gate even though neither batch does so by itself.
+	next, unchanged := ApplyBatchWindowed(res.State, batch(4), t0+BulkGateWindowMs, true, prior)
+	b.eq("second batch quarantined", next.Triggered, true)
+	b.eq("batch counts", []int{next.Live, next.Deletions}, []int{17, 3})
+	b.eq("held tombstones", next.Quarantined, batch(4).Items)
+	b.eq("state protected", next.State, res.State)
+	b.eq("window unchanged", unchanged, prior)
+
+	expiry := t0 + BulkGateWindowMs + 1
+	expired, fresh := ApplyBatchWindowed(res.State, batch(4), expiry, true, prior)
+	b.eq("old events expired", expired.Triggered, false)
+	b.eq("only new events remain", fresh, []DeletionEvent{{expiry, iid(4)}, {expiry, iid(5)}, {expiry, iid(6)}})
+
+	duplicateAndLive := []DeletionEvent{{t0, iid(1)}, {t0, iid(1)}, {t0, iid(2)}, {t0, iid(10)}}
+	allowed, _ := ApplyBatchWindowed(res.State, batch(4), t0+1, true, duplicateAndLive)
+	b.eq("duplicates and live-again IDs do not raise the count", allowed.Triggered, false)
+	empty, _ := ApplyBatchWindowed(res.State, st(nil, nil), t0+1, true,
+		append(prior, DeletionEvent{t0, iid(21)}, DeletionEvent{t0, iid(22)}, DeletionEvent{t0, iid(23)}))
+	b.eq("an empty batch never triggers", empty.Triggered, false)
+	b.eq("future events outside skew pruned", PruneDeletionWindow(
+		[]DeletionEvent{{t0 + FutureSkewMs, iid(1)}, {t0 + FutureSkewMs + 1, iid(2)}}, t0),
+		[]DeletionEvent{{t0 + FutureSkewMs, iid(1)}})
+}
+
+func TestValidFloor(t *testing.T) {
+	for _, f := range []int64{-1, t0 + FutureSkewMs + 1, MaxRev + 1} {
+		if ValidFloor(f, t0) {
+			t.Errorf("accepted invalid floor %d", f)
+		}
+	}
+	if ValidFloor(MaxRev+1, MaxRev) || !ValidFloor(0, t0) || !ValidFloor(t0+FutureSkewMs, t0) {
+		t.Fatal("incorrect floor boundary")
+	}
 }

@@ -74,7 +74,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_ENTITLEMENTS: PolaClip/PolaClip.entitlements
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) POLACLIP_ENABLE_PIP_AUDIO"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(POLACLIP_PIP_AUDIO_CONDITION)"
     dependencies:
       - target: PolaClipKeyboard
       - target: PolaClipShare

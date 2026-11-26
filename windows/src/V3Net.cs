@@ -495,7 +495,11 @@ namespace PolaClip
                 raw = ProtectedData.Protect(raw, Entropy, DataProtectionScope.CurrentUser);
 #endif
                 string p = Path.Combine(dir, FileName), tmp = p + ".tmp";
-                File.WriteAllBytes(tmp, raw);
+                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(raw, 0, raw.Length);
+                    fs.Flush(true);
+                }
                 if (File.Exists(p)) File.Replace(tmp, p, null);
                 else File.Move(tmp, p);
                 return true;

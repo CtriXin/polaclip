@@ -220,6 +220,8 @@ struct PinboardSnapshot: Codable, Equatable {
 struct PinDeleteBatch: Codable, Equatable {
     var name: String
     var records: [PinItem]
+    var deferred: PinboardSnapshot? = nil
+    var deletionCount: Int? = nil
 }
 
 enum PinLWW {

@@ -2,6 +2,8 @@ import Foundation
 import CryptoKit
 
 enum PinSyncCore {
+    static let version = 2
+    static let bulkGateWindowMS: Int64 = 600_000
     static let maxBatchMessages = 64
     static let maxMessageBytes = 180_000
     static let maxInteger: Int64 = 9_007_199_254_740_991
@@ -92,6 +94,8 @@ enum PinSyncCore {
         var state: PinboardSnapshot
         var drops: [Drop]
         var quarantined: [PinItem] = []
+        var deferred: PinboardSnapshot?
+        var triggered = false
         var live = 0
         var deletions = 0
         var groups: [PinGroup] { state.groups }
@@ -104,6 +108,11 @@ enum PinSyncCore {
     static func futureLimit(_ now: Int64) -> Int64 { min(now, Int64.max - futureSkewMs) + futureSkewMs }
 
     static func merge(_ local: PinboardSnapshot, _ incoming: PinboardSnapshot, now: Int64, k: Bool) -> MergeResult {
+        merge(local, incoming, now: now, k: k, protectLive: [])
+    }
+
+    private static func merge(_ local: PinboardSnapshot, _ incoming: PinboardSnapshot, now: Int64, k: Bool,
+                              protectLive: Set<String>) -> MergeResult {
         let limit = futureLimit(now)
         var drops: [Drop] = []
         func floor(_ scope: String) -> Int64 {
@@ -119,103 +128,124 @@ enum PinSyncCore {
         }
         let fc = floor("c"), fk = floor("k")
         let groups = mergeRecords(local.groups.filter { !$0.isBuiltIn }, incoming.groups, cap: PinboardStore.maxGroups,
-                                  floor: { _ in fc }, type: "g", drops: &drops) { g, _, _ in
+                                  floor: { _ in fc }, type: "g", drops: &drops) { g, _ in
             if !valid(g) { return "invalid" }
             if g.rev > limit { return "future_rev" }
             return g.rev <= fc ? "stale_floor" : nil
         }
         let items = mergeRecords(local.items, incoming.items, cap: PinboardStore.maxItems,
-                                 floor: { $0.secret ? fk : fc }, type: "i", drops: &drops) { i, old, candidate in
+                                 floor: { $0.secret ? fk : fc }, type: "i", protectLive: protectLive, drops: &drops) { i, old in
             if !valid(i) { return "invalid" }
             if i.secret && !k { return "scope_disabled" }
             if i.rev > limit { return "future_rev" }
             if let old, old.secret != i.secret { return "secret_changed" }
-            if let candidate, candidate.secret != i.secret { return "secret_changed" }
             return i.rev <= (i.secret ? fk : fc) ? "stale_floor" : nil
         }
         return MergeResult(state: .init(groups: groups, items: items, fc: fc, fk: fk), drops: drops)
     }
 
     private static func mergeRecords<R: PinSyncRecord>(
-        _ local: [R], _ incoming: [R], cap: Int, floor: (R) -> Int64, type: String, drops: inout [Drop],
-        reject: (R, R?, R?) -> String?
+        _ local: [R], _ incoming: [R], cap: Int, floor: (R) -> Int64, type: String, protectLive: Set<String> = [],
+        drops: inout [Drop], reject: (R, R?) -> String?
     ) -> [R] {
         var current = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { a, b in a.version < b.version ? b : a })
-        var candidates: [String: R] = [:], tombstones: [String: R] = [:]
+        var eligible = Set<String>()
         for record in incoming {
             let id = record.id
-            if let reason = reject(record, current[id], candidates[id]) {
+            if let reason = reject(record, current[id]) {
                 drops.append(.init(type: type, id: id, reason: reason))
                 continue
             }
-            if candidates[id].map({ $0.version < record.version }) ?? true { candidates[id] = record }
-            if record.del, tombstones[id].map({ $0.version < record.version }) ?? true { tombstones[id] = record }
+            eligible.insert(id)
+            if current[id].map({ $0.version < record.version }) ?? true { current[id] = record }
         }
-        current = current.filter { id, record in record.rev > floor(record) || candidates[id] != nil }
-        var insertions: [String] = []
-        for (id, record) in candidates {
-            let existing = current[id]
-            guard existing.map({ $0.version < record.version }) ?? true else { continue }
-            if record.del || existing?.del == false {
-                current[id] = record
-            } else {
-                if let tomb = tombstones[id], existing.map({ $0.version < tomb.version }) ?? true { current[id] = tomb }
-                insertions.append(id)
+        current = current.filter { $0.value.rev > floor($0.value) }
+        let live = current.values.filter { !$0.del }
+        if live.count > cap {
+            let ranked = live.map { (id: $0.id, version: $0.version, protected: protectLive.contains($0.id)) }.sorted {
+                if $0.protected != $1.protected { return $0.protected }
+                return $0.version == $1.version ? $0.id > $1.id : $0.version > $1.version
+            }
+            for id in ranked.dropFirst(cap).map(\.id).sorted() {
+                current.removeValue(forKey: id)
+                if eligible.contains(id) { drops.append(.init(type: type, id: id, reason: "limit_exceeded")) }
             }
         }
-        var live = current.values.filter { !$0.del }.count
-        for id in insertions.sorted() {
-            guard live < cap else { drops.append(.init(type: type, id: id, reason: "limit_exceeded")); continue }
-            current[id] = candidates[id]
-            live += 1
-        }
-        return current.values.filter { $0.rev > floor($0) }.sorted { $0.id < $1.id }
+        return current.values.sorted { $0.id < $1.id }
+    }
+
+    struct DeletionEvent: Equatable {
+        let atMS: Int64
+        let id: String
     }
 
     static func applyBatch(_ local: PinboardSnapshot, _ incoming: PinboardSnapshot, now: Int64, k: Bool,
                            quarantine: [PinItem] = []) -> MergeResult {
+        applyBatchWindowed(local, incoming, now: now, k: k, window: [], quarantine: quarantine).0
+    }
+
+    static func applyBatchWindowed(_ local: PinboardSnapshot, _ incoming: PinboardSnapshot, now: Int64, k: Bool,
+                                   window: [DeletionEvent], quarantine: [PinItem] = [],
+                                   deferred: [PinboardSnapshot] = []) -> (MergeResult, [DeletionEvent]) {
+        let oldest = max(now, Int64.min + bulkGateWindowMS) - bulkGateWindowMS
+        var window = window.filter { (oldest...futureLimit(now)).contains($0.atMS) }
         var input = incoming
-        let blocked = Dictionary(grouping: quarantine, by: \.id)
+        let blocked = Dictionary(grouping: quarantine + deferred.flatMap(\.items), by: \.id)
         input.items.removeAll { record in
-            record.del && blocked[record.id]?.contains { $0.version == record.version } == true
+            blocked[record.id]?.contains { $0.version == record.version } == true
         }
+
+        // Do not present the same deferred floor again while it awaits a decision.
+        if input.fc <= (deferred.map(\.fc).max() ?? 0) { input.fc = local.fc }
+        if input.fk <= (deferred.map(\.fk).max() ?? 0) { input.fk = local.fk }
+        // Older vaults persisted only floor-derived tombstones.
+        for item in local.liveItems {
+            let floor = input.floor(item.secret ? "k" : "c")
+            if item.rev <= floor, blocked[item.id]?.contains(where: {
+                $0.del && $0.by == systemBy && $0.secret == item.secret && $0.rev >= floor
+            }) == true {
+                if item.secret { input.fk = local.fk } else { input.fc = local.fc }
+            }
+        }
+
         var result = merge(local, input, now: now, k: k)
         let after = Dictionary(uniqueKeysWithValues: result.items.map { ($0.id, $0) })
-        var killed: [PinItem] = []
-        var repeatedScopes = Set<String>()
-        var heldScopes = Set<String>()
         let live = local.liveItems
-        for item in live {
+        var deleted = Set<String>()
+        var tombs: [PinItem] = []
+        var heldScopes = Set<String>()
+        for item in live where after[item.id]?.del != false {
+            deleted.insert(item.id)
             let scope = item.secret ? "k" : "c"
             let floor = result.state.floor(scope)
             let covered = floor > local.floor(scope) && item.rev <= floor
-            if let tomb = after[item.id], tomb.del { killed.append(tomb) }
-            else if after[item.id] == nil, covered {
-                let tombstone = item.tombstone(rev: floor, by: systemBy)
-                if blocked[item.id]?.contains(where: { $0.secret == item.secret && $0.rev >= floor }) == true {
-                    repeatedScopes.insert(scope)
-                    continue
-                }
-                killed.append(tombstone)
-            }
-            else { continue }
             if covered { heldScopes.insert(scope) }
+            if let tomb = after[item.id] { tombs.append(tomb) }
+            else if covered { tombs.append(item.tombstone(rev: floor, by: systemBy)) }
         }
+
+        let liveIDs = Set(live.map(\.id))
+        let recent = Set(window.map(\.id)).subtracting(liveIDs).count
         result.live = live.count
-        result.deletions = killed.count
-        if gate(live: result.live, deletes: result.deletions) {
-            let heldIDs = Set(killed.map(\.id))
-            input.items.removeAll { $0.del && heldIDs.contains($0.id) }
-            repeatedScopes.formUnion(heldScopes)
-            result.quarantined = killed.sorted { $0.id < $1.id }
-        }
-        if repeatedScopes.contains("c") { input.fc = local.fc }
-        if repeatedScopes.contains("k") { input.fk = local.fk }
-        if !result.quarantined.isEmpty || !repeatedScopes.isEmpty {
-            result.state = merge(local, input, now: now, k: k).state
+        result.deletions = deleted.count
+        result.triggered = !deleted.isEmpty && gate(live: live.count + recent, deletes: deleted.count + recent)
+        if result.triggered {
+            let heldFC = heldScopes.contains("c") ? result.state.fc : 0
+            let heldFK = heldScopes.contains("k") ? result.state.fk : 0
+            if heldFC > 0 { input.fc = local.fc }
+            if heldFK > 0 { input.fk = local.fk }
+            input.items.removeAll { $0.del && deleted.contains($0.id) }
+            let safe = merge(local, input, now: now, k: k, protectLive: liveIDs).state
+            let safeIDs = Set(safe.items.map(\.id))
+            let heldLive = result.state.liveItems.filter { !safeIDs.contains($0.id) }
+            result.deferred = .init(items: heldLive, fc: heldFC, fk: heldFK)
+            result.quarantined = tombs.sorted { $0.id < $1.id }
+            result.state = safe
+        } else {
+            window += deleted.sorted().map { DeletionEvent(atMS: now, id: $0) }
         }
         normalize(&result.state)
-        return result
+        return (result, window)
     }
 
     private struct DuplicateKey: Hashable { let secret: Bool; let gid: String; let text: Data }
@@ -282,24 +312,20 @@ enum PinSyncCore {
             .map { [$0.id, $0.rev, $0.by, bit($0.del), $0.contentHash] }
         let items: [[Any]] = state.items.filter { $0.secret == (scope == "k") }.sorted { $0.id < $1.id }
             .map { [$0.id, $0.rev, $0.by, bit($0.del), $0.contentHash] }
-        return ["v": 1, "t": "index", "s": scope, "g": groups, "i": items, "f": state.floor(scope)]
+        return ["v": version, "t": "index", "s": scope, "g": groups, "i": items, "f": state.floor(scope)]
     }
 
     static func versions(_ raw: Any?) -> [String: Version]? {
         guard let tuples = raw as? [[Any]] else { return nil }
         var output: [String: Version] = [:]
         for a in tuples {
-            guard a.count == 4 || a.count == 5, let id = a[0] as? String, validID(id),
+            guard a.count == 5, let id = a[0] as? String, validID(id),
                   let rev = V3.int(a[1]), (1...maxInteger).contains(rev),
                   let by = a[2] as? String, validAuthor(by), let del = V3.int(a[3]), (0...1).contains(del),
                   output[id] == nil else { return nil }
-            var ch = ""
-            if a.count == 5 {
-                guard let hash = a[4] as? String, let bytes = PinCodec.fromB64u(hash),
-                      bytes.count == 32, PinCodec.b64u(bytes) == hash else { return nil }
-                ch = hash
-            }
-            output[id] = .init(rev: rev, by: by, ch: ch)
+            guard let hash = a[4] as? String, let bytes = PinCodec.fromB64u(hash),
+                  bytes.count == 32, PinCodec.b64u(bytes) == hash else { return nil }
+            output[id] = .init(rev: rev, by: by, ch: hash)
         }
         return output
     }
@@ -342,7 +368,7 @@ enum PinSyncCore {
     }
 
     struct Delta: Encodable {
-        let v = 1
+        let v = PinSyncCore.version
         let t = "delta"
         var g: [PinGroup] = []
         var i: [PinItem] = []

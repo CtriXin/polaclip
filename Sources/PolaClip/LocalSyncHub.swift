@@ -94,6 +94,8 @@ final class LocalSyncHub: @unchecked Sendable {
     /// A clip for this device. `grp`: arrived via the direct inbox. Return
     /// true when it decrypted and passed §4.6 (inbox answers 200 / 400).
     var onClip: (@Sendable (Data, Bool) -> Bool)?
+    /// A request was authenticated with a per-device key.
+    var onAuthenticated: (@Sendable (String) -> Void)?
     /// owner hub: a member left (§6.6) → the owner rotates the epoch.
     var onLeave: (@Sendable (String) -> Void)?
     /// online devices changed (owner hub).
@@ -206,6 +208,7 @@ final class LocalSyncHub: @unchecked Sendable {
             self.subs.removeAll()
             for (_, c) in self.connections { c.deadline?.cancel(); c.conn.cancel() }
             self.connections.removeAll()
+            self.pendingAuth.removeAll()
         }
     }
 
@@ -267,6 +270,7 @@ final class LocalSyncHub: @unchecked Sendable {
             switch st {
             case .cancelled, .failed:
                 self?.connections.removeValue(forKey: key)?.deadline?.cancel()
+                self?.pendingAuth.remove(key)
                 if self?.subs.removeValue(forKey: key) != nil { self?.broadcastDevices(left: nil) }
             default: break
             }
@@ -338,7 +342,7 @@ final class LocalSyncHub: @unchecked Sendable {
             // §5.2: version / device / ts / nonce / revocation are verified
             // before a single body byte is consumed (audit #2); only the
             // body-dependent HMAC runs afterwards, in `auth`.
-            if let early = self.authPreflight(req) { self.reply(c, early.0, early.1, extra: early.2); return }
+            if let early = self.authPreflight(req, connection: ObjectIdentifier(c)) { self.reply(c, early.0, early.1, extra: early.2); return }
             let start = hr.upperBound
             if buf.count - start >= cl {
                 req.body = cl == 0 ? Data() : buf.subdata(in: start..<(start + cl))
@@ -462,11 +466,9 @@ final class LocalSyncHub: @unchecked Sendable {
 
     // MARK: §5.2 verification
 
-    /// Nonce tickets reserved by `authPreflight` for bodies still in flight;
-    /// consumed by `auth` so a legit request is not flagged as a replay.
-    private var pendingAuth: Set<String> = []
-
-    private static func nonceTicket(_ scope: String, _ nonce: String) -> String { scope + "\t" + nonce }
+    /// Connections that passed preflight and are still reading a signed body.
+    private var pendingAuth: Set<ObjectIdentifier> = []
+    var pendingAuthCount: Int { queue.sync { pendingAuth.count } }
 
     /// Only routes the hub actually implements carry an X-Pola-* signature;
     /// unknown paths fall through to routing and answer 404, never 401.
@@ -486,9 +488,9 @@ final class LocalSyncHub: @unchecked Sendable {
     }
 
     /// §5.2 steps 2–4, before any body byte: header shape, ts skew, nonce
-    /// freshness + reservation, revocation and device registration.
+    /// freshness, revocation and device registration.
     /// Returns the reply (status, body, extra headers) on rejection.
-    private func authPreflight(_ r: Request) -> (Int, String, [String: String])? {
+    private func authPreflight(_ r: Request, connection: ObjectIdentifier) -> (Int, String, [String: String])? {
         guard requiresAuth(r) else { return nil }
         guard r.h("X-Pola-Ver") == "3", let dev = r.h("X-Pola-Device"), V3.isHex32(dev),
               let tsS = r.h("X-Pola-Ts"), let ts = Int64(tsS), tsS == String(ts),
@@ -505,18 +507,17 @@ final class LocalSyncHub: @unchecked Sendable {
         let registered = grp ? ctx.rosterIDs.contains(dev) : (mode == .ownerHub && ctx.lanKeys[dev] != nil)
         guard registered else { return (401, "{\"error\":\"auth\"}", [:]) }
         let scope = (grp ? "g:" : "d:") + dev
-        var seen = (nonces[scope] ?? [:]).filter { $0.value > Date() }
+        let seen = (nonces[scope] ?? [:]).filter { $0.value > Date() }
         guard seen[nonce] == nil else { return (401, "{\"error\":\"auth\"}", [:]) }
         guard seen.count < 4096 else { return (429, "{\"error\":\"rate_limited\"}", [:]) }
-        // Reserved now: a replay is refused before the body is even read.
-        seen[nonce] = Date().addingTimeInterval(120)
-        nonces[scope] = seen
-        pendingAuth.insert(Self.nonceTicket(scope, nonce))
+        // Track the connection while it reads the body. Only auth consumes the nonce.
+        pendingAuth.insert(connection)
         return nil
     }
 
     /// Returns the authenticated device id or writes the error.
     private func auth(_ c: NWConnection, _ r: Request, owner: Bool = false, allowGrp: Bool = false) -> String? {
+        pendingAuth.remove(ObjectIdentifier(c))
         guard r.h("X-Pola-Ver") == "3", let dev = r.h("X-Pola-Device"), V3.isHex32(dev),
               let tsS = r.h("X-Pola-Ts"), let ts = Int64(tsS), tsS == String(ts),
               let nonce = r.h("X-Pola-Nonce"), V3.b64uDecode(nonce, length: 16) != nil,
@@ -538,12 +539,6 @@ final class LocalSyncHub: @unchecked Sendable {
         guard let key else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
         let scope = (grp ? "g:" : "d:") + dev
         var seen = (nonces[scope] ?? [:]).filter { $0.value > Date() }
-        if pendingAuth.remove(Self.nonceTicket(scope, nonce)) == nil {
-            // Not reserved by authPreflight — run the replay check here.
-            guard seen[nonce] == nil else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
-            guard seen.count < 4096 else { reply(c, 429, "{\"error\":\"rate_limited\"}"); return nil }
-            seen[nonce] = Date().addingTimeInterval(120)
-        }
         let canon = V3.canonical(.req, method: r.method, path: r.path, rawQuery: r.rawQuery, deviceID: dev, ts: ts, nonce: nonce, body: r.body)
         guard V3.equal(V3.hmac(key, canon), sig) else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
         if owner {
@@ -553,7 +548,12 @@ final class LocalSyncHub: @unchecked Sendable {
                 reply(c, 403, "{\"error\":\"owner_required\"}"); return nil
             }
         }
+        guard seen[nonce] == nil else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
+        guard seen.count < 4096 else { reply(c, 429, "{\"error\":\"rate_limited\"}"); return nil }
+        seen[nonce] = Date().addingTimeInterval(120)
         nonces[scope] = seen
+        // Only per-device authentication establishes who sent this request.
+        if !grp { onAuthenticated?(dev) }
         return dev
     }
 

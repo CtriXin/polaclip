@@ -1378,7 +1378,7 @@ struct PinboardVaultCard: View {
 
     @MainActor
     private func export(_ passphrase: String, confirmation: String) async -> String? {
-        if includeSecrets, await access.authorize(reason: "导出常驻库密钥", fresh: true) != .authorized { return "未通过身份验证" }
+        if includeSecrets, !(await access.authorize(reason: "导出常驻库密钥", fresh: true)).allowsAction { return "未通过身份验证" }
         guard var snapshot = store.exportSnapshot() else { return "常驻库已锁定，无法导出" }
         snapshot.backupScopes = includeSecrets ? ["c", "k"] : ["c"]
         do {
@@ -1413,6 +1413,7 @@ struct PinboardVaultCard: View {
     @MainActor
     private func restore(_ passphrase: String) async -> String? {
         guard let data = importData else { return "没有选中的备份文件" }
+        guard (await access.authorize(reason: "导入常驻库加密备份", fresh: true)).allowsAction else { return "未通过身份验证" }
         do {
             let snapshot = try await PinboardBackup.restore(data, passphrase: passphrase)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { pendingImport = snapshot }

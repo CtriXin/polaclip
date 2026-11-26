@@ -1378,6 +1378,11 @@ namespace PolaClip
             if (!ModernTheme.ShowConfirm(this, "断开设备", "确定断开「" + dev.Name + "」？",
                 "该设备的凭据会被永久撤销，组密钥会立即轮换（新 epoch）；它之后无法解密任何新内容，需要重新配对才能再次加入。", "断开设备", true))
                 return;
+            RemoveDevice(dev);
+        }
+
+        void RemoveDevice(RemoteDevice dev)
+        {
             SetFeedback("正在断开 " + dev.Name + " 并轮换组密钥…", false);
             sync.KickDevice(dev.Id, ok => Dispatcher.BeginInvoke(new Action(() => { SetFeedback(sync.LastActionMessage ?? (ok ? "已断开" : "断开失败"), !ok); RebuildSyncCards(); })));
         }
@@ -1468,14 +1473,16 @@ namespace PolaClip
             var g = sync.Group;
             if (g == null) return;
             var online = new HashSet<string>(sync.OnlineDevices.Select(d => d.Id));
+            var reportedLeft = sync.RelayReportedLeft;
             foreach (var r in g.Roster)
             {
                 var dev = new RemoteDevice { Id = r.DeviceId, Name = r.Name, Platform = r.Platform, Role = r.Role };
                 var live = sync.OnlineDevices.FirstOrDefault(d => d.Id == r.DeviceId);
+                bool left = reportedLeft.Contains(r.DeviceId);
                 bool isSelf = r.DeviceId == g.DeviceId;
                 var item = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 string tags = (isSelf ? "（本机）" : "") + (r.Role == "owner" ? " · 主机" : "") + (!isSelf && live != null && !string.IsNullOrEmpty(live.LanUrl) ? " ⚡" : "") +
-                              (!isSelf && !online.Contains(r.DeviceId) ? " · 离线" : "");
+                              (!isSelf && !online.Contains(r.DeviceId) ? " · 离线" : "") + (left ? " · 中继报告已退出" : "");
                 item.Children.Add(new TextBlock
                 {
                     Text = DeviceStyle.Glyph(r.Platform, r.Name) + " " + r.Name + tags,
@@ -1484,7 +1491,7 @@ namespace PolaClip
                 if (SyncProtocol.CanKick(dev, g.DeviceId, g.IsOwner))
                 {
                     var captured = dev;
-                    var kick = mt.DangerButton("断开", () => ConfirmKick(captured), 22);
+                    var kick = mt.DangerButton(left ? "移除" : "断开", () => { if (left) RemoveDevice(captured); else ConfirmKick(captured); }, 22);
                     kick.FontSize = 10.5;
                     kick.MinWidth = 44;
                     kick.Padding = new Thickness(8, 0, 8, 0);

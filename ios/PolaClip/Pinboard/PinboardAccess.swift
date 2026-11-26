@@ -18,6 +18,8 @@ final class PinboardAccess: ObservableObject {
         /// The device has no passcode, so nothing could be verified; the action went ahead.
         case unprotected
         case denied
+
+        var allowsAction: Bool { self != .denied }
     }
 
     /// 每次验证 / 5 分钟内免验证（默认）/ 免验证 — kept in the app's own defaults, not the App Group.
@@ -76,14 +78,16 @@ final class PinboardAccess: ObservableObject {
         case .authenticate:
             let context = LAContext()
             context.localizedCancelTitle = "取消"
-            let ok = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            let result = await withCheckedContinuation { (done: CheckedContinuation<AuthResult, Never>) in
                 // Biometrics first, falling back to the device passcode (also covers a biometry lockout).
-                context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
-                    done.resume(returning: success)
+                context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, error in
+                    if success { done.resume(returning: .authorized) }
+                    else if (error as? LAError)?.code == .passcodeNotSet { done.resume(returning: .unprotected) }
+                    else { done.resume(returning: .denied) }
                 }
             }
-            if ok { gate.recordSuccess(now: Date()) }
-            return ok ? .authorized : .denied
+            if result == .authorized { gate.recordSuccess(now: Date()) }
+            return result
         }
     }
 

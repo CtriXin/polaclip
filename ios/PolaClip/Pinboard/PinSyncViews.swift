@@ -6,7 +6,7 @@ struct PinSyncBanner: View {
     var body: some View {
         if let pending = sync.pending.first {
             VStack(alignment: .leading, spacing: 8) {
-                Text("“\(pending.name)”删除了 \(pending.records.count) 条常驻条目，是否在本机也删除？")
+                Text("“\(pending.name)”的同步将移除 \(pending.deletionCount ?? pending.records.count) 条常驻条目，是否在本机也移除？")
                 HStack {
                     Button("保留") { sync.resolve(keep: true) }
                     Button("删除", role: .destructive) { sync.resolve(keep: false) }

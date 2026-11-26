@@ -1,3 +1,7 @@
 // Shared Xcode configuration for PolaClip iOS.
 // Local developer signing overrides (gitignored) are loaded if present.
 #include? "Local.xcconfig"
+
+// The app looks up this condition only when POLACLIP_ENABLE_PIP_AUDIO=1.
+POLACLIP_PIP_AUDIO_CONDITION = $(POLACLIP_PIP_AUDIO_CONDITION_$(POLACLIP_ENABLE_PIP_AUDIO))
+POLACLIP_PIP_AUDIO_CONDITION_1 = POLACLIP_ENABLE_PIP_AUDIO

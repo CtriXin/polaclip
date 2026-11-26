@@ -1,4 +1,5 @@
 import UIKit
+import ImageIO
 import UniformTypeIdentifiers
 
 /// System share sheet → E2EE send to the sync group.
@@ -173,12 +174,14 @@ final class ShareViewController: UIViewController {
         var lastError: String?
         for provider in items.flatMap({ $0.attachments ?? [] }) {
             do {
-                if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
-                   let url = try await provider.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL {
-                    try await client.send(text: url.absoluteString, kind: "link")
+                if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                    let item = try await provider.loadItem(forTypeIdentifier: UTType.url.identifier)
+                    let url = (item as? URL) ?? (item as? String).flatMap(URL.init(string:))
+                    guard let url else { throw SharePayloadValidation.Rejection.nonWebURL }
+                    try await client.send(text: SharePayloadValidation.webURL(url).absoluteString, kind: "link")
                     sent += 1
-                } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
-                          let png = await loadPNG(from: provider) {
+                } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                    let png = try await loadPNG(from: provider)
                     try await client.send(text: "", kind: "image", data: png)
                     sent += 1
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
@@ -195,11 +198,29 @@ final class ShareViewController: UIViewController {
         return .empty
     }
 
-    private func loadPNG(from provider: NSItemProvider) async -> Data? {
-        let item = try? await provider.loadItem(forTypeIdentifier: UTType.image.identifier)
-        if let image = item as? UIImage { return image.pngData() }
-        if let url = item as? URL, let data = try? Data(contentsOf: url) { return UIImage(data: data)?.pngData() }
-        if let data = item as? Data { return UIImage(data: data)?.pngData() }
-        return nil
+    private func loadPNG(from provider: NSItemProvider) async throws -> Data {
+        guard let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true }) else {
+            throw SharePayloadValidation.Rejection.invalidImage
+        }
+        let source: CGImageSource = try await withCheckedThrowingContinuation { continuation in
+            provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
+                // The provider's temporary file is usable only during this callback.
+                do {
+                    guard let url else { throw error ?? SharePayloadValidation.Rejection.invalidImage }
+                    continuation.resume(returning: try SharePayloadValidation.imageSource(file: url))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2_048,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let png = UIImage(cgImage: image).pngData() else { throw SharePayloadValidation.Rejection.invalidImage }
+        guard png.count <= V3.maxRawBytes else { throw SharePayloadValidation.Rejection.imageTooLarge }
+        return png
     }
 }

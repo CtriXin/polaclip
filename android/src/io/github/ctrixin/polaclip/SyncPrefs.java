@@ -35,6 +35,7 @@ public final class SyncPrefs {
 
     // ------------------------------------------------------------------ v3 group credentials (sealed)
 
+    private static final GroupCredentialWrite GROUP_WRITE = new GroupCredentialWrite();
     private static volatile String[] groupCache;   // {sealed, json}
 
     /** The sealed v3 group, or null (not paired / key gone / tampered — never falls back to anything else). */
@@ -58,23 +59,19 @@ public final class SyncPrefs {
     }
 
     /** Seals {@code g} (null = delete). Never stores v3 secrets in plaintext: a Keystore failure means not persisted. */
-    public static boolean saveGroup(Context ctx, V3Sync.Group g) {
+    public static synchronized boolean saveGroup(Context ctx, V3Sync.Group g) {
         groupCache = null;
         SharedPreferences.Editor e = prefs(ctx).edit();
-        if (g == null) {
-            e.remove(KEY_GROUP).commit();
+        String json = g == null ? null : g.toJson();
+        return GROUP_WRITE.save(json, value -> KeystoreKeys.box(KeystoreKeys.ALIAS_V3_GROUP).sealToBase64(value), sealed -> {
+            if (sealed == null) return e.remove(KEY_GROUP).commit();
+            if (!e.putString(KEY_GROUP, sealed).commit()) return false;
+            groupCache = new String[]{sealed, json};
             return true;
-        }
-        try {
-            String json = g.toJson();
-            String enc = KeystoreKeys.box(KeystoreKeys.ALIAS_V3_GROUP).sealToBase64(json);
-            e.putString(KEY_GROUP, enc).commit();
-            groupCache = new String[]{enc, json};
-            return true;
-        } catch (Exception ex) {
-            return false;
-        }
+        });
     }
+
+    public static String getGroupStorageWarning() { return GROUP_WRITE.warning(); }
 
     public static boolean isPaired(Context ctx) {
         String enc = prefs(ctx).getString(KEY_GROUP, "");

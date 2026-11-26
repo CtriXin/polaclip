@@ -113,13 +113,14 @@ enum V3HTTP {
     static let maxSSELineBytes = V3.maxBody + 4096
 
     /// Reads a bounded response body (audit #7).
-    static func cappedData(for req: URLRequest, session: URLSession) async throws -> (Data, URLResponse) {
+    static func cappedData(for req: URLRequest, session: URLSession, limit: Int = maxResponseBytes) async throws -> (Data, URLResponse) {
         let (bytes, resp) = try await session.bytes(for: req)
+        guard resp.expectedContentLength <= limit else { bytes.task.cancel(); throw V3.Failure.format }
         var data = Data()
-        data.reserveCapacity(64 * 1024)
+        data.reserveCapacity(min(limit, 64 * 1024))
         for try await b in bytes {
+            guard data.count < limit else { bytes.task.cancel(); throw V3.Failure.format }
             data.append(b)
-            if data.count > maxResponseBytes { throw V3.Failure.format }
         }
         return (data, resp)
     }

@@ -29,6 +29,7 @@ swiftc -swift-version 5 -warnings-as-errors -O -o "$OUT/shared-logic-tests" \
   "$PINBOARD/PinboardModel.swift" "$PINBOARD/PinboardVault.swift" "$PINBOARD/PinboardPolicy.swift" \
   "$PINBOARD/PinboardBackup.swift" "$PINBOARD/PinboardStore.swift" "$PINBOARD/PinSyncCore.swift" "$PINBOARD/PinboardSync.swift" \
   ../PolaClip/NotSecretOverrides.swift ../PolaClip/RouteLabel.swift \
+  ../PolaClipShare/SharePayloadValidation.swift \
   TestSupport.swift TestHTTPServer.swift V3PairWindow.swift V3TestOwner.swift \
   V3VectorsTests.swift SharedLogicTests.swift PinboardTests.swift PinSyncVectorsTests.swift Track3Tests.swift V3RelayInteropTests.swift main.swift
 

@@ -215,6 +215,10 @@ public final class V3Crypto {
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
+    public static String leaveProof(byte[] wrapKey, String roomId, String deviceId, long epoch) {
+        return b64u(hmac(wrapKey, lines("POLA3-LEAVE", roomId, deviceId, Long.toString(epoch))));
+    }
+
     public static byte[] hkdfExtract(byte[] salt, byte[] ikm) { return hmac(salt, ikm); }
 
     public static byte[] hkdfExpand(byte[] prk, byte[] info, int len) {
@@ -459,6 +463,9 @@ public final class V3Crypto {
             case "otp":
                 if (!"text".equals(metaKind) || !ephemeral || mime != null) throw new V3Exception("consistency");
                 break;
+            case "leave":
+                if (o.containsKey("mime")) throw new V3Exception("consistency");
+                // Same outer framing as PinSync.
             case "pin":
                 if (!"text".equals(metaKind) || !ephemeral || mime != null) throw new V3Exception("consistency");
                 break;

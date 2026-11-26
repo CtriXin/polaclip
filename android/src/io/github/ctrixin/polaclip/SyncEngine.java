@@ -13,6 +13,8 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -34,8 +36,14 @@ public final class SyncEngine {
         public final String platform;
         public final String lanUrl;
         public final String role;
+        public final boolean relayReportedLeft;
 
         public DeviceInfo(String id, String name, String platform, String lanUrl, String role) {
+            this(id, name, platform, lanUrl, role, false);
+        }
+
+        private DeviceInfo(String id, String name, String platform, String lanUrl, String role, boolean relayReportedLeft) {
+            this.relayReportedLeft = relayReportedLeft;
             this.id = id;
             this.name = name;
             this.platform = platform == null ? "" : platform;
@@ -138,16 +146,16 @@ public final class SyncEngine {
             sync = new V3Sync(new Host(), "android", SyncPrefs.getDeviceName(appCtx), SyncPrefs.loadGroup(appCtx));
         }
         if (pinAgent == null) {
-            // §18 PinSync v1: the shadow + quarantine live in files/pinsync.pcv, sealed like the vault.
+            // §18 PinSync: the shadow + quarantine live in files/pinsync.pcv, sealed like the vault.
             final File pinFile = new File(appCtx.getFilesDir(), "pinsync.pcv");
             final SecretBox box = KeystoreKeys.boxGuarded(KeystoreKeys.ALIAS_STORE, pinFile.isFile());
             pinAgent = new PinSyncAgent(
                     (body, target) -> {
                         V3Sync s = sync;
                         V3Sync.Group g = s == null ? null : s.group();
-                        if (g == null || !pinAgent.hasIdentity(g.deviceId))
+                        if (g == null || !pinAgent.hasIdentity(g.deviceId) || !pinAgent.matchesEpoch(g.epoch))
                             return new V3Sync.SendResult(V3Sync.Outcome.FAILED, null, null);
-                        return s.sendControl("pin", body, target);
+                        return s.sendControl(g, "pin", body, target);
                     },
                     new PinSyncAgent.Persister() {
                         @Override public byte[] load() {
@@ -191,17 +199,28 @@ public final class SyncEngine {
                         }
                         @Override public void log(String m) { logDiag(m); }
                     }, () -> SyncPrefs.isOutboundSyncEnabled(appCtx) && currentGroup() != null && !store.isLocked(),
-                    () -> SyncPrefs.isPinSyncSecrets(appCtx));
-            final PinSyncAgent createdAgent = pinAgent;
-            pinIo.execute(() -> {
-                V3Sync.Group g = currentGroup();
-                PinboardStore st = store;
-                if (g != null && !st.isLocked()) createdAgent.setSelf(g.deviceId, sync.deviceName);
-                createdAgent.restore(st.pinSyncRecords());
-                createdAgent.setK(SyncPrefs.isPinSyncSecrets(appCtx), System.currentTimeMillis());
-                pinSyncImport(st);
-            });
+                    () -> SyncPrefs.isPinSyncSecrets(appCtx), () -> !store.isLocked());
+            pinIo.execute(() -> pinSyncImport(store));
+        } else if (currentGroup() != null && !store.isLocked() && !pinAgent.isRestored()) {
+            pinIo.execute(() -> pinSyncImport(store));
         }
+    }
+
+    void onPinboardUnlocked() {
+        pinIo.execute(() -> pinSyncImport(store));
+    }
+
+    private Set<String> onlinePinPeers(V3Sync sync) {
+        Set<String> present = new HashSet<>();
+        for (V3Sync.Device device : sync.onlineDevices()) present.add(device.id);
+        return present;
+    }
+
+    private void updatePinPeers(PinSyncAgent agent, V3Sync.Group group, Set<String> present,
+                                boolean connected, long now) {
+        Set<String> active = new HashSet<>();
+        for (V3Crypto.RosterEntry entry : group.roster) if (!entry.deviceId.equals(group.deviceId)) active.add(entry.deviceId);
+        agent.updatePeers(group.epoch, active, present, connected, now);
     }
 
     /** Diff the pinboard into the PinSync shadow (queues the debounced delta push, §18.8.4). */
@@ -210,8 +229,12 @@ public final class SyncEngine {
         V3Sync s = sync;
         V3Sync.Group g = s == null ? null : s.group();
         if (a == null || g == null || st.isLocked()) return;
+        long now = System.currentTimeMillis();
         a.setSelf(g.deviceId, s.deviceName);
-        a.importLocal(st.pinSyncRecords(), System.currentTimeMillis());
+        updatePinPeers(a, g, onlinePinPeers(s), s.connected, now);
+        a.restore(st.pinSyncRecords());
+        a.setK(SyncPrefs.isPinSyncSecrets(appCtx), now);
+        a.importLocal(st.pinSyncRecords(), now);
     }
 
     private static boolean isSealedFile(File f) {
@@ -291,14 +314,15 @@ public final class SyncEngine {
             if (!"pin".equals(kind)) return;
             PinSyncAgent a = pinAgent;
             if (a == null) return;
-            V3Sync.Group receivedIn = currentGroup();
-            if (receivedIn == null) return;
             pinIo.execute(() -> {
-                V3Sync.Group current = currentGroup();
-                if (current != null && current.deviceId.equals(receivedIn.deviceId)
-                        && current.epoch == receivedIn.epoch && !store.isLocked()) {
-                    a.onMessage(raw, s.id, s.name, instanceId, directed, System.currentTimeMillis());
-                }
+                V3Sync engine = sync;
+                V3Sync.Group current = engine == null ? null : engine.group();
+                if (current == null || !current.roomId.equals(s.roomId) || current.epoch != s.epoch
+                        || !current.inRoster(s.id) || store.isLocked()) return;
+                if (!a.isRestored() || !a.hasIdentity(current.deviceId)) pinSyncImport(store);
+                long now = System.currentTimeMillis();
+                updatePinPeers(a, current, onlinePinPeers(engine), engine.connected, now);
+                a.onMessage(raw, s.id, s.name, instanceId, directed, now);
             });
         }
 
@@ -318,11 +342,13 @@ public final class SyncEngine {
             PinSyncAgent a = pinAgent;
             V3Sync.Group g = s == null ? null : s.group();
             if (a != null && g != null) {
+                Set<String> present = onlinePinPeers(s);
+                boolean connected = s.connected;
                 pinIo.execute(() -> {
                     V3Sync.Group current = currentGroup();
                     if (current == null || !current.deviceId.equals(g.deviceId) || store.isLocked()) return;
-                    if (!a.hasIdentity(current.deviceId)) pinSyncImport(store);
-                    a.onEpoch(current.epoch, System.currentTimeMillis());
+                    if (!a.isRestored() || !a.hasIdentity(current.deviceId)) pinSyncImport(store);
+                    else updatePinPeers(a, current, present, connected, System.currentTimeMillis());
                 });
             }
             notifyListeners();
@@ -472,6 +498,21 @@ public final class SyncEngine {
         if (s == null) return out;
         for (V3Sync.Device d : s.onlineDevices()) out.add(new DeviceInfo(d.id, d.name, d.platform, d.lanUrl, d.role));
         return out;
+    }
+
+    public List<DeviceInfo> getSettingsDevices() {
+        List<DeviceInfo> devices = getOnlineDevices();
+        V3Sync s = sync;
+        V3Sync.Group g = s == null ? null : s.group();
+        if (g == null || !g.isOwner()) return devices;
+        java.util.Set<String> reported = s.relayReportedLeft();
+        devices.removeIf(d -> reported.contains(d.id));
+        for (V3Crypto.RosterEntry entry : g.roster) {
+            if (reported.contains(entry.deviceId)) {
+                devices.add(new DeviceInfo(entry.deviceId, entry.name, entry.platform, "", entry.role, true));
+            }
+        }
+        return devices;
     }
 
     public PinboardStore store() {

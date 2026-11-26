@@ -567,6 +567,7 @@ namespace PolaClip
                 case "text": if (metaKind != "text" || mime != null) throw new V3Exception("inner"); break;
                 case "otp": if (metaKind != "text" || !ephemeral || mime != null) throw new V3Exception("inner"); break;
                 // §18.2 PinSync carriage: text meta_kind, ephemeral, no mime.
+                case "leave":
                 case "pin": if (metaKind != "text" || !ephemeral || mime != null) throw new V3Exception("inner"); break;
                 case "image": if (metaKind != "image" || !Contains(ImageMimes, mime)) throw new V3Exception("inner"); break;
                 default: throw new V3Exception("inner");
@@ -790,6 +791,11 @@ namespace PolaClip
         public static string LanHelloProof(byte[] groupMac, string roomId, string deviceId, string n)
         {
             return B64u(Hmac(groupMac, Lines("POLA3-LAN-HELLO", roomId, deviceId, n)));
+        }
+
+        public static string LeaveProof(byte[] wrapKey, string roomId, string deviceId, uint epoch)
+        {
+            return B64u(Hmac(wrapKey, Lines("POLA3-LEAVE", roomId, deviceId, Dec(epoch))));
         }
 
         public static string MdnsTag(byte[] groupMac, string roomId, long unix)

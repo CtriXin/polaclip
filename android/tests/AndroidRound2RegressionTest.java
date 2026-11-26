@@ -44,6 +44,10 @@ public final class AndroidRound2RegressionTest {
         require(owner.handleEvent("devices", MiniJson.stringify(Map.of("left", PEER, "devices", Collections.emptyList())), null, true));
         require(before.equals(owner.group().toJson()));
         require(owner.group().activeMembers().size() == 1 && owner.group().inRoster(PEER));
+        require(owner.relayReportedLeft().equals(java.util.Set.of(PEER)));
+        owner.handleEvent("devices", MiniJson.stringify(Map.of("devices", List.of(Map.of("device_id", PEER, "online", true)))),
+                null, true);
+        require(owner.relayReportedLeft().isEmpty());
     }
 
     private static V3Sync v3(boolean owner) {
@@ -120,7 +124,12 @@ public final class AndroidRound2RegressionTest {
                 targets.add(target);
                 return new V3Sync.SendResult(V3Sync.Outcome.SENT, null, null);
             }, this, (delay, work) -> tasks.add(work), this, outbound::get);
-            if (paired) agent.setSelf(SELF, "Self");
+            if (paired) {
+                agent.setSelf(SELF, "Self");
+                agent.updatePeers(1, java.util.Set.of(PEER), java.util.Set.of(PEER), true, now);
+                sent.clear();
+                targets.clear();
+            }
             return agent;
         }
 
@@ -157,7 +166,7 @@ public final class AndroidRound2RegressionTest {
         f.outbound.set(false);
         PinSyncAgent agent = f.create(true);
         agent.restore();
-        agent.onEpoch(1, f.now);
+        agent.updatePeers(1, java.util.Set.of(PEER), java.util.Set.of(PEER), true, f.now);
         Map<String, Object> local = PinSyncCore.state();
         PinSyncCore.list(local, "i").add(item(1, f.now, false));
         agent.importLocal(local, f.now);
@@ -168,7 +177,7 @@ public final class AndroidRound2RegressionTest {
         f.drainScheduled();
         require(f.sent.isEmpty());
         f.outbound.set(true);
-        agent.onEpoch(2, f.now);
+        agent.updatePeers(2, java.util.Set.of(PEER), java.util.Set.of(PEER), true, f.now);
         f.receive(agent, PinSyncCore.newDigestMsg(empty, false), false);
         f.receive(agent, want(1), true);
         f.drainScheduled();
@@ -228,7 +237,7 @@ public final class AndroidRound2RegressionTest {
         require(f.store.pinCount() == 0);
     }
 
-    static void testIndexDiffPropagatesFloorAndAcceptsLegacyTuple() {
+    static void testIndexDiffPropagatesFloorWithV2Tuples() {
         Fixture f = new Fixture();
         PinSyncAgent agent = f.create(true);
         Map<String, Object> local = PinSyncCore.state();
@@ -236,7 +245,8 @@ public final class AndroidRound2RegressionTest {
         agent.importLocal(local, f.now);
         Map<String, Object> oldIndex = PinSyncCore.newIndexMsg(PinSyncCore.state(), "c");
         oldIndex.remove("f");
-        oldIndex.put("i", List.of(List.of(id(1), f.now - 11, PEER, 0L), List.of(id(2), f.now - 9, PEER, 0L)));
+        String hash = PinSyncCore.contentHash(item(2, f.now, false), "i");
+        oldIndex.put("i", List.of(List.of(id(1), f.now - 11, PEER, 0L, hash), List.of(id(2), f.now - 9, PEER, 0L, hash)));
         f.receive(agent, oldIndex, true);
         Map<String, Object> reply = f.sent.get(f.sent.size() - 1);
         require(PinSyncCore.floor(reply, "c") == f.now - 10);
@@ -278,7 +288,10 @@ public final class AndroidRound2RegressionTest {
         require(store.importVault(blob, pw) && store.save());
         store = new PinboardStore(file, new SecretBox(() -> new SecretKeySpec(new byte[32], "AES")));
         require(store.pinCount() == 400 && store.groups().size() == 14);
-        require(store.group(id(1013)) == null && store.unpin(id(1)) && !store.unpin(id(401)));
+        Map<String, Object> ranked = MiniJson.asObject(PinSyncCore.merge(
+                PinSyncCore.state(), incoming, f.now, true).get("state"));
+        for (Map<String, Object> g : PinSyncCore.list(ranked, "g")) require(store.group(PinSyncCore.str(g, "id")) != null);
+        for (Map<String, Object> i : PinSyncCore.list(ranked, "i")) require(store.unpin(PinSyncCore.str(i, "id")));
         require(PinSyncCore.floor(store.pinSyncRecords(), "c") == f.now - 10
                 && PinSyncCore.floor(store.pinSyncRecords(), "k") == f.now - 5);
     }
@@ -354,7 +367,7 @@ public final class AndroidRound2RegressionTest {
         tests.put("testLocalKDisabledBlocksSecretProactiveAndWantReplies", AndroidRound2RegressionTest::testLocalKDisabledBlocksSecretProactiveAndWantReplies);
         tests.put("testPinSyncAgentRestoreDoesNotClearPinsWhenUnpaired", AndroidRound2RegressionTest::testPinSyncAgentRestoreDoesNotClearPinsWhenUnpaired);
         tests.put("testLeaveGroupDoesNotResurrectDeletedItemsFromShadow", AndroidRound2RegressionTest::testLeaveGroupDoesNotResurrectDeletedItemsFromShadow);
-        tests.put("testIndexDiffPropagatesFloorAndAcceptsLegacyTuple", AndroidRound2RegressionTest::testIndexDiffPropagatesFloorAndAcceptsLegacyTuple);
+        tests.put("testIndexDiffPropagatesFloorWithV2Tuples", AndroidRound2RegressionTest::testIndexDiffPropagatesFloorWithV2Tuples);
         tests.put("testDeltaBatchLimitAndFloorDeleteQuarantine", AndroidRound2RegressionTest::testDeltaBatchLimitAndFloorDeleteQuarantine);
         tests.put("testPinSyncFloorsPersistAndVaultImportAppliesCaps", AndroidRound2RegressionTest::testPinSyncFloorsPersistAndVaultImportAppliesCaps);
         tests.put("testNotSecretOverrideUsesDeviceKeyAndRemovesLegacyHashes", AndroidRound2RegressionTest::testNotSecretOverrideUsesDeviceKeyAndRemovesLegacyHashes);

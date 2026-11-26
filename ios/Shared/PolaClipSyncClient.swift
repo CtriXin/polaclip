@@ -131,7 +131,7 @@ final class PolaClipSyncClient: ObservableObject {
         engine.$stopReason.sink { [weak self] reason in
             guard let self else { return }
             self.authProblem = reason
-            if reason != nil { self.clearLocalHistory() }
+            if V3SyncEngine.clearsHistory(for: reason) { self.clearLocalHistory() }
         }.store(in: &bag)
         engine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
         engine.onText = { [weak self] text, s in self?.ingest(kind: "text", text: text, image: nil, mime: nil, sender: s) }
@@ -144,6 +144,7 @@ final class PolaClipSyncClient: ObservableObject {
     var isPaired: Bool { engine.isPaired }
     /// v3 groups are always end-to-end encrypted.
     var isE2EE: Bool { engine.isPaired }
+    var relayReportedLeft: Set<String> { engine.relayReportedLeft }
     var group: V3GroupState? { engine.group }
     var deviceID: String { engine.group?.deviceID ?? "" }
     var joinerSAS: String? { engine.joinerSAS }
@@ -206,11 +207,8 @@ final class PolaClipSyncClient: ObservableObject {
 
     /// Pause outbound pushes from this iPhone without leaving the sync group or deleting keys (default on).
     var outboundSyncEnabled: Bool {
-        get {
-            if defaults.object(forKey: Self.outboundSyncEnabledKey) == nil { return true }
-            return defaults.bool(forKey: Self.outboundSyncEnabledKey)
-        }
-        set { defaults.set(newValue, forKey: Self.outboundSyncEnabledKey); objectWillChange.send() }
+        get { engine.outboundSyncEnabled }
+        set { engine.outboundSyncEnabled = newValue }
     }
 
     /// Strip Markdown formatting by default on copy (1:1 parity with Android `22a366b`).
@@ -255,13 +253,11 @@ final class PolaClipSyncClient: ObservableObject {
     func cancelJoin() { engine.cancelJoin() }
 
     /// Leaves the group (`POST devices/leave`) and deletes every local key (§6.6, §12).
-    func unpair() {
-        clearLocalHistory()
-        Task { await engine.leave() }
-    }
+    func unpair() async -> V3SyncEngine.LeaveResult { await engine.leave() }
+    var isLeaving: Bool { engine.isLeaving }
 
     private func clearLocalHistory() {
-        PolaClipSharedStore.wipe()
+        PolaClipSharedStore.wipe(defaults: defaults)
         clips.removeAll()
         imageCache.clearAll()
         burnOTP()

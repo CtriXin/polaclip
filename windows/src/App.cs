@@ -75,7 +75,7 @@ namespace PolaClip
             pinboard.Changed += delegate { Dispatch(drawer.Refresh); };
             ApplyPinboardRetention();
             sync.LoadPinReplica(pinboard.SyncSnapshot());
-            pinboard.ReplicaReset += () => sync.LoadPinReplica(pinboard.SyncSnapshot());
+            sync.BindPinReplicaEvents(pinboard);
             pinboard.Changed += () =>
             {
                 if (!pinboard.IsLocked) sync.PinStoreChanged(pinboard.SyncSnapshot());
@@ -424,6 +424,7 @@ namespace PolaClip
             SettingsWindow.ShowSingleton(this, tab);
         }
 
+#if DEBUG
         /// Live WPF UI smoke test: exercises Drawer (Top x2 + Side x2 + Refresh) and all 4 Settings tabs.
         public string RunUiSelfTest()
         {
@@ -450,6 +451,7 @@ namespace PolaClip
                 SettingsWindow.ShowSingleton(this, t);
             return "UI_OK: Drawer(Top x2 + Side x1) + Settings(4 tabs) passed with 0 exceptions";
         }
+#endif
 
         // ------------------------------------------------------------------ clipboard in / out
 
@@ -832,6 +834,7 @@ namespace PolaClip
                 return;
             }
 
+#if DEBUG
             if (args != null && args.Length > 0 && args[0] == "--selftest-ui")
             {
                 Screens.Init();
@@ -862,6 +865,7 @@ namespace PolaClip
                 return;
             }
 
+#endif
             bool openSettingsOnStart = args != null && args.Any(a => string.Equals(a, "--settings", StringComparison.OrdinalIgnoreCase));
             bool first;
             // Falbe audit #6: session-scoped Local\ mutex

@@ -42,6 +42,8 @@ final class V3SyncEngine: ObservableObject {
     @Published private(set) var group: V3GroupState?
     @Published private(set) var state: ConnState = .idle
     @Published private(set) var peers: [Peer] = []
+    @Published private(set) var relayReportedLeft: Set<String> = []
+    @Published private(set) var isLeaving = false
     @Published private(set) var relayLimits: RelayLimits?
     /// §11.1 「跨网络暂不可用」: relay unreachable, LAN only.
     @Published private(set) var crossNetworkUnavailable = false
@@ -62,10 +64,19 @@ final class V3SyncEngine: ObservableObject {
     var onEphemeral: ((String, TimeInterval, Bool, Sender) -> Void)?
     var onControl: ((String, Data, Sender) -> Void)?
 
+    var onOutboundSyncResumed: (() -> Void)?
+
     nonisolated static let outboundSyncEnabledKey = "outboundSyncEnabled"
 
     var outboundSyncEnabled: Bool {
-        defaults.object(forKey: Self.outboundSyncEnabledKey) == nil || defaults.bool(forKey: Self.outboundSyncEnabledKey)
+        get { defaults.object(forKey: Self.outboundSyncEnabledKey) == nil || defaults.bool(forKey: Self.outboundSyncEnabledKey) }
+        set {
+            let wasEnabled = outboundSyncEnabled
+            guard wasEnabled != newValue else { return }
+            defaults.set(newValue, forKey: Self.outboundSyncEnabledKey)
+            objectWillChange.send()
+            if newValue { onOutboundSyncResumed?() }
+        }
     }
 
     func sendControl(kind: String, raw: Data, target: String? = nil,
@@ -146,6 +157,7 @@ final class V3SyncEngine: ObservableObject {
         group = nil
         peers = []
         rawDevices = []
+        relayReportedLeft = []
         replay = V3ReplayGuard()
         dedup = V3ContentDedup()
         lastSentSHA = nil
@@ -299,7 +311,7 @@ final class V3SyncEngine: ObservableObject {
         switch ev.type {
         case "ready":
             if let ts = V3.int(o?["server_ts"]) { clock.update(serverTs: ts, sent: Date(), received: Date()) }
-            updateDevices(o?["devices"])
+            updateDevices(o?["devices"], left: viaRelay ? o?["left"] : nil)
             let e2 = V3.int(o?["epoch"]) ?? Int64(g.epoch), rev = V3.int(o?["roster_rev"]) ?? Int64(g.rosterRev)
             // §4.6-2: offline catch-up — mailbox before any clip / history.
             if e2 > Int64(g.epoch) || rev > Int64(g.rosterRev) {
@@ -313,7 +325,7 @@ final class V3SyncEngine: ObservableObject {
             if let id = o?["id"] as? String { lastStreamID = id }
             await receiveAsync(ev.data, via: viaRelay ? .relay : .lanHub)
         case "devices":
-            updateDevices(o?["devices"])
+            updateDevices(o?["devices"], left: viaRelay ? o?["left"] : nil)
         case "mailbox":
             let before = g.epoch
             await fetchMailbox(ep)
@@ -330,14 +342,23 @@ final class V3SyncEngine: ObservableObject {
                 if !g.hub.isEmpty { reconnectImmediately = true }
                 return false
             }
-            wipe(reason: reason == "left" ? "已退出同步组" : Self.kickedMessage)
+            if reason == "left" || reason == "kicked" {
+                wipe(reason: reason == "left" ? Self.leftMessage : Self.kickedMessage)
+            } else {
+                stopReason = Self.badCredentials
+                lastActionMessage = Self.badCredentials
+            }
             return false
         default: break
         }
         return true
     }
 
-    private func updateDevices(_ raw: Any?) {
+    func updateDevices(_ raw: Any?, left: Any?) {
+        if let id = left as? String, id != group?.ownerDeviceID,
+           group?.roster.contains(where: { $0.deviceID == id }) == true {
+            relayReportedLeft.insert(id)
+        }
         guard let arr = raw as? [Any] else { return }
         rawDevices = arr.compactMap {
             guard let d = $0 as? V3.JSONObject, let id = d["device_id"] as? String, V3.isHex32(id) else { return nil }
@@ -349,6 +370,7 @@ final class V3SyncEngine: ObservableObject {
     /// Names come only from the owner-issued roster; relay `role` is untrusted (§6.5).
     private func rebuildPeers() {
         guard let g = group, let k = try? g.groupKeys() else { peers = []; return }
+        relayReportedLeft.formIntersection(g.roster.map(\.deviceID))
         var online: [String: String] = [:]
         for d in rawDevices where d.online { online[d.id] = d.hint }
         if rawDevices.isEmpty, !g.hub.isEmpty, state == .connected { online[g.ownerDeviceID] = "" }
@@ -434,6 +456,8 @@ final class V3SyncEngine: ObservableObject {
             return
         }
         guard replay.accept(sender: e.senderDeviceID, instance: e.instanceID, seq: e.seq) else { return }   // §4.6-4
+        // The iOS engine is a member and does not hold owner credentials (§6.6).
+        guard h.kind != "leave" else { return }
         let sender = Sender(deviceID: e.senderDeviceID, name: r.name, platform: r.platform)
         if !["otp", "text", "image"].contains(h.kind) {
             guard e.ephemeral else { return }
@@ -755,6 +779,7 @@ final class V3SyncEngine: ObservableObject {
         stop()
         PolaClipSharedStore.wipe(defaults: defaults)
         group = g
+        relayReportedLeft = []
         replay = V3ReplayGuard()
         dedup = V3ContentDedup()
         lastSentSHA = nil
@@ -769,10 +794,65 @@ final class V3SyncEngine: ObservableObject {
 
     // MARK: Leave (§6.6)
 
-    func leave() async {
-        let endpoint = group.flatMap(controlEndpoint)
-        wipe(reason: "已退出同步组并删除本机密钥")
-        if let endpoint { _ = try? await endpoint.call("POST", "devices/leave", body: Data("{}".utf8), timeout: 6) }
+    nonisolated static let leftMessage = "已退出同步组并删除本机密钥"
+    nonisolated static let leaveFailed = "未能退出同步组。本机密钥已保留，请检查网络后重试。"
+
+    nonisolated static func clearsHistory(for reason: String?) -> Bool {
+        reason == kickedMessage || reason == leftMessage
+    }
+
+    enum LeaveResult: Equatable { case left, failed, inProgress }
+
+    @discardableResult
+    func leave() async -> LeaveResult {
+        guard !isLeaving else { return .inProgress }
+        guard let original = group else { return .left }
+        isLeaving = true
+        defer { isLeaving = false }
+        func failed() -> LeaveResult {
+            lastActionMessage = Self.leaveFailed
+            return .failed
+        }
+        func sameMembership(_ current: V3GroupState?) -> Bool {
+            current?.roomID == original.roomID && current?.deviceID == original.deviceID
+                && current?.deviceSecret == original.deviceSecret
+        }
+        func finished() -> LeaveResult {
+            if sameMembership(group) { wipe(reason: Self.leftMessage) }
+            return .left
+        }
+
+        do {
+            // Use the same endpoint for both operations. Queue the owner-directed
+            // control before revoking the credentials required to send it.
+            for _ in 0..<2 {
+                guard let g = group, sameMembership(g), let ep = controlEndpoint(g) else { return failed() }
+                let proof = V3.leaveProof(wrapKey: try g.deviceKeys().wrap, roomID: g.roomID, deviceID: g.deviceID, epoch: g.epoch)
+                let raw = try JSONSerialization.data(withJSONObject: ["v": 3, "device_id": g.deviceID, "epoch": g.epoch, "proof": proof])
+                let envelope = try makeEnvelope(kind: "leave", mime: nil, raw: raw, target: g.ownerDeviceID, ttl: 60)
+                let sent = try await ep.call("POST", "clip", body: envelope.marshal(), timeout: 8)
+                if sent.status == 409, sent.error == "stale_epoch" {
+                    await fetchMailbox(ep)
+                    if group == nil { return .left }
+                    guard sameMembership(group), group?.epoch != g.epoch else { return failed() }
+                    continue
+                }
+                let alreadyRevoked = sent.status == 403 && sent.error == "revoked"
+                guard sent.status == 200 || alreadyRevoked else { return failed() }
+                if alreadyRevoked {
+                    _ = try? await ep.call("POST", "devices/leave", body: Data("{}".utf8), timeout: 8)
+                    return finished()
+                }
+                let response = try await ep.call("POST", "devices/leave", body: Data("{}".utf8), timeout: 8)
+                if response.status == 200 || response.status == 403 && response.error == "revoked" {
+                    return finished()
+                }
+                return failed()
+            }
+        } catch {
+            if group == nil && Self.clearsHistory(for: stopReason) { return .left }
+        }
+        return failed()
     }
 
     // MARK: Test hooks

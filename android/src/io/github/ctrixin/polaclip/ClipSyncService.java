@@ -21,7 +21,6 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.util.Locale;
 
 public final class ClipSyncService extends Service {
     public static final String ACTION_PUSH_NOW = "io.github.ctrixin.polaclip.PUSH_NOW";
@@ -97,24 +96,25 @@ public final class ClipSyncService extends Service {
     private void scanLatestScreenshotAsync() {
         new Thread(() -> {
             if (!SyncPrefs.isAutoSyncScreenshots(this) || !SyncPrefs.isEnabled(this) || !SyncPrefs.isOutboundSyncEnabled(this)) return;
-            String[] proj = Build.VERSION.SDK_INT >= 29
-                    ? new String[]{MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.MIME_TYPE, MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.RELATIVE_PATH, MediaStore.Images.Media.SIZE}
-                    : new String[]{MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.MIME_TYPE, MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.DATA, MediaStore.Images.Media.SIZE};
+            boolean relative = Build.VERSION.SDK_INT >= 29;
+            String[] proj = {MediaStore.Images.Media._ID, MediaStore.Images.Media.MIME_TYPE,
+                    MediaStore.Images.Media.DATE_ADDED,
+                    relative ? MediaStore.Images.Media.RELATIVE_PATH : MediaStore.Images.Media.DATA,
+                    MediaStore.Images.Media.BUCKET_DISPLAY_NAME, MediaStore.Images.Media.SIZE};
             try (Cursor c = getContentResolver().query(
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, null, null,
                     MediaStore.Images.Media.DATE_ADDED + " DESC")) {
                 if (c == null || !c.moveToFirst()) return;
                 long id = c.getLong(0);
                 if (id == lastScreenshotMediaId) return;
-                String name = c.getString(1);
-                String mime = c.getString(2);
-                long addedSec = c.getLong(3);
-                String path = c.getString(4);
+                String mime = c.getString(1);
+                long addedSec = c.getLong(2);
+                String path = c.getString(3);
+                String album = c.getString(4);
                 long size = c.getLong(5);
                 long nowSec = System.currentTimeMillis() / 1000L;
                 if (Math.abs(nowSec - addedSec) > 15) return;
-                String hay = ((path == null ? "" : path) + "/" + (name == null ? "" : name)).toLowerCase(Locale.ROOT);
-                if (!hay.contains("screenshot") && !hay.contains("截屏") && !hay.contains("截图")) return;
+                if (!ScreenshotSource.matches(path, relative, album)) return;
                 if (size <= 0 || size > V3Crypto.MAX_RAW_BYTES) return;
                 lastScreenshotMediaId = id;
                 Uri itemUri = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, String.valueOf(id));

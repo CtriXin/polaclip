@@ -237,6 +237,8 @@ struct V3Joiner {
         secret = mode == "invite" ? (inviteToken ?? Data()) : Data()
     }
 
+    static let maxResponseBytes = 64 * 1024
+
     private func request(_ t: Transport, _ method: String, _ suffix: String, body: Data?) async throws -> (Int, Data) {
         guard let url = URL(string: t.pairBase + suffix) else { throw V3.Failure.format }
         var r = URLRequest(url: url)
@@ -245,7 +247,7 @@ struct V3Joiner {
         r.assumesHTTP3Capable = false
         if let body { r.httpBody = body; r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let s = t.slotToken { r.setValue(V3.b64u(s), forHTTPHeaderField: "X-Pola-Slot-Token") }
-        let (d, resp) = try await t.session.data(for: r)
+        let (d, resp) = try await V3HTTP.cappedData(for: r, session: t.session, limit: Self.maxResponseBytes)
         return ((resp as? HTTPURLResponse)?.statusCode ?? 0, d)
     }
 

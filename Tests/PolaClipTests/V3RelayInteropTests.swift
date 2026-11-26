@@ -270,7 +270,17 @@ final class V3RelayInteropTests: XCTestCase {
         let r6 = await owner.send(kind: "text", mime: nil, raw: Data("after rotation".utf8), target: nil)
         XCTAssertEqual(r6, .sent(.e2eeRelay))
         try await until("survivor got post-rotation text") { ownerSentToSurvivor.contains("after rotation") }
-        print("V3RelayInteropTests: private profile — pairing, text/image/otp, LAN, kick+rekey OK")
+        // A member voluntarily leaving over the relay rotates the owner once.
+        survivor.lanDirectEnabled = false
+        let departedID = survivor.deviceID
+        let ownerEpoch = try XCTUnwrap(owner.group?.epoch)
+        await survivor.leaveGroup()
+        XCTAssertNil(survivor.group)
+        try await until("owner rotated after the member left") { owner.group?.epoch == ownerEpoch + 1 }
+        XCTAssertFalse(owner.group?.roster.contains { $0.deviceID == departedID } ?? true)
+        XCTAssertFalse(owner.relayReportedLeft.contains(departedID))
+        XCTAssertEqual(ownerTexts.filter { $0.contains("\"proof\"") }, [])
+        print("V3RelayInteropTests: private profile — pairing, text/image/otp, LAN, kick+rekey, authenticated leave OK")
     }
 
     // MARK: 5 public profile: pre-check + 429 quota without retry

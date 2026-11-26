@@ -211,6 +211,71 @@ static class PinSyncVectorsTests
         Special(root);
         Wire(root);
         Vault(root);
+        TestWindowsPinSyncIndexIgnoresFutureFloor();
+        TestWindowsPinSyncBulkGateCountsSlidingWindow();
+        TestWindowsPinSyncBulkGateHoldsCapDisplacement();
         return failures;
     }
+    static PinSyncCore.Item SampleItem(int id, long rev)
+    {
+        return new PinSyncCore.Item { Id = "10000000-0000-4000-8000-" + id.ToString("x12"),
+            Rev = rev, By = PinSyncCore.SystemBy, Gid = "common", Text = "pin " + id };
+    }
+
+    static void TestWindowsPinSyncIndexIgnoresFutureFloor()
+    {
+        long now = 1000;
+        var engine = new PinSyncEngine { NowMs = () => now };
+        var record = SampleItem(1, now);
+        engine.LoadReplica(new PinSyncCore.State { I = new List<PinSyncCore.Item> { record } });
+        var sent = new List<PinSyncCore.Msg>();
+        engine.SendRaw = (body, peer, lanOnly) => { sent.Add(PinSyncCore.ParseBody(body)); return new PinSendOutcome(); };
+        var index = PinSyncCore.IndexMessage(new PinSyncCore.State { Fc = now + PinSyncCore.FutureSkewMs + 1 }, "c");
+        engine.HandleMessage(V3.RandomHex32(), "index", V3.Utf8(index));
+        engine.Tick();
+        Check(sent.Count == 1 && sent[0].T == "delta" && sent[0].I.Single().Id == record.Id && engine.State.Fc == 0,
+            "PinSync TestWindowsPinSyncIndexIgnoresFutureFloor");
+    }
+
+    static void TestWindowsPinSyncBulkGateCountsSlidingWindow()
+    {
+        long now = 1000;
+        var engine = new PinSyncEngine { NowMs = () => now };
+        var local = new PinSyncCore.State { I = Enumerable.Range(1, 12).Select(id => SampleItem(id, 1)).ToList() };
+        engine.LoadReplica(local);
+        string member = V3.RandomHex32();
+        var first = local.I.Take(4).Select(it => PinSyncCore.Tombstone(it, 2, member)).ToList();
+        var second = local.I.Skip(4).Take(2).Select(it => PinSyncCore.Tombstone(it, 2, member)).ToList();
+        Action<List<PinSyncCore.Item>> deliver = records =>
+            engine.HandleMessage(member, "delta", V3.Utf8(PinSyncCore.DeltaMessage(null, records, null, null, false)));
+        deliver(first);
+        now += PinSyncCore.BulkGateWindowMs;
+        deliver(second);
+        bool held = engine.BulkGatePending && engine.BulkGateCount == 2 && engine.State.I.Count(it => !it.Del) == 8;
+        engine.ResolveBulkGate(false);
+        now++;
+        deliver(second.Select(it => PinSyncCore.Tombstone(it, now + 1, member)).ToList());
+        Check(held && !engine.BulkGatePending && engine.State.I.Count(it => !it.Del) == 6,
+            "PinSync TestWindowsPinSyncBulkGateCountsSlidingWindow");
+    }
+
+    static void TestWindowsPinSyncBulkGateHoldsCapDisplacement()
+    {
+        var local = new PinSyncCore.State { I = Enumerable.Range(1, 400).Select(id => SampleItem(id, 1)).ToList() };
+        var incoming = new PinSyncCore.State { I = Enumerable.Range(401, 101).Select(id => SampleItem(id, 2)).ToList() };
+        var result = PinSyncCore.ApplyBatch(local, incoming, 1000, false);
+        var engine = new PinSyncEngine { NowMs = () => 1000 };
+        engine.LoadReplica(local);
+        int oversized;
+        string peer = V3.RandomHex32();
+        foreach (var body in PinSyncCore.ChunkDelta(null, incoming.I, null, null, PinSyncCore.MaxMsgBytes, out oversized))
+            engine.HandleMessage(peer, "cap", V3.Utf8(body));
+        bool showsCapOnlyHold = engine.BulkGatePending && engine.BulkGateCount == 101 &&
+            engine.State.I.Select(it => it.Id).SequenceEqual(local.I.Select(it => it.Id));
+        engine.ResolveBulkGate(true);
+        Check(result.Triggered && result.Deletions == 101 && result.Quarantined.Count == 0 &&
+            showsCapOnlyHold && !engine.BulkGatePending && incoming.I.All(it => engine.State.FindItem(it.Id) != null),
+            "PinSync TestWindowsPinSyncBulkGateHoldsCapDisplacement");
+    }
+
 }

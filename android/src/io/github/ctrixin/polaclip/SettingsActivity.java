@@ -1065,12 +1065,14 @@ public final class SettingsActivity extends Activity {
         TextView bRetry = lockChip("重试加载");
         bRetry.setOnClickListener(v -> {
             boolean ok = SyncEngine.get().store().retry();
+            if (ok) SyncEngine.get().onPinboardUnlocked();
             Toast.makeText(this, ok ? "已解锁" : "仍无法读取：" + SyncEngine.get().store().getLockReason(), Toast.LENGTH_LONG).show();
             refreshUi();
         });
         TextView bRestore = lockChip("从备份恢复");
         bRestore.setOnClickListener(v -> {
             boolean ok = SyncEngine.get().store().restoreFromBackup();
+            if (ok) SyncEngine.get().onPinboardUnlocked();
             Toast.makeText(this, ok ? "已从备份恢复" : "没有可用备份或备份同样不可读", Toast.LENGTH_LONG).show();
             refreshUi();
         });
@@ -1617,11 +1619,12 @@ public final class SettingsActivity extends Activity {
         statusView.setTextColor(eng.isConnected() ? ui.green() : ui.muted());
 
         String revoked = SyncPrefs.getRevokedNote(this);
+        String storageWarning = SyncPrefs.getGroupStorageWarning();
 
         // Tab indicator dots: only badge Tab 0 when auth is revoked (never a misleading green dot when online)
         if (tabDots != null && tabDots.length >= 2) {
             tabDots[TAB_CONNECT].setBackground(ui.dot(Ui.DANGER));
-            tabDots[TAB_CONNECT].setVisibility(!revoked.isEmpty() ? View.VISIBLE : View.GONE);
+            tabDots[TAB_CONNECT].setVisibility((!revoked.isEmpty() || !storageWarning.isEmpty()) ? View.VISIBLE : View.GONE);
         }
 
         if (paired) {
@@ -1639,8 +1642,8 @@ public final class SettingsActivity extends Activity {
             routeBadge.setVisibility(View.GONE);
         }
 
-        revokedView.setVisibility(revoked.isEmpty() ? View.GONE : View.VISIBLE);
-        revokedView.setText(revoked + (paired ? "" : " · 请重新配对"));
+        revokedView.setVisibility(revoked.isEmpty() && storageWarning.isEmpty() ? View.GONE : View.VISIBLE);
+        revokedView.setText(storageWarning.isEmpty() ? revoked + (paired ? "" : " · 请重新配对") : storageWarning);
         leaveBtn.setVisibility(paired ? View.VISIBLE : View.GONE);
 
         if (paired && group != null) {
@@ -1719,7 +1722,7 @@ public final class SettingsActivity extends Activity {
 
     private void rebuildDevices() {
         devicesBox.removeAllViews();
-        List<SyncEngine.DeviceInfo> devs = SyncEngine.get().getOnlineDevices();
+        List<SyncEngine.DeviceInfo> devs = SyncEngine.get().getSettingsDevices();
         if (devs.isEmpty()) {
             devicesBox.addView(ui.label("暂无在线设备（未连接时不会显示）", 12.5f, ui.faint(), false));
             return;
@@ -1745,6 +1748,7 @@ public final class SettingsActivity extends Activity {
             name.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(name);
             String sub = (plat.isEmpty() ? "" : plat) + ("owner".equals(d.role) ? " · 组主机" : "") + (hasLan ? " · " + V3Sync.LABEL_LAN_DIRECT : "");
+            if (d.relayReportedLeft) sub += (sub.isEmpty() ? "" : " · ") + "中继报告已退出";
             if (!sub.isEmpty()) col.addView(ui.label(sub, 11f, hasLan ? ui.green() : ui.muted(), false));
             row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
 
@@ -1754,10 +1758,20 @@ public final class SettingsActivity extends Activity {
                 me.setBackground(ui.round(ui.surface(), 10, ui.border(), 1));
                 row.addView(me);
             } else if (SyncEngine.get().isOwner() && !"owner".equals(d.role)) {
-                LinearLayout kick = ui.actionButton(0, "断开", 3);
+                LinearLayout kick = ui.actionButton(0, d.relayReportedLeft ? "移除" : "断开", 3);
                 kick.setMinimumHeight(ui.dp(32));
                 kick.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(4));
-                kick.setOnClickListener(v -> confirmKick(d));
+                kick.setOnClickListener(v -> {
+                    if (!d.relayReportedLeft) {
+                        confirmKick(d);
+                        return;
+                    }
+                    kick.setEnabled(false);
+                    SyncEngine.get().kickDevice(this, d, (ok, msg) -> {
+                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                        refreshUi();
+                    });
+                });
                 row.addView(kick);
             }
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);

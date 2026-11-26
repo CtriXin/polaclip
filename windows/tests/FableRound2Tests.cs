@@ -31,6 +31,15 @@ static class FableRound2Tests
         TestWindowsNotSecretUsesKeyedHmacAndClearsLegacy();
         TestWindowsPcVaultMinPassphraseMaxIterMaxFileSize();
         TestWindowsClearAndRetentionRemoveBackupsAndLegacyAndAtomicImport();
+        TestWindowsAuthenticatedLeaveEnvelopeRotatesEpochAndDevicesLeftMarksUI();
+        TestWindowsReplicaResetPreventsTombstonesAndRevOverwriteOnRecoverAndUnlock();
+        TestWindowsPinSyncV2SkipsIncompatiblePeerVersion();
+        TestWindowsPinSyncWantTracksPeerHashAndExpiry();
+        TestWindowsPinSyncPeerKRequiresCurrentEpochAndRoster();
+        TestWindowsImmediateDigestOnResumeAndPcVaultImport();
+        TestWindowsUnaddressedRevokedPreservesMemberGroup();
+        TestWindowsSecretDetectorCapsRawInputAt4096();
+        TestWindowsSecureStoreAtomicallyReplacesPersistedState();
         return failures;
     }
 
@@ -120,7 +129,8 @@ static class FableRound2Tests
         {
             RoomId = group.RoomId, KeyEpoch = epoch ?? group.Epoch, SenderDeviceId = sender,
             InstanceId = V3.B64u(V3.Random(8)), Seq = seq, Ts = V3Clock.UnixNow(), TargetDeviceId = target,
-            Ephemeral = innerKind == "pin", TtlSeconds = innerKind == "pin" ? PinSyncCore.TtlSeconds : 0
+            Ephemeral = innerKind == "pin" || innerKind == "leave",
+            TtlSeconds = innerKind == "pin" || innerKind == "leave" ? 60 : 0
         };
         envelope.Seal(group.GroupKeys().Content, V3.Random(12), V3.BuildInner(innerKind, null, V3.Utf8(body), 0));
         return envelope;
@@ -472,4 +482,303 @@ static class FableRound2Tests
         }
         finally { V3TestKit.Cleanup(dir); }
     }
+    static void TestWindowsAuthenticatedLeaveEnvelopeRotatesEpochAndDevicesLeftMarksUI()
+    {
+        const string test = "TestWindowsAuthenticatedLeaveEnvelopeRotatesEpochAndDevicesLeftMarksUI";
+        string dir = V3TestKit.TempDir("round3-leave");
+        var owner = V3TestKit.Engine(dir, "Owner PC");
+        try
+        {
+            if (owner.CreateGroup("", null) != CreateResult.Ok) { Check(false, test + ": owner setup"); return; }
+            var group = owner.Group;
+            var member = AddMember(group, "Leaving member");
+            owner.TestSetGroup(group);
+            var left = new V3SseEvent { Type = "devices", Data = "{\"left\":" + V3.JsonString(member.DeviceId) + ",\"devices\":[]}" };
+            owner.TestHandleStreamEvent(left, null, true);
+            Check(owner.RelayReportedLeft.Contains(member.DeviceId) && owner.Group.Epoch == group.Epoch &&
+                owner.Group.Entry(member.DeviceId) != null, test + ": relay hint marks the Settings model without removing the member");
+            var online = new V3SseEvent { Type = "devices", Data = "{\"devices\":[{\"online\":true,\"device_id\":" + V3.JsonString(member.DeviceId) + "}]}" };
+            owner.TestHandleStreamEvent(online, null, true);
+            Check(!owner.RelayReportedLeft.Contains(member.DeviceId), test + ": online update clears the marker");
+            owner.TestHandleStreamEvent(left, null, true);
+            owner.TestReceive(SealClip(group, member.DeviceId, 1).Marshal(), SyncTransportMode.CloudRelay);
+            Check(!owner.RelayReportedLeft.Contains(member.DeviceId), test + ": authenticated traffic clears the marker");
+            owner.TestHandleStreamEvent(left, null, true);
+
+            int clips = 0;
+            owner.OnRemote = clip => clips++;
+            Func<string, string> payload = proof => "{\"v\":3,\"device_id\":" + V3.JsonString(member.DeviceId) +
+                ",\"epoch\":" + V3.Dec(group.Epoch) + ",\"proof\":" + V3.JsonString(proof) + "}";
+            var forged = SealClip(group, member.DeviceId, 2, group.DeviceId, null, "leave", payload(V3.B64u(new byte[32])));
+            owner.TestReceive(forged.Marshal(), SyncTransportMode.CloudRelay);
+            Check(owner.Group.Epoch == group.Epoch && owner.Group.Entry(member.DeviceId) != null &&
+                owner.RelayReportedLeft.Contains(member.DeviceId) && clips == 0, test + ": forged proof is rejected before clipboard handling");
+
+            var wrap = V3.DeriveDeviceKeys(group.RoomId, member.DeviceId, member.DeviceSecret).Wrap;
+            string validProof = V3.B64u(V3.Hmac(wrap, V3.Utf8("POLA3-LEAVE\n" + group.RoomId + "\n" + member.DeviceId + "\n" + V3.Dec(group.Epoch))));
+            var valid = SealClip(group, member.DeviceId, 3, group.DeviceId, null, "leave", payload(validProof));
+            owner.TestReceive(valid.Marshal(), SyncTransportMode.CloudRelay);
+            owner.TestReceive(valid.Marshal(), SyncTransportMode.CloudRelay);
+            Check(owner.Group.Epoch == group.Epoch + 1 && owner.Group.Entry(member.DeviceId) == null &&
+                !owner.RelayReportedLeft.Contains(member.DeviceId) && clips == 0, test + ": valid proof rotates once and never produces a clip");
+        }
+        finally { owner.Stop(); V3TestKit.Cleanup(dir); }
+    }
+
+    static void TestWindowsReplicaResetPreventsTombstonesAndRevOverwriteOnRecoverAndUnlock()
+    {
+        const string test = "TestWindowsReplicaResetPreventsTombstonesAndRevOverwriteOnRecoverAndUnlock";
+        string dir = V3TestKit.TempDir("round3-replica");
+        var owner = V3TestKit.Engine(dir, "Owner PC");
+        string main = Path.Combine(dir, "pinboard2.dat"), legacy = Path.Combine(dir, "pinboard.dat");
+        try
+        {
+            if (owner.CreateGroup("", null) != CreateResult.Ok) { Check(false, test + ": owner setup"); return; }
+            var group = owner.Group;
+            var peer = AddMember(group, "Peer");
+            owner.TestSetGroup(group);
+            var original = PinItem("older backup edit");
+            var previous = original.Clone();
+            previous.Rev++;
+            previous.Text = "local edit after backup";
+            var added = PinItem("local item added after backup");
+            var before = new PinSyncCore.State { I = new List<PinSyncCore.Item> { previous, added } };
+            var saved = new PinboardStore(new PinboardVaultV2(main, legacy));
+            string error;
+            saved.ReplaceWithReplica(new PinSyncCore.State { I = new List<PinSyncCore.Item> { original } }, true, out error);
+            byte[] backup = File.ReadAllBytes(main);
+            var engine = owner.TestPinSync;
+            var sent = new System.Collections.Concurrent.ConcurrentQueue<PinSyncCore.Msg>();
+            engine.SendRaw = (body, target, lanOnly) => { sent.Enqueue(PinSyncCore.ParseBody(body)); return new PinSendOutcome(); };
+            foreach (bool unlock in new[] { false, true })
+            {
+                string unlockMain = Path.Combine(dir, "locked-vault.dat");
+                if (unlock) File.WriteAllBytes(unlockMain, new byte[] { 1 });
+                else
+                {
+                    saved.ReplaceWithReplica(before, true, out error);
+                    File.WriteAllBytes(main + ".bak1", backup);
+                }
+                var store = unlock ? new PinboardStore(new PinboardVaultV2(unlockMain, legacy)) : saved;
+                Check(store.IsLocked == unlock, test + (unlock ? ": starts locked" : ": starts with newer local replica"));
+                owner.LoadPinReplica(before.Clone());
+                owner.BindPinReplicaEvents(store);
+                store.Changed += () => { if (!store.IsLocked) owner.PinStoreChanged(store.SyncSnapshot()); };
+                owner.OnPinState = state => { string ignored; store.ReplaceWithReplica(state, false, out ignored); };
+                if (unlock) File.WriteAllBytes(unlockMain, backup);
+                bool recovered = unlock ? store.RetryLoad() : store.RecoverFromBackup() == ".bak1";
+                string phase = unlock ? "unlock" : "recover";
+                var loaded = engine.State.FindItem(original.Id);
+                Check(recovered && loaded != null && loaded.Rev == original.Rev && loaded.Text == original.Text &&
+                    engine.State.FindItem(added.Id) == null, test + ": " + phase + " preserves backup revisions without synthetic deletions" +
+                    " (restored=" + recovered + ", rev=" + (loaded == null ? "-" : V3.Dec(loaded.Rev)) + ")");
+
+                engine.HandleMessage(peer.DeviceId, "replica", WantItem(added.Id));
+                Thread.Sleep(1200);
+                engine.Tick();
+                Check(sent.All(m => m.G.All(g => !g.Del) && m.I.All(it => !it.Del)),
+                    test + ": " + phase + " emits zero outgoing tombstones");
+
+                var remote = original.Clone();
+                remote.Rev += 5;
+                remote.By = peer.DeviceId;
+                remote.Text = "peer edit with higher rev";
+                engine.HandleMessage(peer.DeviceId, "replica", V3.Utf8(PinSyncCore.DeltaMessage(null,
+                    new List<PinSyncCore.Item> { remote }, null, null, false)));
+                var won = store.SyncSnapshot().FindItem(remote.Id);
+                Check(won != null && won.Rev == remote.Rev && won.Text == remote.Text, test + ": " + phase + " accepts the higher peer revision");
+            }
+        }
+        finally { owner.Stop(); V3TestKit.Cleanup(dir); }
+    }
+
+    static void TestWindowsPinSyncV2SkipsIncompatiblePeerVersion()
+    {
+        const string test = "TestWindowsPinSyncV2SkipsIncompatiblePeerVersion";
+        var sent = new List<PinSyncCore.Msg>();
+        var engine = new PinSyncEngine { KEnabled = () => true };
+        engine.SendRaw = (body, target, lanOnly) => { sent.Add(PinSyncCore.ParseBody(body)); return new PinSendOutcome(); };
+        string peer = V3.RandomHex32();
+        var secret = PinItem("local secret", true);
+        engine.LoadReplica(new PinSyncCore.State { I = new List<PinSyncCore.Item> { secret } });
+        var peerRecord = PinItem("peer pin");
+        var peerState = new PinSyncCore.State { I = new List<PinSyncCore.Item> { peerRecord } };
+        string[] oldBodies =
+        {
+            PinSyncCore.DigestMessage(peerState, true), PinSyncCore.IndexMessage(peerState, "c"),
+            PinSyncCore.DeltaMessage(null, peerState.I, null, null, false)
+        };
+        foreach (var body in oldBodies) engine.HandleMessage(peer, "pin-v1", V3.Utf8(body.Replace("\"v\":2", "\"v\":1")));
+        engine.HandleMessage(peer, "pin-v2", WantItem(secret.Id));
+        engine.Tick();
+        Check(sent.Count == 0 && engine.State.FindItem(peerRecord.Id) == null,
+            test + ": v1 digest/index/delta cannot affect peer_k, create a want or merge a record");
+        engine.HandleMessage(peer, "pin-v2", V3.Utf8(PinSyncCore.DigestMessage(peerState, true)));
+        engine.HandleMessage(peer, "pin-v2", WantItem(secret.Id));
+        engine.Tick();
+        Check(sent.Any(m => m.I.Any(it => it.Id == secret.Id && it.Secret)),
+            test + ": equivalent v2 negotiation enables the authenticated peer's secret request");
+    }
+
+    static void TestWindowsPinSyncWantTracksPeerHashAndExpiry()
+    {
+        const string test = "TestWindowsPinSyncWantTracksPeerHashAndExpiry";
+        long now = 1000;
+        string a = V3.RandomHex32(), b = V3.RandomHex32();
+        var engine = new PinSyncEngine { NowMs = () => now };
+        var wants = new List<string>();
+        engine.SendRaw = (body, target, lanOnly) =>
+        {
+            if (PinSyncCore.ParseBody(body).WantI.Count != 0) wants.Add(target);
+            return new PinSendOutcome();
+        };
+        var advertised = PinItem("advertised");
+        var indexed = new PinSyncCore.State { I = new List<PinSyncCore.Item> { advertised } };
+        Action<string> index = peer =>
+        {
+            engine.HandleMessage(peer, "index", V3.Utf8(PinSyncCore.IndexMessage(indexed, "c")));
+            engine.Tick();
+        };
+        index(a);
+        index(b);
+        Check(wants.SequenceEqual(new[] { a }), test + ": only the first peer gets an inflight want");
+        engine.PeersDisconnected(new[] { a });
+        index(b);
+        now += 30000;
+        index(a);
+        Check(wants.SequenceEqual(new[] { a, b, a }), test + ": disconnect and TTL release the ID to a different peer");
+
+        var invalid = advertised.Clone();
+        invalid.Text = "";
+        engine.HandleMessage(a, "delta", V3.Utf8(PinSyncCore.DeltaMessage(null, new List<PinSyncCore.Item> { invalid }, null, null, false)));
+        index(a);
+        index(b);
+        Check(wants.SequenceEqual(new[] { a, b, a, b }), test + ": invalid reply suppresses the advertised hash for its sender only");
+
+        engine.PeersDisconnected(new[] { b });
+        advertised.Text = "different advertisement";
+        index(a);
+        Check(wants.Count == 5 && wants.Last() == a, test + ": a changed hash can be requested immediately");
+        engine.HandleMessage(a, "delta", V3.Utf8(PinSyncCore.DeltaMessage(null, new List<PinSyncCore.Item> { invalid }, null, null, false)));
+        index(a);
+        now += 600000;
+        index(a);
+        Check(wants.Count == 6 && wants.Last() == a, test + ": mismatch suppression expires after 10 minutes");
+    }
+
+    static void TestWindowsPinSyncPeerKRequiresCurrentEpochAndRoster()
+    {
+        const string test = "TestWindowsPinSyncPeerKRequiresCurrentEpochAndRoster";
+        string peer = V3.RandomHex32();
+        bool active = true;
+        uint epoch = 1;
+        var engine = new PinSyncEngine { KEnabled = () => true, CurrentEpoch = () => epoch, IsActivePeer = id => active && id == peer };
+        int secrets = 0;
+        engine.SendRaw = (body, target, lanOnly) =>
+        {
+            if (PinSyncCore.ParseBody(body).I.Any(i => i.Secret)) secrets++;
+            return new PinSendOutcome();
+        };
+        var secret = PinItem("secret for current peers", true);
+        engine.LoadReplica(new PinSyncCore.State { I = new List<PinSyncCore.Item> { secret } });
+        byte[] digest = V3.Utf8(PinSyncCore.DigestMessage(new PinSyncCore.State(), true));
+        Action want = () => engine.HandleMessage(peer, "peer", WantItem(secret.Id));
+        engine.HandleMessage(peer, "peer", digest);
+        want();
+        engine.Tick();
+        epoch++;
+        engine.OnEpochChange();
+        engine.HandleMessage(peer, "old-epoch", digest, epoch - 1);
+        want();
+        engine.Tick();
+        Check(secrets == 1, test + ": rekey rejects stale negotiation and requires a fresh digest");
+        engine.HandleMessage(peer, "peer", digest);
+        want();
+        active = false;
+        engine.Tick();
+        active = true;
+        want();
+        engine.Tick();
+        Check(secrets == 1, test + ": roster removal blocks queued secrets and prunes eligibility");
+    }
+
+    static void TestWindowsImmediateDigestOnResumeAndPcVaultImport()
+    {
+        const string test = "TestWindowsImmediateDigestOnResumeAndPcVaultImport";
+        string dir = V3TestKit.TempDir("round3-digest");
+        var owner = V3TestKit.Engine(dir, "Owner PC");
+        try
+        {
+            var store = new PinboardStore(new PinboardVaultV2(Path.Combine(dir, "pinboard2.dat"), Path.Combine(dir, "pinboard.dat")));
+            owner.BindPinReplicaEvents(store);
+            var sent = new System.Collections.Concurrent.ConcurrentQueue<PinSyncCore.Msg>();
+            owner.TestPinSync.SendRaw = (body, target, lanOnly) => { sent.Enqueue(PinSyncCore.ParseBody(body)); return new PinSendOutcome(); };
+            owner.OutboundSyncEnabled = false;
+            owner.TestPinSync.Tick();
+            owner.OutboundSyncEnabled = true;
+            owner.TestPinSync.Tick();
+            Check(sent.Count(m => m.T == "digest") == 1, test + ": re-enabling outbound schedules a digest for the next tick");
+
+            var state = new PinSyncCore.State { I = new List<PinSyncCore.Item> { PinItem("imported pin") } };
+            string envelope = PinboardVaultV2.PcVaultSeal(Encoding.UTF8.GetString(PinSyncCore.VaultPlaintext(state, 1, false)), Password);
+            string error;
+            bool imported = store.ImportEncrypted(envelope, Password, out error);
+            owner.TestPinSync.Tick();
+            int count; string hash;
+            PinSyncCore.Digest(state, "c", out count, out hash);
+            Check(imported && sent.Count(m => m.T == "digest") == 2 && sent.Last().Hc == hash,
+                test + ": successful import schedules a digest using the imported replica");
+        }
+        finally { owner.Stop(); V3TestKit.Cleanup(dir); }
+    }
+
+    static void TestWindowsUnaddressedRevokedPreservesMemberGroup()
+    {
+        const string test = "TestWindowsUnaddressedRevokedPreservesMemberGroup";
+        string dir = V3TestKit.TempDir("round3-revoked");
+        var member = V3TestKit.Engine(dir, "Member");
+        var group = new V3GroupState { RoomId = V3.RandomHex32(), DeviceId = V3.RandomHex32(),
+            OwnerDeviceId = V3.RandomHex32(), GroupSecret = V3.Random(32), DeviceSecret = V3.Random(32), Epoch = 1 };
+        try
+        {
+            member.TestSetGroup(group);
+            var untargeted = new V3SseEvent { Type = "revoked", Data = "{\"reason\":\"kicked\"}" };
+            Check(member.TestHandleStreamEvent(untargeted, null, true) && member.IsPaired, test + ": missing device_id cannot wipe group keys");
+            var targeted = new V3SseEvent { Type = "revoked", Data = "{\"reason\":\"kicked\",\"device_id\":" + V3.JsonString(group.DeviceId) + "}" };
+            Check(!member.TestHandleStreamEvent(targeted, null, true) && !member.IsPaired, test + ": a revocation addressed to this member wipes keys");
+        }
+        finally { member.Stop(); V3TestKit.Cleanup(dir); }
+    }
+
+    static void TestWindowsSecretDetectorCapsRawInputAt4096()
+    {
+        const string test = "TestWindowsSecretDetectorCapsRawInputAt4096";
+        string sample = "password=Fake1234!";
+        string exact = sample.PadRight(4096);
+        Check(SecretDetector.LooksSecret(exact) && !SecretDetector.LooksSecret(exact + " ") &&
+            !SecretDetector.LooksSecret(sample + new string('a', 4096)),
+            test + ": recognizes input at the limit and refuses longer input including whitespace");
+    }
+
+    static void TestWindowsSecureStoreAtomicallyReplacesPersistedState()
+    {
+        const string test = "TestWindowsSecureStoreAtomicallyReplacesPersistedState";
+        string dir = V3TestKit.TempDir("round3-secure-store");
+        var owner = V3TestKit.Engine(dir, "Owner");
+        try
+        {
+            if (owner.CreateGroup("", null) != CreateResult.Ok) { Check(false, test + ": owner setup"); return; }
+            var initial = owner.Group;
+            var replaced = initial.Clone();
+            replaced.Epoch++;
+            replaced.GroupSecret = V3.Random(32);
+            bool saved = V3SecureStore.Save(initial, dir) && V3SecureStore.Save(replaced, dir);
+            var reopened = V3SecureStore.Load(dir);
+            Check(saved && reopened != null && reopened.Epoch == replaced.Epoch &&
+                V3.Equal(reopened.GroupSecret, replaced.GroupSecret) && Directory.GetFiles(dir, "*.tmp").Length == 0,
+                test + ": create and replacement are readable and leave no temporary file");
+        }
+        finally { owner.Stop(); V3TestKit.Cleanup(dir); }
+    }
+
 }

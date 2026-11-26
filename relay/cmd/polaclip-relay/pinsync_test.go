@@ -10,7 +10,7 @@ import (
 	"polaclip-relay/internal/v3proto"
 )
 
-// PinSync v1 (PROTOCOL_V3.md §18) rides the ordinary v3 envelope:
+// PinSync v2 (PROTOCOL_V3.md §18) rides the ordinary v3 envelope:
 // meta_kind "text", ephemeral true, ttl_seconds 60, inner kind "pin". The
 // relay needs no PinSync code — these tests pin down the two relay behaviours
 // PinSync depends on: live SSE delivery to online peers, and that the traffic
@@ -162,7 +162,7 @@ func TestPinSyncDeliveredLiveNeverInHistory(t *testing.T) {
 			}
 
 			// -------- broadcast PinSync digest: delivered live to every online peer
-			digest := []byte(`{"v":1,"t":"digest","sc":{"c":{"n":0,"h":"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"}}}`)
+			digest := []byte(`{"v":2,"t":"digest","sc":{"c":{"n":0,"h":"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"}}}`)
 			cr := mustClip(t, owner, owner.pinEnvelope(t, g, digest, 256, ""))
 			if cr.Delivered != 2 {
 				t.Fatalf("broadcast pin delivered to %d subscribers, want 2", cr.Delivered)
@@ -192,7 +192,7 @@ func TestPinSyncDeliveredLiveNeverInHistory(t *testing.T) {
 			}
 
 			// -------- targeted PinSync delta: only the target gets it, still not stored
-			delta := []byte(`{"v":1,"t":"delta","g":[],"i":[],"want":{"g":[],"i":[]},"more":false}`)
+			delta := []byte(`{"v":2,"t":"delta","g":[],"i":[],"want":{"g":[],"i":[]},"more":false}`)
 			tr := mustClip(t, owner, owner.pinEnvelope(t, g, delta, 256, member.id))
 			if tr.Delivered != 1 {
 				t.Fatalf("targeted pin delivered to %d, want 1", tr.Delivered)
@@ -217,7 +217,7 @@ func TestPinSyncDeliveredLiveNeverInHistory(t *testing.T) {
 			burst := map[string]bool{cr.ID: true, tr.ID: true, mr.ID: true}
 			n := e.cfg.Guard.MaxHistItems + 6
 			for i := 0; i < n; i++ {
-				body := []byte(fmt.Sprintf(`{"v":1,"t":"digest","sc":{"c":{"n":%d,"h":"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"}}}`, i))
+				body := []byte(fmt.Sprintf(`{"v":2,"t":"digest","sc":{"c":{"n":%d,"h":"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"}}}`, i))
 				br := mustClip(t, owner, owner.pinEnvelope(t, g, body, 256, ""))
 				burst[br.ID] = true
 				if got := openPin(t, g, memberSSE.next(t, "clip").data, "", 256); !bytes.Equal(got, body) {
@@ -284,7 +284,7 @@ func TestPinSyncEnvelopeIsOrdinaryV3(t *testing.T) {
 	}
 	owner, g := mustOwner(e)
 	owner.mustEnroll(t)
-	body := []byte(`{"v":1,"t":"digest","sc":{"c":{"n":0,"h":"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"}}}`)
+	body := []byte(`{"v":2,"t":"digest","sc":{"c":{"n":0,"h":"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"}}}`)
 
 	mutate := func(fn func(map[string]any)) []byte {
 		var m map[string]any

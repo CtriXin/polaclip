@@ -106,6 +106,7 @@ final class PinboardStore: ObservableObject {
     /// The sync device id when paired ("" otherwise); used as the `by` of every local edit.
     var syncDeviceID: @MainActor () -> String = { "" }
     var syncTime: (() -> Int64)?
+    var onImport: (() -> Void)?
     var onLocalChanges: (([PinGroup], [PinItem]) -> Void)?
 
     private let sharedDefaults: UserDefaults
@@ -306,20 +307,28 @@ final class PinboardStore: ObservableObject {
         return true
     }
 
-    func resolveDeletes(_ tombs: [PinItem], keep: Bool, syncSecrets: Bool) -> Bool {
+    func resolveDeletes(_ tombs: [PinItem], keep: Bool, syncSecrets: Bool,
+                        deferred: PinboardSnapshot? = nil, quarantine: [PinDeleteBatch]? = nil) -> Bool {
         guard let local = exportSnapshot() else { return false }
         if !keep {
             let live = Dictionary(uniqueKeysWithValues: local.liveItems.map { ($0.id, $0) })
-            let accepted = tombs.map { tomb in
-                // A floor also covers a live record at exactly its revision.
+            let accepted = tombs.compactMap { tomb -> PinItem? in
+                if tomb.by == PinSyncCore.systemBy,
+                   let deferred, tomb.rev <= deferred.floor(tomb.secret ? "k" : "c") { return nil }
+                // For older quarantine entries, a derived tombstone stands in for the floor.
                 if tomb.by == PinSyncCore.systemBy, live[tomb.id]?.rev == tomb.rev {
                     return tomb.tombstone(rev: nextRev(after: tomb.rev, secret: tomb.secret), by: by)
                 }
                 return tomb
             }
-            return applyRemote(PinSyncCore.merge(local, PinboardSnapshot(items: accepted), now: nowMillis, k: syncSecrets))
+            var incoming = deferred ?? PinboardSnapshot()
+            incoming.items += accepted
+            var merged = PinSyncCore.merge(local, incoming, now: nowMillis, k: syncSecrets)
+            PinSyncCore.normalize(&merged.state)
+            return applyRemote(merged, quarantine: quarantine)
         }
         return commit { s in
+            if let quarantine { s.quarantine = quarantine }
             for tomb in tombs {
                 guard syncSecrets || !tomb.secret,
                       let n = s.items.firstIndex(where: { $0.id == tomb.id && $0.secret == tomb.secret && ($0.version < tomb.version || tomb.by == PinSyncCore.systemBy && $0.rev == tomb.rev) }) else { continue }
@@ -643,14 +652,19 @@ final class PinboardStore: ObservableObject {
                 return .failure(reason)
             } catch { return .failure(.io(error.localizedDescription)) }
             reload()
-            return isLocked ? .failure(lockReason ?? .io("reload")) : .success(summary)
+            guard !isLocked else { return .failure(lockReason ?? .io("reload")) }
+            onImport?()
+            return .success(summary)
         }
         vault?.rotateBackups(now: clock())   // the pre-import state is always one tap away
         let done: Bool? = commit { s in
             merge(incoming, into: &s, summary: &summary)
             return true
         }
-        if done == true { return .success(summary) }
+        if done == true {
+            onImport?()
+            return .success(summary)
+        }
         return .failure(lockReason ?? .io(lastError ?? "保存失败"))
     }
 

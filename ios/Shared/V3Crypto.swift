@@ -375,11 +375,15 @@ enum V3 {
         if o["mime"] != nil && mime == nil { throw Failure.inner }
         switch kind {
         case "text": guard metaKind == "text", mime == nil else { throw Failure.inner }
-        case "otp", "pin": guard metaKind == "text", ephemeral, mime == nil else { throw Failure.inner }
+        case "otp", "pin", "leave": guard metaKind == "text", ephemeral, mime == nil else { throw Failure.inner }
         case "image": guard metaKind == "image", let m = mime, imageMimes.contains(m) else { throw Failure.inner }
         default: throw Failure.inner
         }
         return (InnerHeader(kind: kind, mime: mime, len: Int(len), sha256: sha), raw)
+    }
+
+    static func leaveProof(wrapKey: Data, roomID: String, deviceID: String, epoch: UInt32) -> String {
+        b64u(hmac(wrapKey, lines(["POLA3-LEAVE", roomID, deviceID, String(epoch)])))
     }
 
     // MARK: Request signing (§5)

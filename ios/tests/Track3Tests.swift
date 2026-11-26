@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import Security
 
 @MainActor
@@ -14,7 +16,11 @@ struct Track3Tests {
         testKeychainUpdateBeforeAdd(s)
         testSecureEraseClearsSharedHistory(s)
         testNotSecretHMACAndLegacyCleanup(s)
-        testPiPAudioFollowsCompileCondition(s)
+        testDefaultProjectConfigDisablesPiPAudioAndOmitsAudioBackgroundMode(s)
+        testShareExtensionRejectsFileURLAndOversizedImage(s)
+        testScreenshotAndVaultAuthorization(s)
+        testIOSPinSyncWindowedBulkDeleteAndCapQuarantine(s)
+        await testIOSBadCredentialsKeepsHistoryAndLeaveFailurePreservesKeysWithPrompt(s)
         testIndexFloorDiffAndSecretDeltaTarget(s)
         testQuarantinedFloorRetryAndLocalKeep(s)
         testPinSyncTombstoneFloorsPersistAndConstrainEdits(s)
@@ -108,10 +114,16 @@ struct Track3Tests {
                 "testNotSecretHMACAndLegacyCleanup: removes legacy defaults")
     }
 
-    private func testPiPAudioFollowsCompileCondition(_ s: Suite) {
+    private func testDefaultProjectConfigDisablesPiPAudioAndOmitsAudioBackgroundMode(_ s: Suite) {
         let root = URL(fileURLWithPath: iosRoot), base = root.appendingPathComponent("PolaClip/Info.plist")
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
+        let project = source("project.yml")
+        s.check(!project.contains("POLACLIP_ENABLE_PIP_AUDIO")
+                && !source("Base.xcconfig").split(separator: "\n").contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("POLACLIP_ENABLE_PIP_AUDIO =") },
+                "testDefaultProjectConfigDisablesPiPAudioAndOmitsAudioBackgroundMode: opt-in is unset")
+        s.check(!source("PolaClip/Info.plist").contains("<string>audio</string>"),
+                "testDefaultProjectConfigDisablesPiPAudioAndOmitsAudioBackgroundMode: source plist omits audio")
         for (conditions, expected) in [("DEBUG", nil), ("DEBUG POLACLIP_ENABLE_PIP_AUDIO", ["audio"])] as [(String, [String]?)] {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -121,8 +133,8 @@ struct Track3Tests {
                 process.waitUntilExit()
                 let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any]
                 s.check(process.terminationStatus == 0 && plist?["UIBackgroundModes"] as? [String] == expected,
-                        "testPiPAudioFollowsCompileCondition: \(conditions)")
-            } catch { s.check(false, "testPiPAudioFollowsCompileCondition: \(error)") }
+                        "testDefaultProjectConfigDisablesPiPAudioAndOmitsAudioBackgroundMode: \(conditions)")
+            } catch { s.check(false, "testDefaultProjectConfigDisablesPiPAudioAndOmitsAudioBackgroundMode: \(error)") }
         }
     }
 
@@ -132,6 +144,173 @@ struct Track3Tests {
                 title: "", text: "test \(n)", secret: secret, cat: 1, ord: 1)
     }
 
+    private func testShareExtensionRejectsFileURLAndOversizedImage(_ s: Suite) {
+        let name = "testShareExtensionRejectsFileURLAndOversizedImage"
+        func rejection<T>(_ block: () throws -> T) -> SharePayloadValidation.Rejection? {
+            do { _ = try block(); return nil } catch { return error as? SharePayloadValidation.Rejection }
+        }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        s.eq(rejection { try SharePayloadValidation.webURL(file) }, .nonWebURL, "\(name): rejects file scheme")
+        let https = URL(string: "https://example.com/")!
+        s.eq(try? SharePayloadValidation.webURL(https), https, "\(name): accepts HTTPS")
+        do {
+            let big = Data(count: V3.maxRawBytes + 1)
+            try big.write(to: file)
+            s.eq(rejection { try SharePayloadValidation.imageSource(file: file) }, .imageTooLarge, "\(name): rejects oversized file before decode")
+            s.eq(rejection { try SharePayloadValidation.imageSource(data: big) }, .imageTooLarge, "\(name): rejects oversized bytes")
+
+            // A small, valid 8193×1 PNG exercises actual ImageIO metadata without a large bitmap.
+            let width = 8_193
+            let colors = CGColorSpaceCreateDeviceGray()
+            let context = CGContext(data: nil, width: width, height: 1, bitsPerComponent: 8, bytesPerRow: width,
+                                    space: colors, bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+            let png = NSMutableData()
+            let dest = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil)!
+            CGImageDestinationAddImage(dest, context.makeImage()!, nil)
+            s.check(CGImageDestinationFinalize(dest), "\(name): writes pixel-limit fixture")
+            try (png as Data).write(to: file)
+            s.eq(rejection { try SharePayloadValidation.imageSource(data: png as Data) }, .imageTooLarge, "\(name): rejects over-width PNG bytes")
+            s.eq(rejection { try SharePayloadValidation.imageSource(file: file) }, .imageTooLarge, "\(name): rejects over-width PNG file")
+        } catch { s.check(false, "\(name): \(error)") }
+    }
+
+    private func testScreenshotAndVaultAuthorization(_ s: Suite) {
+        let screenshot = source("PolaClip/Intents/PolaClipIntents.swift").components(separatedBy: "struct SendLatestScreenshotIntent").last ?? ""
+        let guardIndex = screenshot.range(of: "guard ScreenshotCollector.isEnabled")?.lowerBound
+        s.check(guardIndex.map { start in
+            ["file.data", "requestAuthorizationIfNeeded()", "fetchLatestScreenshotData", "sync.send("].allSatisfy {
+                screenshot.range(of: $0).map { start < $0.lowerBound } ?? false
+            }
+        } == true && screenshot.contains("截图同步已关闭"), "testScreenshotIntentHonorsCollectionToggle: guard precedes every input read or send")
+
+        let views = source("PolaClip/Views/PinboardViews.swift")
+        let restore = views.components(separatedBy: "private func restore(_ passphrase").last ?? ""
+        let auth = restore.range(of: "await access.authorize")
+        let decode = restore.range(of: "PinboardBackup.restore")
+        s.check(auth.map { a in decode.map { a.lowerBound < $0.lowerBound } ?? false } == true && restore.contains(".allowsAction else"),
+                "testVaultImportRequiresAuthorizationBeforeDecrypt: authorization precedes import")
+        let access = source("PolaClip/Pinboard/PinboardAccess.swift")
+        let gate = PinboardAuthGate(mode: .always)
+        s.check(gate.decision(now: Date(), capability: .none, fresh: true) == .allowUnprotected
+                && access.contains(".passcodeNotSet { done.resume(returning: .unprotected) }")
+                && access.contains("var allowsAction: Bool { self != .denied }")
+                && views.contains("导出常驻库密钥\", fresh: true)).allowsAction"),
+                "testVaultSecretExportAllowsNoPasscode: no passcode permits encrypted export")
+    }
+
+    private func testIOSPinSyncWindowedBulkDeleteAndCapQuarantine(_ s: Suite) {
+        let name = "testIOSPinSyncWindowedBulkDeleteAndCapQuarantine"
+        let live = (1...16).map { item($0) }
+        let local = PinboardSnapshot(items: live)
+        let tombs = live.map { $0.tombstone(rev: 200, by: $0.by) }
+        let (first, events) = PinSyncCore.applyBatchWindowed(local, .init(items: Array(tombs.prefix(4))),
+                                                           now: 200, k: false, window: [])
+        let next = PinboardSnapshot(items: Array(tombs[4..<6]))
+        let (held, unchanged) = PinSyncCore.applyBatchWindowed(first.state, next, now: 600_200, k: false, window: events)
+        s.check(!first.triggered && events.count == 4 && held.triggered && held.deletions == 2
+                && held.state == first.state && events == unchanged, "\(name): cumulative boundary holds second batch")
+        let (expired, _) = PinSyncCore.applyBatchWindowed(first.state, next, now: 600_201, k: false, window: events)
+        s.check(!expired.triggered && expired.state.liveItems.count == 10, "\(name): window expires after boundary")
+
+        let capped = PinboardSnapshot(items: (1...400).map { item($0) })
+        let pushes = PinboardSnapshot(items: (401...501).map { item($0, rev: 200) })
+        let capHeld = PinSyncCore.applyBatch(capped, pushes, now: 300, k: false)
+        s.check(capHeld.triggered && capHeld.deletions == 101 && capHeld.state == capped
+                && capHeld.deferred?.items.count == 101 && capHeld.quarantined.isEmpty,
+                "\(name): cap-only displacement counts and is held without synthetic tombstones")
+        let replay = PinSyncCore.applyBatchWindowed(capped, pushes, now: 350, k: false, window: [],
+                                                   deferred: capHeld.deferred.map { [$0] } ?? []).0
+        s.check(!replay.triggered && replay.state == capped, "\(name): replay of deferred live records does not prompt again")
+    }
+
+    private func testIOSBadCredentialsKeepsHistoryAndLeaveFailurePreservesKeysWithPrompt(_ s: Suite) async {
+        let name = "testIOSBadCredentialsKeepsHistoryAndLeaveFailurePreservesKeysWithPrompt"
+        let client = source("Shared/PolaClipSyncClient.swift")
+        s.check(client.contains("V3SyncEngine.clearsHistory(for: reason)") &&
+                !V3SyncEngine.clearsHistory(for: V3SyncEngine.badCredentials) &&
+                !V3SyncEngine.clearsHistory(for: V3Migration.notice) &&
+                V3SyncEngine.clearsHistory(for: V3SyncEngine.leftMessage) &&
+                V3SyncEngine.clearsHistory(for: V3SyncEngine.kickedMessage),
+                "\(name): actual client gate preserves history on bad credentials and migration")
+        let view = source("PolaClip/Views/QRPairingView.swift")
+        s.check(view.contains("case .failed: showLeaveFailure = true") && view.contains("Text(V3SyncEngine.leaveFailed)"),
+                "\(name): failed result opens a retry prompt")
+        for status in [500, 200, 403] {
+            let capture = LeaveCapture()
+            guard let server = TestHTTPServer(bindAll: false, handler: { request in
+                capture.append(request)
+                if request.path.hasSuffix("/devices/leave") {
+                    return (status, Data((status == 403 ? "{\"error\":\"revoked\"}" : "{}").utf8))
+                }
+                return (200, Data("{}".utf8))
+            }) else { s.check(false, "\(name): cannot start HTTP fixture"); return }
+            defer { server.stop() }
+            let id = String(repeating: "a", count: 32), owner = String(repeating: "b", count: 32)
+            let grant = V3.Grant(roomID: String(repeating: "c", count: 32), relay: "http://127.0.0.1:\(server.port)", hub: "",
+                                 deviceID: id, deviceSecret: Data(repeating: 1, count: 32), keyEpoch: 1, rosterRev: 1,
+                                 groupSecret: Data(repeating: 2, count: 32),
+                                 roster: [.init(deviceID: id, name: "member", platform: "ios", role: "member"),
+                                          .init(deviceID: owner, name: "owner", platform: "macos", role: "owner")],
+                                 ownerDeviceID: owner, issuedAt: 0)
+            let store = V3MemoryStore()
+            let original = V3GroupState(grant: grant)
+            _ = store.save(original)
+            PolaClipSharedStore.remember(.init(id: 1, kind: "text", text: "before leave", device: "test"), defaults: prefs)
+            let engine = V3SyncEngine(store: store, defaults: prefs, deviceName: "test")
+            let outcome = await engine.leave()
+            let requests = capture.requests
+            s.eq(requests.map { $0.path.components(separatedBy: "/api/").last }, ["clip", "devices/leave"],
+                 "\(name): authenticated clip is first with HTTP \(status)")
+            if status == 500 {
+                s.check(outcome == .failed && store.load() == original && engine.group == original &&
+                        engine.lastActionMessage == V3SyncEngine.leaveFailed && !PolaClipSharedStore.recent(defaults: prefs).isEmpty,
+                        "\(name): 5xx retains keys and history and reports failure")
+            } else {
+                s.check(outcome == .left && store.load() == nil && engine.group == nil &&
+                        PolaClipSharedStore.recent(defaults: prefs).isEmpty, "\(name): HTTP \(status) wipes keys and history")
+            }
+            if let request = requests.first { testIOSAuthenticatedLeaveEnvelopeAndDevicesLeftHint(s, request: request, group: original) }
+        }
+    }
+
+    private func testIOSAuthenticatedLeaveEnvelopeAndDevicesLeftHint(_ s: Suite, request: TestHTTPServer.Request, group: V3GroupState) {
+        let name = "testIOSAuthenticatedLeaveEnvelopeAndDevicesLeftHint"
+        do {
+            guard let e = V3.parseEnvelope(request.body) else { throw V3.Failure.format }
+            let clear = try e.open(contentKey: group.groupKeys().content)
+            let (header, body) = try V3.parseInner(clear, metaKind: e.metaKind, ephemeral: e.ephemeral)
+            let payload = V3.parseObject(body)
+            let message = "POLA3-LEAVE\n\(group.roomID)\n\(group.deviceID)\n\(group.epoch)"
+            let proof = V3.b64u(V3.hmac(try group.deviceKeys().wrap, Data(message.utf8)))
+            s.check(e.metaKind == "text" && e.ephemeral && e.ttlSeconds == 60 && e.targetDeviceID == group.ownerDeviceID
+                    && header.kind == "leave" && header.mime == nil && V3.int(payload?["v"]) == 3
+                    && payload?["device_id"] as? String == group.deviceID && V3.int(payload?["epoch"]) == Int64(group.epoch)
+                    && payload?["proof"] as? String == proof && payload?.count == 4,
+                    "\(name): captures and independently opens owner-directed leave and verifies HMAC")
+
+            var third = group
+            third.deviceID = String(repeating: "d", count: 32)
+            third.roster.append(.init(deviceID: third.deviceID, name: "other", platform: "ios", role: "member"))
+            let store = V3MemoryStore()
+            _ = store.save(third)
+            let member = V3SyncEngine(store: store, defaults: prefs, deviceName: "test")
+            var callbacks = 0
+            member.onControl = { _, _, _ in callbacks += 1 }
+            member.onText = { _, _ in callbacks += 1 }
+            member.onImage = { _, _, _ in callbacks += 1 }
+            member.onEphemeral = { _, _, _, _ in callbacks += 1 }
+            var mistargeted = e
+            mistargeted.targetDeviceID = third.deviceID
+            try mistargeted.seal(contentKey: group.groupKeys().content, nonce: V3.random(12), inner: clear)
+            member.receive(e.marshal(), via: .relay)
+            member.receive(mistargeted.marshal(), via: .relay)
+            member.updateDevices([], left: group.deviceID)
+            s.check(callbacks == 0 && member.relayReportedLeft == [group.deviceID] && store.load() == third,
+                    "\(name): member silently discards leave and keeps the roster after relay hint")
+        } catch { s.check(false, "\(name): \(error)") }
+    }
+
     private func testIndexFloorDiffAndSecretDeltaTarget(_ s: Suite) {
         let common = item(1, rev: 30), secret = item(2, secret: true), remote = item(3, rev: 15)
         let state = PinboardSnapshot(items: [common, secret], fc: 20, fk: 10)
@@ -139,8 +318,8 @@ struct Track3Tests {
         let versions = PinSyncCore.versions(index["i"])
         let legacy = [[common.id, common.rev, common.by, 0] as [Any]]
         s.check(index["f"] as? Int64 == 20 && versions?[common.id] == common.version
-                && PinSyncCore.versions(legacy)?[common.id]?.ch == "",
-                "testIndexFloorDiffAndSecretDeltaTarget: five columns, floor, legacy fallback")
+                && PinSyncCore.versions(legacy) == nil,
+                "testIndexFloorDiffAndSecretDeltaTarget: five columns, floor, reject short tuple")
         let diff = PinSyncCore.indexDiff(state, scope: "c", remoteG: [:], remoteI: [remote.id: remote.version],
                                          remoteFloor: 40, now: 100, blocked: [])
         s.check(!diff.shouldSend && diff.want.isEmpty && diff.items.isEmpty,
@@ -237,5 +416,23 @@ struct Track3Tests {
             s.eq(error { _ = try PinboardBackup.readFile(file) }, .fileTooLarge,
                  "testVaultPassphraseFileLimitsAndBackgroundKDF: URL preflight rejects over 64 MiB")
         } catch { s.check(false, "testVaultPassphraseFileLimitsAndBackgroundKDF: \(error)") }
+    }
+}
+
+
+private final class LeaveCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var captured: [TestHTTPServer.Request] = []
+
+    var requests: [TestHTTPServer.Request] {
+        lock.lock()
+        defer { lock.unlock() }
+        return captured
+    }
+
+    func append(_ request: TestHTTPServer.Request) {
+        lock.lock()
+        defer { lock.unlock() }
+        captured.append(request)
     }
 }

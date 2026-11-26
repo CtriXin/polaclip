@@ -101,6 +101,7 @@ namespace PolaClip
         /// Relay pair requests parked until the owner's SAS decision: session → req_id.
         readonly Dictionary<string, string> relayWaits = new Dictionary<string, string>();
         readonly HashSet<string> deliveredGrantSessions = new HashSet<string>();
+        readonly HashSet<string> relayReportedLeft = new HashSet<string>(StringComparer.Ordinal);
         readonly List<PendingClip> staged = new List<PendingClip>();
         Timer pairTimer, netDebounce;
         Thread joinThread;
@@ -183,7 +184,13 @@ namespace PolaClip
         public bool OutboundSyncEnabled
         {
             get { return kv.GetString("sync.outboundEnabled") != "0"; }
-            set { kv.SetString("sync.outboundEnabled", value ? "1" : "0"); if (value) pinSync.ScheduleDigest(0); Notify(); }
+            set
+            {
+                bool resumed = value && !OutboundSyncEnabled;
+                kv.SetString("sync.outboundEnabled", value ? "1" : "0");
+                if (resumed) pinSync.ScheduleDigest(0);
+                Notify();
+            }
         }
 
         public bool Enabled
@@ -398,6 +405,7 @@ namespace PolaClip
             lock (gate)
             {
                 group = null;
+                relayReportedLeft.Clear();
                 replay = new V3ReplayGuard();
                 lastStreamId = null;
                 staged.Clear();
@@ -477,7 +485,9 @@ namespace PolaClip
             if (r != null) try { r.Abort(); } catch (Exception) { }
             if (h != null) h.Stop();
             LanListenUrl = "";
+            var disconnected = OnlineDevices;
             OnlineDevices = new List<RemoteDevice>();
+            pinSync.PeersDisconnected(disconnected.Select(d => d.Id));
             if (!Enabled) State = SyncState.Disabled;
         }
 
@@ -517,7 +527,15 @@ namespace PolaClip
                 return true;
             };
             h.OnLeave = dev => ThreadPool.QueueUserWorkItem(_ => MemberLeft(dev));
-            h.OnDevicesChanged = list => { lock (gate) hubDevices = list; RebuildOnline(); };
+            h.OnDevicesChanged = list =>
+            {
+                lock (gate)
+                {
+                    hubDevices = list;
+                    relayReportedLeft.ExceptWith(list.Where(d => d.Online).Select(d => d.DeviceId));
+                }
+                RebuildOnline();
+            };
             if (!h.Start())
             {
                 LogDiag("LAN " + (g.IsOwner ? "hub" : "inbox") + " failed to bind");
@@ -676,7 +694,7 @@ namespace PolaClip
                             {
                                 // A member may only react to a revocation addressed to this device (Fable #1).
                                 string revokedDevice = r.Header("X-Pola-Device-Id");
-                                if (g == null || g.IsOwner || revokedDevice == null || revokedDevice == g.DeviceId)
+                                if (g == null || g.IsOwner || revokedDevice == g.DeviceId)
                                 { if (g == null || !g.IsOwner) WipeGroup(RevokedMessage, true); return; }
                             }
                             long st;
@@ -785,7 +803,7 @@ namespace PolaClip
                     }
                 case "devices":
                     {
-                        UpdateDevices(V3.Get(o, "devices"), viaRelay);
+                        UpdateDevices(V3.Get(o, "devices"), viaRelay, V3.StrOf(o, "left"));
                         break;
                     }
                 case "mailbox":
@@ -813,7 +831,7 @@ namespace PolaClip
                         }
                         // An owner is never revoked by a member kick/leave frame.  Only
                         // the relay's explicit closed signal tears down the owner's group (Fable #1).
-                        if (g.IsOwner || (revokedDeviceId != null && revokedDeviceId != g.DeviceId)) return true;
+                        if (g.IsOwner || revokedDeviceId != g.DeviceId) return true;
                         WipeGroup(reason == "left" ? "已退出同步组" : RevokedMessage, reason == "kicked");
                         return false;
                     }
@@ -824,12 +842,17 @@ namespace PolaClip
             return true;
         }
 
-        void UpdateDevices(object raw, bool viaRelay)
+
+        public HashSet<string> RelayReportedLeft
+        {
+            get { lock (gate) return new HashSet<string>(relayReportedLeft, StringComparer.Ordinal); }
+        }
+
+        void UpdateDevices(object raw, bool viaRelay, string left = null)
         {
             var arr = raw as List<object>;
-            if (arr == null) return;
             var list = new List<LocalWindowsHub.DeviceView>();
-            foreach (var x in arr)
+            foreach (var x in arr ?? new List<object>())
             {
                 var d = x as Dictionary<string, object>;
                 string id = V3.StrOf(d, "device_id");
@@ -840,7 +863,17 @@ namespace PolaClip
                     ConnectedAt = V3.StrOf(d, "connected_at") ?? "", LanHint = V3.StrOf(d, "lan_hint") ?? ""
                 });
             }
-            lock (gate) { if (viaRelay) relayDevices = list; else hubDevices = list; }
+            lock (gate)
+            {
+                if (arr != null)
+                {
+                    if (viaRelay) relayDevices = list; else hubDevices = list;
+                    relayReportedLeft.ExceptWith(list.Where(d => d.Online).Select(d => d.DeviceId));
+                }
+                if (viaRelay && left != null && group != null && group.IsOwner &&
+                    group.ActiveMembers.Any(m => m.DeviceId == left))
+                    relayReportedLeft.Add(left);
+            }
             RebuildOnline();
         }
 
@@ -875,7 +908,9 @@ namespace PolaClip
                 if (r.DeviceId == g.OwnerDeviceId && url.Length == 0 && g.Hub.Length > 0) url = g.Hub;
                 list.Add(new RemoteDevice { Id = r.DeviceId, Name = r.Name, Platform = r.Platform, LanUrl = url, Role = r.Role });
             }
+            var previous = OnlineDevices;
             OnlineDevices = list;
+            pinSync.PeersDisconnected(previous.Select(d => d.Id).Where(id => !online.ContainsKey(id)));
             Notify();
             FlushStaged();
         }
@@ -898,7 +933,7 @@ namespace PolaClip
                     // an owner mailbox fetch is ignored rather than destroying the group.
                     string rd = r.Header("X-Pola-Device-Id");
                     if (g.IsOwner) return;
-                    if (rd == null || rd == g.DeviceId) WipeGroup(RevokedMessage, true);
+                    if (rd == g.DeviceId) WipeGroup(RevokedMessage, true);
                     return;
                 }
                 var arr = V3.Get(r.Json, "messages") as List<object>;
@@ -956,6 +991,7 @@ namespace PolaClip
                 probeCache.Clear();
             }
             if (epochChanged) PinEpochChanged();               // §18.12 T3
+            else pinSync.PruneRoster();
             var h = hub;
             var gs = Group;
             if (h != null && gs != null) h.Update(HubContext(gs));
@@ -990,6 +1026,15 @@ namespace PolaClip
             if (live && Math.Abs(e.Ts - now) > 300) { NoteFreshnessFailure(e.SenderDeviceId, e.Ts - now); return; }
             if (!replay.Accept(e.SenderDeviceId, e.InstanceId, e.Seq)) return;   // §4.6-4 (LAN + relay double delivery)
             if (BlockedDeviceIds().Contains(e.SenderDeviceId)) return;
+            if (h.Kind == "leave")
+            {
+                if (g.IsOwner && e.TargetDeviceId == g.DeviceId && e.TtlSeconds == 60)
+                    HandleLeave(g, e, raw);
+                return;
+            }
+            bool clearedLeft;
+            lock (gate) clearedLeft = relayReportedLeft.Remove(e.SenderDeviceId);
+            if (clearedLeft) Notify();
             if (h.Kind == "pin" && PinSyncCore.ParseBody(raw) == null) return;
             if (forward)
             {
@@ -1005,7 +1050,7 @@ namespace PolaClip
             {
                 // §18.2 PinSync control traffic: never clipboard, history, dedup
                 // or echo state — straight to the replica engine.
-                HandlePin(e.SenderDeviceId, e.InstanceId, raw);
+                HandlePin(e.SenderDeviceId, e.InstanceId, raw, e.KeyEpoch);
                 return;
             }
             if (dedup.Seen(h.Kind, h.Sha256)) return;                            // §4.4
@@ -1036,6 +1081,26 @@ namespace PolaClip
             Notify();
             var cb = OnRemote;
             if (cb != null) try { cb(clip); } catch (Exception) { }
+        }
+
+        void HandleLeave(V3GroupState g, V3.Envelope e, byte[] raw)
+        {
+            var member = g.ActiveMembers.FirstOrDefault(m => m.DeviceId == e.SenderDeviceId && m.DeviceId != g.OwnerDeviceId);
+            if (member == null) return;
+            var payload = V3.ParseObject(raw);
+            if (payload == null || payload.Count != 4 || V3.Int(V3.Get(payload, "v")) != 3 ||
+                V3.StrOf(payload, "device_id") != member.DeviceId || V3.Int(V3.Get(payload, "epoch")) != e.KeyEpoch)
+                return;
+            var proof = V3.B64uDecode(V3.StrOf(payload, "proof"), 32);
+            var key = V3.DeriveDeviceKeys(g.RoomId, member.DeviceId, member.DeviceSecret).Wrap;
+            var expected = V3.B64uDecode(V3.LeaveProof(key, g.RoomId, member.DeviceId, e.KeyEpoch), 32);
+            if (proof == null || !V3.Equal(proof, expected)) return;
+            lock (rotateLock)
+            {
+                var current = Group;
+                if (current != null && current.RoomId == e.RoomId && current.Epoch == e.KeyEpoch)
+                    Rotate(member.DeviceId, true);
+            }
         }
 
         void NoteFreshnessFailure(string sender, long skew)
@@ -1267,7 +1332,7 @@ namespace PolaClip
                     // React only to a revocation addressed to this device (Fable #1).
                     string rd = r.Header("X-Pola-Device-Id");
                     var g = Group;
-                    if (g != null && !g.IsOwner && (rd == null || rd == g.DeviceId)) WipeGroup(RevokedMessage, true);
+                    if (g != null && !g.IsOwner && rd == g.DeviceId) WipeGroup(RevokedMessage, true);
                     return SendResult.Failed;
                 }
                 LogDiag("POST clip → " + r.Status + " " + r.Error);
@@ -1347,6 +1412,12 @@ namespace PolaClip
 
         public void LoadPinReplica(PinSyncCore.State state) { pinSync.LoadReplica(state); }
 
+        public void BindPinReplicaEvents(PinboardStore store)
+        {
+            store.ReplicaReset += () => LoadPinReplica(store.SyncSnapshot());
+            store.Imported += () => pinSync.ScheduleDigest(0);
+        }
+
         /// App wiring: PinboardStore.Changed → adopt local edits as §18.3 writes.
         public void PinStoreChanged(PinSyncCore.State storeState)
         {
@@ -1360,6 +1431,8 @@ namespace PolaClip
             pinSync.KEnabled = () => PinSyncSecretEnabled;
             pinSync.OutboundEnabled = () => OutboundSyncEnabled;
             pinSync.OnlinePeerIds = () => new HashSet<string>(OnlineDevices.Select(d => d.Id).Where(id => id != DeviceId));
+            pinSync.CurrentEpoch = () => { lock (gate) return group == null ? 0u : group.Epoch; };
+            pinSync.IsActivePeer = id => { lock (gate) return group != null && id != group.DeviceId && group.Roster.Any(r => r.DeviceId == id); };
             pinSync.PeerName = id => { var g = Group; return (g == null ? null : g.NameOf(id)) ?? "设备"; };
             pinSync.SendRaw = (body, target, lanOnly) => SendControl(body, target, lanOnly);
             pinSync.ApplyStore = st =>
@@ -1378,9 +1451,9 @@ namespace PolaClip
         }
 
         /// Engine sees an authenticated `kind:"pin"` body (§4.6 checks already done).
-        void HandlePin(string senderId, string instanceId, byte[] raw)
+        void HandlePin(string senderId, string instanceId, byte[] raw, uint? epoch = null)
         {
-            try { pinSync.HandleMessage(senderId, instanceId, raw); }
+            try { pinSync.HandleMessage(senderId, instanceId, raw, epoch); }
             catch (Exception e) { LogDiag("pinsync handle failed: " + e.Message); }
         }
 
@@ -1428,7 +1501,7 @@ namespace PolaClip
             // 3) relay unless suppressed / LAN-only
             if (!lanOnly && g.Relay.Length > 0 && !g.RelayClosed)
             {
-                var r = PostPin(env, RelayEndpoint(g));
+                var r = PostControlEnvelope(env, RelayEndpoint(g));
                 if (r.Code == PinSendOutcome.Kind.Stale)
                 {
                     // §18.10: one mailbox catch-up + a fresh digest later, never a resend
@@ -1444,7 +1517,7 @@ namespace PolaClip
                 var hep = HubEndpoint(g);
                 if (hep != null)
                 {
-                    var r = PostPin(env, hep);
+                    var r = PostControlEnvelope(env, hep);
                     if (r.Code != PinSendOutcome.Kind.Failed) return r;
                 }
             }
@@ -1453,7 +1526,7 @@ namespace PolaClip
 
         /// POST clip for PinSync control traffic: same wire path, but a 429 is
         /// data for §18.10 (Retry-After), never the §11.1 user copy.
-        PinSendOutcome PostPin(V3.Envelope env, V3Endpoint ep)
+        PinSendOutcome PostControlEnvelope(V3.Envelope env, V3Endpoint ep)
         {
             var r0 = new PinSendOutcome { Code = PinSendOutcome.Kind.Failed };
             if (ep == null) return r0;
@@ -1474,7 +1547,7 @@ namespace PolaClip
                 {
                     string rd = r.Header("X-Pola-Device-Id");
                     var g = Group;
-                    if (g == null || g.IsOwner || rd == null || rd == g.DeviceId)
+                    if (g == null || g.IsOwner || rd == g.DeviceId)
                     { if (g == null || !g.IsOwner) WipeGroup(RevokedMessage, true); return r0; }
                     return r0;
                 }
@@ -1606,6 +1679,7 @@ namespace PolaClip
             lock (gate)
             {
                 group = g;
+                relayReportedLeft.Clear();
                 replay = new V3ReplayGuard();
                 lastStreamId = null;
                 staged.Clear();
@@ -1659,8 +1733,18 @@ namespace PolaClip
                 if (pairTimer != null) pairTimer.Dispose();
                 pairTimer = new Timer(_ =>
                 {
-                    pairBox.With(x => { if (x != null) x.Tick(DateTime.UtcNow); return 0; });
-                    if (pairBox.Read(x => x == null || !x.IsOpen)) FinishPairingWindow();
+                    pairBox.With(x => { if (x == w) x.Tick(DateTime.UtcNow); return 0; });
+                    if (pairBox.Read(x => x == w && !x.IsOpen && !x.AwaitingSasConfirmation))
+                    {
+                        lock (gate)
+                        {
+                            if (pairTimer == null || PairingWindow.ExpiresAt != w.ExpiresAt) return;
+                            pairTimer.Dispose();
+                            pairTimer = null;
+                            PendingSasConfirm = null;
+                        }
+                        FinishPairingWindow();
+                    }
                     else Notify();
                 }, null, 1000, 1000);
             }
@@ -1717,7 +1801,6 @@ namespace PolaClip
             {
                 pw.Pending = w == null ? new List<string>() : w.PendingNames;
                 pw.RemainingAttempts = w == null ? 0 : w.RemainingSasAttempts;
-                if ((w == null || !w.IsOpen) && pw.Open) pw.Open = false;
                 return 0;
             });
             Notify();
@@ -1761,28 +1844,27 @@ namespace PolaClip
         public void ConfirmSas(bool allow, Action<bool> done)
         {
             SasConfirmation p;
-            lock (gate) { p = PendingSasConfirm; PendingSasConfirm = null; }
+            lock (gate)
+            {
+                p = PendingSasConfirm;
+                PendingSasConfirm = null;
+                if (p != null && pairTimer != null) { pairTimer.Dispose(); pairTimer = null; }
+            }
             if (p == null) { if (done != null) done(false); return; }
             if (!allow)
             {
                 pairBox.With(w => { if (w != null) w.ConfirmSas(p.SessionId, false); return 0; });
                 PairingWindow.Message = "已拒绝 " + (p.Name.Length > 0 ? p.Name : "该设备");
-                Notify();
+                FinishPairingWindow();
                 if (done != null) done(false);
                 return;
             }
             Notify();
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                bool ok = pairBox.With(w => w != null && w.ConfirmSas(p.SessionId, true));
-                if (ok)
-                {
-                    // Stop the 1s expiry timer BEFORE network enroll so it never
-                    // deletes the relay slot while devices/enroll & mailbox are in flight.
-                    lock (gate) { if (pairTimer != null) { pairTimer.Dispose(); pairTimer = null; } }
-                    ok = Enroll(p.SessionId);
-                    FinishPairingWindow(ok ? p.SessionId : null);
-                }
+                bool ok = pairBox.With(w => w != null && DateTime.UtcNow < w.ExpiresAt && w.ConfirmSas(p.SessionId, true));
+                if (ok) ok = Enroll(p.SessionId);
+                FinishPairingWindow(ok ? p.SessionId : null);
                 if (done != null) try { done(ok); } catch (Exception) { }
             });
         }
@@ -2036,9 +2118,11 @@ namespace PolaClip
                     V3Response r = null;
                     try
                     {
-                        if (id != null && !left)
+                        if (id != null)
                             r = ep.Call("POST", "devices/kick", V3.Utf8("{\"device_id\":\"" + id + "\",\"next_epoch\":" + next.Epoch + ",\"mailbox\":[" + batch + "]}"), true);
-                        else
+                        // If the member self-revoked first, the relay requires a
+                        // rekey batch for its remaining registry instead.
+                        if (id == null || (r.Status == 409 && r.Error == "conflict"))
                             r = ep.Call("POST", "epoch", V3.Utf8("{\"next_epoch\":" + next.Epoch + ",\"mailbox\":[" + batch + "]}"), true);
                     }
                     catch (Exception e) { LogDiag("rotate failed: " + e.Message); }
@@ -2056,7 +2140,12 @@ namespace PolaClip
                     Message("保存组状态失败，未应用密钥轮换");
                     return false;
                 }
-                lock (gate) { group = next; probeCache.Clear(); }
+                lock (gate)
+                {
+                    group = next;
+                    probeCache.Clear();
+                    if (id != null) relayReportedLeft.Remove(id);
+                }
                 var h = hub;
                 if (h != null)
                 {
@@ -2200,7 +2289,24 @@ namespace PolaClip
             if (g == null) { WipeGroup(null); return; }
             if (g.IsOwner) { WipeGroup("已解散此组，本机组数据已删除"); return; }
             var ep = ControlEndpoint(g);
-            if (ep != null) try { ep.Call("POST", "devices/leave", V3.Utf8("{}"), false); } catch (Exception) { }
+            if (ep != null)
+            {
+                var env = new V3.Envelope
+                {
+                    RoomId = g.RoomId, KeyEpoch = g.Epoch, SenderDeviceId = g.DeviceId, InstanceId = instanceId,
+                    Ts = clock.Now(), MetaKind = "text", Ephemeral = true, TtlSeconds = 60,
+                    TargetDeviceId = g.OwnerDeviceId
+                };
+                lock (gate) env.Seq = ++seq;
+                string proof = V3.LeaveProof(g.DeviceKeys().Wrap, g.RoomId, g.DeviceId, g.Epoch);
+                byte[] payload = V3.Utf8("{\"v\":3,\"device_id\":" + V3.JsonString(g.DeviceId) +
+                    ",\"epoch\":" + V3.Dec(g.Epoch) + ",\"proof\":" + V3.JsonString(proof) + "}");
+                env.Seal(g.GroupKeys().Content, V3.Random(12), V3.BuildInner("leave", null, payload, 0));
+                var result = PostControlEnvelope(env, ep);
+                if (result.Code != PinSendOutcome.Kind.Sent && g.Relay.Length > 0 && !g.RelayClosed)
+                    PostControlEnvelope(env, HubEndpoint(g));
+                try { ep.Call("POST", "devices/leave", V3.Utf8("{}"), false); } catch (Exception) { }
+            }
             WipeGroup("已退出同步并清除配对");
         }
 

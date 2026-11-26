@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import PolaClip
 
@@ -110,6 +111,79 @@ final class V3HubTests: XCTestCase {
         try await Task.sleep(nanoseconds: 100_000_000)
         let rv = try await ep.call("GET", "devices")
         XCTAssertEqual(rv.status, 403); XCTAssertEqual(rv.error, "revoked")
+    }
+
+    func testHubBadHMACDoesNotConsumeNonceAndDisconnectClearsPendingAuth() async throws {
+        let key = try V3.deviceKeys(roomID: room, deviceID: member, deviceSecret: memberSecret).lanAuth
+        let path = "/api/clip"
+        let body = try envelope("sample", seq: 1).marshal()
+        var signed = V3.signHeaders(method: "POST", path: path, rawQuery: "", body: body,
+                                    deviceID: member, deviceKey: key, ts: clock.now())
+        signed["Content-Type"] = "application/json"
+        var invalid = signed
+        invalid["X-Pola-Sig"] = V3.b64u(Data(repeating: 0, count: 32))
+        let rejected = try await raw("POST", path, headers: invalid, body: body)
+        XCTAssertEqual(rejected.0, 401)
+
+        let conn = NWConnection(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: hub.port)), using: .tcp)
+        let fields = signed.map { "\($0.key): \($0.value)\r\n" }.joined()
+        let head = Data(("POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(body.count)\r\n" + fields + "\r\n").utf8)
+        conn.stateUpdateHandler = { [weak conn] state in
+            if case .ready = state { conn?.send(content: head, completion: .idempotent) }
+        }
+        conn.start(queue: .global())
+        defer { conn.cancel() }
+        try await waitForPendingAuthCount(1)
+        conn.cancel()
+        try await waitForPendingAuthCount(0)
+        let accepted = try await raw("POST", path, headers: signed, body: body)
+        XCTAssertEqual(accepted.0, 200)
+        let replay = try await raw("POST", path, headers: signed, body: body)
+        XCTAssertEqual(replay.0, 401)
+    }
+
+    private func waitForPendingAuthCount(_ count: Int) async throws {
+        let deadline = Date().addingTimeInterval(3)
+        while hub.pendingAuthCount != count, Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(hub.pendingAuthCount, count)
+    }
+
+    func testPairingRejectsOversizedResponseBeforeParsing() async throws {
+        for declaresLength in [true, false] {
+            let listener = try NWListener(using: .tcp, on: .any)
+            defer { listener.cancel() }
+            let ready = expectation(description: "pairing fixture listening")
+            listener.stateUpdateHandler = { state in
+                if case .ready = state { ready.fulfill() }
+            }
+            let size = V3Joiner.maxResponseBytes + 1
+            let framing = declaresLength ? "Content-Length: \(size)" : "Transfer-Encoding: chunked"
+            var wire = Data("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\(framing)\r\n\r\n".utf8)
+            if !declaresLength { wire.append(Data("\(String(size, radix: 16))\r\n".utf8)) }
+            wire.append(Data(repeating: 0x20, count: size))
+            if !declaresLength { wire.append(Data("\r\n0\r\n\r\n".utf8)) }
+            let packet = wire
+            listener.newConnectionHandler = { conn in
+                conn.start(queue: .global())
+                conn.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { _, _, _, _ in
+                    conn.send(content: packet, completion: .contentProcessed { _ in conn.cancel() })
+                }
+            }
+            listener.start(queue: .global())
+            await fulfillment(of: [ready], timeout: 3)
+            let port = try XCTUnwrap(listener.port)
+            let base = "http://127.0.0.1:\(port.rawValue)"
+            let transport = V3Joiner.Transport(pairBase: base + "/api/pair", slotToken: nil,
+                                               session: V3HTTP.session(for: base, sse: false))
+            let outcome = await V3Joiner(name: "fixture", mode: "lan", inviteToken: nil).start(transport)
+            guard case .failure(.failed(let detail)) = outcome else {
+                XCTFail("oversized pairing reply reached status handling; Content-Length: \(declaresLength)")
+                continue
+            }
+            XCTAssertEqual(detail, V3.Failure.format.localizedDescription)
+        }
     }
 
     func testLanHelloProof() async throws {

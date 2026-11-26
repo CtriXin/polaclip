@@ -26,6 +26,11 @@ func MailboxAAD(kind, roomID, deviceID string, epoch uint32, rev uint64) []byte 
 	return joinLines("POLA3-MBOX", kind, roomID, deviceID, itoa(uint64(epoch)), itoa(rev))
 }
 
+// LeaveProof authenticates a member's E2EE leave control envelope.
+func LeaveProof(wrapKey []byte, roomID, deviceID string, epoch uint32) string {
+	return B64u(HMAC(wrapKey, joinLines("POLA3-LEAVE", roomID, deviceID, strconv.FormatUint(uint64(epoch), 10))))
+}
+
 // AAD returns the message's AAD.
 func (m *MailboxMsg) AAD() []byte {
 	return MailboxAAD(m.Kind, m.RoomID, m.DeviceID, m.KeyEpoch, m.RosterRev)

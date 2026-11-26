@@ -416,7 +416,8 @@ public class PinSyncVectorsTest {
                     + " (" + outcome + ")");
         }
 
-        int vectorCases = 1 + a(pv.get("negative")).size() + a(wire.get("envelopes")).size()
+        int vectorCases = 1 + a(pv.get("kdf")).size() + a(pv.get("negative")).size()
+                + a(wire.get("messages")).size() + a(wire.get("envelopes")).size()
                 + a(bg.get("table")).size() + a(bg.get("scenarios")).size();
         for (String section : Arrays.asList("digest", "merge", "orphan", "scope_move", "dedup", "tombstone_gc"))
             vectorCases += a(v.get(section)).size();

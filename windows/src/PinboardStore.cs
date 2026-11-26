@@ -507,6 +507,7 @@ namespace PolaClip
 
         public event Action Changed;
         public event Action ReplicaReset;
+        public event Action Imported;
 
         /// Legacy v1-backed store (in-memory / DPAPI whole-blob vaults).
         public PinboardStore(IPinboardVault vault)
@@ -955,8 +956,10 @@ namespace PolaClip
         public bool RetryLoad()
         {
             Load();
+            bool unlocked = !IsLocked;
+            if (unlocked) RaiseReplicaReset();
             RaiseChanged();
-            return !IsLocked;
+            return unlocked;
         }
 
         /// Restores the newest readable rolling backup (.bak1..3), rewrites the main file.
@@ -976,6 +979,7 @@ namespace PolaClip
                 EnsureBuiltInGroupsLocked();
                 PersistLocked();
             }
+            RaiseReplicaReset();
             RaiseChanged();
             return used;
         }
@@ -993,6 +997,7 @@ namespace PolaClip
                 EnsureBuiltInGroupsLocked();
                 PersistLocked();
             }
+            RaiseReplicaReset();
             RaiseChanged();
             return true;
         }
@@ -1108,6 +1113,8 @@ namespace PolaClip
             if (!ReplaceWithReplica(state, true, out error)) return false;
             RaiseReplicaReset();
             RaiseChanged();
+            var imported = Imported;
+            if (imported != null) imported();
             return true;
         }
 

@@ -25,6 +25,7 @@ struct QRPairingView: View {
     @StateObject private var lan = LanHostBrowser()
     @State private var tab: Tab
     @State private var code = ""
+    @State private var showLeaveFailure = false
     @State private var status = "打开电脑「添加设备」后扫码或选择附近主机"
     @State private var pending: PendingPairing?
     /// Queued from the on-demand camera sheet so the confirmation alert presents cleanly after sheet dismissal.
@@ -39,7 +40,6 @@ struct QRPairingView: View {
     @State private var copiedVersion = false
     @State private var photoPermissionHint: String?
 
-    @AppStorage(PolaClipSyncClient.outboundSyncEnabledKey, store: PolaClipSharedStore.defaults) private var outboundSyncEnabled = true
     @AppStorage(PolaClipSyncClient.syncSecretsKey, store: PolaClipSharedStore.defaults) private var syncSecrets = false
     @AppStorage(PolaClipSyncClient.stripMarkdownKey, store: PolaClipSharedStore.defaults) private var stripMarkdown = true
     @AppStorage(ScreenshotCollector.enabledKey, store: PolaClipSharedStore.defaults) private var autoCollectScreenshots = false
@@ -130,8 +130,13 @@ struct QRPairingView: View {
         }
         .alert("退出当前同步组？", isPresented: $showUnpairConfirm) {
             Button("退出并删除本机密钥", role: .destructive) {
-                sync.unpair()
-                status = "已退出同步组并删除本机密钥"
+                Task {
+                    switch await sync.unpair() {
+                    case .left: status = V3SyncEngine.leftMessage
+                    case .failed: showLeaveFailure = true
+                    case .inProgress: break
+                    }
+                }
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -283,9 +288,10 @@ struct QRPairingView: View {
                                 Text("主机").font(.caption2.weight(.bold)).foregroundStyle(PolaTheme.coral)
                             }
                             Spacer()
-                            Text(online ? "在线" : "离线")
+                            let reportedLeft = sync.relayReportedLeft.contains(d.deviceID)
+                            Text(reportedLeft ? "中继报告已退出" : online ? "在线" : "离线")
                                 .font(.caption2)
-                                .foregroundStyle(online ? PolaTheme.emerald : .secondary)
+                                .foregroundStyle(online && !reportedLeft ? PolaTheme.emerald : .secondary)
                         }
                         .padding(.vertical, 3)
                     }
@@ -562,7 +568,7 @@ struct QRPairingView: View {
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(PolaTheme.ink)
 
-            Toggle(isOn: $outboundSyncEnabled) {
+            Toggle(isOn: $sync.outboundSyncEnabled) {
                 Text("将本机复制同步到其他设备")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(PolaTheme.ink)
@@ -800,7 +806,7 @@ struct QRPairingView: View {
         Button {
             showUnpairConfirm = true
         } label: {
-            Label("退出当前同步组", systemImage: "rectangle.portrait.and.arrow.right")
+            Label(sync.isLeaving ? "正在退出同步组…" : "退出当前同步组", systemImage: "rectangle.portrait.and.arrow.right")
                 .font(.subheadline.weight(.bold))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 13)
@@ -808,6 +814,12 @@ struct QRPairingView: View {
                 .foregroundStyle(.red)
         }
         .buttonStyle(.plain)
+        .disabled(sync.isLeaving)
+        .alert("退出同步组失败", isPresented: $showLeaveFailure) {
+            Button("确定", role: .cancel) {}
+        } message: {
+            Text(V3SyncEngine.leaveFailed)
+        }
     }
 
     // MARK: - Pairing intake (single-shot scanner: true stops the camera)

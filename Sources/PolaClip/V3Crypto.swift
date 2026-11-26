@@ -373,11 +373,15 @@ enum V3 {
         case "text": guard metaKind == "text", mime == nil else { throw Failure.inner }
         case "otp": guard metaKind == "text", ephemeral, mime == nil else { throw Failure.inner }
         // §18.2: PinSync rides on ephemeral text envelopes, inner kind "pin".
-        case "pin": guard metaKind == "text", ephemeral, mime == nil else { throw Failure.inner }
+        case "pin", "leave": guard metaKind == "text", ephemeral, mime == nil else { throw Failure.inner }
         case "image": guard metaKind == "image", let m = mime, imageMimes.contains(m) else { throw Failure.inner }
         default: throw Failure.inner
         }
         return (InnerHeader(kind: kind, mime: mime, len: Int(len), sha256: sha), raw)
+    }
+
+    static func leaveProof(wrapKey: Data, roomID: String, deviceID: String, epoch: UInt32) -> Data {
+        hmac(wrapKey, lines(["POLA3-LEAVE", roomID, deviceID, String(epoch)]))
     }
 
     // MARK: Request signing (§5)

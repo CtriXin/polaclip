@@ -104,7 +104,7 @@ static class V3RelayInteropTests
 
     /// Owner opens the window; joiner pairs via the relay invite link; owner types a
     /// wrong SAS once (window survives) and then the right one.
-    static bool Pair(Peer owner, Peer joiner, bool missFirst, string label)
+    static bool Pair(Peer owner, Peer joiner, bool missFirst, string label, bool waitForTimer = false)
     {
         if (!owner.E.OpenPairingWindow()) { Check(false, label + ": open window (" + owner.E.PairingWindow.Message + ")"); return false; }
         string uri = owner.E.PairingWindow.InviteUri;
@@ -121,6 +121,16 @@ static class V3RelayInteropTests
             missKept = !owner.E.EnterSas(sas == "000000" ? "111111" : "000000") && owner.E.PairingWindow.Open && owner.E.PairingWindow.RemainingAttempts == 2;
         }
         bool entered = sas != null && owner.E.EnterSas(sas);
+        if (entered && waitForTimer)
+        {
+            var pending = owner.E.PendingSasConfirm;
+            // The timer fires every second. A grant received after this delay
+            // also proves the real relay slot still accepted the joiner's wait.
+            Thread.Sleep(2200);
+            Check(pending != null && ReferenceEquals(pending, owner.E.PendingSasConfirm) &&
+                  owner.E.PairingWindow.Open && owner.E.PairingWindow.InviteUri == uri && !done,
+                label + ": real timer ticks preserve pending SAS and the open relay pairing window");
+        }
         if (entered)
         {
             using (var confirmed = new ManualResetEvent(false))
@@ -132,6 +142,11 @@ static class V3RelayInteropTests
         V3TestKit.WaitUntil(() => done, 15000);
         Check(linkOk && sasShown && missKept && entered && ok, label + ": relay invite pairing (slot + SSE pair/respond, ECDH, SAS " + (sas ?? "-") + (missFirst ? ", 1 miss kept window" : "") + ") → " + msg);
         return ok;
+    }
+
+    static bool TestWindowsPairTimerPreservesPendingSasUntilConfirmed(Peer owner, Peer joiner)
+    {
+        return Pair(owner, joiner, true, "TestWindowsPairTimerPreservesPendingSasUntilConfirmed", true);
     }
 
     public static int Run()
@@ -168,7 +183,7 @@ static class V3RelayInteropTests
                 Check(V3TestKit.WaitUntil(() => A.E.State == SyncState.Connected, 8000), "owner SSE connected (signed GET /r/{room}/api/events)");
                 Check(A.E.Limits != null && A.E.Limits.Profile == "private" && A.E.Limits.MaxText == V3.MaxRawBytes, "owner cached /api/health limits (private = MAX_RAW_BYTES)");
 
-                if (!Pair(A, B, true, "member B")) return;
+                if (!TestWindowsPairTimerPreservesPendingSasUntilConfirmed(A, B)) return;
                 Check(B.E.Group.Relay == relay.Base && B.E.Group.Roster.Count == 2 && B.E.Group.Epoch == 1, "member grant: relay from grant, roster 2, epoch 1");
                 Check(V3TestKit.WaitUntil(() => B.E.State == SyncState.Connected && A.E.OnlineDevices.Any(d => d.Id == B.E.DeviceId), 10000), "member SSE connected; owner sees member online (names from roster only)");
 
@@ -232,8 +247,7 @@ static class V3RelayInteropTests
                 A.E.PushText("catch-up epoch 3");
                 Check(V3TestKit.WaitUntil(() => B.Has(c => c.Text == "catch-up epoch 3"), 8000), "survivor receives epoch-3 content after catch-up");
 
-                // member leave wipes the member locally. `devices.left` is an
-                // unauthenticated presence hint and must not rotate the owner.
+                // A real member leave sends the authenticated control before wiping.
                 uint before = A.E.Group.Epoch;
                 string departedId = B.E.DeviceId;
                 Check(V3TestKit.WaitUntil(() => A.E.OnlineDevices.Any(d => d.Id == departedId), 8000),
@@ -242,12 +256,41 @@ static class V3RelayInteropTests
                 Check(!B.E.IsPaired, "member leave: local secrets wiped");
                 Check(V3TestKit.WaitUntil(() => A.E.OnlineDevices.All(d => d.Id != departedId), 8000),
                     "member leave: owner received relay presence update");
-                var after = A.E.Group;
-                Check(after.Epoch == before && after.Entry(departedId) != null,
-                    "member leave: unauthenticated devices{left} does not rotate or evict member");
+                Check(V3TestKit.WaitUntil(() => A.E.Group.Epoch == before + 1 && A.E.Group.Entry(departedId) == null, 8000),
+                    "member leave: authenticated leave over the real relay removes the member and rotates exactly once");
+                D.E.Stop();
+                TestWindowsRelayOnlyLeftCanBeRemovedAndUnaddressedHttpRevokedIsIgnored(A, D, relay.Base);
             }
             finally { Dispose(A, B, C, D); }
         }
+    }
+
+    static void TestWindowsRelayOnlyLeftCanBeRemovedAndUnaddressedHttpRevokedIsIgnored(Peer owner, Peer member, string relay)
+    {
+        const string test = "TestWindowsRelayOnlyLeftCanBeRemovedAndUnaddressedHttpRevokedIsIgnored";
+        if (!Pair(owner, member, false, test)) return;
+        bool connected = V3TestKit.WaitUntil(() => member.E.State == SyncState.Connected, 8000);
+        member.E.Stop();
+        var group = member.E.Group;
+        var ep = new V3Endpoint { Base = relay, Prefix = "/r/" + group.RoomId, DeviceId = group.DeviceId,
+            DevKey = group.DeviceKeys().RelayAuth, Clock = new V3Clock() };
+        uint epoch = owner.E.Group.Epoch;
+        var left = ep.Call("POST", "devices/leave", V3.Utf8("{}"), false);
+        Check(connected && left.Status == 200 &&
+            V3TestKit.WaitUntil(() => owner.E.RelayReportedLeft.Contains(group.DeviceId), 8000) &&
+            owner.E.Group.Epoch == epoch && owner.E.Group.Entry(group.DeviceId) != null,
+            test + ": real relay left-only hint preserves owner membership and epoch");
+
+        var mailbox = ep.Call("GET", "mailbox", null, false);
+        member.E.FetchMailbox(ep);
+        var clip = member.E.Send("text", null, V3.Utf8("revoked test payload"), null, 0, false);
+        Check(mailbox.Status == 403 && mailbox.Error == "revoked" && mailbox.Header("X-Pola-Device-Id") == null &&
+            clip == SendResult.Failed && member.E.IsPaired,
+            test + ": unaddressed 403 revoked on mailbox and clip preserves the local group");
+
+        Check(owner.E.Kick(group.DeviceId) && owner.E.Group.Epoch == epoch + 1 &&
+            owner.E.Group.Entry(group.DeviceId) == null && !owner.E.RelayReportedLeft.Contains(group.DeviceId),
+            test + ": explicit removal rekeys after the relay already revoked the member");
     }
 
     // ------------------------------------------------------------------ -profile public: pre-check + 429 quota without retry

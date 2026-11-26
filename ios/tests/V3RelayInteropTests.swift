@@ -252,7 +252,15 @@ final class V3RelayInteropTests {
 
         // leave (§6.6): credentials revoked, keys wiped
         PolaClipSharedStore.remember(.init(id: 2, kind: "text", text: "before leave", device: "test"), defaults: survivorDefaults)
-        await survivor.leave()
+        try await testIOSPinSyncRejectsRepeatedWantAfterHashMismatch(survivor, owner: owner, defaults: survivorDefaults)
+        let beforeLeave = owner.receivedTexts.count
+        let result = await survivor.leave()
+        s.eq(result, .left, "testIOSAuthenticatedLeaveEnvelopeAndDevicesLeftHint: real relay accepts leave")
+        try await until("owner receives authenticated leave via real relay") {
+            owner.receivedTexts.dropFirst(beforeLeave).contains {
+                V3.parseObject(Data($0.utf8))?["proof"] is String
+            }
+        }
         s.check(PolaClipSharedStore.recent(defaults: survivorDefaults).isEmpty, "testSharedHistoryWipeOnKickAndLeave: leave clears App Group history")
         s.check(survivor.group == nil && survivor.stopReason != nil, "leave wipes local keys")
         print("V3RelayInteropTests: private profile — room/init, SAS pairing, text/image/OTP, LAN, kick+rekey+catch-up OK")
@@ -286,7 +294,7 @@ final class V3RelayInteropTests {
         }
         let before = owner.receivedTexts.count
         // digest scheduling, digest-triggered index, index-triggered push, and want reply.
-        try control(["v": 1, "t": "digest", "sc": ["c": emptyStamp, "k": emptyStamp]], from: sender)
+        try control(["v": PinSyncCore.version, "t": "digest", "sc": ["c": emptyStamp, "k": emptyStamp]], from: sender)
         try control(PinSyncCore.index(.init(), scope: "c"), from: targeted)
         let delta = PinSyncCore.deltaChunks(groups: [], items: [remote], want: .init(i: [clip.id])).messages[0]
         let sent = try await owner.send(kind: "pin", raw: delta, target: targeted.targetDeviceID)
@@ -298,16 +306,110 @@ final class V3RelayInteropTests {
         s.eq(owner.receivedTexts.count, before, "testPinSyncOutboundOffSuppressesAllFourPaths: no digest, index, proactive delta or want reply")
         s.check(board.item(remote.id) != nil, "testPinSyncOutboundOffSuppressesAllFourPaths: inbound pin still applies")
 
-        defaults.set(true, forKey: V3SyncEngine.outboundSyncEnabledKey)
+        func messages(after offset: Int) -> [[String: Any]] {
+            owner.receivedTexts.dropFirst(offset).compactMap { V3.parseObject(Data($0.utf8)) }
+        }
+        engine.outboundSyncEnabled = true
+        try await until("testIOSPinSyncBroadcastsDigestOnResumeAndVaultImport: immediate resume", timeout: 2) {
+            messages(after: before).contains { $0["t"] as? String == "digest" && V3.int($0["v"]) == 2 }
+        }
+        s.check(true, "testIOSPinSyncBroadcastsDigestOnResumeAndVaultImport: resume emits v2 digest")
         let secret = board.pin(text: "local pin that belongs only to secret scope", title: "", gid: "secret").item!
         let wantBoth = PinSyncCore.deltaChunks(groups: [], items: [], want: .init(i: [clip.id, secret.id])).messages[0]
         engine.onControl?("pin", wantBoth, targeted)
-        try await until("positive control: peer receives resumed PinSync delta") { owner.receivedTexts.count > before }
-        let reply = owner.receivedTexts.dropFirst(before).compactMap { V3.parseObject(Data($0.utf8)) }
-            .first { $0["t"] as? String == "delta" }
+        try await until("positive control: peer receives resumed PinSync delta") {
+            messages(after: before).contains { $0["t"] as? String == "delta" }
+        }
+        let reply = messages(after: before).first { $0["t"] as? String == "delta" }
         let ids = (reply?["i"] as? [[String: Any]])?.compactMap { $0["id"] as? String }
         s.eq(ids, [clip.id], "testPinSyncOutboundOffSuppressesAllFourPaths: resume sends common wants only with local k disabled")
         s.check(reply?["fk"] == nil, "testPinSyncOutboundOffSuppressesAllFourPaths: local k disabled excludes secret floor")
+
+        let importAt = owner.receivedTexts.count
+        _ = try board.applyImport(.init(items: [clip])).get()
+        try await until("testIOSPinSyncBroadcastsDigestOnResumeAndVaultImport: immediate import", timeout: 2) {
+            messages(after: importAt).contains { $0["t"] as? String == "digest" && V3.int($0["v"]) == 2 }
+        }
+        s.check(true, "testIOSPinSyncBroadcastsDigestOnResumeAndVaultImport: import emits v2 digest")
+        try await testIOSPinSyncV2SkipsIncompatiblePeerVersion(engine, sync: sync, board: board, owner: owner)
+    }
+
+    private func testIOSPinSyncV2SkipsIncompatiblePeerVersion(_ engine: V3SyncEngine, sync: PinboardSync,
+                                                             board: PinboardStore, owner: V3TestOwner) async throws {
+        let name = "testIOSPinSyncV2SkipsIncompatiblePeerVersion"
+        let secret = board.pin(text: "secret for version negotiation test", title: "", gid: "secret").item!
+        sync.setSecrets(true)
+        let peer = V3SyncEngine.Sender(deviceID: owner.deviceID, name: "owner", platform: "macos")
+        var targeted = peer
+        targeted.targetDeviceID = engine.group!.deviceID
+        let askForSecret = PinSyncCore.deltaChunks(groups: [], items: [], want: .init(i: [secret.id])).messages[0]
+        let stamp: [String: Any] = ["n": 0, "h": PinSyncCore.hash("")]
+        func advertise(_ version: Int, secret: Bool = true) throws {
+            let scopes = secret ? ["c": stamp, "k": stamp] : ["c": stamp]
+            let raw = try JSONSerialization.data(withJSONObject: ["v": version, "t": "digest", "sc": scopes])
+            engine.onControl?("pin", raw, peer)
+        }
+        let obsolete = PinItem(id: PinboardIDs.newID(), rev: secret.rev, by: owner.deviceID, gid: "common",
+                               title: "", text: "obsolete payload", secret: false, cat: 1, ord: 1)
+        var v1 = V3.parseObject(PinSyncCore.deltaChunks(groups: [], items: [obsolete]).messages[0])!
+        v1["v"] = 1
+        try advertise(2, secret: false)
+        try advertise(1)
+        engine.onControl?("pin", try JSONSerialization.data(withJSONObject: v1), targeted)
+        engine.onControl?("pin", askForSecret, targeted)
+        func receivedSecret() -> Bool {
+            owner.receivedTexts.compactMap { V3.parseObject(Data($0.utf8)) }.contains {
+                ($0["i"] as? [[String: Any]])?.contains { $0["id"] as? String == secret.id } == true
+            }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        s.check(board.item(obsolete.id) == nil && !receivedSecret(), "\(name): v1 delta skipped and v1 digest never authorizes secret response")
+        try advertise(2)
+        engine.onControl?("pin", askForSecret, targeted)
+        try await until("\(name): v2 capability enables targeted secret reply", timeout: 3, receivedSecret)
+        s.check(receivedSecret(), "\(name): v2 positive control sends targeted secret")
+
+    }
+
+    private func testIOSPinSyncRejectsRepeatedWantAfterHashMismatch(_ engine: V3SyncEngine, owner: V3TestOwner,
+                                                                    defaults: UserDefaults) async throws {
+        let name = "testIOSPinSyncRejectsRepeatedWantAfterHashMismatch"
+        let board = PinboardStore(vault: nil, prefs: defaults, sharedDefaults: defaults)
+        let sync = PinboardSync(prefs: defaults)
+        sync.attach(engine, store: board)
+        let sender = V3SyncEngine.Sender(deviceID: owner.deviceID, name: "owner", platform: "macos", instanceID: "want",
+                                         targetDeviceID: engine.group!.deviceID)
+        let id = PinboardIDs.newID(), rev = board.syncTime!()
+        let offered = PinItem(id: id, rev: rev, by: owner.deviceID, gid: "common", title: "", text: "offered hash",
+                              secret: false, cat: 0, ord: 0)
+        let start = owner.receivedTexts.count
+        func wants() -> Int {
+            owner.receivedTexts.dropFirst(start).compactMap { V3.parseObject(Data($0.utf8)) }.filter {
+                (($0["want"] as? [String: Any])?["i"] as? [String])?.contains(id) == true
+            }.count
+        }
+        func index(_ item: PinItem) throws {
+            let remote = PinSyncCore.index(.init(items: [item]), scope: "c")
+            let raw = try JSONSerialization.data(withJSONObject: remote)
+            engine.onControl?("pin", raw, sender)
+        }
+        try index(offered)
+        try await until("\(name): first index is requested", timeout: 3) { wants() == 1 }
+        try index(offered)
+        var different = offered
+        different.rev -= 1
+        different.text = "actual hash"
+        let delta = PinSyncCore.deltaChunks(groups: [], items: [different]).messages[0]
+        engine.onControl?("pin", delta, sender)
+        try index(offered)
+        try await Task.sleep(for: .milliseconds(250))
+        s.eq(wants(), 1, "\(name): same hash skipped while inflight and after mismatching delta")
+        var newer = offered
+        newer.rev += 1
+        newer.text = "changed advertised hash"
+        try index(newer)
+        try await until("\(name): a changed hash can be wanted", timeout: 3) { wants() == 2 }
+        s.eq(wants(), 2, "\(name): hash suppression is scoped to the advertised hash")
     }
 
     // MARK: 2 public profile: pre-check + 429 quota without retry, then relay down → 跨网络暂不可用

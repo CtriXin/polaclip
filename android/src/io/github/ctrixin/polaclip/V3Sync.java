@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -15,6 +16,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.TimeZone;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -157,7 +161,12 @@ public final class V3Sync {
 
     public static final class Sender {
         public final String id, name, platform;
-        Sender(String id, String name, String platform) { this.id = id; this.name = name; this.platform = platform; }
+        public final String roomId;
+        public final long epoch;
+        Sender(String id, String name, String platform, String roomId, long epoch) {
+            this.id = id; this.name = name; this.platform = platform;
+            this.roomId = roomId; this.epoch = epoch;
+        }
     }
 
     public static final class Limits {
@@ -204,7 +213,10 @@ public final class V3Sync {
     public final String platform;
     public volatile String deviceName;
     private volatile Group group;
+    private Group leavingGroup;  // guarded by writeLock
     private final Object writeLock = new Object();
+    private final AtomicLong nextClipMailboxFetchNs = new AtomicLong(Long.MIN_VALUE);
+    private final Set<String> relayReportedLeft = ConcurrentHashMap.newKeySet();
     public final V3Crypto.Clock clock = new V3Crypto.Clock();
     private volatile V3Crypto.ReplayGuard replay = new V3Crypto.ReplayGuard();
     private final V3Crypto.ContentDedup dedup = new V3Crypto.ContentDedup();
@@ -271,12 +283,20 @@ public final class V3Sync {
     public boolean isOwner() { Group g = group; return g != null && g.isOwner(); }
     public String deviceId() { Group g = group; return g == null ? "" : g.deviceId; }
     public List<Device> onlineDevices() { return online; }
+    public Set<String> relayReportedLeft() { return new HashSet<>(relayReportedLeft); }
 
     private void log(String m) { try { host.log(m); } catch (Exception ignored) {} }
     private void changed() { try { host.onChanged(); } catch (Exception ignored) {} }
 
     /** @return false when the sealed credential write failed — callers must not report success then (Audit #8). */
     private boolean setGroup(Group g) {
+        Group previous = group;
+        if (previous == null || !previous.roomId.equals(g.roomId) || !previous.deviceId.equals(g.deviceId)) {
+            relayReportedLeft.clear();
+            nextClipMailboxFetchNs.set(Long.MIN_VALUE);
+        } else {
+            relayReportedLeft.removeIf(id -> !g.inRoster(id));
+        }
         group = g;
         boolean persisted = host.persist(g);
         rebuildOnline();
@@ -423,6 +443,8 @@ public final class V3Sync {
             generation.incrementAndGet();
             closeStream();
             group = null;
+            relayReportedLeft.clear();
+            nextClipMailboxFetchNs.set(Long.MIN_VALUE);
             host.persist(null);
             replay = new V3Crypto.ReplayGuard();
             lastStreamId = null;
@@ -448,7 +470,8 @@ public final class V3Sync {
     private boolean wipeRevokedMember(String roomId, String deviceId, String message) {
         synchronized (writeLock) {
             Group g = group;
-            if (g == null || g.isOwner() || !g.roomId.equals(roomId) || !g.deviceId.equals(deviceId)) return false;
+            if (g == null || g.isOwner() || !g.roomId.equals(roomId) || !g.deviceId.equals(deviceId)
+                    || leavingGroup != null && leavingGroup.roomId.equals(roomId) && leavingGroup.deviceId.equals(deviceId)) return false;
             wipe(message);
             return true;
         }
@@ -554,6 +577,11 @@ public final class V3Sync {
             }
             if (!current(gen)) return;
             if (reconnectImmediately) { reconnectImmediately = false; continue; }
+            if (connected) {
+                connected = false;
+                state = "连接中…";
+                changed();
+            }
             sleepGen(gen, backoff);
             backoff = Math.min(backoff * 2, 300_000);
         }
@@ -568,7 +596,7 @@ public final class V3Sync {
             case "ready": {
                 Long st = o == null ? null : V3Crypto.jlong(o.get("server_ts"));
                 if (st != null) { long now = System.currentTimeMillis(); clock.update(st, now, now); }
-                updateDevices(o == null ? null : o.get("devices"));
+                updateDevices(g, o, viaRelay);
                 Long e = o == null ? null : V3Crypto.jlong(o.get("epoch")), rev = o == null ? null : V3Crypto.jlong(o.get("roster_rev"));
                 // §4.6-2: mailbox first, before any clip / history of this stream.
                 if ((e != null && e > g.epoch) || (rev != null && rev > g.rosterRev)) {
@@ -587,7 +615,7 @@ public final class V3Sync {
                 return group != null;
             }
             case "devices": {
-                updateDevices(o == null ? null : o.get("devices"));
+                updateDevices(g, o, viaRelay);
                 return true;
             }
             case "mailbox": {
@@ -625,12 +653,29 @@ public final class V3Sync {
         }
     }
 
-    private void updateDevices(Object raw) {
-        if (!(raw instanceof List)) return;
-        List<Map<String, Object>> list = new ArrayList<>();
-        for (Object x : MiniJson.asArray(raw)) if (x instanceof Map) list.add(MiniJson.asObject(x));
-        relayDevices = list;
-        rebuildOnline();
+    private void updateDevices(Group observed, Map<String, Object> event, boolean viaRelay) {
+        if (event == null) return;
+        synchronized (writeLock) {
+            Group g = group;
+            if (g == null || !g.roomId.equals(observed.roomId) || !g.deviceId.equals(observed.deviceId)) return;
+            String left = viaRelay ? MiniJson.str(event, "left", "") : "";
+            if (g.isOwner() && !left.equals(g.ownerDeviceId) && g.inRoster(left)) relayReportedLeft.add(left);
+
+            Object raw = event.get("devices");
+            if (raw instanceof List) {
+                List<Map<String, Object>> list = new ArrayList<>();
+                for (Object x : MiniJson.asArray(raw)) {
+                    Map<String, Object> device = MiniJson.asObject(x);
+                    if (device == null) continue;
+                    list.add(device);
+                    if (Boolean.TRUE.equals(device.get("online"))) {
+                        relayReportedLeft.remove(MiniJson.str(device, "device_id", ""));
+                    }
+                }
+                relayDevices = list;
+                rebuildOnline();
+            }
+        }
         changed();
     }
 
@@ -740,7 +785,13 @@ public final class V3Sync {
         Group g = group;
         V3Crypto.Envelope e = V3Crypto.Envelope.parse(body);
         if (g == null || e == null || !e.roomId.equals(g.roomId)) return;
-        if (e.keyEpoch > g.epoch) fetchMailbox(null);
+        if (e.keyEpoch > g.epoch) {
+            long now = System.nanoTime();
+            long next = nextClipMailboxFetchNs.get();
+            if (now >= next && nextClipMailboxFetchNs.compareAndSet(next, now + TimeUnit.SECONDS.toNanos(10))) {
+                fetchMailbox(null);
+            }
+        }
         receive(body, via);
     }
 
@@ -768,12 +819,15 @@ public final class V3Sync {
             return false;                                                         // silent drop (counted only)
         }
         if (!replay.accept(e.senderDeviceId, e.instanceId, e.seq)) return false;  // §4.6-4
+        if ("leave".equals(in.kind)) return receiveLeave(g, e, in.raw);
+        boolean markerCleared = relayReportedLeft.remove(e.senderDeviceId);
+        if (markerCleared) changed();
         boolean pin = "pin".equals(in.kind);
         if (!pin && dedup.seen(in.kind, in.sha256, System.currentTimeMillis())) return false;  // §4.4 (never PinSync, §18)
         String name = g.nameOf(e.senderDeviceId);
         String plat = null;
         for (V3Crypto.RosterEntry r : g.roster) if (r.deviceId.equals(e.senderDeviceId)) plat = r.platform;
-        Sender s = new Sender(e.senderDeviceId, name == null ? "设备" : name, plat);
+        Sender s = new Sender(e.senderDeviceId, name == null ? "设备" : name, plat, e.roomId, e.keyEpoch);
         if (ROUTE_LAN_DIRECT.equals(via)) lastRoute = ROUTE_LAN_DIRECT;
         else if (!ROUTE_LAN_DIRECT.equals(lastRoute)) lastRoute = via;
         switch (in.kind) {
@@ -801,6 +855,24 @@ public final class V3Sync {
         return true;
     }
 
+    private boolean receiveLeave(Group g, V3Crypto.Envelope e, byte[] raw) {
+        if (!g.isOwner() || !g.ownerDeviceId.equals(e.targetDeviceId) || e.ttlSeconds != 60) return false;
+        Map<String, Object> payload = V3Crypto.parseObject(raw);
+        if (payload == null || !Long.valueOf(3).equals(V3Crypto.jlong(payload.get("v")))
+                || !e.senderDeviceId.equals(payload.get("device_id"))
+                || !Long.valueOf(e.keyEpoch).equals(V3Crypto.jlong(payload.get("epoch")))) return false;
+        String proof = MiniJson.str(payload, "proof", "");
+        if (V3Crypto.b64uDecode(proof, 32) == null) return false;
+        for (Member member : g.activeMembers()) {
+            if (!e.senderDeviceId.equals(member.deviceId) || member.deviceId.equals(g.ownerDeviceId)) continue;
+            byte[] wrap = V3Crypto.deviceKeys(g.roomId, member.deviceId, member.deviceSecret).wrap;
+            String expected = V3Crypto.leaveProof(wrap, g.roomId, member.deviceId, e.keyEpoch);
+            if (!MessageDigest.isEqual(V3Crypto.utf8(expected), V3Crypto.utf8(proof))) return false;
+            return rotate(member.deviceId, g);
+        }
+        return false;
+    }
+
     private void noteFreshnessFailure(String sender, long skew) {
         long now = System.currentTimeMillis();
         List<Long> list;
@@ -823,7 +895,11 @@ public final class V3Sync {
     // ------------------------------------------------------------------ send (§4, §4.7, §9.4)
 
     public V3Crypto.Envelope makeEnvelope(String kind, String mime, byte[] raw, String target, int ttl) throws V3Crypto.V3Exception {
-        Group g = group;
+        return makeEnvelope(group, kind, mime, raw, target, ttl);
+    }
+
+    private V3Crypto.Envelope makeEnvelope(Group g, String kind, String mime, byte[] raw, String target, int ttl)
+            throws V3Crypto.V3Exception {
         if (g == null) throw new V3Crypto.V3Exception("no_group");
         boolean ephemeral = "otp".equals(kind) || ttl > 0;
         V3Crypto.Envelope e = new V3Crypto.Envelope();
@@ -923,10 +999,14 @@ public final class V3Sync {
      * the mailbox once and reports STALE so the caller can re-announce at the new epoch.
      */
     public SendResult sendControl(String kind, byte[] raw, String target) {
-        Group g = group;
-        if (g == null || raw.length > PinSyncCore.PIN_MAX_MSG_BYTES) return new SendResult(Outcome.FAILED, null, null);
+        return sendControl(group, kind, raw, target);
+    }
+
+    SendResult sendControl(Group g, String kind, byte[] raw, String target) {
+        if (g == null || group != g || (target != null && !g.inRoster(target))
+                || raw.length > PinSyncCore.PIN_MAX_MSG_BYTES) return new SendResult(Outcome.FAILED, null, null);
         V3Crypto.Envelope env;
-        try { env = makeEnvelope(kind, null, raw, target, PinSyncCore.PIN_TTL_SECONDS); }
+        try { env = makeEnvelope(g, kind, null, raw, target, PinSyncCore.PIN_TTL_SECONDS); }
         catch (V3Crypto.V3Exception ex) { return new SendResult(Outcome.FAILED, null, null); }
         byte[] body = env.toBytes();
         int lanOk = postLan(body, target);
@@ -1445,30 +1525,26 @@ public final class V3Sync {
         if (deviceId.equals(g.ownerDeviceId)) { lastActionMessage = "不能断开组主机"; return false; }
         boolean member = false;
         for (Member m : g.activeMembers()) if (m.deviceId.equals(deviceId)) member = true;
-        return member && rotate(deviceId);
+        return member && rotate(deviceId, g);
     }
 
-    private boolean rotate(String id) {
+    private boolean rotate(String id, Group expected) {
         synchronized (writeLock) {
             Group g0 = group;
-            if (g0 == null || !g0.isOwner() || g0.epoch >= 0xFFFFFFFFL) return false;
-            if (id != null) {
-                if (g0.relay.isEmpty()) {
-                    lastActionMessage = RelayConfig.MISSING_RELAY_NOTICE;
-                    changed();
-                    return false;
-                }
-                boolean active = false;
-                for (Member m : g0.activeMembers()) if (m.deviceId.equals(id)) active = true;
-                if (!active) return false;
+            if (g0 == null || !g0.isOwner() || g0.epoch >= 0xFFFFFFFFL
+                    || g0.epoch != expected.epoch || !g0.roomId.equals(expected.roomId)
+                    || !g0.deviceId.equals(expected.deviceId)) return false;
+            if (g0.relay.isEmpty()) {
+                lastActionMessage = RelayConfig.MISSING_RELAY_NOTICE;
+                changed();
+                return false;
             }
+            if (g0.activeMembers().stream().noneMatch(m -> m.deviceId.equals(id))) return false;
             Group g = g0.copy();
-            String name = id == null ? "设备" : (g.nameOf(id) == null ? "设备" : g.nameOf(id));
-            if (id != null) {
-                for (Member m : g.members) if (m.deviceId.equals(id)) m.revokedAt = nowIso();
-                if (!g.revoked.contains(id)) g.revoked.add(id);
-                g.roster.removeIf(r -> r.deviceId.equals(id));
-            }
+            String name = g.nameOf(id) == null ? "设备" : g.nameOf(id);
+            for (Member m : g.members) if (m.deviceId.equals(id)) m.revokedAt = nowIso();
+            if (!g.revoked.contains(id)) g.revoked.add(id);
+            g.roster.removeIf(r -> r.deviceId.equals(id));
             byte[] newSecret = V3Crypto.random(32);
             g.epoch += 1;
             g.rosterRev += 1;
@@ -1478,9 +1554,14 @@ public final class V3Sync {
                 V3Net.Endpoint ep = relayEndpoint(g0);
                 String batch = joinJson(msgs);
                 try {
-                    V3Net.Response r = id != null
-                            ? ep.call("POST", "devices/kick", V3Crypto.utf8("{\"device_id\":\"" + id + "\",\"next_epoch\":" + g.epoch + ",\"mailbox\":[" + batch + "]}"), true)
-                            : ep.call("POST", "epoch", V3Crypto.utf8("{\"next_epoch\":" + g.epoch + ",\"mailbox\":[" + batch + "]}"), true);
+                    String rekey = "\"next_epoch\":" + g.epoch + ",\"mailbox\":[" + batch + "]}";
+                    V3Net.Response r = ep.call("POST", "devices/kick",
+                            V3Crypto.utf8("{\"device_id\":\"" + id + "\"," + rekey), true);
+                    // If self-revocation won the race, only /epoch can rotate the remaining roster.
+                    // The relay validates the next epoch and exact recipient coverage atomically.
+                    if (r.status == 409 && "conflict".equals(r.error())) {
+                        r = ep.call("POST", "epoch", V3Crypto.utf8("{" + rekey), true);
+                    }
                     if (r.status != 200) {
                         lastActionMessage = "断开 " + name + " 失败（中继 HTTP " + r.status + " " + r.error() + "）";
                         changed();
@@ -1500,7 +1581,8 @@ public final class V3Sync {
             synchronized (probeCache) { probeCache.clear(); }
             lastActionMessage = "已断开 " + name + "，组密钥已轮换（epoch " + g.epoch + "）";
         }
-        if (!group.relay.isEmpty()) start();         // reconnect with the new epoch's lan_hint
+        Group current = group;
+        if (current != null && !current.relay.isEmpty()) start();         // reconnect with the new epoch's lan_hint
         changed();
         return true;
     }
@@ -1567,12 +1649,36 @@ public final class V3Sync {
 
     /** Member: self-revoke on the relay, then wipe. Owner: 「解散此组」 (local wipe only, §6.2). */
     public void leave() {
-        Group g = group;
-        if (g == null) return;
-        if (!g.isOwner() && !g.relay.isEmpty() && !g.relayClosed) {
-            try { relayEndpoint(g).call("POST", "devices/leave", new byte[0], false); } catch (IOException ignored) {}
+        Group g;
+        synchronized (writeLock) {
+            g = group;
+            if (g == null || leavingGroup != null) return;
+            if (g.isOwner()) {
+                wipe("已解散此组");
+                return;
+            }
+            leavingGroup = g;
         }
-        wipe(g.isOwner() ? "已解散此组" : "已退出同步组");
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("v", 3);
+            payload.put("device_id", g.deviceId);
+            payload.put("epoch", g.epoch);
+            payload.put("proof", V3Crypto.leaveProof(g.deviceKeys().wrap, g.roomId, g.deviceId, g.epoch));
+            sendControl(g, "leave", V3Crypto.utf8(MiniJson.stringify(payload)), g.ownerDeviceId);
+            V3Net.Endpoint ep = controlEndpoint(g);
+            if (ep != null) {
+                try { ep.call("POST", "devices/leave", new byte[0], false); } catch (IOException ignored) {}
+            }
+        } finally {
+            synchronized (writeLock) {
+                leavingGroup = null;
+                Group current = group;
+                if (current != null && current.roomId.equals(g.roomId) && current.deviceId.equals(g.deviceId)) {
+                    wipe("已退出同步组");
+                }
+            }
+        }
     }
 
     public List<String> diagnostics() {

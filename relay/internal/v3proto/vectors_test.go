@@ -3,6 +3,8 @@ package v3proto
 import (
 	"bytes"
 	"crypto/ecdh"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -97,6 +99,31 @@ func mustHex(t *testing.T, s string) []byte {
 		t.Fatalf("hex %q: %v", s, err)
 	}
 	return b
+}
+
+func TestLeaveProofDeterministicAndSensitive(t *testing.T) {
+	const room = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	key := []byte("01234567890123456789012345678901")
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("POLA3-LEAVE\n" + room + "\n" + device + "\n7"))
+	got := LeaveProof(key, room, device, 7)
+	if want := B64u(mac.Sum(nil)); got != want {
+		t.Fatalf("LeaveProof = %q, want %q", got, want)
+	}
+	if got != LeaveProof(key, room, device, 7) {
+		t.Fatal("LeaveProof is not deterministic")
+	}
+	for name, proof := range map[string]string{
+		"key":    LeaveProof([]byte("11234567890123456789012345678901"), room, device, 7),
+		"room":   LeaveProof(key, "c"+room[1:], device, 7),
+		"device": LeaveProof(key, room, "c"+device[1:], 7),
+		"epoch":  LeaveProof(key, room, device, 8),
+	} {
+		if proof == got {
+			t.Errorf("proof unchanged for %s", name)
+		}
+	}
 }
 
 func loadVectors(t *testing.T) *vfile {

@@ -5,7 +5,7 @@ import java.security.MessageDigest;
 import java.util.*;
 
 /**
- * Protocol v3 §18 PinSync v1 pure-Java primitives, kept byte-exact with the Go reference
+ * Protocol v3 §18 PinSync v2 pure-Java primitives, kept byte-exact with the Go reference
  * ({@code relay/internal/pinsync}) that generates {@code spec/pin-sync-vectors.json}. Records are
  * {@code Map<String,Object>} so the wire shape stays exact; a "state" is {@code {g:[Group],i:[Item]}}.
  * Pure JVM — unit-tested by {@code tests/PinSyncVectorsTest.java} against the canonical vectors.
@@ -14,6 +14,8 @@ public final class PinSyncCore {
     private PinSyncCore() {}
 
     // §18.11 constants
+    public static final int VERSION = 2;
+    public static final long BULK_GATE_WINDOW_MS = 600_000L;
     public static final int PIN_MAX_ITEMS = 400;
     public static final int PIN_MAX_GROUPS = 12;
     public static final int PIN_MAX_TOMBSTONES = 500;
@@ -121,9 +123,11 @@ public final class PinSyncCore {
 
     // ------------------------------------------------------------------ §18.3 validity
 
+    static boolean validId(String id) { return UUID_RE.matcher(id).matches(); }
+
     private static boolean headOk(Map<String, Object> m) {
         long rev = num(m, "rev");
-        return UUID_RE.matcher(id(m)).matches() && rev >= 1 && rev <= PIN_MAX_REV && BY_RE.matcher(str(m, "by")).matches();
+        return validId(id(m)) && rev >= 1 && rev <= PIN_MAX_REV && BY_RE.matcher(str(m, "by")).matches();
     }
 
     public static boolean validGroup(Map<String, Object> g) {
@@ -148,6 +152,10 @@ public final class PinSyncCore {
         int title = utf8len(str(it, "title")), text = utf8len(str(it, "text")), src = utf8len(str(it, "src"));
         return title <= PIN_MAX_TITLE_BYTES && text >= 1 && text <= PIN_MAX_ITEM_TEXT_BYTES && src <= PIN_MAX_SRC_BYTES
                 && cat >= 0 && cat <= PIN_MAX_REV && ord >= 0 && ord <= PIN_MAX_REV;
+    }
+
+    public static boolean validFloor(long floor, long now) {
+        return floor >= 0 && floor <= PIN_MAX_REV && floor <= now + PIN_FUTURE_SKEW_MS;
     }
 
     public static String floorKey(String scope) { return SCOPE_SECRET.equals(scope) ? "fk" : "fc"; }
@@ -263,23 +271,30 @@ public final class PinSyncCore {
 
     /** Validate records, apply floors and reconcile live records in two passes. */
     public static Map<String, Object> merge(Map<String, Object> local, Map<String, Object> in, long nowMs, boolean kEnabled) {
+        return merge(local, in, nowMs, kEnabled, Collections.emptySet());
+    }
+
+    private static Map<String, Object> merge(Map<String, Object> local, Map<String, Object> in, long nowMs,
+                                              boolean kEnabled, Set<String> protectedItems) {
         Map<String, Object> out = state();
         List<Map<String, Object>> drops = new ArrayList<>();
         for (String scope : Arrays.asList(SCOPE_COMMON, SCOPE_SECRET)) {
             long proposed = floor(in, scope);
             long previous = floor(local, scope);
-            if (proposed > 0 && SCOPE_SECRET.equals(scope) && !kEnabled) {
+            if (proposed != 0 && SCOPE_SECRET.equals(scope) && !kEnabled) {
                 drops.add(drop("f", scope, DROP_SCOPE_DISABLED));
             } else if (proposed > nowMs + PIN_FUTURE_SKEW_MS) {
                 drops.add(drop("f", scope, DROP_FUTURE_REV));
+            } else if (!validFloor(proposed, nowMs)) {
+                drops.add(drop("f", scope, DROP_INVALID));
             } else {
                 previous = Math.max(previous, proposed);
             }
             setFloor(out, scope, previous);
         }
         List<Map<String, Object>> capDrops = new ArrayList<>();
-        mergeRecords(local, in, out, drops, capDrops, "g", nowMs, kEnabled, PIN_MAX_GROUPS);
-        mergeRecords(local, in, out, drops, capDrops, "i", nowMs, kEnabled, PIN_MAX_ITEMS);
+        mergeRecords(local, in, out, drops, capDrops, "g", nowMs, kEnabled, PIN_MAX_GROUPS, Collections.emptySet());
+        mergeRecords(local, in, out, drops, capDrops, "i", nowMs, kEnabled, PIN_MAX_ITEMS, protectedItems);
         drops.addAll(capDrops);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("state", sorted(out));
@@ -289,58 +304,49 @@ public final class PinSyncCore {
 
     private static void mergeRecords(Map<String, Object> local, Map<String, Object> in, Map<String, Object> out,
                                      List<Map<String, Object>> drops, List<Map<String, Object>> capDrops,
-                                     String type, long now, boolean kEnabled, int cap) {
+                                     String type, long now, boolean kEnabled, int cap, Set<String> protectedIds) {
         boolean group = "g".equals(type);
         Map<String, Map<String, Object>> current = new HashMap<>();
-        Map<String, Map<String, Object>> candidates = new TreeMap<>();
-        Map<String, Map<String, Object>> tombstones = new HashMap<>();
+        Set<String> incomingIds = new HashSet<>();
         for (Map<String, Object> r : list(local, type)) current.put(id(r), r);
         for (Map<String, Object> r : list(in, type)) {
             if (r == null) continue;
             String id = id(r), scope = group ? SCOPE_COMMON : scope(r);
-            Map<String, Object> existing = current.get(id), candidate = candidates.get(id);
+            Map<String, Object> existing = current.get(id);
             String reason = null;
             if (!(group ? validGroup(r) : validItem(r))) reason = DROP_INVALID;
             else if (!kEnabled && SCOPE_SECRET.equals(scope)) reason = DROP_SCOPE_DISABLED;
             else if (num(r, "rev") > now + PIN_FUTURE_SKEW_MS) reason = DROP_FUTURE_REV;
-            else if (!group && ((existing != null && !scope(existing).equals(scope))
-                    || (candidate != null && !scope(candidate).equals(scope)))) reason = DROP_SECRET_CHANGED;
+            else if (!group && existing != null && !scope(existing).equals(scope)) reason = DROP_SECRET_CHANGED;
             else if (num(r, "rev") <= floor(out, scope)) reason = "stale_floor";
             if (reason != null) {
                 drops.add(drop(type, id, reason));
                 continue;
             }
-            if (candidate == null || newer(r, candidate, type)) candidates.put(id, r);
-            Map<String, Object> tomb = tombstones.get(id);
-            if (bool(r, "del") && (tomb == null || newer(r, tomb, type))) tombstones.put(id, r);
+            incomingIds.add(id);
+            if (existing == null || newer(r, existing, type)) current.put(id, r);
         }
-        current.values().removeIf(r -> num(r, "rev") <= floor(out, group ? SCOPE_COMMON : scope(r))
-                && !candidates.containsKey(id(r)));
-        List<Map<String, Object>> newLive = new ArrayList<>();
-        for (Map<String, Object> r : candidates.values()) {
-            String id = id(r);
-            Map<String, Object> existing = current.get(id);
-            if (existing != null && !newer(r, existing, type)) continue;
-            if (bool(r, "del") || (existing != null && !bool(existing, "del"))) {
-                current.put(id, r);
-            } else {
-                Map<String, Object> tomb = tombstones.get(id);
-                if (tomb != null && (existing == null || newer(tomb, existing, type))) current.put(id, tomb);
-                newLive.add(r);
+        current.values().removeIf(r -> num(r, "rev") <= floor(out, group ? SCOPE_COMMON : scope(r)));
+        List<Map<String, Object>> live = new ArrayList<>();
+        for (Map<String, Object> r : current.values()) if (!bool(r, "del")) live.add(r);
+        if (live.size() > cap) {
+            Map<String, String> hashes = new HashMap<>();
+            for (Map<String, Object> r : live) hashes.put(id(r), contentHash(r, type));
+            Comparator<Map<String, Object>> rank = Comparator
+                    .comparing((Map<String, Object> r) -> protectedIds.contains(id(r)))
+                    .thenComparingLong(r -> num(r, "rev"))
+                    .thenComparing(r -> str(r, "by"))
+                    .thenComparing(r -> hashes.get(id(r)))
+                    .thenComparing(PinSyncCore::id);
+            live.sort(rank.reversed());
+            List<Map<String, Object>> evicted = live.subList(cap, live.size());
+            evicted.sort(Comparator.comparing(PinSyncCore::id));
+            for (Map<String, Object> r : evicted) {
+                current.remove(id(r));
+                if (incomingIds.contains(id(r))) capDrops.add(drop(type, id(r), "limit_exceeded"));
             }
         }
-        int live = 0;
-        for (Map<String, Object> r : current.values()) if (!bool(r, "del")) live++;
-        for (Map<String, Object> r : newLive) {
-            if (live >= cap) capDrops.add(drop(type, id(r), "limit_exceeded"));
-            else {
-                current.put(id(r), r);
-                live++;
-            }
-        }
-        for (Map<String, Object> r : current.values()) {
-            if (num(r, "rev") > floor(out, group ? SCOPE_COMMON : scope(r))) list(out, type).add(r);
-        }
+        list(out, type).addAll(current.values());
     }
 
     // ------------------------------------------------------------------ §18.6 normalization
@@ -482,38 +488,53 @@ public final class PinSyncCore {
         return deletions > PIN_GATE_MIN_DELETES && deletions * 100 > live * PIN_GATE_PERCENT;
     }
 
-    /**
-     * §18.8.4 batch: merge with the §18.9 gate, then normalize.
-     * @return {@code {state, drops, live, deletions, triggered, quarantined}}
-     */
-    @SuppressWarnings("unchecked")
+    public static final class DeletionEvent {
+        public final long atMs;
+        public final String id;
+
+        public DeletionEvent(long atMs, String id) {
+            this.atMs = atMs;
+            this.id = id;
+        }
+    }
+
     public static Map<String, Object> applyBatch(Map<String, Object> local, Map<String, Object> in,
                                                  long nowMs, boolean kEnabled) {
+        return applyBatchWindowed(local, in, nowMs, kEnabled, new ArrayList<>());
+    }
+
+    /** Merges an inbound batch and updates the caller's rolling window of accepted deletions. */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> applyBatchWindowed(Map<String, Object> local, Map<String, Object> in,
+                                                        long nowMs, boolean kEnabled, List<DeletionEvent> window) {
+        window.removeIf(ev -> ev.atMs < nowMs - BULK_GATE_WINDOW_MS || ev.atMs > nowMs + PIN_FUTURE_SKEW_MS);
         Map<String, Object> m = merge(local, in, nowMs, kEnabled);
         Map<String, Object> merged = (Map<String, Object>) m.get("state");
         Map<String, Map<String, Object>> after = new HashMap<>();
         for (Map<String, Object> it : list(merged, "i")) after.put(id(it), it);
-        long live = 0;
-        Set<String> heldFloors = new HashSet<>();
+        Set<String> live = new HashSet<>(), deleted = new TreeSet<>(), heldFloors = new HashSet<>();
         List<Map<String, Object>> killed = new ArrayList<>();
         for (Map<String, Object> it : list(local, "i")) {
             if (bool(it, "del")) continue;
-            live++;
-            Map<String, Object> a = after.get(id(it));
+            String id = id(it);
+            live.add(id);
+            Map<String, Object> a = after.get(id);
+            if (a != null && !bool(a, "del")) continue;
+            deleted.add(id);
             String scope = scope(it);
             long floor = floor(merged, scope);
             boolean covered = floor > floor(local, scope) && num(it, "rev") <= floor;
-            if (a != null && bool(a, "del")) killed.add(a);
-            else if (a == null && covered) killed.add(tombstone(it, floor, PIN_SYSTEM_BY));
-            else continue;
+            if (a != null) killed.add(a);
+            else if (covered) killed.add(tombstone(it, floor, PIN_SYSTEM_BY));
             if (covered) heldFloors.add(scope);
         }
-        long deletions = killed.size();
-        boolean triggered = gateTriggered(live, deletions);
+        Set<String> recent = new HashSet<>();
+        for (DeletionEvent event : window) if (!live.contains(event.id)) recent.add(event.id);
+        long deletions = deleted.size();
+        boolean triggered = deletions > 0 && gateTriggered(live.size() + recent.size(), deletions + recent.size());
         Map<String, Object> heldFloorState = state();
+        List<Map<String, Object>> heldIncoming = new ArrayList<>();
         if (triggered) {
-            Set<String> hold = new HashSet<>();
-            for (Map<String, Object> t : killed) hold.add(id(t));
             Map<String, Object> kept = state();
             copyFloors(in, kept);
             for (String scope : heldFloors) {
@@ -521,42 +542,52 @@ public final class PinSyncCore {
                 setFloor(kept, scope, floor(local, scope));
             }
             list(kept, "g").addAll(list(in, "g"));
-            for (Map<String, Object> it : list(in, "i")) if (!(bool(it, "del") && hold.contains(id(it)))) list(kept, "i").add(it);
-            merged = (Map<String, Object>) merge(local, kept, nowMs, kEnabled).get("state");
+            for (Map<String, Object> it : list(in, "i")) {
+                if (!(bool(it, "del") && deleted.contains(id(it)))) list(kept, "i").add(it);
+            }
+            Map<String, Object> protectedState = (Map<String, Object>) merge(local, kept, nowMs, kEnabled, live).get("state");
+            Set<String> protectedWinners = new HashSet<>();
+            for (Map<String, Object> it : list(protectedState, "i")) protectedWinners.add(id(it));
+            for (Map<String, Object> it : list(merged, "i")) {
+                if (!bool(it, "del") && !protectedWinners.contains(id(it))) heldIncoming.add(it);
+            }
+            merged = protectedState;
             killed.sort(Comparator.comparing(PinSyncCore::id));
         } else {
-            killed = new ArrayList<>();
+            killed.clear();
+            for (String id : deleted) window.add(new DeletionEvent(nowMs, id));
         }
         Map<String, Object> res = new LinkedHashMap<>();
         copyFloors(heldFloorState, res);
         res.put("state", normalize(merged));
         res.put("drops", m.get("drops"));
-        res.put("live", live);
+        res.put("live", (long) live.size());
         res.put("deletions", deletions);
         res.put("triggered", triggered);
         res.put("quarantined", killed);
+        res.put("heldIncoming", heldIncoming);
         return res;
     }
 
     // ------------------------------------------------------------------ §18.8 messages
 
-    /** {@code {"v":1,"t":"digest","sc":{"c":{n,h}[,"k":{n,h}]}}} — k only when the sender enabled it. */
+    /** {@code {"v":2,"t":"digest","sc":{"c":{n,h}[,"k":{n,h}]}}} — k only when the sender enabled it. */
     public static Map<String, Object> newDigestMsg(Map<String, Object> s, boolean kEnabled) {
         Map<String, Object> sc = new LinkedHashMap<>();
         sc.put("c", digest(s, SCOPE_COMMON));
         if (kEnabled) sc.put("k", digest(s, SCOPE_SECRET));
         Map<String, Object> msg = new LinkedHashMap<>();
-        msg.put("v", 1L);
+        msg.put("v", (long) VERSION);
         msg.put("t", "digest");
         msg.put("sc", sc);
         return msg;
     }
 
-    /** {@code {"v":1,"t":"index","s":scope,"g":[[id,rev,by,del,ch]…],"i":[…],"f":floor}} — sorted by id; s:"k" has g=[]. */
+    /** {@code {"v":2,"t":"index","s":scope,"g":[[id,rev,by,del,ch]…],"i":[…],"f":floor}} — sorted by id; s:"k" has g=[]. */
     public static Map<String, Object> newIndexMsg(Map<String, Object> s, String scope) {
         s = sorted(s);
         Map<String, Object> msg = new LinkedHashMap<>();
-        msg.put("v", 1L);
+        msg.put("v", (long) VERSION);
         msg.put("t", "index");
         msg.put("s", scope);
         List<Object> g = new ArrayList<>(), i = new ArrayList<>();
@@ -575,7 +606,7 @@ public final class PinSyncCore {
         return msg;
     }
 
-    /** {@code {"v":1,"t":"delta","g":[…],"i":[…],"want":{"g":[…],"i":[…]},"more":bool}}. */
+    /** {@code {"v":2,"t":"delta","g":[…],"i":[…],"want":{"g":[…],"i":[…]},"more":bool}}. */
     public static Map<String, Object> newDeltaMsg(List<Map<String, Object>> g, List<Map<String, Object>> i,
                                                   List<String> wantG, List<String> wantI, boolean more) {
         return newDeltaMsg(g, i, wantG, wantI, more, 0, 0);
@@ -588,7 +619,7 @@ public final class PinSyncCore {
         want.put("g", new ArrayList<>(wantG));
         want.put("i", new ArrayList<>(wantI));
         Map<String, Object> msg = new LinkedHashMap<>();
-        msg.put("v", 1L);
+        msg.put("v", (long) VERSION);
         msg.put("t", "delta");
         msg.put("g", new ArrayList<>(g));
         msg.put("i", new ArrayList<>(i));

@@ -5,7 +5,7 @@ struct PinSyncVectorsTests {
     let path: String
 
     private func object(_ s: String) -> Obj { V3.parseObject(Data(s.utf8))! }
-    private func rows(_ o: Obj, _ key: String) -> [Obj] { o[key] as! [Obj] }
+    private func rows(_ o: Obj, _ key: String) -> [Obj] { o[key] is NSNull ? [] : o[key] as! [Obj] }
     private func sub(_ o: Obj, _ key: String) -> Obj { o[key] as! Obj }
     private func str(_ o: Obj, _ key: String) -> String { o[key] as! String }
     private func int(_ o: Obj, _ key: String) -> Int64 { V3.int(o[key])! }
@@ -44,11 +44,11 @@ struct PinSyncVectorsTests {
                     : PinSyncCore.merge(local, incoming, now: now, k: k)
                 let expectedState = snapshot(sub(v, "expect"))
                 check(result.state, expectedState, s, id)
-                if ["M16", "M17"].contains(id) {
+                if ["M16", "M17", "M18", "M19"].contains(id) {
                     check(PinSyncCore.merge(incoming, local, now: now, k: k).state, expectedState, s, "\(id) reverse")
                 }
                 if bulk {
-                    s.eq(!result.quarantined.isEmpty, v["triggered"] as! Bool, "\(id) bulk gate")
+                    s.eq(result.triggered, v["triggered"] as! Bool, "\(id) bulk gate")
                     s.eq(result.quarantined, rows(v, "quarantined").compactMap(PinSyncCore.item), "\(id) quarantined records")
                     s.eq(result.live, Int(int(v, "live")), "\(id) live count")
                     s.eq(result.deletions, Int(int(v, "deletions")), "\(id) deletion count")
@@ -116,9 +116,10 @@ struct PinSyncVectorsTests {
                 .reduce(0) { $0 + rows(vectors, $1).count }
             let bulk = sub(vectors, "bulk_gate")
             let count = core + rows(bulk, "table").count + rows(bulk, "scenarios").count
-                + rows(sub(vectors, "wire"), "envelopes").count + rows(sub(vectors, "pcvault"), "negative").count + 1
-            s.eq(count, 75, "Track 0 reference case count")
-            if s.failed == 0 { print("PinSyncVectorsTests: \(count)/75 reference cases, plus all wire body and KDF vectors") }
+                + rows(sub(vectors, "wire"), "messages").count + rows(sub(vectors, "wire"), "envelopes").count
+                + rows(sub(vectors, "pcvault"), "negative").count + rows(sub(vectors, "pcvault"), "kdf").count + 1
+            s.eq(count, 87, "Track 0 reference case count")
+            if s.failed == 0 { print("PinSyncVectorsTests: \(count)/87 reference cases") }
             var large = snapshot(sub(rows(vectors, "digest").last!, "state")).items.first!
             large.text = String(repeating: "x", count: 65_536); large.del = false
             let chunks = PinSyncCore.deltaChunks(groups: [], items: [large, large, large], want: .init(i: [large.id]))

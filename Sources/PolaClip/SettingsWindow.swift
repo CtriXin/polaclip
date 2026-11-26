@@ -1213,7 +1213,11 @@ struct SyncTab: View {
                             SyncBadge(icon: "bolt.fill", text: "局域网", tint: .green)
                         }
                         Spacer()
-                        if g.isOwner && r.role != "owner" {
+                        if g.isOwner && sync.relayReportedLeft.contains(r.deviceID) {
+                            SyncBadge(icon: nil, text: "中继报告已退出", tint: .orange)
+                            Button("移除") { Task { await sync.kick(deviceID: r.deviceID) } }
+                                .controlSize(.small)
+                        } else if g.isOwner && r.role != "owner" {
                             Button("断开") {
                                 confirmKick = CrossSync.RemoteDevice(deviceID: r.deviceID, name: r.name, platform: r.platform)
                             }

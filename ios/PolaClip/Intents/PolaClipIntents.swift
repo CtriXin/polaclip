@@ -54,6 +54,7 @@ struct SendLatestScreenshotIntent: AppIntent {
         let sync = PolaClipSyncClient()
         guard sync.isPaired else { return .result(dialog: "请先打开 PolaClip 完成扫码配对。") }
         guard sync.outboundSyncEnabled else { return .result(dialog: "已暂停将本机复制同步到其他设备，请先在设置开启。") }
+        guard ScreenshotCollector.isEnabled else { return .result(dialog: "截图同步已关闭，请先在设置中开启。") }
         let maxBytes = sync.relayLimits?.maxImage ?? V3.maxRawBytes
 
         let payload: Data

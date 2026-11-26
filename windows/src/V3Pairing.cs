@@ -55,6 +55,11 @@ namespace PolaClip
         public int RemainingSasAttempts { get { return Math.Max(0, V3.SasAttempts - SasFailures); } }
         public Session Find(string id) { Session s; return sessions.TryGetValue(id ?? "", out s) ? s : null; }
 
+        public bool AwaitingSasConfirmation
+        {
+            get { return sessions.Values.Any(s => s.SasMatched && s.Decision == Decision.Pending); }
+        }
+
         public void Tick(DateTime now) { if (now >= ExpiresAt) Close(); }
 
         public void Close()

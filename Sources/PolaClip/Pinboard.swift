@@ -801,8 +801,11 @@ final class Pinboard: ObservableObject {
     /// Diff of `incoming` against the live model; used by the transport to
     /// merge then write back via `applySync` (§18.5, §18.9).
     @discardableResult
-    func mergeSync(_ incoming: PinSyncCore.State, kEnabled: Bool) -> PinSyncCore.BatchResult {
-        let r = PinSyncCore.applyBatch(local: syncState(), incoming, nowMS: Self.nowMS(), kEnabled: kEnabled)
+    func mergeSync(_ incoming: PinSyncCore.State, kEnabled: Bool,
+                   deletionWindow: inout [PinSyncCore.DeletionEvent]) throws -> PinSyncCore.BatchResult {
+        guard !isLocked else { throw PinSyncCore.VaultError.locked }
+        let r = PinSyncCore.applyBatchWindowed(local: syncState(), incoming, nowMS: Self.nowMS(),
+                                              kEnabled: kEnabled, window: &deletionWindow)
         applySync(r.state)
         return r
     }
@@ -824,14 +827,24 @@ final class Pinboard: ObservableObject {
     /// Decrypts and merges a `.pcvault`; format vs passphrase errors are
     /// distinguishable via `PinSyncCore.VaultError`.
     func importVault(from url: URL, passphrase: String) async throws {
+        guard !isLocked else { throw PinSyncCore.VaultError.locked }
         let plain = try await PinSyncCore.runVaultWork {
             try PinSyncCore.importVault(PinSyncCore.readVaultFile(url), passphrase: passphrase)
         }
-        try validateVaultImport(plain)
-        mergeSync(PinSyncCore.State(g: plain.g, i: plain.i), kEnabled: true)
+        try mergeVault(plain)
     }
 
-    func validateVaultImport(_ plain: PinSyncCore.VaultPlain) throws {
+    func mergeVault(_ plain: PinSyncCore.VaultPlain) throws {
+        guard !isLocked else { throw PinSyncCore.VaultError.locked }
+        try validateVaultImport(plain, checkCombinedCapacity: false)
+        let result = PinSyncCore.applyBatch(local: syncState(), PinSyncCore.State(g: plain.g, i: plain.i),
+                                            nowMS: Self.nowMS(), kEnabled: true)
+        guard !result.triggered else { throw PinSyncCore.VaultError.bulkDelete }
+        try validateVaultImport(plain)
+        applySync(result.state)
+    }
+
+    func validateVaultImport(_ plain: PinSyncCore.VaultPlain, checkCombinedCapacity: Bool = true) throws {
         let scopes = Set(plain.sc)
         guard plain.v == 1, !scopes.isEmpty,
               scopes.isSubset(of: [PinSyncCore.scopeCommon, PinSyncCore.scopeSecret]),
@@ -842,8 +855,8 @@ final class Pinboard: ObservableObject {
         let localGroups = customGroups.map { $0.id.uuidString.lowercased() }
         let localItems = items.map(syncID)
         guard plain.g.count <= PinSyncCore.maxGroups, plain.i.count <= PinSyncCore.maxItems,
-              Set(localGroups + plain.g.map(\.id)).count <= PinSyncCore.maxGroups,
-              Set(localItems + plain.i.map(\.id)).count <= PinSyncCore.maxItems
+              !checkCombinedCapacity || (Set(localGroups + plain.g.map(\.id)).count <= PinSyncCore.maxGroups &&
+                  Set(localItems + plain.i.map(\.id)).count <= PinSyncCore.maxItems)
         else { throw PinSyncCore.VaultError.capacity }
     }
 

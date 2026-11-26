@@ -2,6 +2,7 @@ package io.github.ctrixin.polaclip;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.util.Arrays;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -22,7 +23,7 @@ import java.util.Map;
 public final class V3Net {
     private V3Net() {}
 
-    public static final int MAX_RESPONSE = V3Crypto.MAX_BODY + 64 * 1024;
+    public static final int MAX_RESPONSE = V3Crypto.MAX_BODY + 16 * 1024;
 
     public static final class Response {
         public final int status;
@@ -149,16 +150,28 @@ public final class V3Net {
     }
 
     public static byte[] readAll(InputStream in, int max) throws IOException {
+        if (max < 0) throw new IllegalArgumentException("negative byte limit");
         if (in == null) return new byte[0];
         try (InputStream is = in) {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            byte[] buf = new byte[16 * 1024];
-            int n;
-            while ((n = is.read(buf)) > 0) {
-                bos.write(buf, 0, n);
-                if (bos.size() > max) throw new IOException("response too large");
+            byte[] data = new byte[Math.min(max, 16 * 1024)];
+            int size = 0;
+            while (size < max) {
+                if (size == data.length) {
+                    int next = (int) Math.min(max, 2L * data.length);
+                    data = Arrays.copyOf(data, next);
+                }
+                int n = is.read(data, size, data.length - size);
+                if (n < 0) return Arrays.copyOf(data, size);
+                if (n == 0) {
+                    int value = is.read();
+                    if (value < 0) return Arrays.copyOf(data, size);
+                    data[size++] = (byte) value;
+                } else {
+                    size += n;
+                }
             }
-            return bos.toByteArray();
+            if (is.read() != -1) throw new IOException("response too large");
+            return data;
         }
     }
 

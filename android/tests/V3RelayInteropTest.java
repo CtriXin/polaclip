@@ -1,4 +1,5 @@
 import com.sun.net.httpserver.HttpServer;
+import io.github.ctrixin.polaclip.MiniJson;
 import io.github.ctrixin.polaclip.RelayConfig;
 import io.github.ctrixin.polaclip.V3Crypto;
 import io.github.ctrixin.polaclip.V3Net;
@@ -93,13 +94,20 @@ public class V3RelayInteropTest {
         final List<byte[]> images = Collections.synchronizedList(new ArrayList<>());
         final List<String> otps = Collections.synchronizedList(new ArrayList<>());
         volatile String persisted = "";
+        volatile int ephemeralDeliveries, controlDeliveries;
         volatile String wiped;
         final String name;
         Rec(String name) { this.name = name; }
         public boolean persist(V3Sync.Group g) { persisted = g == null ? null : g.toJson(); return true; }
         public void onText(String text, V3Sync.Sender s) { texts.add(text); }
         public void onImage(byte[] raw, String mime, V3Sync.Sender s) { images.add(raw); }
-        public void onEphemeral(String text, boolean otp, int ttl, V3Sync.Sender s) { if (otp) otps.add(text); }
+        public void onEphemeral(String text, boolean otp, int ttl, V3Sync.Sender s) {
+            ephemeralDeliveries++;
+            if (otp) otps.add(text);
+        }
+        public void onControl(String kind, byte[] raw, boolean directed, V3Sync.Sender s) { controlDeliveries++; }
+
+        int deliveries() { return texts.size() + images.size() + ephemeralDeliveries + controlDeliveries; }
         public void onChanged() {}
         public void onWiped(String m) { wiped = m; }
         public void log(String m) { if (System.getenv("V3_DEBUG") != null) System.out.println("  [" + name + "] " + m); }
@@ -290,7 +298,56 @@ public class V3RelayInteropTest {
         forged.seal(kickedCreds.groupKeys().content, V3Crypto.random(12), V3Crypto.buildInner("text", null, "forged".getBytes(StandardCharsets.UTF_8), 0));
         check(!survivor.receive(forged.toBytes(), V3Sync.ROUTE_RELAY) && !rs.texts.contains("forged"), "forged old-epoch envelope dropped (S3)");
         if (srv != null) srv.stop(0);
+        testAuthenticatedLeaveEnvelopeRotatesEpochAndDevicesLeftMarksUI(owner, survivor, ro);
+        testLeavingMemberSendsControlBeforeRelayRevocation(owner, ro);
         System.out.println("INFO  private profile: pairing, text/image/otp, LAN, kick+rekey, offline catch-up OK");
+    }
+
+    static void testAuthenticatedLeaveEnvelopeRotatesEpochAndDevicesLeftMarksUI(V3Sync owner, V3Sync member,
+                                                                               Rec host) throws Exception {
+        V3Sync.Group g = member.group();
+        long epoch = owner.group().epoch;
+        int delivered = host.deliveries();
+        String proof = V3Crypto.leaveProof(g.deviceKeys().wrap, g.roomId, g.deviceId, g.epoch);
+        V3Crypto.Envelope leave = leaveEnvelope(member, owner.deviceId(), proof);
+        V3Crypto.Envelope forged = leaveEnvelope(member, owner.deviceId(), V3Crypto.b64u(new byte[32]));
+        check(!owner.receive(forged.toBytes(), V3Sync.ROUTE_RELAY) && owner.group().epoch == epoch,
+                "leave with valid GCM and forged device proof is rejected");
+
+        V3Net.Endpoint endpoint = new V3Net.Endpoint(g.relay, "/r/" + g.roomId, g.deviceId, g.deviceKeys().relayAuth, member.clock);
+        check(endpoint.call("POST", "devices/leave", new byte[0], false).status == 200, "member self-revocation accepted");
+        until("relay devices.left UI marker", 10000, () -> owner.relayReportedLeft().contains(g.deviceId));
+        check(owner.group().epoch == epoch && owner.group().inRoster(g.deviceId),
+                "relay devices.left alone marks the member and preserves the roster and epoch");
+
+        boolean accepted = owner.receive(leave.toBytes(), V3Sync.ROUTE_RELAY);
+        check(accepted && owner.group().epoch == epoch + 1 && !owner.group().inRoster(g.deviceId)
+                        && !owner.relayReportedLeft().contains(g.deviceId) && host.deliveries() == delivered
+                        && !owner.receive(leave.toBytes(), V3Sync.ROUTE_RELAY),
+                "testAuthenticatedLeaveEnvelopeRotatesEpochAndDevicesLeftMarksUI");
+    }
+
+    static void testLeavingMemberSendsControlBeforeRelayRevocation(V3Sync owner, Rec host) throws Exception {
+        Rec memberHost = new Rec("leaving member");
+        V3Sync member = make("Leaving Pixel", memberHost);
+        owner.lanListenUrl = "";
+        until("owner connected after leave epoch", 15000, () -> owner.connected);
+        pair(owner, member, "Leaving Pixel");
+        long epoch = owner.group().epoch;
+        String id = member.deviceId();
+        int delivered = host.deliveries();
+        member.lanDirectEnabled = false;
+        member.leave();
+        until("owner processes authenticated leave over relay SSE", 10000, () -> owner.group().epoch == epoch + 1);
+        check(!owner.group().inRoster(id) && !member.hasGroup() && memberHost.persisted == null
+                        && "已退出同步组".equals(memberHost.wiped) && host.deliveries() == delivered,
+                "testLeavingMemberSendsControlBeforeRelayRevocation");
+    }
+
+    private static V3Crypto.Envelope leaveEnvelope(V3Sync member, String owner, String proof) throws Exception {
+        V3Sync.Group g = member.group();
+        Map<String, Object> json = Map.of("v", 3, "device_id", g.deviceId, "epoch", g.epoch, "proof", proof);
+        return member.makeEnvelope("leave", null, V3Crypto.utf8(MiniJson.stringify(json)), owner, 60);
     }
 
     // ================================================================== public profile

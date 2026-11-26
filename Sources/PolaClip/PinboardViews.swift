@@ -674,6 +674,10 @@ struct PinboardSettingsSection: View {
                 vaultNotice = "备份文件超过 64 MB，无法导入"
             } catch PinSyncCore.VaultError.capacity {
                 vaultNotice = "导入后将超过收藏容量，备份未导入"
+            } catch PinSyncCore.VaultError.locked {
+                vaultNotice = "常驻库已锁定，备份未导入"
+            } catch PinSyncCore.VaultError.bulkDelete {
+                vaultNotice = "导入触发批量删除保护，备份未导入"
             } catch PinSyncCore.VaultError.auth {
                 vaultNotice = "备份口令错误"
             } catch {
