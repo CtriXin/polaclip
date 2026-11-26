@@ -8,6 +8,7 @@ import XCTest
 /// and its sync never touches a network.
 @MainActor
 final class DemoIsolationTests: XCTestCase {
+    private static let testSuite = "\(DemoMode.suiteName).tests"
     private var environments: [DemoMode.Environment] = []
     private var roots: [URL] = []
 
@@ -19,14 +20,16 @@ final class DemoIsolationTests: XCTestCase {
         super.tearDown()
     }
 
-    /// A stage environment of its own: a throwaway suite and temp root, so
-    /// the tests never collide with a take being recorded right now.
+    /// A stage environment of its own: a separate suite and temp root, so the
+    /// tests never collide with a take being recorded right now. One fixed
+    /// suite name (wiped before and after each test) rather than one per
+    /// test: a wiped domain still leaves an empty plist in ~/Library/Preferences.
     private func makeEnvironment() -> DemoMode.Environment {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("polaclip-demo-tests-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let env = DemoMode.Environment.make(pid: Int32.random(in: 100_000...900_000),
-                                            suiteName: "\(DemoMode.suiteName).tests.\(UUID().uuidString)",
+                                            suiteName: Self.testSuite,
                                             tempRoot: root)
         env.wipe()
         environments.append(env)

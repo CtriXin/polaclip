@@ -23,6 +23,15 @@ swift build -c release >&2
 BIN="$(swift build -c release --show-bin-path)/PolaClip"
 mkdir -p "$OUT"
 
+# The stage wipes its preferences suite on exit, but the system still keeps
+# an empty plist for a wiped domain. Once the process is gone, drop it.
+drop_empty_demo_plist() {
+  local plist="$HOME/Library/Preferences/io.github.ctrixin.polaclip.demo.plist"
+  sleep 1
+  if [ -f "$plist" ] && [ "$(plutil -p "$plist" 2>/dev/null | tr -d ' \n')" = "{}" ]; then rm -f -- "$plist"; fi
+}
+trap drop_empty_demo_plist EXIT
+
 for profile in "${PROFILES[@]}"; do
   case "$profile" in desktop|mobile) ;; *) echo "Unknown profile: $profile" >&2; exit 2 ;; esac
   ok=0
