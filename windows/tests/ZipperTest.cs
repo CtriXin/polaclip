@@ -32,6 +32,7 @@ static class ZipperTest
 
     static void Main()
     {
+        failures += PinSyncVectorsTests.Run(PinSyncVectorsTests.Find());
         { // 1. deliberate pull: dwell, then 70px over 300ms
             var s = new Sim(); s.Step(0); s.Hold(160);
             Check(s.Z.State == ZipperState.Armed, "dwell >=120ms arms");

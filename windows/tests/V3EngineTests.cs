@@ -319,6 +319,9 @@ static class V3EngineTests
             Check(miss.Matched == null && !miss.Closed && miss.Remaining == 2, "hub pairing: SAS miss keeps the window (2 attempts left, N3)");
             var hit = f.Box.With(w => w.EnterSas(sas.Substring(0, 3) + " " + sas.Substring(3), DateTime.UtcNow));
             Check(hit.Matched != null, "hub pairing: SAS 'ddd ddd' matches exactly one session");
+            // SAS equality is only a match; the host must explicitly allow it
+            // before the session can receive a grant (§7.3 / Fable #11).
+            Check(f.Box.With(w => w.ConfirmSas(hit.Matched, true)), "hub pairing: explicit SAS allow confirmation");
             var grant = new V3.Grant
             {
                 RoomId = f.Room, Relay = "", Hub = "http://127.0.0.1:" + port, DeviceId = V3.RandomHex32(), DeviceSecret = V3.Random(32), KeyEpoch = 1, RosterRev = 3,
@@ -382,7 +385,12 @@ static class V3EngineTests
             Check(V3TestKit.WaitUntil(() => B.JoinerSas != null, 5000), "lan group: joiner (lan mode, S = \"\") displays SAS " + B.JoinerSas);
             Check(!A.EnterSas("12345"), "lan group: non-6-digit SAS input refused");
             string sas = B.JoinerSas;
-            Check(A.EnterSas(sas), "lan group: owner types the SAS → enroll + grant");
+            Check(A.EnterSas(sas), "lan group: owner types the SAS → match pending confirmation");
+            using (var confirmed = new ManualResetEvent(false))
+            {
+                A.ConfirmSas(true, ok => confirmed.Set());
+                Check(confirmed.WaitOne(8000), "lan group: explicit SAS allow confirmation");
+            }
             Check(V3TestKit.WaitUntil(() => joined, 8000), "lan group: member adopted the grant (" + joinMsg + ")");
             Check(B.IsPaired && !B.IsOwner && B.Group.Roster.Count == 2 && B.Group.OwnerDeviceId == A.DeviceId && B.Group.Hub.Length > 0, "lan group: member roster = owner + self, owner_device_id from grant");
             Check(V3TestKit.WaitUntil(() => B.State == SyncState.Connected && A.OnlineDevices.Any(d => d.Id == B.DeviceId), 8000), "lan group: member streams from the owner hub; owner sees it online");

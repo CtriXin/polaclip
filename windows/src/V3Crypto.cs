@@ -566,6 +566,8 @@ namespace PolaClip
             {
                 case "text": if (metaKind != "text" || mime != null) throw new V3Exception("inner"); break;
                 case "otp": if (metaKind != "text" || !ephemeral || mime != null) throw new V3Exception("inner"); break;
+                // §18.2 PinSync carriage: text meta_kind, ephemeral, no mime.
+                case "pin": if (metaKind != "text" || !ephemeral || mime != null) throw new V3Exception("inner"); break;
                 case "image": if (metaKind != "image" || !Contains(ImageMimes, mime)) throw new V3Exception("inner"); break;
                 default: throw new V3Exception("inner");
             }
@@ -1575,6 +1577,10 @@ namespace PolaClip
     /// §5.3 server clock offset: now_corr = local_now + offset.
     sealed class V3Clock
     {
+        /// Server timestamps are advisory: clamp the learned offset so a rogue /
+        /// buggy server_ts cannot push the corrected clock (and therefore every
+        /// signed request) arbitrarily far.
+        public const long MaxOffsetSeconds = 86400;
         long offset;
         public long Offset { get { return System.Threading.Interlocked.Read(ref offset); } }
 
@@ -1586,7 +1592,10 @@ namespace PolaClip
         {
             var epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             double mid = ((sentUtc - epoch).TotalSeconds + (receivedUtc - epoch).TotalSeconds) / 2.0;
-            System.Threading.Interlocked.Exchange(ref offset, serverTs - (long)Math.Round(mid));
+            long o = serverTs - (long)Math.Round(mid);
+            if (o > MaxOffsetSeconds) o = MaxOffsetSeconds;
+            if (o < -MaxOffsetSeconds) o = -MaxOffsetSeconds;
+            System.Threading.Interlocked.Exchange(ref offset, o);
         }
     }
 }

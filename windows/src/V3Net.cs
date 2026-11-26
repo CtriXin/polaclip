@@ -115,7 +115,19 @@ namespace PolaClip
                     var r = new V3Response { Status = (int)resp.StatusCode };
                     foreach (var h in resp.Headers) r.Headers[h.Key] = string.Join(",", h.Value);
                     foreach (var h in resp.Content.Headers) r.Headers[h.Key] = string.Join(",", h.Value);
-                    r.Body = resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                    // capped read: a misbehaving endpoint cannot grow memory past MaxBody + slack
+                    using (var s = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+                    using (var ms = new MemoryStream())
+                    {
+                        var buf = new byte[16384];
+                        int n;
+                        while ((n = s.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            ms.Write(buf, 0, n);
+                            if (ms.Length > V3.MaxBody + 64 * 1024) break;
+                        }
+                        r.Body = ms.ToArray();
+                    }
                     return r;
                 }
             }
@@ -203,35 +215,58 @@ namespace PolaClip
 
     static class V3Sse
     {
+        /// A single SSE line or an accumulated event payload beyond this aborts
+        /// the stream: largest legit frame is a max-body envelope + envelope JSON.
+        public static readonly int MaxLine = V3.MaxBody + 64 * 1024;
+
+        /// Bounded line reader: a peer that never sends '\n' cannot grow the
+        /// buffer without limit. Returns null at EOF; throws over MaxLine bytes.
+        static string ReadLineBounded(Stream s)
+        {
+            var buf = new MemoryStream();
+            int b;
+            while ((b = s.ReadByte()) >= 0)
+            {
+                if (b == '\n') break;
+                if (buf.Length >= MaxLine) throw new IOException("sse line too long");
+                buf.WriteByte((byte)b);
+            }
+            if (b < 0 && buf.Length == 0) return null;
+            byte[] raw = buf.ToArray();
+            int len = raw.Length;
+            if (len > 0 && raw[len - 1] == '\r') len--;
+            return Encoding.UTF8.GetString(raw, 0, len);
+        }
+
         /// Reads events until the stream ends or onEvent returns false.
+        /// Minimal §10.4 semantics: event:/data: lines, blank line dispatches,
+        /// ':' comments ignored; every line and event is capped at MaxLine.
         public static void ReadEvents(Stream s, Func<V3SseEvent, bool> onEvent)
         {
-            using (var rd = new StreamReader(s, new UTF8Encoding(false), false, 65536))
+            string type = "";
+            var data = new StringBuilder();
+            string line;
+            while ((line = ReadLineBounded(s)) != null)
             {
-                string type = "";
-                var data = new StringBuilder();
-                string line;
-                while ((line = rd.ReadLine()) != null)
+                if (line.Length == 0)
                 {
-                    if (line.Length == 0)
+                    if (data.Length > 0)
                     {
-                        if (data.Length > 0)
-                        {
-                            var ev = new V3SseEvent { Type = type.Length == 0 ? "message" : type, Data = data.ToString() };
-                            type = "";
-                            data.Length = 0;
-                            if (!onEvent(ev)) return;
-                        }
+                        var ev = new V3SseEvent { Type = type.Length == 0 ? "message" : type, Data = data.ToString() };
                         type = "";
-                        continue;
+                        data.Length = 0;
+                        if (!onEvent(ev)) return;
                     }
-                    if (line.StartsWith(":", StringComparison.Ordinal)) continue;
-                    if (line.StartsWith("event:", StringComparison.Ordinal)) type = line.Substring(6).Trim();
-                    else if (line.StartsWith("data:", StringComparison.Ordinal))
-                    {
-                        if (data.Length > 0) data.Append('\n');
-                        data.Append(line.Substring(5).TrimStart(' '));
-                    }
+                    type = "";
+                    continue;
+                }
+                if (line.StartsWith(":", StringComparison.Ordinal)) continue;
+                if (line.StartsWith("event:", StringComparison.Ordinal)) type = line.Substring(6).Trim();
+                else if (line.StartsWith("data:", StringComparison.Ordinal))
+                {
+                    if (data.Length > 0) data.Append('\n');
+                    data.Append(line.Substring(5).TrimStart(' '));
+                    if (data.Length > MaxLine) throw new IOException("sse event too large");
                 }
             }
         }

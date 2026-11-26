@@ -121,6 +121,14 @@ static class V3RelayInteropTests
             missKept = !owner.E.EnterSas(sas == "000000" ? "111111" : "000000") && owner.E.PairingWindow.Open && owner.E.PairingWindow.RemainingAttempts == 2;
         }
         bool entered = sas != null && owner.E.EnterSas(sas);
+        if (entered)
+        {
+            using (var confirmed = new ManualResetEvent(false))
+            {
+                owner.E.ConfirmSas(true, allowed => { if (!allowed) entered = false; confirmed.Set(); });
+                if (!confirmed.WaitOne(8000)) entered = false;
+            }
+        }
         V3TestKit.WaitUntil(() => done, 15000);
         Check(linkOk && sasShown && missKept && entered && ok, label + ": relay invite pairing (slot + SSE pair/respond, ECDH, SAS " + (sas ?? "-") + (missFirst ? ", 1 miss kept window" : "") + ") → " + msg);
         return ok;

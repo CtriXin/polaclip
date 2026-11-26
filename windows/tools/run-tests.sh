@@ -43,6 +43,7 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/src/CrossSync.cs" />
   <Compile Include="$PWD/src/MarkdownStripper.cs" />
   <Compile Include="$PWD/src/PinboardStore.cs" />
+  <Compile Include="$PWD/src/PinSyncCore.cs" />
   <Compile Include="$PWD/tests/ZipperTest.cs" />
   <Compile Include="$PWD/tests/PrivacyTests.cs" />
   <Compile Include="$PWD/tests/FeatureTests.cs" />
@@ -51,6 +52,7 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/tests/V3EngineTests.cs" />
   <Compile Include="$PWD/tests/V3RelayInteropTests.cs" />
   <Compile Include="$PWD/tests/PinboardVaultTests.cs" />
+  <Compile Include="$PWD/tests/PinSyncVectorsTests.cs" />
 </ItemGroup></Project>
 CS
 "$DOTNET" run --project "$T/t.csproj" -v q 2>&1 | tee "$T/out.txt"

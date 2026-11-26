@@ -26,6 +26,9 @@ namespace PolaClip
             public DateTime CreatedAt;
             public bool Verified;
             public string Sas = "";
+            /// §7.3 + Fable #11: the 6 digits matched, but the host's explicit
+            /// allow/deny confirmation is still outstanding.
+            public bool SasMatched;
             public byte[] Th, KSeal, ProofH;
             public Decision Decision = Decision.Pending;
         }
@@ -151,15 +154,18 @@ namespace PolaClip
             return 202;
         }
 
-        public sealed class SasResult { public string Matched; public bool Closed; public int Remaining; }
+        public sealed class SasResult { public string Matched; public string MatchedName; public string MatchedPlatform; public bool Closed; public int Remaining; }
 
-        /// Host enters the 6 digits shown on the new device (§7.3, N3).
+        /// Host enters the 6 digits shown on the new device (§7.3, N3). A unique
+        /// match does NOT enroll the device: it only parks the session in the
+        /// SasMatched state until ConfirmSas() applies the host's explicit
+        /// allow/deny decision (Fable #11).
         public SasResult EnterSas(string input, DateTime now)
         {
             Tick(now);
             string sas = V3.NormalizeSas(input);
             if (!IsOpen || sas == null) return new SasResult { Closed = !IsOpen, Remaining = RemainingSasAttempts };
-            var live = sessions.Values.Where(x => x.Verified && x.Decision == Decision.Pending).ToList();
+            var live = sessions.Values.Where(x => x.Verified && x.Decision == Decision.Pending && !x.SasMatched).ToList();
             var invites = live.Where(x => x.Mode == "invite").ToList();
             var candidates = invites.Count > 0 ? invites : live.Where(x => x.Mode == "lan").ToList();
             byte[] want = V3.Utf8(sas);
@@ -167,10 +173,9 @@ namespace PolaClip
             if (matches.Count == 1)
             {
                 var m = matches[0];
-                m.Decision = Decision.Approved;
-                IsOpen = false;
-                foreach (var x in sessions.Values) if (x != m && x.Decision == Decision.Pending) x.Decision = Decision.Denied;
-                return new SasResult { Matched = m.Id, Closed = true, Remaining = RemainingSasAttempts };
+                m.SasMatched = true;
+                IsOpen = false;   // the window stops admitting new sessions while the host confirms
+                return new SasResult { Matched = m.Id, MatchedName = m.Name, MatchedPlatform = m.Platform, Closed = true, Remaining = RemainingSasAttempts };
             }
             if (matches.Count >= 2)
             {
@@ -180,6 +185,22 @@ namespace PolaClip
             SasFailures++;
             if (SasFailures >= V3.SasAttempts) Close();
             return new SasResult { Closed = !IsOpen, Remaining = RemainingSasAttempts };
+        }
+
+        /// §7.3 host confirmation (Fable #11): allow → the session is approved
+        /// and may be enrolled; deny → the joiner's wait ends with "denied".
+        /// Returns false when the session is not awaiting confirmation.
+        public bool ConfirmSas(string sessionId, bool allow)
+        {
+            var s = Find(sessionId);
+            if (s == null || !s.SasMatched || s.Decision != Decision.Pending) return false;
+            if (allow)
+            {
+                s.Decision = Decision.Approved;
+                foreach (var x in sessions.Values) if (x != s && x.Decision == Decision.Pending) x.Decision = Decision.Denied;
+            }
+            else s.Decision = Decision.Denied;
+            return true;
         }
 
         /// Stores the sealed grant for an approved session (served by wait).
@@ -212,7 +233,9 @@ namespace PolaClip
                     return 403;
                 default:
                     if (now >= ExpiresAt) { resp = Err("expired"); return 410; }
-                    if (IsOpen) return 0;
+                    // #11: a SAS-matched session stays parked while the host's
+                    // allow/deny confirmation is outstanding.
+                    if (IsOpen || s.SasMatched) return 0;
                     resp = Err("denied");
                     return 403;
             }

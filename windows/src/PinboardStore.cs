@@ -52,6 +52,8 @@ namespace PolaClip
         public long Rev;
         public string By = "";
         public long At;
+        /// Scope flag of the deleted item (PinSync scope k records stay secret).
+        public bool Secret;
     }
 
     interface IPinboardVault
@@ -424,7 +426,8 @@ namespace PolaClip
 
             static byte[] DeriveKey(string password, byte[] salt, int iterations)
             {
-                using (var kdf = new Rfc2898DeriveBytes(password ?? "", salt, iterations, HashAlgorithmName.SHA256))
+                string normalized = (password ?? "").Normalize(NormalizationForm.FormC);
+                using (var kdf = new Rfc2898DeriveBytes(normalized, salt, iterations, HashAlgorithmName.SHA256))
                     return kdf.GetBytes(32);
             }
 
@@ -446,13 +449,16 @@ namespace PolaClip
                 payload = null;
                 var o = V3.ParseObject(envelopeJson ?? "");
                 if (o == null) return "备份文件不是有效的 JSON 加密包";
-                if (V3.StrOf(o, "format") != "pcvault") return "不是 .pcvault 加密备份文件";
+                if (V3.StrOf(o, "format") != "pcvault" || V3.Int(V3.Get(o, "v")) != 1 || V3.StrOf(o, "kdf") != "PBKDF2-SHA256") return "不是 .pcvault v1 加密备份文件";
+                foreach (string field in new[] { "format", "v", "kdf", "iterations", "salt", "nonce", "payload" })
+                    if (!o.ContainsKey(field)) return "备份文件字段无效或已损坏";
+                if (o.Count != 7) return "备份文件含有未知字段";
                 long? it = V3.Int(V3.Get(o, "iterations"));
                 byte[] salt = V3.B64uDecode(V3.StrOf(o, "salt") ?? "");
                 byte[] nonce = V3.B64uDecode(V3.StrOf(o, "nonce") ?? "", 12);
                 byte[] sealedBox = V3.B64uDecode(V3.StrOf(o, "payload") ?? "");
-                if (it == null || it.Value < 1000 || it.Value > 5000000) return "备份文件的 KDF 参数无效";
-                if (salt == null || salt.Length < 8 || nonce == null || sealedBox == null || sealedBox.Length < V3.TagBytes)
+                if (it == null || it.Value < Iterations || it.Value > 5000000) return "备份文件的 KDF 参数无效";
+                if (salt == null || salt.Length != 16 || nonce == null || sealedBox == null || sealedBox.Length < V3.TagBytes)
                     return "备份文件字段无效或已损坏";
                 byte[] key = DeriveKey(password, salt, (int)it.Value);
                 byte[] plain;
@@ -1024,7 +1030,7 @@ namespace PolaClip
             error = null;
             if (string.IsNullOrEmpty(password)) { error = "请设置备份密码"; return false; }
             string snapshot;
-            lock (gate) { snapshot = SerializeV2Locked(); }
+            lock (gate) { snapshot = SerializePcVaultLocked(); }
             try
             {
                 string env = PinboardVaultV2.PcVaultSeal(snapshot, password);
@@ -1055,7 +1061,10 @@ namespace PolaClip
             lock (gate)
             {
                 groups.Clear(); items.Clear(); tombs.Clear();
-                DeserializeV2Locked(payload);
+                var root = V3.ParseObject(payload);
+                if (root != null && JLong(root, "v", 0) == 1 && V3.Get(root, "i") != null)
+                    DeserializePcVaultLocked(root);
+                else DeserializeV2Locked(payload);
                 EnsureBuiltInGroupsLocked();
                 locked = false; lockKind = null; lockReason = null;
                 PersistLocked();
@@ -1072,7 +1081,12 @@ namespace PolaClip
 
         void AddTombLocked(string id, string kind)
         {
-            tombs.Add(new VaultTomb { Id = id, Kind = kind, Rev = ++revCounter, By = ActorTag(), At = ToUnixSeconds(DateTime.UtcNow) });
+            AddTombLocked(id, kind, ++revCounter, ActorTag(), false);
+        }
+
+        void AddTombLocked(string id, string kind, long rev, string by, bool secret)
+        {
+            tombs.Add(new VaultTomb { Id = id, Kind = kind, Rev = rev, By = by, At = ToUnixSeconds(DateTime.UtcNow), Secret = secret });
             while (tombs.Count > MaxTombstones) tombs.RemoveAt(0);
         }
 
@@ -1215,17 +1229,65 @@ namespace PolaClip
         {
             try
             {
-                string m = (Environment.MachineName ?? "").Trim();
-                if (m.Length == 0) return "win";
-                var sb = new StringBuilder("win-");
-                for (int i = 0; i < m.Length && sb.Length < 28; i++)
+                using (var h = SHA256.Create())
                 {
-                    char c = m[i];
-                    if (char.IsLetterOrDigit(c) || c == '-' || c == '_') sb.Append(c);
+                    byte[] b = h.ComputeHash(V3.Utf8((Environment.MachineName ?? "") + "|PolaClip|Windows"));
+                    var sb = new StringBuilder(32);
+                    for (int i = 0; i < 16; i++) sb.Append(b[i].ToString("x2", CultureInfo.InvariantCulture));
+                    return sb.ToString();
                 }
-                return sb.ToString();
             }
-            catch (Exception) { return "win"; }
+            catch (Exception) { return "00000000000000000000000000000000"; }
+        }
+
+        string SerializePcVaultLocked()
+        {
+            long now = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+            var sb = new StringBuilder();
+            sb.Append("{\"v\":1,\"exported_at\":").Append(now.ToString(CultureInfo.InvariantCulture));
+            sb.Append(",\"sc\":[\"c\"");
+            bool hasSecret = false;
+            for (int i = 0; i < items.Count; i++) if (items[i].Secret) { hasSecret = true; break; }
+            if (hasSecret) sb.Append(",\"k\"");
+            sb.Append("],\"g\":[");
+            bool first = true;
+            for (int i = 0; i < groups.Count; i++)
+            {
+                PinGroup g = groups[i]; if (g.Del || g.IsBuiltIn) continue;
+                if (!first) sb.Append(','); first = false;
+                sb.Append("{\"id\":").Append(SyncProtocol.JsonString(g.Id.ToLowerInvariant()))
+                  .Append(",\"rev\":").Append(Math.Max(1, g.Rev).ToString(CultureInfo.InvariantCulture))
+                  .Append(",\"by\":").Append(SyncProtocol.JsonString(ActorTag()))
+                  .Append(",\"del\":false,\"name\":").Append(SyncProtocol.JsonString(g.Name))
+                  .Append(",\"color\":").Append(SyncProtocol.JsonString((g.ColorHex ?? "#FF5A36").ToUpperInvariant()))
+                  .Append(",\"ord\":").Append(Math.Max(0, g.Ord).ToString(CultureInfo.InvariantCulture)).Append('}');
+            }
+            sb.Append("],\"i\":["); first = true;
+            for (int i = 0; i < items.Count; i++)
+            {
+                PinnedItem it = items[i];
+                if (it.Del) continue;
+                if (!first) sb.Append(','); first = false;
+                long cat = it.CreatedAtUnix < 100000000000L ? it.CreatedAtUnix * 1000 : it.CreatedAtUnix;
+                sb.Append("{\"id\":").Append(SyncProtocol.JsonString(it.Id.ToLowerInvariant()))
+                  .Append(",\"rev\":").Append(Math.Max(1, it.Rev).ToString(CultureInfo.InvariantCulture))
+                  .Append(",\"by\":").Append(SyncProtocol.JsonString(IsHex32(it.By) ? it.By : ActorTag()))
+                  .Append(",\"del\":false,\"gid\":").Append(SyncProtocol.JsonString(string.IsNullOrEmpty(it.Gid) ? CommonGroupId : it.Gid))
+                  .Append(",\"title\":").Append(SyncProtocol.JsonString(it.Title ?? ""))
+                  .Append(",\"text\":").Append(SyncProtocol.JsonString(it.Text ?? ""))
+                  .Append(",\"secret\":").Append(it.Secret ? "true" : "false")
+                  .Append(",\"src\":").Append(SyncProtocol.JsonString(it.Source ?? ""))
+                  .Append(",\"cat\":").Append(Math.Max(0, cat).ToString(CultureInfo.InvariantCulture))
+                  .Append(",\"ord\":").Append(Math.Max(0, it.Ord).ToString(CultureInfo.InvariantCulture)).Append('}');
+            }
+            return sb.Append("]}").ToString();
+        }
+
+        static bool IsHex32(string s)
+        {
+            if (s == null || s.Length != 32) return false;
+            for (int i = 0; i < s.Length; i++) if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return false;
+            return true;
         }
 
         /// Vault v1 line-delimited JSON records (kept for the legacy / in-memory vault path).
@@ -1511,6 +1573,28 @@ namespace PolaClip
                     });
                 }
                 while (tombs.Count > MaxTombstones) tombs.RemoveAt(0);
+            }
+        }
+
+        void DeserializePcVaultLocked(Dictionary<string, object> root)
+        {
+            var ga = V3.Get(root, "g") as List<object>;
+            if (ga != null) foreach (object raw in ga)
+            {
+                var o = raw as Dictionary<string, object>; if (o == null) continue;
+                string id = JStr(o, "id"); if (id == "common" || id == "secret" || id.Length == 0) continue;
+                groups.Add(new PinGroup { Id = id, Name = JStr(o, "name"), ColorHex = JStr(o, "color"), Rev = JLong(o, "rev", 0), By = JStr(o, "by"), Del = JBool(o, "del"), Ord = JLong(o, "ord", 0) });
+            }
+            var ia = V3.Get(root, "i") as List<object>;
+            if (ia != null) foreach (object raw in ia)
+            {
+                var o = raw as Dictionary<string, object>; if (o == null) continue;
+                string id = JStr(o, "id"); string gid = JStr(o, "gid"); bool del = JBool(o, "del");
+                if (id.Length == 0) continue;
+                items.Add(new PinnedItem { Id = id, Rev = JLong(o, "rev", 0), By = JStr(o, "by"), Del = del,
+                    Gid = gid, GroupName = gid == SecretGroupId ? SecretGroupName : CommonGroupName,
+                    Title = JStr(o, "title"), Text = JStr(o, "text"), Secret = JBool(o, "secret"), Source = JStr(o, "src"),
+                    CreatedAtUnix = JLong(o, "cat", 0) / 1000, Ord = JLong(o, "ord", 0) });
             }
         }
 
