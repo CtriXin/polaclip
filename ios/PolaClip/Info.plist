@@ -47,9 +47,11 @@
 	<key>NSCameraUsageDescription</key>
 	<string>PolaClip scans the pairing QR code shown by your Mac or PC.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>PolaClip uses Face ID to reveal confidential cards.</string>
+	<string>PolaClip uses Face ID to copy or reveal confidential cards.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>PolaClip finds and connects to your own PolaClip hosts on the local network (end-to-end encrypted).</string>
+	<key>PolaClipAppIdentifierPrefix</key>
+	<string>$(AppIdentifierPrefix)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -71,6 +73,26 @@
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>PolaClip Encrypted Pinboard Backup</string>
+			<key>UTTypeIdentifier</key>
+			<string>io.github.ctrixin.polaclip.pcvault</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>pcvault</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 </dict>
 </plist>

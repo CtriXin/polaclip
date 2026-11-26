@@ -9,6 +9,7 @@
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)io.github.ctrixin.polaclip.sync</string>
+		<string>$(AppIdentifierPrefix)io.github.ctrixin.polaclip.vault</string>
 	</array>
 </dict>
 </plist>

@@ -3,6 +3,9 @@ import SwiftUI
 @main
 struct PolaClipApp: App {
     @StateObject private var sync = PolaClipSyncClient()
+    /// 常驻库: main-app-only encrypted vault (never the App Group, never an extension).
+    @StateObject private var pinboard = PinboardStore.makeForApp()
+    @StateObject private var pinAccess = PinboardAccess()
     @State private var pending: PendingPairing?
     @State private var notice: String?
 
@@ -10,7 +13,12 @@ struct PolaClipApp: App {
         WindowGroup {
             PolaroidFeedView()
                 .environmentObject(sync)
+                .environmentObject(pinboard)
+                .environmentObject(pinAccess)
                 .task {
+                    // Local edits are stamped with the sync device id once this phone is in a group.
+                    let client = sync
+                    pinboard.syncDeviceID = { [weak client] in client?.deviceID ?? "" }
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("-polaclip-demo") {
                         sync.loadDebugDemoPreview()

@@ -1,7 +1,7 @@
 import Foundation
 
 // Host-side (macOS swiftc) tests for the iOS Shared Protocol v3 code.
-// Usage: shared-logic-tests <spec/v3/vectors.json> <android/tests/pairing_vectors.tsv> [polaclip-relay binary]
+// Usage: shared-logic-tests <spec/v3/vectors.json> <android/tests/pairing_vectors.tsv> <polaclip-relay binary> <ios dir>
 // Run via ios/tests/run-tests.sh.
 
 @MainActor
@@ -20,6 +20,10 @@ func runAll() async -> Int32 {
         return 1
     }
     suites.append(SharedLogicTests(legacyVectorsPath: args[2]).run())
+
+    // Main-app 常驻库 Vault v2 + the keyboard isolation guard (needs the ios/ source tree to inspect).
+    guard args.count >= 5 else { print("FAIL  PinboardTests need the ios/ directory (5th argument)"); return 1 }
+    suites.append(PinboardTests(iosRoot: args[4]).run())
 
     if args.count >= 4 {
         let interop = await V3RelayInteropTests(relayBinary: args[3]).run()
