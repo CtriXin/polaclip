@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	maxSmallBody   = 8 << 10 // init / enroll / slot / respond-free bodies
-	maxMailboxBody = 4 << 20 // kick / epoch / mailbox batches
+	maxSmallBody   = 8 << 10  // init / enroll / slot / respond-free bodies
+	maxMailboxBody = 16 << 10 // kick / epoch / mailbox batches
 )
 
 func (s *server) persistOr500(q *req) bool {
@@ -111,9 +111,14 @@ func (s *server) handleRoomInit(q *req) {
 		return
 	}
 	if len(s.rooms) >= s.cfg.Guard.MaxRooms {
-		q.w.Header().Set("Retry-After", "3600")
-		writeErr(q.w, 503, "busy")
-		return
+		if oldest := s.oldestUnpairedRoomLocked(); oldest != nil {
+			log.Printf("room %s… evicted oldest unpaired room", oldest.id[:8])
+			s.dropRoomLocked(oldest)
+		} else {
+			q.w.Header().Set("Retry-After", "3600")
+			writeErr(q.w, 503, "busy")
+			return
+		}
 	}
 	rm := newRoom(q.roomID, now)
 	rm.ownerID, rm.ownerAuth, rm.epoch, rm.rosterRev = h.Device, oa, 1, 1
@@ -126,6 +131,21 @@ func (s *server) handleRoomInit(q *req) {
 	}
 	log.Printf("room %s… created", q.roomID[:8])
 	writeJSON(q.w, 201, map[string]any{"room_id": q.roomID, "owner_device_id": h.Device, "epoch": 1, "roster_rev": 1})
+}
+
+// oldestUnpairedRoomLocked returns the oldest room that has never enrolled a
+// second device. The caller must hold s.mu.
+func (s *server) oldestUnpairedRoomLocked() *room {
+	var oldest *room
+	for _, candidate := range s.rooms {
+		if candidate.everSecond || len(candidate.devices) > 1 {
+			continue
+		}
+		if oldest == nil || candidate.createdAt.Before(oldest.createdAt) {
+			oldest = candidate
+		}
+	}
+	return oldest
 }
 
 // ---------------------------------------------------------------- GET /devices

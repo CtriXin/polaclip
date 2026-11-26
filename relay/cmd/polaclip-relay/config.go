@@ -56,7 +56,7 @@ type Guard struct {
 
 func defaultGuard() Guard {
 	return Guard{
-		MaxRooms:        2000,
+		MaxRooms:        4096,
 		MaxSubsPerRoom:  24,
 		MaxBody:         v3proto.MaxBody,
 		MaxHistItems:    24,
@@ -100,6 +100,7 @@ func parseConfig(args []string, stderr io.Writer) (Config, bool, error) {
 	fs.SetOutput(stderr)
 	var c Config
 	var adminFile, proxies string
+	var maxRooms int
 	var version bool
 	fs.StringVar(&c.Listen, "listen", defaultListen, "address to listen on (put a TLS reverse proxy in front)")
 	fs.StringVar(&c.AdminListen, "admin-listen", "", "optional extra loopback-only listener that serves only /admin/ (e.g. 127.0.0.1:8769)")
@@ -109,6 +110,7 @@ func parseConfig(args []string, stderr io.Writer) (Config, bool, error) {
 	fs.StringVar(&c.Rooms, "rooms", "", "room creation: token | open (default: token for private, open for public)")
 	fs.StringVar(&adminFile, "admin-token-file", "", "file with the b64u 32-byte admin token (must be 0600); required for -rooms=token and admin close")
 	fs.StringVar(&proxies, "trusted-proxy", "", "comma-separated CIDRs whose X-Forwarded-For is trusted for per-IP quotas")
+	fs.IntVar(&maxRooms, "max-rooms", 4096, "maximum number of rooms (oldest unpaired room is evicted when full)")
 	fs.BoolVar(&version, "version", false, "print version and exit")
 
 	ov := Limits{-1, -1, -1, -1, -1, -1, -1}
@@ -173,6 +175,10 @@ func parseConfig(args []string, stderr io.Writer) (Config, bool, error) {
 		c.TrustedProxy = append(c.TrustedProxy, p.Masked())
 	}
 	c.Guard = defaultGuard()
+	if maxRooms < 1 {
+		return c, false, fmt.Errorf("-max-rooms must be >= 1")
+	}
+	c.Guard.MaxRooms = maxRooms
 	return c, false, c.validate()
 }
 

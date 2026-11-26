@@ -439,10 +439,11 @@ func (s *server) trusted(ip netip.Addr) bool {
 	return false
 }
 
-// ipKey buckets IPv6 by /64.
+// ipKey buckets IPv6 by /56 so rotating /64 SLAAC addresses share a quota.
 func ipKey(ip netip.Addr) string {
+	ip = ip.Unmap()
 	if ip.Is6() {
-		p, _ := ip.Prefix(64)
+		p, _ := ip.Prefix(56)
 		return p.String()
 	}
 	return ip.String()

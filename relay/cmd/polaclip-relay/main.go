@@ -17,6 +17,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -43,6 +44,7 @@ func main() {
 		debug.SetMemoryLimit(640 << 20)
 	}
 	log.SetFlags(log.LstdFlags | log.LUTC)
+	warnLoopbackPublicProxy(cfg, log.Default())
 
 	s, err := newServer(cfg, time.Now)
 	if err != nil {
@@ -90,4 +92,28 @@ func main() {
 		}
 		log.Printf("shutdown complete")
 	}
+}
+
+// warnLoopbackPublicProxy warns when a public relay is expected to sit behind
+// a reverse proxy but has no trusted proxy configuration for client IP quotas.
+func warnLoopbackPublicProxy(cfg Config, logger *log.Logger) {
+	if !loopbackPublicListen(cfg.Profile, cfg.Listen) || len(cfg.TrustedProxy) != 0 {
+		return
+	}
+	logger.Printf("WARNING: profile=public is listening on loopback address %q without -trusted-proxy; behind a reverse proxy all clients will appear as loopback and share one IP quota. Pass -trusted-proxy=<CIDR[,CIDR...]>.", cfg.Listen)
+}
+
+func loopbackPublicListen(profile, listen string) bool {
+	if profile != "public" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
 }
