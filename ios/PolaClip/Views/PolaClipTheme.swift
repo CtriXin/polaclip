@@ -85,35 +85,3 @@ struct FilmPerforations: View {
         }
     }
 }
-
-/// Lightweight local-only pinboard tracker (stores only clip content hashes / IDs, never clipboard contents).
-@MainActor
-final class PolaPinStore: ObservableObject {
-    private static let key = "polaclip.pinned.keys"
-    @Published private(set) var pinnedKeys: Set<String> = []
-
-    init() {
-        if let saved = UserDefaults.standard.stringArray(forKey: Self.key) {
-            pinnedKeys = Set(saved)
-        }
-    }
-
-    func key(for clip: PolaClipSyncClient.Clip) -> String {
-        if let h = clip.hash, !h.isEmpty { return "h:\(h)" }
-        return "id:\(clip.id)"
-    }
-
-    func isPinned(_ clip: PolaClipSyncClient.Clip) -> Bool {
-        pinnedKeys.contains(key(for: clip))
-    }
-
-    func toggle(_ clip: PolaClipSyncClient.Clip) {
-        let k = key(for: clip)
-        if pinnedKeys.contains(k) {
-            pinnedKeys.remove(k)
-        } else {
-            pinnedKeys.insert(k)
-        }
-        UserDefaults.standard.set(Array(pinnedKeys), forKey: Self.key)
-    }
-}

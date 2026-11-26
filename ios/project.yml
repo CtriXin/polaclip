@@ -31,7 +31,10 @@ targets:
           - CFBundleURLName: io.github.ctrixin.polaclip
             CFBundleURLSchemes: [polaclip]
         NSCameraUsageDescription: PolaClip scans the pairing QR code shown by your Mac or PC.
-        NSFaceIDUsageDescription: PolaClip uses Face ID to reveal confidential cards.
+        NSFaceIDUsageDescription: PolaClip uses Face ID to copy or reveal confidential cards.
+        # Expanded by Xcode from the signing team at build time (empty in unsigned Simulator builds). Lets the
+        # main app address its own `…polaclip.vault` Keychain group without a Team ID in any tracked file.
+        PolaClipAppIdentifierPrefix: $(AppIdentifierPrefix)
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -44,6 +47,13 @@ targets:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: PolaClip finds and connects to your own PolaClip hosts on the local network (end-to-end encrypted).
         NSBonjourServices: [_polaclip._tcp]
+        # `.pcvault`: the passphrase-encrypted 常驻库 backup (PolaClip/Pinboard/PinboardBackup.swift).
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: io.github.ctrixin.polaclip.pcvault
+            UTTypeDescription: PolaClip Encrypted Pinboard Backup
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [pcvault]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.ctrixin.polaclip

@@ -4,8 +4,8 @@ import UIKit
 
 /// 3-tab grouped Settings & Pairing Studio (Protocol v3):
 /// 1. 连接与配对 (current E2EE group, nearby LAN hosts, single-shot QR viewfinder, paste link)
-/// 2. 剪贴与隐私 (Auto-strip Markdown, Sync secrets toggle, PolaClip Keyboard guide)
-/// 3. 高级与设备 (device name, default relay, supported link format, leave group)
+/// 2. 剪贴与隐私 (Auto-strip Markdown, Sync secrets toggle, 常驻库 copy verification + retention, Keyboard guide)
+/// 3. 高级与设备 (device name, default relay, 常驻库 Vault diagnostics / .pcvault / erase, leave group)
 ///
 /// iOS is always a joiner: every entry point ends at the confirmation alert (§8.2) and then the
 /// large 6-digit SAS sheet that the user types on the desktop host (§7.3).
@@ -21,8 +21,10 @@ struct QRPairingView: View {
     }
 
     @EnvironmentObject private var sync: PolaClipSyncClient
+    @EnvironmentObject private var pinboard: PinboardStore
+    @EnvironmentObject private var pinAccess: PinboardAccess
     @StateObject private var lan = LanHostBrowser()
-    @State private var tab: Tab = .pairing
+    @State private var tab: Tab
     @State private var code = ""
     @State private var status = "在电脑上打开「添加设备」，点击下方按钮扫码或选择附近的主机"
     @State private var pending: PendingPairing?
@@ -39,6 +41,11 @@ struct QRPairingView: View {
 
     @AppStorage(PolaClipSyncClient.syncSecretsKey, store: PolaClipSharedStore.defaults) private var syncSecrets = false
     @AppStorage(PolaClipSyncClient.stripMarkdownKey, store: PolaClipSharedStore.defaults) private var stripMarkdown = true
+
+    /// `initialTab` lets the feed's locked-pinboard banner land straight on the Vault tools.
+    init(initialTab: Tab = .pairing) {
+        _tab = State(initialValue: initialTab)
+    }
 
     var body: some View {
         ZStack {
@@ -72,10 +79,14 @@ struct QRPairingView: View {
                             }
                         case .privacy:
                             clipboardPrivacyCard
+                            PinboardPrivacyCard(store: pinboard, access: pinAccess)
                             keyboardGuideCard
                         case .advanced:
+                            // A locked 常驻库 is the most urgent thing on this tab.
+                            if pinboard.isLocked { PinboardVaultCard(store: pinboard) }
                             deviceIdentityCard
                             relayCard
+                            if !pinboard.isLocked { PinboardVaultCard(store: pinboard) }
                             supportedFormatsCard
                             aboutCard
                             if sync.isPaired { disconnectCard }
@@ -260,6 +271,8 @@ struct QRPairingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
+                routeBlock(g)
+
                 VStack(alignment: .leading, spacing: 6) {
                     Text("组内设备（\(g.roster.count)）")
                         .font(.caption.weight(.semibold))
@@ -294,6 +307,32 @@ struct QRPairingView: View {
     }
 
     private var lanDirectActive: Bool { sync.devices.contains { $0.lanDirect } }
+
+    /// 传输路径, split by direction (mirrors Android). One "current route" for both directions contradicted the
+    /// ⚡ device rows: a phone sends straight to LAN peers but, having no listening port, always receives over
+    /// the channel it dialled itself.
+    private func routeBlock(_ g: V3GroupState) -> some View {
+        let hasRelay = !g.relay.isEmpty
+        let relayUp = hasRelay && !g.relayClosed && !sync.crossNetworkUnavailable
+        let reachable = sync.devices.filter { $0.lanDirect }.count
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(PolaClipRouteLabel.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(PolaClipRouteLabel.send(lanReachable: reachable, hasRelay: hasRelay, relayAvailable: relayUp))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(PolaTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(PolaClipRouteLabel.receive(hasRelay: hasRelay, relayAvailable: relayUp))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(hasRelay && !relayUp ? PolaTheme.ochre : PolaTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
 
     /// Small capsule capability badge — same visual grammar as macOS `SyncBadge` / Windows pills.
     private func groupBadge(icon: String, text: String, tint: Color) -> some View {
@@ -569,7 +608,7 @@ struct QRPairingView: View {
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(PolaTheme.ink)
 
-            Text("1. 前往 iOS 设置 → 通用 → 键盘 → 添加「PolaClip」并开启允许完全访问，即可在微信等任意 App 一键贴入非敏感历史卡片。\n2. 键盘扩展在系统权限与编译层均彻底隔离同步密钥，零联网请求。\n3. 在任意 App 点系统「分享 → PolaClip」即可直接发往电脑。")
+            Text("1. 前往 iOS 设置 → 通用 → 键盘 → 添加「PolaClip」并开启允许完全访问，即可在微信等任意 App 一键贴入非敏感历史卡片。\n2. 键盘扩展在系统权限与编译层均彻底隔离同步密钥与常驻库（常用 / 密钥只在主 App 的加密 Vault 里），零联网请求。\n3. 在任意 App 点系统「分享 → PolaClip」即可直接发往电脑。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineSpacing(3)
