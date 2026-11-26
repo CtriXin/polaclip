@@ -23,6 +23,7 @@ struct QRPairingView: View {
     @EnvironmentObject private var sync: PolaClipSyncClient
     @EnvironmentObject private var pinboard: PinboardStore
     @EnvironmentObject private var pinAccess: PinboardAccess
+    @EnvironmentObject private var pinSync: PinboardSync
     @StateObject private var lan = LanHostBrowser()
     @State private var tab: Tab
     @State private var code = ""
@@ -80,6 +81,7 @@ struct QRPairingView: View {
                         case .privacy:
                             clipboardPrivacyCard
                             PinboardPrivacyCard(store: pinboard, access: pinAccess)
+                            if sync.isPaired { PinSyncSettings(sync: pinSync, access: pinAccess) }
                             keyboardGuideCard
                         case .advanced:
                             // A locked 常驻库 is the most urgent thing on this tab.

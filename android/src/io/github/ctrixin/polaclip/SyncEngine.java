@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -78,11 +79,20 @@ public final class SyncEngine {
     private final List<String> diagLogs = new ArrayList<>();
 
     private volatile PinboardStore store;
-    private final Runnable saveTask = () -> io.execute(() -> { PinboardStore st = store; if (st != null) st.save(); });
+    private volatile PinSyncAgent pinAgent;
+    private final Runnable saveTask = () -> io.execute(() -> {
+        PinboardStore st = store;
+        if (st != null) {
+            st.save();
+            pinSyncImport(st);          // §18.8.4: local pin edits queue the debounced delta push
+        }
+    });
     private Context appCtx;
     private volatile ImageCache imageCache;
     private volatile LastOtp lastOtp = null;
     private volatile V3Sync sync;
+    private volatile int pinQuarantineCount;
+    private volatile String pinQuarantinePeer = "";
     private volatile boolean running;
     private long lastNoticeSeq;
 
@@ -123,6 +133,63 @@ public final class SyncEngine {
             if (SyncPrefs.migrateLegacy(appCtx)) logDiag("v2 pairing found -> wiped (upgrade to v3)");
             sync = new V3Sync(new Host(), "android", SyncPrefs.getDeviceName(appCtx), SyncPrefs.loadGroup(appCtx));
         }
+        if (pinAgent == null) {
+            // §18 PinSync v1: the shadow + quarantine live in files/pinsync.pcv, sealed like the vault.
+            final File pinFile = new File(appCtx.getFilesDir(), "pinsync.pcv");
+            final SecretBox box = KeystoreKeys.boxGuarded(KeystoreKeys.ALIAS_STORE, pinFile.isFile());
+            pinAgent = new PinSyncAgent(
+                    (body, target) -> {
+                        V3Sync s = sync;
+                        return s == null ? new V3Sync.SendResult(V3Sync.Outcome.FAILED, null, null)
+                                : s.sendControl("pin", body, target);
+                    },
+                    new PinSyncAgent.Persister() {
+                        @Override public byte[] load() {
+                            try {
+                                if (!pinFile.isFile()) return null;
+                                byte[] raw = java.nio.file.Files.readAllBytes(pinFile.toPath());
+                                return SecretBox.isSealed(raw) ? box.open(raw) : raw;
+                            } catch (Exception e) { return null; }
+                        }
+                        @Override public void save(byte[] blob) {
+                            try { java.nio.file.Files.write(pinFile.toPath(), box.seal(blob)); } catch (Exception ignored) {}
+                        }
+                    },
+                    (delayMs, r) -> main.postDelayed(() -> io.execute(r), delayMs),
+                    new PinSyncAgent.Sink() {
+                        @Override public void applyState(Map<String, Object> shadow) {
+                            io.execute(() -> {
+                                PinboardStore st = store;
+                                if (st != null) { st.applyPinSyncState(shadow); scheduleSave(); }
+                                notifyListeners();
+                            });
+                        }
+                        @Override public void onQuarantine(int count, String deviceName) {
+                            pinQuarantineCount = count;
+                            pinQuarantinePeer = deviceName;
+                            notifyListeners();
+                        }
+                        @Override public void log(String m) { logDiag(m); }
+                    });
+            final PinSyncAgent createdAgent = pinAgent;
+            final boolean wantK = SyncPrefs.isPinSyncSecrets(appCtx);
+            io.execute(() -> {
+                createdAgent.restore();
+                createdAgent.setK(wantK, System.currentTimeMillis());
+                PinboardStore st = store;
+                if (st != null) pinSyncImport(st);
+            });
+        }
+    }
+
+    /** Diff the pinboard into the PinSync shadow (queues the debounced delta push, §18.8.4). */
+    private void pinSyncImport(PinboardStore st) {
+        PinSyncAgent a = pinAgent;
+        V3Sync s = sync;
+        V3Sync.Group g = s == null ? null : s.group();
+        if (a == null || g == null) return;
+        a.setSelf(g.deviceId, s.deviceName);
+        a.importLocal(st.pinSyncRecords(), System.currentTimeMillis());
     }
 
     private static boolean isSealedFile(File f) {
@@ -159,10 +226,12 @@ public final class SyncEngine {
     }
 
     private final class Host implements V3Sync.Host {
-        @Override public void persist(V3Sync.Group g) {
+        @Override public boolean persist(V3Sync.Group g) {
             Context c = appCtx;
-            if (c == null) return;
-            if (!SyncPrefs.saveGroup(c, g)) logDiag("Keystore seal failed: credentials not persisted");
+            if (c == null) return true;
+            boolean ok = SyncPrefs.saveGroup(c, g);
+            if (!ok) logDiag("Keystore seal failed: credentials not persisted");
+            return ok;
         }
 
         @Override public void onText(String text, V3Sync.Sender s) {
@@ -196,6 +265,18 @@ public final class SyncEngine {
             notifyListeners();
         }
 
+        @Override public void onControl(String kind, byte[] raw, boolean directed, V3Sync.Sender s) {
+            if (!"pin".equals(kind)) return;
+            PinSyncAgent a = pinAgent;
+            if (a == null) return;
+            io.execute(() -> a.onMessage(raw, s.id, s.name, directed, System.currentTimeMillis()));
+        }
+
+        @Override public void onReady() {
+            PinSyncAgent a = pinAgent;
+            if (a != null) a.connected();                     // §18.8.4 T1
+        }
+
         @Override public void onChanged() {
             V3Sync s = sync;
             if (s != null && s.noticeSeq != lastNoticeSeq) {
@@ -204,12 +285,24 @@ public final class SyncEngine {
                 final Context c = appCtx;
                 if (c != null && m != null) main.post(() -> Toast.makeText(c, m, Toast.LENGTH_LONG).show());
             }
+            PinSyncAgent a = pinAgent;
+            V3Sync.Group g = s == null ? null : s.group();
+            if (a != null && g != null) {
+                final long ep = g.epoch;
+                a.setSelf(g.deviceId, s.deviceName);
+                io.execute(() -> a.onEpoch(ep, System.currentTimeMillis()));   // §18.12: epoch change resets peer_k
+            }
             notifyListeners();
         }
 
         @Override public void onWiped(String message) {
             Context c = appCtx;
             if (c == null) return;
+            PinSyncAgent a = pinAgent;
+            if (a != null) io.execute(() -> {
+                if (V3Sync.KICKED_NOTICE.equals(message)) a.onKicked(); else a.onLeft();   // §18.12
+            });
+            SyncPrefs.setPinSyncSecrets(c, false);
             SyncPrefs.setEnabled(c, false);
             if (message != null) SyncPrefs.setRevokedNote(c, message);
             SyncPrefs.setTarget(c, "", "");
@@ -373,6 +466,7 @@ public final class SyncEngine {
         main.removeCallbacks(saveTask);
         PinboardStore st = store;
         if (st != null && st.isDirty()) st.save();
+        if (st != null) io.execute(() -> pinSyncImport(st));   // capture the final pin diff before pause
     }
 
     public static String hashOf(String kind, byte[] raw) { return computeHash(kind, raw); }
@@ -615,6 +709,50 @@ public final class SyncEngine {
     public V3Pairing.Window pairingWindow() { V3Sync s = sync; return s == null ? null : s.pairingWindow(); }
 
     public String pairingMessage() { V3Sync s = sync; return s == null ? null : s.pairingMessage; }
+
+    /** §7.3: non-null while a SAS-matched joiner waits for the owner's allow / deny. */
+    public String pendingPairLabel() { V3Sync s = sync; return s == null ? null : s.pendingPairLabel(); }
+
+    public void confirmPairSas(boolean allow, MessageCallback cb) {
+        io.execute(() -> {
+            boolean ok = sync().confirmPairSas(allow);
+            String msg = sync().pairingMessage;
+            main.post(() -> cb.onMessage(ok, msg));
+        });
+    }
+
+    // ------------------------------------------------------------------ PinSync (§18) state for the UI
+
+    /** 「同步密钥分组」opt-in (scope k): secret pins sync only to peers that also opted in (§18.2). */
+    public boolean isPinSyncSecrets() {
+        Context c = appCtx;
+        return c != null && SyncPrefs.isPinSyncSecrets(c);
+    }
+
+    public void setPinSyncSecrets(Context ctx, boolean on) {
+        SyncPrefs.setPinSyncSecrets(ctx, on);
+        PinSyncAgent a = pinAgent;
+        if (a != null) io.execute(() -> a.setK(on, System.currentTimeMillis()));   // T3: re-announce
+        notifyListeners();
+    }
+
+    /** §18.9 bulk-delete gate state for the confirmation banner: {count, peer} or null. */
+    public Map<String, Object> pinQuarantine() {
+        if (pinQuarantineCount <= 0) return null;
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("count", (long) pinQuarantineCount);
+        m.put("peer", pinQuarantinePeer);
+        return m;
+    }
+
+    /** The user's [删除] / [保留] decision on the §18.9 gate. */
+    public void resolvePinQuarantine(boolean delete) {
+        pinQuarantineCount = 0;
+        pinQuarantinePeer = "";
+        PinSyncAgent a = pinAgent;
+        if (a != null) io.execute(() -> a.resolveQuarantine(delete, System.currentTimeMillis()));
+        notifyListeners();
+    }
 
     /** Owner kick = revoke + epoch rotation (§6.4). */
     public void kickDevice(Context ctx, DeviceInfo d, MessageCallback cb) {

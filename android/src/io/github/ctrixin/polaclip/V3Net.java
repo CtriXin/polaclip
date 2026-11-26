@@ -175,17 +175,39 @@ public final class V3Net {
 
     public interface SseHandler { boolean onEvent(String type, String data) throws Exception; }
 
+    /** An SSE line or accumulated {@code data:} payload beyond {@link #MAX_SSE_LINE} aborts the stream. */
+    public static final int MAX_SSE_LINE = MAX_RESPONSE;
+
+    /**
+     * Bounded line reader: unlike {@code BufferedReader.readLine} a peer that never sends '\n' cannot grow the
+     * buffer without limit. Throws {@link IOException} over {@link #MAX_SSE_LINE} UTF-8 bytes.
+     */
+    private static String readLineBounded(InputStream in) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(256);
+        int b;
+        while ((b = in.read()) >= 0) {
+            if (b == '\n') break;
+            if (buf.size() >= MAX_SSE_LINE) throw new IOException("sse line too long");
+            buf.write(b);
+        }
+        if (b < 0 && buf.size() == 0) return null;
+        byte[] raw = buf.toByteArray();
+        int len = raw.length;
+        if (len > 0 && raw[len - 1] == '\r') len--;
+        return new String(raw, 0, len, StandardCharsets.UTF_8);
+    }
+
     /** Minimal SSE reader: {@code event:} / {@code data:} lines, blank line resets, {@code :} comments ignored. */
     public static void readEvents(InputStream in, SseHandler h) throws Exception {
-        BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8), 64 * 1024);
         String type = "";
         StringBuilder data = new StringBuilder();
         String line;
-        while ((line = br.readLine()) != null) {
+        while ((line = readLineBounded(in)) != null) {
             if (line.startsWith("event:")) {
                 type = line.substring(6).trim();
             } else if (line.startsWith("data:")) {
                 data.append(line.substring(5).trim());
+                if (data.length() > MAX_SSE_LINE) throw new IOException("sse data too long");
                 boolean go = h.onEvent(type.isEmpty() ? "message" : type, data.toString());
                 type = "";
                 data.setLength(0);

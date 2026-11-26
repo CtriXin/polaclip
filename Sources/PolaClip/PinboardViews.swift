@@ -154,6 +154,10 @@ struct PinPromptView: View {
                             .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
+                if isSecretPrompt(p) {
+                    Label("备注名会明文显示，请勿使用密钥本体", systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.orange)
+                }
                 HStack {
                     Text("Return 确认 · Esc 取消").font(.system(size: 9.5)).foregroundStyle(.tertiary)
                     Spacer()
@@ -207,6 +211,20 @@ struct PinPromptView: View {
     private func preview(_ clip: ClipItem, group: String) -> String {
         let t = clip.text ?? ""
         return pinboard.isSecret(text: t, group: group) || clip.kind == .secret ? Secrets.conceal(t) : Secrets.mask(t).0
+    }
+
+    /// A prompt whose body will live (or already lives) as a secret: the
+    /// 密钥 group or anything the detector flags.
+    private func isSecretPrompt(_ p: PinPrompt) -> Bool {
+        switch p.mode {
+        case .pin, .rename:
+            guard let clip = p.clip else { return p.groupName == Pinboard.secretGroupName }
+            return clip.kind == .secret || pinboard.isSecret(text: clip.text ?? "", group: p.groupName)
+        case .manual:
+            return pinboard.isSecret(text: p.text, group: p.groupName)
+        case .newGroup:
+            return false
+        }
     }
 }
 
@@ -341,6 +359,8 @@ struct TextCopyMenuItems: View {
 
 struct PinboardSettingsSection: View {
     @ObservedObject var pinboard: Pinboard
+    @ObservedObject var settings: PolaSettings
+    @ObservedObject var sync: CrossSync
     @State private var newName = ""
     @State private var newColor: PinColor = .emerald
     @State private var groupError: String?
@@ -348,14 +368,21 @@ struct PinboardSettingsSection: View {
     @State private var addText = ""
     @State private var addGroup = Pinboard.commonGroupName
     @State private var expanded: Set<String> = []
+    @State private var deleteTarget: PinnedItem?
+    @State private var confirmWipe = false
+    @State private var vaultNotice: String?
 
     var body: some View {
+        if pinboard.isLocked { lockBanner }
+        if let gate = sync.pinGate { bulkDeleteBanner(gate) }
         Section {
             ForEach(pinboard.groups) { g in
                 groupRow(g)
                 if expanded.contains(g.name) {
                     ForEach(pinboard.items(in: g.name)) { item in
-                        PinnedItemRow(pinboard: pinboard, item: item).padding(.leading, 22)
+                        PinnedItemRow(pinboard: pinboard, item: item,
+                                      requestDelete: { deleteTarget = $0 })
+                            .padding(.leading, 22)
                     }
                 }
             }
@@ -408,11 +435,146 @@ struct PinboardSettingsSection: View {
                     .disabled(addText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+            HStack(spacing: 10) {
+                Button("导出加密备份…") { exportVault() }
+                Button("导入加密备份…") { importVault() }
+                if let vaultNotice { Text(vaultNotice).font(.caption).foregroundStyle(.orange) }
+            }
+            .controlSize(.small)
+            Text("诊断：导出内容先经 PBKDF2-SHA256(600k) 派生密钥再 AES-GCM 加密；备份文件与日志中永不出现任何常驻明文。")
+                .font(.caption2).foregroundStyle(.tertiary)
         } header: {
             Text("常驻分组（Pinboard）")
         } footer: {
             Text("常驻内容用 AES-GCM 加密保存在 ~/Library/Application Support/PolaClip（签名版密钥由系统钥匙串安全保护且不弹授权框，开发版回退 0600 文件），退出与重启后依然保留。「密钥」分组中的条目始终显示为未显影 CONFIDENTIAL，复制时带 Concealed 标记。")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+        .alert("删除常驻条目？", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
+            Button("删除", role: .destructive) { if let t = deleteTarget { pinboard.remove(t.id) }; deleteTarget = nil }
+            Button("取消", role: .cancel) { deleteTarget = nil }
+        } message: {
+            Text("「\(deleteTarget?.title ?? "")」将从本机常驻库移除，并同步删除到其它设备。")
+        }
+        syncSection
+        retentionSection
+    }
+
+    /// 锁定横幅：库打不开时绝不覆盖，只给出恢复路径。
+    private var lockBanner: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("本机常驻库已锁定\(pinboard.lockReason.map { "：\($0)" } ?? "")", systemImage: "lock.trianglebadge.exclamationmark.fill")
+                    .font(.callout.weight(.semibold)).foregroundStyle(.orange)
+                Text("现有文件保持原样、不会被覆盖。你可以重试、从每日备份恢复、导入加密备份，或新建空库（旧文件改名保留）。")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Button("重试") { pinboard.retryUnlock() }
+                    Button("从备份恢复") { _ = pinboard.restoreLatestBackup() }
+                    Button("导入加密备份…") { importVault() }
+                    Button("新建空库（旧文件改名保留）") { pinboard.resetVault() }
+                }
+                .controlSize(.small)
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    /// §18.9 批量删除确认：应用 / 忽略并恢复。
+    private func bulkDeleteBanner(_ gate: CrossSync.PinGate) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("「\(gate.senderName)」请求批量删除 \(gate.deletions) 条常驻记录（占 \(gate.live) 条中的大比例）",
+                      systemImage: "exclamationmark.shield.fill")
+                    .font(.callout.weight(.semibold)).foregroundStyle(.orange)
+                Text("已暂时恢复这些条目——仅在确认这是本人操作时选择「应用」。")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Button("应用") { sync.resolvePinGate(true) }.buttonStyle(.borderedProminent)
+                    Button("忽略并恢复") { sync.resolvePinGate(false) }
+                }
+                .controlSize(.small)
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private var syncSection: some View {
+        Section("跨端常驻库同步") {
+            Toggle("常用分组同步（默认开）", isOn: $settings.pinSyncCommon)
+            Toggle("密钥分组同步（默认关，逐设备开启）", isOn: $settings.pinSyncSecrets)
+            Text("常驻库通过端到端加密的 PinSync 通道同步，不经过普通剪贴板、不进入历史记录；密钥分组仅在你逐台开启的设备之间同步。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var retentionSection: some View {
+        Section("保留策略") {
+            Picker("本机常驻库", selection: $settings.pinRetention) {
+                Text("保留（默认，更新/重启不清空）").tag(0)
+                Text("每次启动清空本机常驻库").tag(1)
+                Text("版本升级后清空（高敏模式）").tag(2)
+            }
+            HStack(spacing: 10) {
+                Button(role: .destructive) { confirmWipe = true } label: { Text("安全擦除本机常驻库…") }
+                    .controlSize(.small)
+            }
+            Text("安全擦除会删除 v2/v1 加密库、全部每日备份与密钥文件，并关闭本机的常驻库同步。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .alert("安全擦除本机常驻库？", isPresented: $confirmWipe) {
+            Button("擦除", role: .destructive) {
+                pinboard.secureWipe()
+                settings.pinSyncCommon = false
+                settings.pinSyncSecrets = false
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将永久删除本机的常驻库文件、每日备份与密钥，且无法恢复。")
+        }
+    }
+
+    // MARK: `.pcvault` panels
+
+    /// Minimal passphrase prompt — SecureField inside an NSAlert.
+    private func askPassphrase(_ message: String) -> String? {
+        let a = NSAlert()
+        a.messageText = message
+        a.addButton(withTitle: "确定")
+        a.addButton(withTitle: "取消")
+        let f = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        a.accessoryView = f
+        a.window.initialFirstResponder = f
+        guard a.runModal() == .alertFirstButtonReturn, !f.stringValue.isEmpty else { return nil }
+        return f.stringValue
+    }
+
+    private func exportVault() {
+        let p = NSSavePanel()
+        p.nameFieldStringValue = "polaclip-pinboard.pcvault"
+        p.allowedContentTypes = [.init(filenameExtension: "pcvault") ?? .data]
+        guard p.runModal() == .OK, let url = p.url,
+              let pass = askPassphrase("设置备份密码（用于解密此 .pcvault 文件）") else { return }
+        do {
+            try pinboard.exportVault(passphrase: pass).write(to: url, options: .atomic)
+            vaultNotice = "已导出加密备份"
+        } catch {
+            vaultNotice = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func importVault() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.init(filenameExtension: "pcvault") ?? .data]
+        guard p.runModal() == .OK, let url = p.url, let data = try? Data(contentsOf: url) else {
+            vaultNotice = "无法读取所选文件"
+            return
+        }
+        guard let pass = askPassphrase("输入该 .pcvault 文件的备份密码") else { return }
+        do {
+            try pinboard.importVault(data: data, passphrase: pass)
+            vaultNotice = "已导入并合并"
+        } catch {
+            vaultNotice = "导入失败：密码错误或文件不是有效的加密备份"
         }
     }
 
@@ -470,6 +632,7 @@ private struct GroupNameField: View {
 private struct PinnedItemRow: View {
     @ObservedObject var pinboard: Pinboard
     let item: PinnedItem
+    var requestDelete: (PinnedItem) -> Void
     @State private var title = ""
 
     var body: some View {
@@ -483,11 +646,15 @@ private struct PinnedItemRow: View {
             Text(pinboard.isSecret(item) ? Secrets.conceal(item.text) : Secrets.mask(item.text).0)
                 .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
             Spacer()
+            Button("复制") {
+                ClipboardWatcher.copy(pinboard.clipItem(for: item))
+            }
+            .controlSize(.mini)
             Picker("", selection: Binding(get: { item.groupName }, set: { pinboard.move(item.id, to: $0) })) {
                 ForEach(pinboard.groups) { Text($0.name).tag($0.name) }
             }
             .labelsHidden().frame(width: 96)
-            Button(role: .destructive) { pinboard.remove(item.id) } label: { Image(systemName: "minus.circle") }
+            Button(role: .destructive) { requestDelete(item) } label: { Image(systemName: "minus.circle") }
                 .buttonStyle(.borderless)
         }
         .font(.system(size: 12))

@@ -7,18 +7,14 @@ import Foundation
 // This is the escape hatch for a lost vault key (the key is `ThisDeviceOnly`, so a new phone or a wiped
 // Keychain cannot open `pinboard2.enc`). The container is one UTF-8 JSON object:
 //
-//     {"fmt":"polaclip-pcvault","v":1,
-//      "kdf":"PBKDF2-HMAC-SHA256","iter":600000,"salt":"<b64u, 16 bytes>",
-//      "cipher":"AES-256-GCM","nonce":"<b64u, 12 bytes>","ct":"<b64u, ciphertext ‖ 16-byte tag>",
-//      "app":"ios","created":<unix seconds>}
+//     {"format":"pcvault","v":1,"kdf":"PBKDF2-SHA256","iterations":600000,
+//      "salt":"<b64u, 16 bytes>","nonce":"<b64u, 12 bytes>","payload":"<b64u>"}
 //
 //   key       = PBKDF2-HMAC-SHA256(NFC(passphrase) as UTF-8, salt, iter, 32 bytes)
-//   AAD       = "polaclip-pcvault-v1" (UTF-8)
-//   plaintext = the PinboardSnapshot JSON: {"v":2,"groups":[…],"items":[…]} (records as in PinboardModel.swift)
+//   AAD       = "PCVAULT1" (UTF-8)
 //   b64u      = base64url without padding
 //
-// `app` and `created` are informational and not authenticated. `iter` and `salt` need no AAD binding: changing
-// either changes the key and the tag check fails.
+// Changing the iteration count or salt changes the key, so the tag check fails.
 
 enum PinboardBackupError: Error, Equatable {
     case weakPassphrase
@@ -41,28 +37,33 @@ enum PinboardBackupError: Error, Equatable {
 
 enum PinboardBackup {
     static let fileExtension = "pcvault"
-    static let format = "polaclip-pcvault"
+    static let format = "pcvault"
     static let version = 1
-    static let kdf = "PBKDF2-HMAC-SHA256"
-    static let cipher = "AES-256-GCM"
+    static let kdf = "PBKDF2-SHA256"
     static let iterations = 600_000
     static let saltLength = 16
     static let minPassphraseLength = 8
-    static let aad = Data("polaclip-pcvault-v1".utf8)
+    static let aad = Data("PCVAULT1".utf8)
     /// Bounds accepted on import, so a hostile file can neither weaken the KDF to nothing nor stall the app.
-    static let acceptedIterations = 100_000...5_000_000
+    static let acceptedIterations = 600_000...10_000_000
 
     struct Container: Codable, Equatable {
-        var fmt: String
+        var format: String
         var v: Int
         var kdf: String
-        var iter: Int
+        var iterations: Int
         var salt: String
-        var cipher: String
         var nonce: String
-        var ct: String
-        var app: String?
-        var created: Int64?
+        var payload: String
+    }
+
+    private static func quote(_ value: String) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(value), as: UTF8.self)
+            .replacingOccurrences(of: "<", with: "\\u003c").replacingOccurrences(of: ">", with: "\\u003e")
+            .replacingOccurrences(of: "&", with: "\\u0026").replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
     }
 
     static func suggestedFileName(now: Date = Date()) -> String {
@@ -77,36 +78,51 @@ enum PinboardBackup {
                      iterations: Int = PinboardBackup.iterations,
                      salt fixedSalt: Data? = nil, nonce fixedNonce: Data? = nil) throws -> Data {
         guard passphrase.count >= minPassphraseLength else { throw PinboardBackupError.weakPassphrase }
+        guard iterations == Self.iterations else { throw PinboardBackupError.unsupported("iterations") }
         let salt = fixedSalt ?? SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
-        guard let keyData = pbkdf2(passphrase: passphrase, salt: salt, iterations: iterations) else {
+        guard salt.count == saltLength, let keyData = pbkdf2(passphrase: passphrase, salt: salt, iterations: iterations) else {
             throw PinboardBackupError.unsupported("kdf")
         }
         let nonce = try fixedNonce.map { try AES.GCM.Nonce(data: $0) } ?? AES.GCM.Nonce()
-        let box = try AES.GCM.seal(try snapshot.encoded(), using: SymmetricKey(data: keyData), nonce: nonce, authenticating: aad)
-        let container = Container(fmt: format, v: version, kdf: kdf, iter: iterations, salt: PinCodec.b64u(salt),
-                                  cipher: cipher, nonce: PinCodec.b64u(Data(nonce)),
-                                  ct: PinCodec.b64u(box.ciphertext + box.tag), app: "ios",
-                                  created: Int64(now.timeIntervalSince1970))
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.sortedKeys]
-        return try enc.encode(container)
+        guard Data(nonce).count == 12 else { throw PinboardBackupError.notABackup }
+        let hasSecrets = snapshot.backupScopes?.contains("k") ?? snapshot.liveItems.contains(where: \.secret)
+        let groups = snapshot.liveGroups.filter { !$0.isBuiltIn }.sorted { $0.id < $1.id }
+        let items = snapshot.liveItems.filter { hasSecrets || !$0.secret }.sorted { $0.id < $1.id }
+        guard groups.allSatisfy(PinSyncCore.valid), items.allSatisfy(PinSyncCore.valid) else {
+            throw PinboardBackupError.unreadableContents
+        }
+        let g = try groups.map { g in
+            "{\"id\":\(try quote(g.id)),\"rev\":\(g.rev),\"by\":\(try quote(g.by)),\"del\":false,\"name\":\(try quote(g.name)),\"color\":\(try quote(g.color)),\"ord\":\(g.ord)}"
+        }.joined(separator: ",")
+        let i = try items.map { i in
+            "{\"id\":\(try quote(i.id)),\"rev\":\(i.rev),\"by\":\(try quote(i.by)),\"del\":false,\"gid\":\(try quote(i.gid)),\"title\":\(try quote(i.title)),\"text\":\(try quote(i.text)),\"secret\":\(i.secret),\"src\":\(try quote(i.src ?? "")),\"cat\":\(i.cat),\"ord\":\(i.ord)}"
+        }.joined(separator: ",")
+        let at = Int64((now.timeIntervalSince1970 * 1000).rounded())
+        let scopes = hasSecrets ? "\"c\",\"k\"" : "\"c\""
+        let plain = Data("{\"v\":1,\"exported_at\":\(at),\"sc\":[\(scopes)],\"g\":[\(g)],\"i\":[\(i)]}".utf8)
+        let box = try AES.GCM.seal(plain, using: SymmetricKey(data: keyData), nonce: nonce, authenticating: aad)
+        return Data("{\"format\":\"pcvault\",\"v\":1,\"kdf\":\"PBKDF2-SHA256\",\"iterations\":\(iterations),\"salt\":\"\(PinCodec.b64u(salt))\",\"nonce\":\"\(PinCodec.b64u(Data(nonce)))\",\"payload\":\"\(PinCodec.b64u(box.ciphertext + box.tag))\"}".utf8)
     }
 
     static func open(_ data: Data, passphrase: String) throws -> PinboardSnapshot {
-        guard let c = try? JSONDecoder().decode(Container.self, from: data), c.fmt == format else {
+        guard data.count <= 96 * 1024 * 1024, data.first != 0xef, !data.contains(0),
+              String(data: data, encoding: .utf8) != nil,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(object.keys) == Set(["format", "v", "kdf", "iterations", "salt", "nonce", "payload"]),
+              let c = try? JSONDecoder().decode(Container.self, from: data), c.format == format else {
             throw PinboardBackupError.notABackup
         }
         guard c.v == version else { throw PinboardBackupError.unsupported("v\(c.v)") }
         guard c.kdf == kdf else { throw PinboardBackupError.unsupported(c.kdf) }
-        guard c.cipher == cipher else { throw PinboardBackupError.unsupported(c.cipher) }
-        guard acceptedIterations.contains(c.iter) else { throw PinboardBackupError.unsupported("iter \(c.iter)") }
-        guard let salt = PinCodec.fromB64u(c.salt), salt.count >= 8,
+        guard acceptedIterations.contains(c.iterations) else { throw PinboardBackupError.unsupported("iter \(c.iterations)") }
+        guard isCanonicalB64u(c.salt), isCanonicalB64u(c.nonce), isCanonicalB64u(c.payload),
+              let salt = PinCodec.fromB64u(c.salt), salt.count == 16,
               let nonceData = PinCodec.fromB64u(c.nonce), let nonce = try? AES.GCM.Nonce(data: nonceData),
-              let ct = PinCodec.fromB64u(c.ct), ct.count >= 16 else {
+              nonceData.count == 12, let ct = PinCodec.fromB64u(c.payload), ct.count >= 16 else {
             throw PinboardBackupError.notABackup
         }
         guard !passphrase.isEmpty else { throw PinboardBackupError.wrongPassphraseOrDamaged }
-        guard let keyData = pbkdf2(passphrase: passphrase, salt: salt, iterations: c.iter) else {
+        guard let keyData = pbkdf2(passphrase: passphrase, salt: salt, iterations: c.iterations) else {
             throw PinboardBackupError.unsupported("kdf")
         }
         let json: Data
@@ -116,13 +132,23 @@ enum PinboardBackup {
         } catch {
             throw PinboardBackupError.wrongPassphraseOrDamaged
         }
-        if let v = PinboardSnapshot.peekVersion(json), v > PinboardSnapshot.currentVersion {
-            throw PinboardBackupError.unsupported("内容 v\(v)，请先升级 PolaClip")
-        }
-        guard let snapshot = try? JSONDecoder().decode(PinboardSnapshot.self, from: json) else {
+        guard let p = try? JSONSerialization.jsonObject(with: json) as? [String: Any], V3.int(p["v"]) == 1,
+              let at = V3.int(p["exported_at"]), (0...PinSyncCore.maxInteger).contains(at),
+              let scopes = p["sc"] as? [String], scopes == ["c"] || Set(scopes) == ["c", "k"] && scopes.count == 2,
+              let g = p["g"] as? [Any], let i = p["i"] as? [Any] else {
             throw PinboardBackupError.unreadableContents
         }
+        let groups = g.compactMap(PinSyncCore.group).filter { !$0.del && PinSyncCore.valid($0) }
+        let items = i.compactMap(PinSyncCore.item).filter { !$0.del && PinSyncCore.valid($0) && (!$0.secret || scopes.contains("k")) }
+        guard groups.count <= 12, items.count <= 400 else { throw PinboardBackupError.unreadableContents }
+        var snapshot = PinboardSnapshot(groups: groups, items: items)
+        snapshot.backupScopes = scopes
+        snapshot.skippedBackupRecords = g.count + i.count - groups.count - items.count
         return snapshot
+    }
+
+    private static func isCanonicalB64u(_ s: String) -> Bool {
+        !s.isEmpty && PinCodec.fromB64u(s).map(PinCodec.b64u) == s
     }
 
     /// PBKDF2-HMAC-SHA256 over the NFC-normalised UTF-8 passphrase.

@@ -459,6 +459,9 @@ public final class V3Crypto {
             case "otp":
                 if (!"text".equals(metaKind) || !ephemeral || mime != null) throw new V3Exception("consistency");
                 break;
+            case "pin":
+                if (!"text".equals(metaKind) || !ephemeral || mime != null) throw new V3Exception("consistency");
+                break;
             case "image":
                 if (!"image".equals(metaKind) || mime == null || !IMAGE_MIMES.contains(mime)) throw new V3Exception("consistency");
                 break;
@@ -933,6 +936,7 @@ public final class V3Crypto {
             int slash = rest.indexOf('/');
             String authority = slash < 0 ? rest : rest.substring(0, slash);
             if (authority.contains("@")) return null;
+            if (scheme.equals("http") && !isLoopbackHost(u.getHost()) && !isPrivateLanHost(u.getHost())) return null;
             return s;
         } catch (Exception e) {
             return null;
@@ -942,7 +946,34 @@ public final class V3Crypto {
     public static boolean isLoopbackHost(String host) {
         if (host == null) return false;
         String h = host.toLowerCase(Locale.ROOT);
-        return h.equals("127.0.0.1") || h.equals("localhost") || h.equals("::1") || h.equals("[::1]");
+        if (h.equals("localhost") || h.equals("::1") || h.equals("[::1]")) return true;
+        int[] ip = ipv4(h);
+        return ip != null && ip[0] == 127;
+    }
+
+    /** Plain HTTP is restricted to loopback and RFC1918 LAN endpoints (strict dotted-quad, so a
+     *  {@code 192.168.evil.com} hostname never slips through). */
+    public static boolean isPrivateLanHost(String host) {
+        if (host == null) return false;
+        int[] ip = ipv4(host.toLowerCase(Locale.ROOT));
+        if (ip == null) return false;
+        if (ip[0] == 10) return true;
+        if (ip[0] == 192 && ip[1] == 168) return true;
+        return ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31;
+    }
+
+    /** {@code a.b.c.d} → int[4], or null for anything else (hostnames, v6, malformed). */
+    private static int[] ipv4(String h) {
+        String[] p = h.split("\\.", -1);
+        if (p.length != 4) return null;
+        int[] out = new int[4];
+        for (int i = 0; i < 4; i++) {
+            if (p[i].isEmpty() || p[i].length() > 3) return null;
+            for (int j = 0; j < p[i].length(); j++) if (!Character.isDigit(p[i].charAt(j))) return null;
+            out[i] = Integer.parseInt(p[i]);
+            if (out[i] > 255) return null;
+        }
+        return out;
     }
 
     static String hostOf(String base) {
@@ -1106,13 +1137,17 @@ public final class V3Crypto {
 
     /** §5.3 server clock offset: {@code now_corr = local_now + offset}. */
     public static final class Clock {
+        /** Server timestamps are advisory: clamp the learned offset so a rogue / buggy `server_ts`
+         *  cannot push the corrected clock (and therefore every signed request) arbitrarily far. */
+        public static final long MAX_OFFSET_SECONDS = 86400;
         private volatile long offset;
 
         public long now() { return System.currentTimeMillis() / 1000L + offset; }
         public long offset() { return offset; }
 
         public void update(long serverTs, long sentMs, long recvMs) {
-            offset = serverTs - Math.round((sentMs + recvMs) / 2000.0);
+            long o = serverTs - Math.round((sentMs + recvMs) / 2000.0);
+            offset = Math.max(-MAX_OFFSET_SECONDS, Math.min(MAX_OFFSET_SECONDS, o));
         }
     }
 }

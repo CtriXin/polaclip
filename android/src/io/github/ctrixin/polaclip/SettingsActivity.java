@@ -30,6 +30,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Organized 3-tab Settings ("拍立得暗袋" style):
@@ -109,6 +110,9 @@ public final class SettingsActivity extends Activity {
     private Switch stripMdSwitch;
     private Switch otpSwitch;
     private Switch secretsSwitch;
+    private Switch pinSecretsSwitch;
+    private boolean sasConfirmShown = false;
+    private boolean quarantineShown = false;
 
     private ImageView otpIcon;
     private TextView otpStatus;
@@ -811,6 +815,24 @@ public final class SettingsActivity extends Activity {
 
         policy.addView(divider());
 
+        pinSecretsSwitch = new Switch(this);
+        pinSecretsSwitch.setText("同步密钥分组");
+        pinSecretsSwitch.setTextSize(14.5f);
+        pinSecretsSwitch.setTextColor(ui.text());
+        ui.styleSwitch(pinSecretsSwitch);
+        pinSecretsSwitch.setOnCheckedChangeListener((b, checked) -> {
+            if (updatingUi) return;
+            SyncEngine.get().setPinSyncSecrets(this, checked);
+        });
+        policy.addView(pinSecretsSwitch);
+        TextView pinSecretsNote = ui.label("关闭（默认）：密钥分组内的固定项留在本机；开启后与同样开启此选项的设备端到端同步该分组。被移除的设备不再获得密钥分组数据。",
+                12f, ui.muted(), false);
+        pinSecretsNote.setLineSpacing(ui.dp(2.5f), 1f);
+        pinSecretsNote.setPadding(0, ui.dp(6), 0, 0);
+        policy.addView(pinSecretsNote);
+
+        policy.addView(divider());
+
         LinearLayout authRow = new LinearLayout(this);
         authRow.setOrientation(LinearLayout.HORIZONTAL);
         authRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -863,7 +885,7 @@ public final class SettingsActivity extends Activity {
         otpAccessBtn = ui.actionButton(0, "去开启通知使用权", 2);
         otpAccessBtn.setOnClickListener(v -> {
             try {
-                startActivity(OtpNotificationListenerService.accessSettingsIntent(this));
+                confirmSystemPermission("通知访问权限", "PolaClip 只读取通知中的验证码用于端到端同步，数据仅在本机短暂处理，不写入历史。", () -> startActivity(OtpNotificationListenerService.accessSettingsIntent(this)));
             } catch (Exception e) {
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
             }
@@ -880,15 +902,14 @@ public final class SettingsActivity extends Activity {
         permOverlayView = ui.label("", 12.5f, ui.muted(), false);
         permBody.addView(permOverlayView);
         LinearLayout btnOverlay = ui.actionButton(0, "1. 开启悬浮窗（1 像素隐形读剪贴板）", 0);
-        btnOverlay.setOnClickListener(v ->
-                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
+        btnOverlay.setOnClickListener(v -> confirmSystemPermission("悬浮窗权限", "PolaClip 仅使用本机悬浮窗读取剪贴板，数据留在本机并通过 E2EE 同步。", () -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())))));
         LinearLayout.LayoutParams bl = ui.fullWidth(6);
         bl.bottomMargin = ui.dp(10);
         permBody.addView(btnOverlay, bl);
         permAccessView = ui.label("", 12.5f, ui.muted(), false);
         permBody.addView(permAccessView);
         LinearLayout btnAccess = ui.actionButton(0, "2. 开启无障碍（微信复制自动感应）", 0);
-        btnAccess.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        btnAccess.setOnClickListener(v -> confirmSystemPermission("无障碍权限", "PolaClip 仅读取你主动操作的剪贴板内容，数据留在本机并通过 E2EE 同步。", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
         permBody.addView(btnAccess, ui.fullWidth(6));
         permCard.addView(permBody);
         col.addView(permCard);
@@ -1373,6 +1394,21 @@ public final class SettingsActivity extends Activity {
         String pm = SyncEngine.get().pairingMessage();
         if (pm != null) sb.append("\n").append(pm);
         windowStatus.setText(sb.toString());
+
+        // §7.3: a SAS match must be explicitly allowed or denied by the owner.
+        String pendingLabel = SyncEngine.get().pendingPairLabel();
+        if (pendingLabel != null && !sasConfirmShown) {
+            sasConfirmShown = true;
+            new AlertDialog.Builder(this).setTitle("校验码一致")
+                    .setMessage("「" + pendingLabel + "」输入的校验码与本机一致。\n\n确认允许这台设备加入同步组？")
+                    .setPositiveButton("允许加入", (d, w2) -> SyncEngine.get().confirmPairSas(true,
+                            (ok, m) -> { if (m != null) Toast.makeText(this, m, Toast.LENGTH_LONG).show(); refreshUi(); }))
+                    .setNegativeButton("拒绝", (d, w2) -> SyncEngine.get().confirmPairSas(false, (ok, m) -> refreshUi()))
+                    .setCancelable(false)
+                    .show();
+        } else if (pendingLabel == null) {
+            sasConfirmShown = false;
+        }
     }
 
     private String currentPairingCode() {
@@ -1475,6 +1511,7 @@ public final class SettingsActivity extends Activity {
         stripMdSwitch.setChecked(SyncPrefs.isAutoStripMarkdown(this));
         otpSwitch.setChecked(SyncPrefs.isOtpPushEnabled(this));
         secretsSwitch.setChecked(SyncPrefs.isSyncSecrets(this));
+        if (pinSecretsSwitch != null) pinSecretsSwitch.setChecked(SyncPrefs.isPinSyncSecrets(this));
         secretAuthValue.setText(authLabel(SyncPrefs.getSecretCopyAuth(this)));
         if (!relayInput.hasFocus()) relayInput.setText(SyncPrefs.getRelayUrl(this));
         if (!deviceInput.hasFocus()) deviceInput.setText(SyncPrefs.getDeviceName(this));
@@ -1567,6 +1604,22 @@ public final class SettingsActivity extends Activity {
             tabDots[TAB_CLIP].setBackground(ui.dot(Ui.CORAL));
             tabDots[TAB_CLIP].setVisibility(needPerm ? View.VISIBLE : View.GONE);
         }
+
+        // §18.9 bulk-delete gate: a peer removed too many pinned items at once — require a local decision.
+        Map<String, Object> q = eng.pinQuarantine();
+        if (q != null && !quarantineShown) {
+            quarantineShown = true;
+            long n = q.get("count") instanceof Number ? ((Number) q.get("count")).longValue() : 0;
+            String peer = String.valueOf(q.get("peer"));
+            new AlertDialog.Builder(this).setTitle("批量删除确认")
+                    .setMessage("「" + peer + "」请求删除 " + n + " 个固定项，超过单次同步安全阈值。\n\n是否在本机也删除这些固定项？")
+                    .setPositiveButton("删除", (d, w) -> eng.resolvePinQuarantine(true))
+                    .setNegativeButton("保留", (d, w) -> eng.resolvePinQuarantine(false))
+                    .setCancelable(false)
+                    .show();
+        } else if (q == null) {
+            quarantineShown = false;
+        }
     }
 
     private void rebuildDevices() {
@@ -1621,5 +1674,10 @@ public final class SettingsActivity extends Activity {
     private boolean isAccessibilityEnabled() {
         String enabled = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         return enabled != null && enabled.contains(getPackageName() + "/" + ClipAccessibilityService.class.getName());
+    }
+
+    private void confirmSystemPermission(String title, String message, Runnable launch) {
+        new AlertDialog.Builder(this).setTitle(title).setMessage(message + "\n\n是否前往 Android 系统设置？")
+                .setNegativeButton("取消", null).setPositiveButton("继续", (d, w) -> launch.run()).show();
     }
 }

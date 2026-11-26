@@ -94,7 +94,7 @@ public class V3RelayInteropTest {
         volatile String wiped;
         final String name;
         Rec(String name) { this.name = name; }
-        public void persist(V3Sync.Group g) { persisted = g == null ? null : g.toJson(); }
+        public boolean persist(V3Sync.Group g) { persisted = g == null ? null : g.toJson(); return true; }
         public void onText(String text, V3Sync.Sender s) { texts.add(text); }
         public void onImage(byte[] raw, String mime, V3Sync.Sender s) { images.add(raw); }
         public void onEphemeral(String text, boolean otp, int ttl, V3Sync.Sender s) { if (otp) otps.add(text); }
@@ -134,7 +134,10 @@ public class V3RelayInteropTest {
         boolean missed = owner.enterSas(wrong.toString());
         check(!missed && owner.pairingWindow().isOpen() && owner.pairingWindow().remainingSasAttempts() == 2,
                 "SAS miss keeps the window open, 2 attempts left (N3)");
-        check(owner.enterSas(V3Crypto.formatSas(sas)), "owner enters the matching SAS → enroll + encrypted grant");
+        owner.enterSas(V3Crypto.formatSas(sas));
+        check(owner.pendingPairLabel() != null && !owner.pendingPairLabel().isEmpty(),
+                "SAS match awaits owner allow/deny (§7.3): " + owner.pendingPairLabel());
+        check(owner.confirmPairSas(true), "owner allows the matching SAS → enroll + encrypted grant");
         until("grant adopted", 15000, () -> joiner.group() != null);
         until("joiner connected", 15000, () -> joiner.connected);
     }

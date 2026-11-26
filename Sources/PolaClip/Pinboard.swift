@@ -61,6 +61,10 @@ struct PinGroup: Codable, Equatable, Identifiable, Hashable {
     var name: String
     var colorHex: String
     var isBuiltIn: Bool
+    /// PinSync record metadata (§18.3); nil on pre-PinSync records.
+    var rev: Int64?
+    var by: String?
+    var ord: Int64?
 
     init(id: UUID = UUID(), name: String, color: PinColor, isBuiltIn: Bool = false) {
         self.id = id
@@ -82,6 +86,19 @@ struct PinnedItem: Codable, Equatable, Identifiable {
     var groupName: String
     var source: String?
     var createdAt: Date
+    /// PinSync record metadata (§18.3); nil on pre-PinSync records.
+    var rev: Int64?
+    var by: String?
+    var cat: Int64?
+    var ord: Int64?
+    /// The record's stored gid when the group it names is gone — preserved
+    /// (§18.6 N3), while `groupName` already falls back to 常用.
+    var storedGid: String?
+    /// The record's immutable PinSync `secret` flag (scope "k").
+    var syncSecret: Bool?
+    /// The PinSync record id; nil derives it from `id`. A scope move mints a
+    /// NEW record id while the local card keeps its identity (§18.4).
+    var syncID: String?
 
     init(id: UUID = UUID(), title: String, text: String, groupName: String, source: String? = nil, createdAt: Date = Date()) {
         self.id = id
@@ -98,6 +115,9 @@ struct PinboardSnapshot: Codable, Equatable {
     var version = 1
     var groups: [PinGroup]
     var items: [PinnedItem]
+    /// PinSync tombstones kept so deletions still propagate (§18.4).
+    var groupTombs: [PinSyncCore.Group]?
+    var itemTombs: [PinSyncCore.Item]?
 }
 
 // MARK: - Encrypted vault
@@ -183,7 +203,9 @@ struct PinboardVault {
     /// nil = the 0600 key file only.
     let keyBackend: PinboardKeyBackend?
     var keyURL: URL { directory.appendingPathComponent("pinboard.key") }
-    var dataURL: URL { directory.appendingPathComponent("pinboard.enc") }
+    var dataURL: URL { directory.appendingPathComponent("pinboard2.enc") }
+    var legacyDataURL: URL { directory.appendingPathComponent("pinboard.enc") }
+    var backupURLs: [URL] { (1...3).map { directory.appendingPathComponent("pinboard2.enc.bak\($0)") } }
 
     static var defaultKeyBackend: PinboardKeyBackend? {
         KeychainPinboardKeyBackend.isAvailableForThisProcess ? KeychainPinboardKeyBackend() : nil
@@ -197,7 +219,7 @@ struct PinboardVault {
 
     /// `keyUnavailable`: there is a vault but no key for it anywhere (e.g. a
     /// dev build after the key moved to the Keychain). Never quarantined.
-    enum VaultError: Error { case badKey, keyUnavailable, io(String) }
+    enum VaultError: Error { case badKey, keyUnavailable, corrupt, io(String) }
 
     init(directory: URL = PinboardVault.defaultDirectory,
          keyBackend: PinboardKeyBackend? = PinboardVault.defaultKeyBackend) {
@@ -256,28 +278,70 @@ struct PinboardVault {
         enc.dateEncodingStrategy = .secondsSince1970
         let json = try enc.encode(snapshot)
         guard let sealed = try AES.GCM.seal(json, using: key).combined else { throw VaultError.io("seal") }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: dataURL.path), (try? decryptSnapshot(at: dataURL, using: key)) != nil {
+            let stamp = UserDefaults.standard.string(forKey: "PinboardVault.lastBackupDay")
+            let day = String(ISO8601DateFormatter().string(from: Date()).prefix(10))
+            if stamp != day {
+                for i in stride(from: 2, through: 1, by: -1) {
+                    let src = backupURLs[i - 1], dst = backupURLs[i]
+                    if fm.fileExists(atPath: src.path) { try? fm.removeItem(at: dst); try? fm.moveItem(at: src, to: dst) }
+                }
+                try? fm.copyItem(at: dataURL, to: backupURLs[0])
+                UserDefaults.standard.set(day, forKey: "PinboardVault.lastBackupDay")
+            }
+        }
         try Self.writeSecure(sealed, to: dataURL)
     }
 
     /// nil when nothing has been saved yet. Throws when the file exists but
     /// cannot be opened (wrong key, corrupt).
     func load() throws -> PinboardSnapshot? {
-        guard FileManager.default.fileExists(atPath: dataURL.path) else { return nil }
-        let sealed = try Data(contentsOf: dataURL)
+        let fm = FileManager.default
+        let source: URL
+        if fm.fileExists(atPath: dataURL.path) { source = dataURL }
+        else if fm.fileExists(atPath: legacyDataURL.path) { source = legacyDataURL }
+        else { return nil }
         let key = try loadOrCreateKey()
-        let json = try AES.GCM.open(try AES.GCM.SealedBox(combined: sealed), using: key)
+        let json = try decryptSnapshot(at: source, using: key)
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .secondsSince1970
-        return try dec.decode(PinboardSnapshot.self, from: json)
+        let snapshot = try dec.decode(PinboardSnapshot.self, from: json)
+        if source == legacyDataURL && !fm.fileExists(atPath: dataURL.path) {
+            try? fm.copyItem(at: source, to: backupURLs[0])
+            if let sealed = try? AES.GCM.seal(json, using: key).combined { try? Self.writeSecure(sealed, to: dataURL) }
+        }
+        return snapshot
     }
 
-    /// Moves an unreadable vault aside instead of overwriting it.
+    private func decryptSnapshot(at url: URL, using key: SymmetricKey) throws -> Data {
+        do {
+            return try AES.GCM.open(try AES.GCM.SealedBox(combined: Data(contentsOf: url)), using: key)
+        } catch { throw VaultError.corrupt }
+    }
+
+    /// Moves every vault file aside instead of overwriting it — only on an
+    /// explicit user reset, never automatically on a read error (v2 contract).
     func quarantine() {
         let stamp = Int(Date().timeIntervalSince1970)
         let fm = FileManager.default
-        for url in [dataURL, keyURL] where fm.fileExists(atPath: url.path) {
+        for url in [dataURL, legacyDataURL, keyURL] + backupURLs where fm.fileExists(atPath: url.path) {
             try? fm.moveItem(at: url, to: url.appendingPathExtension("unreadable-\(stamp)"))
         }
+    }
+
+    /// 安全擦除: deletes the v2/v1 vaults, the rotating backups and the key
+    /// file outright (unlike quarantine, nothing is renamed and kept).
+    func wipeAll() {
+        let fm = FileManager.default
+        for url in [dataURL, legacyDataURL, keyURL] + backupURLs where fm.fileExists(atPath: url.path) {
+            try? fm.removeItem(at: url)
+        }
+    }
+
+    /// The most recent readable daily backup, if any (for 「从备份恢复」).
+    func latestBackup() -> URL? {
+        backupURLs.first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     /// Writes through a 0600 temp file in the same folder, fsyncs, then
@@ -324,8 +388,18 @@ final class Pinboard: ObservableObject {
 
     let vault: PinboardVault?
     /// The vault exists but its key is not reachable from this build: never saved over.
-    private(set) var isLocked = false
+    @Published private(set) var isLocked = false
+    @Published private(set) var lockReason: String?
+    enum LockKind: String { case keyUnavailable, keyMismatch, corrupt, io }
+    private(set) var lockKind: LockKind?
     private var cache: [UUID: (PinnedItem, ClipItem)] = [:]
+    /// Tombstones retained so deletions propagate via PinSync (§18.4).
+    private var groupTombs: [PinSyncCore.Group] = []
+    private var itemTombs: [PinSyncCore.Item] = []
+    /// Fired on every LOCAL mutation (debounced into a PinSync delta);
+    /// remote installs via `applySync` do not fire it.
+    var onLocalChange: (@MainActor () -> Void)?
+    private var applyingSync = false
 
     static var defaultGroups: [PinGroup] {
         [PinGroup(name: commonGroupName, color: .cobalt, isBuiltIn: true),
@@ -346,13 +420,23 @@ final class Pinboard: ObservableObject {
                 // build that can reach the key runs again.
                 log.error("pinboard key unavailable in this build; pinboard is read-only and empty")
                 isLocked = true
+                lockReason = "密钥不可用"; lockKind = .keyUnavailable
+            } catch PinboardVault.VaultError.badKey {
+                isLocked = true
+                lockReason = "密钥不匹配"; lockKind = .keyMismatch
+            } catch PinboardVault.VaultError.corrupt {
+                isLocked = true
+                lockReason = "常驻库损坏"; lockKind = .corrupt
             } catch {
                 log.error("pinboard unreadable, starting fresh: \(String(describing: error), privacy: .public)")
-                vault.quarantine()
+                isLocked = true
+                lockReason = "读取失败"; lockKind = .io
             }
         }
         groups = snap?.groups ?? []
         items = snap?.items ?? []
+        groupTombs = snap?.groupTombs ?? []
+        itemTombs = snap?.itemTombs ?? []
         // The built-in groups always exist, first and in order.
         for (i, def) in Self.defaultGroups.enumerated() {
             if let idx = groups.firstIndex(where: { $0.name == def.name }) {
@@ -369,10 +453,12 @@ final class Pinboard: ObservableObject {
 
     private func persist() {
         cache = cache.filter { id, _ in items.contains { $0.id == id } }
-        guard let vault, !isLocked else { return }
-        do { try vault.save(PinboardSnapshot(groups: groups, items: items)) } catch {
-            log.error("pinboard save failed: \(String(describing: error), privacy: .public)")
+        if let vault, !isLocked {
+            do { try vault.save(PinboardSnapshot(groups: groups, items: items, groupTombs: groupTombs, itemTombs: itemTombs)) } catch {
+                log.error("pinboard save failed: \(String(describing: error), privacy: .public)")
+            }
         }
+        if !applyingSync { onLocalChange?() }
     }
 
     // MARK: Groups
@@ -388,7 +474,9 @@ final class Pinboard: ObservableObject {
     func addGroup(name: String, color: PinColor) -> PinGroup? {
         let n = Self.cleanName(name)
         guard !n.isEmpty, group(named: n) == nil, n != "最近" else { return nil }
-        let g = PinGroup(name: n, color: color)
+        var g = PinGroup(name: n, color: color)
+        let (rev, by) = Self.writeStamp(oldRev: nil)
+        g.rev = rev; g.by = by; g.ord = rev
         groups.append(g)
         persist()
         return g
@@ -401,6 +489,8 @@ final class Pinboard: ObservableObject {
               !n.isEmpty, n != "最近", group(named: n) == nil || groups[idx].name == n else { return false }
         let old = groups[idx].name
         groups[idx].name = n
+        let (rev, by) = Self.writeStamp(oldRev: groups[idx].rev)
+        groups[idx].rev = rev; groups[idx].by = by
         for i in items.indices where items[i].groupName == old { items[i].groupName = n }
         persist()
         return true
@@ -409,16 +499,26 @@ final class Pinboard: ObservableObject {
     func recolorGroup(_ id: UUID, to color: PinColor) {
         guard let idx = groups.firstIndex(where: { $0.id == id }) else { return }
         groups[idx].colorHex = color.hex
+        let (rev, by) = Self.writeStamp(oldRev: groups[idx].rev)
+        groups[idx].rev = rev; groups[idx].by = by
         cache.removeAll()
         persist()
     }
 
-    /// Custom groups only; their items fall back into 常用.
+    /// Custom groups only; their items fall back into 常用 while keeping
+    /// the deleted gid (§18.6 N3).
     @discardableResult
     func deleteGroup(_ id: UUID) -> Bool {
         guard let idx = groups.firstIndex(where: { $0.id == id }), !groups[idx].isBuiltIn else { return false }
-        let name = groups.remove(at: idx).name
-        for i in items.indices where items[i].groupName == name { items[i].groupName = Self.commonGroupName }
+        let old = groups.remove(at: idx)
+        let (rev, by) = Self.writeStamp(oldRev: old.rev)
+        var t = PinSyncCore.Group()
+        t.id = old.id.uuidString.lowercased(); t.rev = rev; t.by = by; t.del = true
+        groupTombs.append(t)
+        for i in items.indices where items[i].groupName == old.name {
+            items[i].storedGid = old.id.uuidString.lowercased()
+            items[i].groupName = Self.commonGroupName
+        }
         persist()
         return true
     }
@@ -437,13 +537,18 @@ final class Pinboard: ObservableObject {
             var existing = items.remove(at: idx)
             let t = Self.cleanTitle(title)
             if !t.isEmpty { existing.title = t }
+            let (rev, by) = Self.writeStamp(oldRev: existing.rev)
+            existing.rev = rev; existing.by = by
             items.insert(existing, at: 0)
             persist()
             return existing
         }
         var t = Self.cleanTitle(title)
         if t.isEmpty { t = Self.suggestedTitle(text: text, source: source, secret: isSecret(text: text, group: groupName)) }
-        let item = PinnedItem(title: t, text: text, groupName: groupName, source: source)
+        var item = PinnedItem(title: t, text: text, groupName: groupName, source: source)
+        let ms = Self.nowMS()
+        item.rev = ms; item.by = Self.syncBy; item.cat = ms; item.ord = ms
+        item.syncSecret = isSecret(text: text, group: groupName)
         items.insert(item, at: 0)
         persist()
         return item
@@ -454,6 +559,8 @@ final class Pinboard: ObservableObject {
         let t = Self.cleanTitle(title)
         guard !t.isEmpty, let idx = items.firstIndex(where: { $0.id == id }) else { return false }
         items[idx].title = t
+        let (rev, by) = Self.writeStamp(oldRev: items[idx].rev)
+        items[idx].rev = rev; items[idx].by = by
         persist()
         return true
     }
@@ -463,7 +570,22 @@ final class Pinboard: ObservableObject {
         guard group(named: groupName) != nil, let idx = items.firstIndex(where: { $0.id == id }) else { return false }
         guard items[idx].groupName != groupName else { return true }
         var it = items.remove(at: idx)
-        it.groupName = groupName
+        let wasSecret = it.syncSecret ?? isSecret(it)
+        let toSecret = isSecret(text: it.text, group: groupName)
+        let (rev, by) = Self.writeStamp(oldRev: it.rev)
+        if wasSecret != toSecret {
+            // A scope move re-IDs the record: the old id is tombstoned in
+            // the old scope and a fresh record lands in the new one (§18.4).
+            // The local card keeps its UUID; only the record id changes.
+            var t = PinSyncCore.Item()
+            t.id = syncID(it); t.rev = rev; t.by = by
+            t.del = true; t.secret = wasSecret
+            itemTombs.append(t)
+            it.syncID = UUID().uuidString.lowercased(); it.cat = Self.nowMS()
+            it.syncSecret = toSecret
+        }
+        it.groupName = groupName; it.storedGid = nil
+        it.rev = rev; it.by = by
         items.insert(it, at: 0)
         persist()
         return true
@@ -472,10 +594,18 @@ final class Pinboard: ObservableObject {
     func updateText(_ id: UUID, text: String) {
         guard !text.isEmpty, let idx = items.firstIndex(where: { $0.id == id }) else { return }
         items[idx].text = text
+        let (rev, by) = Self.writeStamp(oldRev: items[idx].rev)
+        items[idx].rev = rev; items[idx].by = by
         persist()
     }
 
     func remove(_ id: UUID) {
+        guard let it = items.first(where: { $0.id == id }) else { return }
+        let (rev, by) = Self.writeStamp(oldRev: it.rev)
+        var t = PinSyncCore.Item()
+        t.id = syncID(it); t.rev = rev; t.by = by
+        t.del = true; t.secret = it.syncSecret ?? isSecret(it)
+        itemTombs.append(t)
         items.removeAll { $0.id == id }
         persist()
     }
@@ -487,7 +617,9 @@ final class Pinboard: ObservableObject {
         groupName == Self.secretGroupName || Secrets.isSecret(text)
     }
 
-    func isSecret(_ item: PinnedItem) -> Bool { isSecret(text: item.text, group: item.groupName) }
+    func isSecret(_ item: PinnedItem) -> Bool {
+        (item.syncSecret ?? false) || isSecret(text: item.text, group: item.groupName)
+    }
 
     /// The default title of a secret entry: carries no part of the secret.
     static let secretTitle = "密钥条目"
@@ -538,4 +670,198 @@ final class Pinboard: ObservableObject {
     }
 
     func clipItems(in groupName: String) -> [ClipItem] { items(in: groupName).map(clipItem(for:)) }
+
+    // MARK: - PinSync bridge (§18)
+
+    /// `by` of records written by this device: the v3 device_id once a
+    /// group exists, a stable random fallback before pairing.
+    nonisolated(unsafe) static var syncBy: String = {
+        let d = UserDefaults.standard
+        if let s = d.string(forKey: "pin.syncBy"), V3.isHex32(s) { return s }
+        let s = V3.random(16).map { String(format: "%02x", $0) }.joined()
+        d.set(s, forKey: "pin.syncBy")
+        return s
+    }()
+
+    static func setSyncBy(_ id: String) { if V3.isHex32(id) { syncBy = id } }
+
+    static func nowMS() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+    static func writeStamp(oldRev: Int64?) -> (Int64, String) {
+        (PinSyncCore.localRev(nowMS: nowMS(), oldRev: oldRev ?? 0), syncBy)
+    }
+
+    /// The PinSync record id for a local item (§18.4).
+    private func syncID(_ p: PinnedItem) -> String {
+        p.syncID ?? p.id.uuidString.lowercased()
+    }
+
+    private func gid(for groupName: String) -> String {
+        if groupName == Self.commonGroupName { return PinSyncCore.groupCommon }
+        if groupName == Self.secretGroupName { return PinSyncCore.groupSecret }
+        return group(named: groupName)?.id.uuidString.lowercased() ?? PinSyncCore.groupCommon
+    }
+
+    /// The full replica state — live records plus tombstones (§18.4).
+    func syncState() -> PinSyncCore.State {
+        var s = PinSyncCore.State(g: groupTombs, i: itemTombs)
+        for g in groups where !g.isBuiltIn {
+            var r = PinSyncCore.Group()
+            r.id = g.id.uuidString.lowercased()
+            r.rev = g.rev ?? 1; r.by = g.by ?? Self.syncBy
+            r.name = g.name; r.color = g.colorHex.uppercased(); r.ord = g.ord ?? 0
+            if PinSyncCore.valid(r) { s.g.append(r) }
+        }
+        for p in items {
+            var r = PinSyncCore.Item()
+            r.id = syncID(p)
+            r.rev = p.rev ?? 1; r.by = p.by ?? Self.syncBy
+            r.gid = p.storedGid ?? gid(for: p.groupName)
+            r.title = p.title; r.text = p.text
+            r.secret = p.syncSecret ?? isSecret(p)
+            r.src = p.source ?? ""
+            r.cat = p.cat ?? Int64(p.createdAt.timeIntervalSince1970 * 1000)
+            r.ord = p.ord ?? r.cat
+            if r.gid == PinSyncCore.groupSecret { r.secret = true }
+            if PinSyncCore.valid(r) { s.i.append(r) }
+        }
+        return PinSyncCore.sorted(s)
+    }
+
+    /// Installs a merged replica (PinSyncCore.applyBatch result) (§18.4-6).
+    func applySync(_ s: PinSyncCore.State) {
+        applyingSync = true
+        defer { applyingSync = false }
+        cache.removeAll()
+        groupTombs = s.g.filter { $0.del }
+        itemTombs = s.i.filter { $0.del }
+        var groups: [PinGroup] = Self.defaultGroups
+        var nameByGid: [String: String] = [:]
+        for r in s.g where !r.del {
+            guard let u = UUID(uuidString: r.id) else { continue }
+            var g = PinGroup(id: u, name: r.name, color: .slate, isBuiltIn: false)
+            g.colorHex = r.color; g.rev = r.rev; g.by = r.by; g.ord = r.ord
+            groups.append(g); nameByGid[r.id] = r.name
+        }
+        self.groups = groups.sorted { $0.isBuiltIn == $1.isBuiltIn ? ($0.ord ?? 0) < ($1.ord ?? 0) : $0.isBuiltIn }
+        // Reuse local card identities for records we already hold, so
+        // applySync never churns SwiftUI identities.
+        let localByRecord = Dictionary(items.map { (syncID($0), $0.id) }, uniquingKeysWith: { a, _ in a })
+        var its: [PinnedItem] = []
+        for r in s.i where !r.del {
+            let u = localByRecord[r.id] ?? UUID(uuidString: r.id) ?? UUID()
+            var p = PinnedItem(id: u, title: r.title, text: r.text,
+                               groupName: Self.commonGroupName, source: r.src.isEmpty ? nil : r.src,
+                               createdAt: Date(timeIntervalSince1970: Double(r.cat) / 1000))
+            p.rev = r.rev; p.by = r.by; p.cat = r.cat; p.ord = r.ord; p.syncSecret = r.secret
+            p.syncID = r.id == u.uuidString.lowercased() ? nil : r.id
+            let eff = PinSyncCore.effectiveGid(s, r)
+            if eff == PinSyncCore.groupSecret { p.groupName = Self.secretGroupName }
+            else if eff != PinSyncCore.groupCommon, let n = nameByGid[eff] { p.groupName = n }
+            else if r.gid != eff { p.storedGid = r.gid }
+            its.append(p)
+        }
+        items = its.sorted { ($0.ord ?? 0) > ($1.ord ?? 0) }
+        persist()
+    }
+
+    /// Diff of `incoming` against the live model; used by the transport to
+    /// merge then write back via `applySync` (§18.5, §18.9).
+    @discardableResult
+    func mergeSync(_ incoming: PinSyncCore.State, kEnabled: Bool) -> PinSyncCore.BatchResult {
+        let r = PinSyncCore.applyBatch(local: syncState(), incoming, nowMS: Self.nowMS(), kEnabled: kEnabled)
+        applySync(r.state)
+        return r
+    }
+
+    // MARK: - `.pcvault` export / import (§18.13)
+
+    /// Encrypted `.pcvault` of every live record (scopes actually in use).
+    func exportVault(passphrase: String) throws -> Data {
+        let s = syncState()
+        var scopes = [PinSyncCore.scopeCommon]
+        if s.i.contains(where: { $0.secret && !$0.del }) { scopes.append(PinSyncCore.scopeSecret) }
+        let plain = PinSyncCore.VaultPlain(v: 1, exported_at: Int64(Date().timeIntervalSince1970),
+                                           sc: scopes, g: s.g.filter { !$0.del }, i: s.i.filter { !$0.del })
+        return try PinSyncCore.exportVault(plain, passphrase: passphrase)
+    }
+
+    /// Decrypts and merges a `.pcvault`; format vs passphrase errors are
+    /// distinguishable via `PinSyncCore.VaultError`.
+    func importVault(data: Data, passphrase: String) throws {
+        let plain = try PinSyncCore.importVault(data, passphrase: passphrase)
+        mergeSync(PinSyncCore.State(g: plain.g, i: plain.i), kEnabled: true)
+    }
+
+    // MARK: - Vault v2 actions & retention
+
+    /// 「新建空库（旧文件改名保留）」: quarantines every vault file and
+    /// starts fresh — the ONLY path that quarantines (v2 contract).
+    func resetVault() {
+        vault?.quarantine()
+        groups = Self.defaultGroups
+        items = []
+        groupTombs = []; itemTombs = []; cache.removeAll()
+        isLocked = false; lockReason = nil; lockKind = nil
+        persist()
+    }
+
+    /// 「从备份恢复」: copies the latest daily backup over the data file.
+    @discardableResult
+    func restoreLatestBackup() -> Bool {
+        guard let vault, let bak = vault.latestBackup() else { return false }
+        let fm = FileManager.default
+        try? fm.removeItem(at: vault.dataURL)
+        do { try fm.copyItem(at: bak, to: vault.dataURL) } catch { return false }
+        isLocked = false; lockReason = nil; lockKind = nil
+        load()
+        return !isLocked
+    }
+
+    /// 「重试」: re-runs the guarded load without touching the file.
+    func retryUnlock() {
+        isLocked = false; lockReason = nil; lockKind = nil
+        load()
+    }
+
+    /// 安全擦除本机常驻库: wipes v2/v1/backups/keys, clears the model and
+    /// turns local PinSync off.
+    func secureWipe() {
+        vault?.wipeAll()
+        groups = Self.defaultGroups
+        items = []
+        groupTombs = []; itemTombs = []; cache.removeAll()
+        isLocked = false; lockReason = nil; lockKind = nil
+        let d = UserDefaults.standard
+        d.set(false, forKey: PolaSettings.K.pinSyncSecrets)
+        d.set(false, forKey: PolaSettings.K.pinSyncCommon)
+    }
+
+    /// Drops every scope-"k" record locally — used when this device is
+    /// kicked while secret sync is enabled. Not propagated.
+    func wipeSecretScope() {
+        items.removeAll { isSecret($0) && ($0.syncSecret ?? false || $0.groupName == Self.secretGroupName) }
+        itemTombs.removeAll { $0.secret }
+        cache.removeAll()
+        persist()
+    }
+
+    /// 保留策略, applied on app startup BEFORE the vault is first loaded.
+    enum RetentionPolicy: Int {
+        case keep = 0            // 保留（默认）
+        case clearOnLaunch = 1   // 每次启动清空
+        case clearOnUpgrade = 2  // 版本升级后清空
+        static let defaultsKey = "pin.retention"
+        static let versionKey = "pin.retention.lastVersion"
+    }
+
+    static func applyRetentionPolicy(defaults: UserDefaults = .standard) {
+        let mode = RetentionPolicy(rawValue: defaults.integer(forKey: RetentionPolicy.defaultsKey)) ?? .keep
+        var wipe = mode == .clearOnLaunch
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+        if mode == .clearOnUpgrade, defaults.string(forKey: RetentionPolicy.versionKey) != nil,
+           defaults.string(forKey: RetentionPolicy.versionKey) != v { wipe = true }
+        defaults.set(v, forKey: RetentionPolicy.versionKey)
+        if wipe { PinboardVault().wipeAll() }
+    }
 }

@@ -372,6 +372,8 @@ enum V3 {
         switch kind {
         case "text": guard metaKind == "text", mime == nil else { throw Failure.inner }
         case "otp": guard metaKind == "text", ephemeral, mime == nil else { throw Failure.inner }
+        // §18.2: PinSync rides on ephemeral text envelopes, inner kind "pin".
+        case "pin": guard metaKind == "text", ephemeral, mime == nil else { throw Failure.inner }
         case "image": guard metaKind == "image", let m = mime, imageMimes.contains(m) else { throw Failure.inner }
         default: throw Failure.inner
         }
@@ -826,9 +828,13 @@ struct V3ContentDedup {
 /// §5.3 server clock offset: `now_corr = local_now + offset`.
 struct V3Clock: Sendable {
     var offset: Int64 = 0
+    /// A hostile or broken server must not drag the corrected clock further
+    /// than a week in either direction.
+    static let maxOffset: Int64 = 7 * 86_400
     func now(_ local: Date = Date()) -> Int64 { Int64(local.timeIntervalSince1970.rounded(.down)) + offset }
     mutating func update(serverTs: Int64, sent: Date, received: Date) {
         let mid = (sent.timeIntervalSince1970 + received.timeIntervalSince1970) / 2
-        offset = serverTs - Int64(mid.rounded())
+        let raw = serverTs - Int64(mid.rounded())
+        offset = min(max(raw, -Self.maxOffset), Self.maxOffset)
     }
 }

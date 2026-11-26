@@ -232,6 +232,11 @@ final class V3LanOnlyGroupTests: XCTestCase {
         try await until("SAS") { member.joinerSAS != nil }
         let ok = await owner.enterSAS(member.joinerSAS!)
         XCTAssertTrue(ok)
+        // §7.3: a matching SAS awaits the owner's allow/deny decision.
+        XCTAssertNotNil(owner.pairingWindow.sasConfirm)
+        XCTAssertNil(member.group, "matched SAS must not enroll by itself")
+        let allowed = await owner.confirmSASMatch(true)
+        XCTAssertTrue(allowed)
         try await until("joined") { member.group != nil }
         XCTAssertEqual(member.group?.relay, "")
         XCTAssertEqual(member.group?.hub, owner.lanListenURL)
@@ -249,5 +254,29 @@ final class V3LanOnlyGroupTests: XCTestCase {
         XCTAssertTrue(kicked)
         XCTAssertEqual(owner.group?.epoch, 2)
         try await until("member wiped by hub revoked event") { member.group == nil }
+    }
+
+    /// §7.3 / audit #11: the owner must be able to DENY a matched SAS; the
+    /// joiner then gets `denied` and no grant is ever sealed.
+    func testSASMatchDenyRefusesJoin() async throws {
+        guard CrossSync.detectLANIP() != nil else { throw XCTSkip("no LAN IPv4 on this host") }
+        let owner = make("Owner Mac"), member = make("Member Mac")
+        let created = await owner.createGroup(relay: "")
+        XCTAssertEqual(created, .ok)
+        try await until("hub up", timeout: 20) { !owner.lanListenURL.isEmpty }
+        await owner.openPairingWindow()
+        guard case .v3(let uri) = CrossSync.checkPairingLink(owner.pairingWindow.inviteURI) else { return XCTFail("no invite") }
+        member.join(.uri(uri))
+        try await until("SAS") { member.joinerSAS != nil }
+        let ok = await owner.enterSAS(member.joinerSAS!)
+        XCTAssertTrue(ok)
+        XCTAssertNotNil(owner.pairingWindow.sasConfirm)
+        XCTAssertNil(member.group, "no grant before the owner decides")
+        let denied = await owner.confirmSASMatch(false)
+        XCTAssertFalse(denied)
+        XCTAssertNil(owner.pairingWindow.sasConfirm)
+        XCTAssertNil(member.group)
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertNil(member.group, "a denied session never receives the grant")
     }
 }

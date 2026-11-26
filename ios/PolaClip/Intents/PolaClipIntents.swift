@@ -1,6 +1,7 @@
 import AppIntents
 
 struct SendClipboardToPolaClipIntent: AppIntent {
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let title: LocalizedStringResource = "Send Text to PolaClip"
     static let description = IntentDescription("Send text to your PolaClip device drawer.")
     @Parameter(title: "Text") var text: String
@@ -13,6 +14,7 @@ struct SendClipboardToPolaClipIntent: AppIntent {
 }
 
 struct FetchLatestFromMacIntent: AppIntent {
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let title: LocalizedStringResource = "Fetch Latest from PolaClip"
     static let description = IntentDescription("Return the latest text card received from your other devices.")
 

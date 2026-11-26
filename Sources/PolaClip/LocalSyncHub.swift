@@ -194,7 +194,11 @@ final class LocalSyncHub: @unchecked Sendable {
     }
 
     func stop() {
-        queue.async { [weak self] in
+        // Teardown must complete before the owner can start another hub.  In
+        // particular, XCTest creates successive LAN groups on the same fixed
+        // port; an asynchronous cancel leaves the old listener bound long
+        // enough for the next group to miss its ready callback.
+        queue.sync { [weak self] in
             guard let self else { return }
             self.pingTimer?.cancel(); self.pingTimer = nil
             self.listener?.cancel(); self.listener = nil
@@ -331,6 +335,10 @@ final class LocalSyncHub: @unchecked Sendable {
             }
             // §5.2 steps 1–4 and DNS-rebinding checks before any body byte.
             if let early = self.preflight(req) { self.reply(c, early.0, early.1); return }
+            // §5.2: version / device / ts / nonce / revocation are verified
+            // before a single body byte is consumed (audit #2); only the
+            // body-dependent HMAC runs afterwards, in `auth`.
+            if let early = self.authPreflight(req) { self.reply(c, early.0, early.1, extra: early.2); return }
             let start = hr.upperBound
             if buf.count - start >= cl {
                 req.body = cl == 0 ? Data() : buf.subdata(in: start..<(start + cl))
@@ -454,6 +462,59 @@ final class LocalSyncHub: @unchecked Sendable {
 
     // MARK: §5.2 verification
 
+    /// Nonce tickets reserved by `authPreflight` for bodies still in flight;
+    /// consumed by `auth` so a legit request is not flagged as a replay.
+    private var pendingAuth: Set<String> = []
+
+    private static func nonceTicket(_ scope: String, _ nonce: String) -> String { scope + "\t" + nonce }
+
+    /// Only routes the hub actually implements carry an X-Pola-* signature;
+    /// unknown paths fall through to routing and answer 404, never 401.
+    private func requiresAuth(_ r: Request) -> Bool {
+        if r.path == "/api/health" || r.path == "/api/lan/hello" || r.path.hasPrefix("/api/pair/") { return false }
+        if mode == .inbox { return r.path == "/api/clip" }
+        switch (r.method, r.path) {
+        case ("GET", "/api/devices"), ("GET", "/api/events"), ("GET", "/api/mailbox"),
+             ("POST", "/api/devices/leave"), ("POST", "/api/devices/kick"),
+             ("POST", "/api/epoch"), ("POST", "/api/mailbox"),
+             ("GET", "/api/clip"), ("POST", "/api/clip"), ("GET", "/api/history"):
+            return true
+        default:
+            let p = r.path.split(separator: "/")
+            return r.method == "GET" && p.count == 4 && p[0] == "api" && p[1] == "history" && p[3] == "raw"
+        }
+    }
+
+    /// §5.2 steps 2–4, before any body byte: header shape, ts skew, nonce
+    /// freshness + reservation, revocation and device registration.
+    /// Returns the reply (status, body, extra headers) on rejection.
+    private func authPreflight(_ r: Request) -> (Int, String, [String: String])? {
+        guard requiresAuth(r) else { return nil }
+        guard r.h("X-Pola-Ver") == "3", let dev = r.h("X-Pola-Device"), V3.isHex32(dev),
+              let tsS = r.h("X-Pola-Ts"), let ts = Int64(tsS), tsS == String(ts),
+              let nonce = r.h("X-Pola-Nonce"), V3.b64uDecode(nonce, length: 16) != nil,
+              r.h("X-Pola-Sig").flatMap({ V3.b64uDecode($0, length: 32) }) != nil else {
+            return (401, "{\"error\":\"auth\"}", [:])
+        }
+        let now = Int64(Date().timeIntervalSince1970)
+        guard V3.skewOK(ts, now: now) else {
+            return (401, "{\"error\":\"stale_ts\"}", ["X-Pola-Server-Ts": String(now)])
+        }
+        let grp = r.h("X-Pola-Auth") == "grp"
+        if ctx.revoked.contains(dev) { return (403, "{\"error\":\"revoked\"}", [:]) }
+        let registered = grp ? ctx.rosterIDs.contains(dev) : (mode == .ownerHub && ctx.lanKeys[dev] != nil)
+        guard registered else { return (401, "{\"error\":\"auth\"}", [:]) }
+        let scope = (grp ? "g:" : "d:") + dev
+        var seen = (nonces[scope] ?? [:]).filter { $0.value > Date() }
+        guard seen[nonce] == nil else { return (401, "{\"error\":\"auth\"}", [:]) }
+        guard seen.count < 4096 else { return (429, "{\"error\":\"rate_limited\"}", [:]) }
+        // Reserved now: a replay is refused before the body is even read.
+        seen[nonce] = Date().addingTimeInterval(120)
+        nonces[scope] = seen
+        pendingAuth.insert(Self.nonceTicket(scope, nonce))
+        return nil
+    }
+
     /// Returns the authenticated device id or writes the error.
     private func auth(_ c: NWConnection, _ r: Request, owner: Bool = false, allowGrp: Bool = false) -> String? {
         guard r.h("X-Pola-Ver") == "3", let dev = r.h("X-Pola-Device"), V3.isHex32(dev),
@@ -476,11 +537,13 @@ final class LocalSyncHub: @unchecked Sendable {
         }
         guard let key else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
         let scope = (grp ? "g:" : "d:") + dev
-        var seen = nonces[scope] ?? [:]
-        let nowD = Date()
-        seen = seen.filter { $0.value > nowD }
-        guard seen[nonce] == nil else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
-        guard seen.count < 4096 else { reply(c, 429, "{\"error\":\"rate_limited\"}"); return nil }
+        var seen = (nonces[scope] ?? [:]).filter { $0.value > Date() }
+        if pendingAuth.remove(Self.nonceTicket(scope, nonce)) == nil {
+            // Not reserved by authPreflight — run the replay check here.
+            guard seen[nonce] == nil else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
+            guard seen.count < 4096 else { reply(c, 429, "{\"error\":\"rate_limited\"}"); return nil }
+            seen[nonce] = Date().addingTimeInterval(120)
+        }
         let canon = V3.canonical(.req, method: r.method, path: r.path, rawQuery: r.rawQuery, deviceID: dev, ts: ts, nonce: nonce, body: r.body)
         guard V3.equal(V3.hmac(key, canon), sig) else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
         if owner {
@@ -490,7 +553,6 @@ final class LocalSyncHub: @unchecked Sendable {
                 reply(c, 403, "{\"error\":\"owner_required\"}"); return nil
             }
         }
-        seen[nonce] = nowD.addingTimeInterval(120)
         nonces[scope] = seen
         return dev
     }

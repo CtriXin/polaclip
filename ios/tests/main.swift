@@ -24,6 +24,7 @@ func runAll() async -> Int32 {
     // Main-app 常驻库 Vault v2 + the keyboard isolation guard (needs the ios/ source tree to inspect).
     guard args.count >= 5 else { print("FAIL  PinboardTests need the ios/ directory (5th argument)"); return 1 }
     suites.append(PinboardTests(iosRoot: args[4]).run())
+    suites.append(PinSyncVectorsTests(path: args[4] + "/../spec/pin-sync-vectors.json").run())
 
     if args.count >= 4 {
         let interop = await V3RelayInteropTests(relayBinary: args[3]).run()

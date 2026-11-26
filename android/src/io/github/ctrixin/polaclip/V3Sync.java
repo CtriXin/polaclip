@@ -177,12 +177,19 @@ public final class V3Sync {
     }
 
     public interface Host {
-        /** Persist (sealed) or wipe ({@code null}) the group credentials. */
-        void persist(Group g);
+        /** Persist (sealed) or wipe ({@code null}) the group credentials; false = the sealed write failed. */
+        boolean persist(Group g);
         void onText(String text, Sender s);
         void onImage(byte[] raw, String mime, Sender s);
         /** OTP ({@code inner.kind = otp}) or ephemeral text: clipboard is cleared after {@code ttlSeconds} (§4.6-8). */
         void onEphemeral(String text, boolean otp, int ttlSeconds, Sender s);
+        /**
+         * Control-plane inner (§18.2 {@code pin}): never touches clipboard / history / {@code lastSentSha}.
+         * {@code directed} = the envelope was targeted at this device.
+         */
+        default void onControl(String kind, byte[] raw, boolean directed, Sender s) {}
+        /** SSE {@code ready} handled and mailbox applied (§18.8.4 T1). */
+        default void onReady() {}
         void onChanged();
         void onWiped(String message);
         void log(String message);
@@ -265,10 +272,12 @@ public final class V3Sync {
     private void log(String m) { try { host.log(m); } catch (Exception ignored) {} }
     private void changed() { try { host.onChanged(); } catch (Exception ignored) {} }
 
-    private void setGroup(Group g) {
+    /** @return false when the sealed credential write failed — callers must not report success then (Audit #8). */
+    private boolean setGroup(Group g) {
         group = g;
-        host.persist(g);
+        boolean persisted = host.persist(g);
         rebuildOnline();
+        return persisted;
     }
 
     public static String routeLabel(String route) {
@@ -415,6 +424,8 @@ public final class V3Sync {
             replay = new V3Crypto.ReplayGuard();
             lastStreamId = null;
             window = null;
+            pendingPairSession = null;
+            pendingPairLabel = null;
             inviteUri = "";
             connected = false;
             state = message == null ? "未配对" : message;
@@ -543,13 +554,14 @@ public final class V3Sync {
                 updateDevices(o == null ? null : o.get("devices"));
                 Long e = o == null ? null : V3Crypto.jlong(o.get("epoch")), rev = o == null ? null : V3Crypto.jlong(o.get("roster_rev"));
                 // §4.6-2: mailbox first, before any clip / history of this stream.
-                if (!g.isOwner() && ((e != null && e > g.epoch) || (rev != null && rev > g.rosterRev))) {
+                if ((e != null && e > g.epoch) || (rev != null && rev > g.rosterRev)) {
                     long before = g.epoch;
                     fetchMailbox(ep);
                     Group g2 = group;
                     if (g2 == null) return false;
                     if (g2.epoch != before) { reconnectImmediately = true; return false; }
                 }
+                try { host.onReady(); } catch (Exception ignored) {}   // §18.8.4 T1: PinSync announces after ready
                 return true;
             }
             case "clip": {
@@ -566,13 +578,11 @@ public final class V3Sync {
                 return true;
             }
             case "mailbox": {
-                if (!g.isOwner()) {
-                    long before = g.epoch;
-                    fetchMailbox(ep);
-                    Group g2 = group;
-                    if (g2 == null) return false;
-                    if (g2.epoch != before) { reconnectImmediately = true; return false; }
-                }
+                long before = g.epoch;
+                fetchMailbox(ep);
+                Group g2 = group;
+                if (g2 == null) return false;
+                if (g2.epoch != before) { reconnectImmediately = true; return false; }
                 return true;
             }
             case "revoked": {
@@ -581,7 +591,7 @@ public final class V3Sync {
                     synchronized (writeLock) {
                         Group c = group.copy();
                         c.relayClosed = true;
-                        setGroup(c);
+                        if (!setGroup(c)) log("relay-closed state could not be persisted");
                     }
                     lastActionMessage = "中继已关闭此组，跨网络同步不可用";
                     crossNetworkUnavailable = true;
@@ -635,9 +645,11 @@ public final class V3Sync {
 
     // ------------------------------------------------------------------ mailbox (§6.5)
 
+    /** §6.5 — the owner also reads its own mailbox: it mailed itself the rekey, so a stale local copy
+     *  (e.g. after a data restore) recovers the newest epoch instead of being stuck. (Audit #8) */
     public void fetchMailbox(V3Net.Endpoint ep) {
         Group g = group;
-        if (g == null || g.isOwner()) return;
+        if (g == null) return;
         if (ep == null) ep = controlEndpoint(g);
         if (ep == null) return;
         try {
@@ -691,7 +703,7 @@ public final class V3Sync {
                 changedAny = true;
             }
             if (changedAny) {
-                setGroup(g);
+                if (!setGroup(g)) log("mailbox-derived credentials could not be persisted");
                 synchronized (probeCache) { probeCache.clear(); }
                 changed();
             }
@@ -704,7 +716,7 @@ public final class V3Sync {
         Group g = group;
         V3Crypto.Envelope e = V3Crypto.Envelope.parse(body);
         if (g == null || e == null || !e.roomId.equals(g.roomId)) return;
-        if (e.keyEpoch > g.epoch && !g.isOwner()) fetchMailbox(null);
+        if (e.keyEpoch > g.epoch) fetchMailbox(null);
         receive(body, via);
     }
 
@@ -717,16 +729,23 @@ public final class V3Sync {
         if (e.senderDeviceId.equals(g.deviceId)) return false;                    // §4.6-6
         if (!g.inRoster(e.senderDeviceId)) return false;                          // §4.6-3
         if (!e.targetDeviceId.isEmpty() && !e.targetDeviceId.equals(g.deviceId)) return false;
+        byte[] inner;
+        try {
+            inner = e.open(g.groupKeys().content);                                // GCM verify authenticates ts/AAD first
+        } catch (V3Crypto.V3Exception ex) {
+            return false;                                                         // silent drop (counted only)
+        }
         long now = clock.now();
         if (Math.abs(e.ts - now) > 300) { noteFreshnessFailure(e.senderDeviceId, e.ts - now); return false; }
         V3Crypto.Inner in;
         try {
-            in = V3Crypto.parseInner(e.open(g.groupKeys().content), e.metaKind, e.ephemeral);
+            in = V3Crypto.parseInner(inner, e.metaKind, e.ephemeral);
         } catch (V3Crypto.V3Exception ex) {
             return false;                                                         // silent drop (counted only)
         }
         if (!replay.accept(e.senderDeviceId, e.instanceId, e.seq)) return false;  // §4.6-4
-        if (dedup.seen(in.kind, in.sha256, System.currentTimeMillis())) return false;  // §4.4
+        boolean pin = "pin".equals(in.kind);
+        if (!pin && dedup.seen(in.kind, in.sha256, System.currentTimeMillis())) return false;  // §4.4 (never PinSync, §18)
         String name = g.nameOf(e.senderDeviceId);
         String plat = null;
         for (V3Crypto.RosterEntry r : g.roster) if (r.deviceId.equals(e.senderDeviceId)) plat = r.platform;
@@ -734,6 +753,10 @@ public final class V3Sync {
         if (ROUTE_LAN_DIRECT.equals(via)) lastRoute = ROUTE_LAN_DIRECT;
         else if (!ROUTE_LAN_DIRECT.equals(lastRoute)) lastRoute = via;
         switch (in.kind) {
+            case "pin":
+                if (in.raw.length > PinSyncCore.PIN_MAX_MSG_BYTES) return false;  // §18.2
+                host.onControl(in.kind, in.raw, !e.targetDeviceId.isEmpty(), s);
+                break;
             case "otp":
                 host.onEphemeral(V3Crypto.str(in.raw), true, Math.max(1, e.ttlSeconds), s);
                 break;
@@ -867,6 +890,54 @@ public final class V3Sync {
         }
         if (lanOk > 0) { lastRoute = ROUTE_LAN_DIRECT; changed(); return new SendResult(Outcome.SENT, ROUTE_LAN_DIRECT, null); }
         return new SendResult(Outcome.FAILED, null, null);
+    }
+
+    /**
+     * Control-plane send (§18.2): ephemeral {@code kind} body (e.g. {@code "pin"}) with ttl 60 s under
+     * {@code meta_kind:"text"}. Unlike {@link #send} it never updates {@code lastSentSha}, never runs §4.4
+     * clip dedup, never surfaces §11.1 quota notices and never retries a {@code 429}; a {@code 409} refreshes
+     * the mailbox once and reports STALE so the caller can re-announce at the new epoch.
+     */
+    public SendResult sendControl(String kind, byte[] raw, String target) {
+        Group g = group;
+        if (g == null || raw.length > PinSyncCore.PIN_MAX_MSG_BYTES) return new SendResult(Outcome.FAILED, null, null);
+        V3Crypto.Envelope env;
+        try { env = makeEnvelope(kind, null, raw, target, PinSyncCore.PIN_TTL_SECONDS); }
+        catch (V3Crypto.V3Exception ex) { return new SendResult(Outcome.FAILED, null, null); }
+        byte[] body = env.toBytes();
+        int lanOk = postLan(body, target);
+        if (target != null && lanOk > 0) return new SendResult(Outcome.SENT, ROUTE_LAN_DIRECT, null);
+        boolean relayAllowed = !g.relay.isEmpty() && !g.relayClosed;
+        if (relayAllowed) {
+            V3Net.Endpoint ep = relayEndpoint(g);
+            SendResult r = postClipQuiet(env, ep);
+            if (r.outcome == Outcome.STALE) {          // §18.10: fetch mailbox, then caller sends a digest
+                fetchMailbox(ep);
+                if (group != null && group.epoch != env.keyEpoch) return r;
+            }
+            if (r.outcome == Outcome.QUOTA) return lanOk > 0 ? new SendResult(Outcome.SENT, ROUTE_LAN_DIRECT, null) : r;
+            if (r.outcome == Outcome.SENT) return new SendResult(Outcome.SENT, lanOk > 0 ? ROUTE_LAN_DIRECT : ROUTE_RELAY, null);
+            if (r.outcome == Outcome.FAILED) return lanOk > 0 ? new SendResult(Outcome.SENT, ROUTE_LAN_DIRECT, null) : r;
+        } else if (!g.isOwner() && !g.hub.isEmpty() && !(target != null && lanOk > 0)) {
+            SendResult r = postClipQuiet(env, hubEndpoint(g));
+            if (r.sent()) return r;
+        }
+        return lanOk > 0 ? new SendResult(Outcome.SENT, ROUTE_LAN_DIRECT, null) : new SendResult(Outcome.FAILED, null, null);
+    }
+
+    /** {@link #postClip} without user-facing quota notices (§18.10: PinSync 429s are counted, never toasted). */
+    private SendResult postClipQuiet(V3Crypto.Envelope env, V3Net.Endpoint ep) {
+        if (ep == null) return new SendResult(Outcome.FAILED, null, null);
+        try {
+            V3Net.Response r = ep.call("POST", "clip", "", env.toBytes(), false, false, 60000);
+            if (r.status == 200) return new SendResult(Outcome.SENT, ep.prefix.isEmpty() ? "lan_hub" : ROUTE_RELAY, null);
+            if (r.isQuota()) return new SendResult(Outcome.QUOTA, ep.prefix.isEmpty() ? "lan_hub" : ROUTE_RELAY, r.quotaLimit());
+            if (r.status == 409 && "stale_epoch".equals(r.error())) return new SendResult(Outcome.STALE, ep.prefix.isEmpty() ? "lan_hub" : ROUTE_RELAY, null);
+            if (r.status == 403 && "revoked".equals(r.error())) { wipe(KICKED_NOTICE); return new SendResult(Outcome.FAILED, null, null); }
+            return new SendResult(Outcome.FAILED, ep.prefix.isEmpty() ? "lan_hub" : ROUTE_RELAY, null);
+        } catch (IOException e) {
+            return new SendResult(Outcome.FAILED, ep.prefix.isEmpty() ? "lan_hub" : ROUTE_RELAY, null);
+        }
     }
 
     private SendResult postClip(V3Crypto.Envelope env, V3Net.Endpoint ep) {
@@ -1084,7 +1155,7 @@ public final class V3Sync {
         synchronized (writeLock) {
             replay = new V3Crypto.ReplayGuard();
             lastStreamId = null;
-            setGroup(g);
+            if (!setGroup(g)) log("new group credentials could not be persisted");
         }
         start();
     }
@@ -1144,6 +1215,8 @@ public final class V3Sync {
     private void finishPairingWindow() {
         Group g = group;
         inviteUri = "";
+        pendingPairSession = null;
+        pendingPairLabel = null;
         String sid = inviteSid;
         if (g != null && !g.relay.isEmpty()) {
             V3Net.Endpoint ep = relayEndpoint(g);
@@ -1204,7 +1277,14 @@ public final class V3Sync {
         }
     }
 
-    /** The owner types the joiner's 6 digits (§7.3). Returns true when a device was added. */
+    /** §7.3: a SAS match does NOT enroll — it parks the session until the owner taps allow / deny. */
+    private volatile String pendingPairSession;
+    private volatile String pendingPairLabel;
+
+    /** Non-null while a SAS-matched joiner awaits the owner's allow / deny (§7.3). */
+    public String pendingPairLabel() { return pendingPairLabel; }
+
+    /** The owner types the joiner's 6 digits (§7.3). A match only asks for confirmation — see {@link #confirmPairSas}. */
     public boolean enterSas(String input) {
         V3Pairing.Window w = window;
         if (V3Crypto.normalizeSas(input) == null) { pairingMessage = "请输入 6 位数字校验码"; changed(); return false; }
@@ -1220,7 +1300,28 @@ public final class V3Sync {
             }
             return false;
         }
-        boolean ok = enroll(w, r.matched);
+        pendingPairSession = r.matched;
+        String plat = w.sessionPlatform(r.matched);
+        pendingPairLabel = w.sessionName(r.matched) + (plat == null || plat.isEmpty() ? "" : " · " + plat);
+        pairingMessage = null;
+        changed();
+        return false;    // nothing was added yet — SettingsActivity shows the §7.3 allow / deny dialog
+    }
+
+    /** §7.3 owner decision after a SAS match: allow enrolls + issues the grant; deny rejects the session. */
+    public boolean confirmPairSas(boolean allow) {
+        V3Pairing.Window w = window;
+        String sid = pendingPairSession;
+        pendingPairSession = null;
+        pendingPairLabel = null;
+        if (sid == null || w == null) { changed(); return false; }
+        boolean ok = false;
+        if (allow) {
+            ok = enroll(w, sid);
+        } else {
+            w.deny(sid);
+            pairingMessage = "已拒绝该设备加入";
+        }
         finishPairingWindow();
         return ok;
     }
@@ -1259,7 +1360,11 @@ public final class V3Sync {
             g.roster.add(new V3Crypto.RosterEntry(id, name, plat, "member"));
             g.rosterRev += 1;
             List<V3Crypto.MailboxMsg> msgs = mailboxBatch(g, "roster", null, false, null);   // §6.3-4
-            setGroup(g);
+            if (!setGroup(g)) {   // persist before the grant is issued (Audit #8)
+                w.deny(sessionId);
+                pairingMessage = "保存组凭据失败";
+                return false;
+            }
             if (!g.relay.isEmpty() && !g.relayClosed && !msgs.isEmpty()) {
                 try {
                     V3Net.Response r = relayEndpoint(g).call("POST", "mailbox", V3Crypto.utf8("{\"messages\":[" + joinJson(msgs) + "]}"), true);
@@ -1324,6 +1429,11 @@ public final class V3Sync {
             Group g0 = group;
             if (g0 == null || !g0.isOwner() || g0.epoch >= 0xFFFFFFFFL) return false;
             if (id != null) {
+                if (!left && g0.relay.isEmpty()) {
+                    lastActionMessage = RelayConfig.MISSING_RELAY_NOTICE;
+                    changed();
+                    return false;
+                }
                 boolean active = false;
                 for (Member m : g0.activeMembers()) if (m.deviceId.equals(id)) active = true;
                 if (!active) return false;
@@ -1358,7 +1468,11 @@ public final class V3Sync {
                     return false;
                 }
             }
-            setGroup(g);
+            if (!setGroup(g)) {   // persist before reporting success (Audit #8)
+                lastActionMessage = "保存组凭据失败，请重试";
+                changed();
+                return false;
+            }
             synchronized (probeCache) { probeCache.clear(); }
             lastActionMessage = left ? name + " 已退出，组密钥已轮换" : "已断开 " + name + "，组密钥已轮换（epoch " + g.epoch + "）";
         }

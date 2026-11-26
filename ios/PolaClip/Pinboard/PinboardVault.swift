@@ -407,6 +407,12 @@ struct PinboardVault {
             .filter { $0.hasPrefix(Self.fileName) || $0.hasPrefix(".\(Self.fileName).") }.sorted()
     }
 
+    func purgeSavedCopies() {
+        for name in vaultFiles() where name != Self.fileName {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+
     // MARK: Files
 
     func ensureDirectory() throws {

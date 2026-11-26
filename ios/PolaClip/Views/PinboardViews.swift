@@ -1127,6 +1127,7 @@ private struct PcvaultPassphraseSheet: View {
 /// backups + 安全擦除本机常驻库.
 struct PinboardVaultCard: View {
     @ObservedObject var store: PinboardStore
+    @EnvironmentObject private var access: PinboardAccess
 
     @State private var backups: [PinboardBackupInfo] = []
     @State private var status: String?
@@ -1140,8 +1141,10 @@ struct PinboardVaultCard: View {
     @State private var confirmErase = false
     @State private var confirmFresh = false
     @State private var restoreSlot: PinboardBackupInfo?
+    @State private var pendingImport: PinboardSnapshot?
+    @State private var includeSecrets = false
 
-    private static let maxImportBytes = 20 * 1024 * 1024
+    private static let maxImportBytes = 96 * 1024 * 1024
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1218,7 +1221,10 @@ struct PinboardVaultCard: View {
         .onChange(of: store.lastSaved) { _, _ in refresh() }
         .onChange(of: store.isLocked) { _, _ in refresh() }
         .sheet(isPresented: $showExportPassphrase, onDismiss: { if exportDocument != nil { showExporter = true } }) {
-            PcvaultPassphraseSheet(mode: .export) { passphrase in await export(passphrase) }
+            VStack {
+                Toggle("备份中包含密钥", isOn: $includeSecrets).padding()
+                PcvaultPassphraseSheet(mode: .export) { passphrase in await export(passphrase) }
+            }
         }
         .sheet(isPresented: $showImportPassphrase, onDismiss: { importData = nil }) {
             PcvaultPassphraseSheet(mode: .restore) { passphrase in await restore(passphrase) }
@@ -1233,6 +1239,13 @@ struct PinboardVaultCard: View {
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.pcvault, .json, .data]) { result in
             pick(result)
+        }
+        .alert("用备份替换常驻库？", isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }), presenting: pendingImport) { snapshot in
+            Button("确认恢复", role: .destructive) { applyImport(snapshot) }
+            Button("取消", role: .cancel) {}
+        } message: { snapshot in
+            let count = store.importPreview(snapshot)
+            Text("将恢复 \(count.restore) 条记录、删除 \(count.delete) 条本机记录。" + (store.syncDeviceID().isEmpty ? "" : "删除会同步到其他设备。"))
         }
         .alert("安全擦除本机常驻库？", isPresented: $confirmErase) {
             Button("擦除", role: .destructive) {
@@ -1371,9 +1384,12 @@ struct PinboardVaultCard: View {
     // The KDF (600,000 rounds) runs off the main actor; only the plain snapshot crosses.
 
     private func export(_ passphrase: String) async -> String? {
-        guard let snapshot = store.exportSnapshot() else { return "常驻库已锁定，无法导出" }
+        if includeSecrets, await access.authorize(reason: "导出常驻库密钥", fresh: true) != .authorized { return "未通过身份验证" }
+        guard var snapshot = store.exportSnapshot() else { return "常驻库已锁定，无法导出" }
+        snapshot.backupScopes = includeSecrets ? ["c", "k"] : ["c"]
+        let export = snapshot
         let sealed = await Task.detached(priority: .userInitiated) { () -> Result<Data, PinboardBackupError> in
-            do { return .success(try PinboardBackup.seal(snapshot, passphrase: passphrase)) }
+            do { return .success(try PinboardBackup.seal(export, passphrase: passphrase)) }
             catch let error as PinboardBackupError { return .failure(error) }
             catch { return .failure(.unsupported("seal")) }
         }.value
@@ -1393,7 +1409,8 @@ struct PinboardVaultCard: View {
         case .success(let url):
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url), !data.isEmpty, data.count <= Self.maxImportBytes else {
+            guard let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, (1...Self.maxImportBytes).contains(bytes),
+                  let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty, data.count <= Self.maxImportBytes else {
                 show("无法读取这个文件，或文件过大", error: true)
                 return
             }
@@ -1414,14 +1431,15 @@ struct PinboardVaultCard: View {
         case .failure(let error):
             return error.message
         case .success(let snapshot):
-            switch store.applyImport(snapshot) {
-            case .success(let summary):
-                show(summary.message, error: false)
-                refresh()
-                return nil
-            case .failure(let reason):
-                return "导入未完成：\(reason.title)"
-            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { pendingImport = snapshot }
+            return nil
+        }
+    }
+
+    private func applyImport(_ snapshot: PinboardSnapshot) {
+        switch store.applyImport(snapshot) {
+        case .success(let summary): show(summary.message, error: false); refresh()
+        case .failure(let reason): show("导入未完成：\(reason.title)", error: true)
         }
     }
 }

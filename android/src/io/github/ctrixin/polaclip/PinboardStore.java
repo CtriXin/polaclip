@@ -9,6 +9,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -520,7 +521,7 @@ public final class PinboardStore {
         String n = name == null ? "" : name.trim();
         if (n.isEmpty() || n.length() > 12 || groups.size() >= MAX_GROUPS) return null;
         for (Group g : groups) if (g.name.equalsIgnoreCase(n)) return null;
-        Group g = new Group("g" + (++seq) + Long.toString(System.currentTimeMillis() % 100000, 36), n, color, false);
+        Group g = new Group(java.util.UUID.randomUUID().toString(), n, color, false);
         groups.add(g);
         markVault();
         return g;
@@ -595,7 +596,7 @@ public final class PinboardStore {
             }
         }
         if (pins.size() >= MAX_PINS) return null;
-        Pin p = new Pin("p" + (++seq) + Long.toString(System.currentTimeMillis() % 100000, 36), groupId, t,
+        Pin p = new Pin(java.util.UUID.randomUUID().toString(), groupId, t,
                 System.currentTimeMillis(), item);
         p.by = item.device;
         p.ord = ordSeq++;
@@ -635,6 +636,122 @@ public final class PinboardStore {
     }
 
     public synchronized int pinCount() { return pins.size(); }
+
+    // ------------------------------------------------------------------ PinSync (§18) bridge
+
+    /**
+     * The local pinboard as §18 payload records ({@code {g:[{id,name,color,ord}], i:[{id,gid,title,text,
+     * secret,src,cat,ord}]}} — no versioning; {@link PinSyncAgent#importLocal} assigns rev/by). Built-in
+     * groups stay implicit; legacy non-UUID ids map via {@link PinSyncCore#recordId}.
+     */
+    public synchronized Map<String, Object> pinSyncRecords() {
+        Map<String, Object> out = PinSyncCore.state();
+        Map<String, String> gidMap = new HashMap<>();
+        int gOrd = 0;
+        for (Group g : groups) {
+            if (g.builtin) continue;
+            String rid = PinSyncCore.recordId(g.id, "g");
+            gidMap.put(g.id, rid);
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("id", rid);
+            r.put("name", g.name);
+            r.put("color", String.format(Locale.ROOT, "#%06X", g.color & 0xFFFFFF));
+            r.put("ord", (long) gOrd++);
+            PinSyncCore.list(out, "g").add(r);
+        }
+        for (Pin p : pins) {
+            if (p.item.isOtp()) continue;
+            String gid = GROUP_FAV.equals(p.groupId) ? PinSyncCore.GROUP_COMMON
+                    : GROUP_SECRET.equals(p.groupId) ? PinSyncCore.GROUP_SECRET : gidMap.get(p.groupId);
+            if (gid == null) gid = PinSyncCore.GROUP_COMMON;
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("id", PinSyncCore.recordId(p.id, "i"));
+            r.put("gid", gid);
+            r.put("title", p.title);
+            r.put("text", p.item.text);
+            r.put("secret", p.isSecretPin());
+            r.put("src", p.item.device == null ? "" : p.item.device);
+            r.put("cat", p.pinnedAt);
+            r.put("ord", Math.max(0, p.ord));
+            PinSyncCore.list(out, "i").add(r);
+        }
+        return out;
+    }
+
+    /**
+     * Projects the merged PinSync shadow onto the pinboard: live group records rebuild the custom groups
+     * (built-ins stay), live item records rebuild the pins; orphan gids show in 常用 (§18.6 N3) and
+     * {@code secret:true} pins land in 密钥. Tombstoned records simply disappear.
+     */
+    public synchronized void applyPinSyncState(Map<String, Object> shadow) {
+        List<Map<String, Object>> liveG = new ArrayList<>();
+        for (Map<String, Object> g : PinSyncCore.list(shadow, "g"))
+            if (!PinSyncCore.bool(g, "del")) liveG.add(g);
+        Collections.sort(liveG, new Comparator<Map<String, Object>>() {
+            @Override public int compare(Map<String, Object> a, Map<String, Object> b) {
+                int c = Long.compare(PinSyncCore.num(a, "ord"), PinSyncCore.num(b, "ord"));
+                return c != 0 ? c : PinSyncCore.str(a, "id").compareTo(PinSyncCore.str(b, "id"));
+            }
+        });
+        groups.clear();
+        addBuiltIns();
+        for (Map<String, Object> g : liveG) {
+            int color = PALETTE[2];
+            String hex = PinSyncCore.str(g, "color");
+            if (hex.matches("#[0-9A-Fa-f]{6}")) {
+                try { color = 0xFF000000 | Integer.parseInt(hex.substring(1), 16); } catch (NumberFormatException ignored) {}
+            }
+            String name = PinSyncCore.str(g, "name");
+            if (name.isEmpty() || groups.size() >= MAX_GROUPS) continue;
+            groups.add(new Group(PinSyncCore.str(g, "id"), name, color, false));
+        }
+        List<Map<String, Object>> liveI = new ArrayList<>();
+        for (Map<String, Object> it : PinSyncCore.list(shadow, "i"))
+            if (!PinSyncCore.bool(it, "del")) liveI.add(it);
+        Collections.sort(liveI, new Comparator<Map<String, Object>>() {
+            @Override public int compare(Map<String, Object> a, Map<String, Object> b) {
+                int c = Long.compare(PinSyncCore.num(a, "ord"), PinSyncCore.num(b, "ord"));
+                return c != 0 ? c : PinSyncCore.str(a, "id").compareTo(PinSyncCore.str(b, "id"));
+            }
+        });
+        pins.clear();
+        for (Map<String, Object> r : liveI) {
+            if (pins.size() >= MAX_PINS) break;
+            boolean secret = PinSyncCore.bool(r, "secret");
+            String gid;
+            if (secret) {
+                gid = GROUP_SECRET;
+            } else {
+                String eg = PinSyncCore.effectiveGid(shadow, r);
+                gid = PinSyncCore.GROUP_COMMON.equals(eg) ? GROUP_FAV
+                        : PinSyncCore.GROUP_SECRET.equals(eg) ? GROUP_SECRET
+                        : (group(eg) != null ? eg : GROUP_FAV);
+            }
+            String text = PinSyncCore.str(r, "text");
+            ClipItem item = new ClipItem("text", text, PinSyncCore.str(r, "src"), "", "",
+                    sha256Hex("text\0" + text), PinSyncCore.num(r, "cat"), 0,
+                    text.getBytes(StandardCharsets.UTF_8).length);
+            Pin p = new Pin(PinSyncCore.str(r, "id"), gid, PinSyncCore.str(r, "title"),
+                    PinSyncCore.num(r, "cat"), item);
+            p.rev = Math.max(1, PinSyncCore.num(r, "rev"));
+            p.by = PinSyncCore.str(r, "by");
+            p.ord = PinSyncCore.num(r, "ord");
+            pins.add(p);
+        }
+        markVault();
+    }
+
+    private static String sha256Hex(String s) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] sum = md.digest(s.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(sum.length * 2);
+            for (byte b : sum) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
 
     // ------------------------------------------------------------------ search
 
@@ -944,7 +1061,20 @@ public final class PinboardStore {
 
     /** Password-protected {@code .pcvault} export of the whole vault (PBKDF2 600k + AES-256-GCM). */
     public synchronized byte[] exportVault(char[] password) throws Exception {
-        return VaultExport.seal(toVaultJson(), password);
+        Map<String,Object> root = new LinkedHashMap<>();
+        root.put("v", 1L); root.put("exported_at", System.currentTimeMillis());
+        List<Object> scopes = new ArrayList<>(); scopes.add("c");
+        boolean hasSecret = false;
+        for (Pin p : pins) if (p.isSecretPin() && !p.item.isOtp()) { hasSecret = true; break; }
+        if (hasSecret) scopes.add("k");
+        root.put("sc", scopes);
+        List<Object> gs = new ArrayList<>();
+        for (Group g : groups) if (!g.builtin) { Map<String,Object> m = new LinkedHashMap<>(); m.put("id", g.id); m.put("rev", 1L); m.put("by", "00000000000000000000000000000000"); m.put("del", false); m.put("name", g.name); m.put("color", String.format(Locale.ROOT, "#%06X", g.color & 0xFFFFFF)); m.put("ord", 0L); gs.add(m); }
+        root.put("g", gs);
+        List<Object> is = new ArrayList<>();
+        for (Pin p : pins) { if (p.item.isOtp()) continue; Map<String,Object> m = new LinkedHashMap<>(); m.put("id", p.id); m.put("rev", Math.max(1, p.rev)); m.put("by", p.by.matches("[0-9a-f]{32}") ? p.by : "00000000000000000000000000000000"); m.put("del", false); m.put("gid", p.groupId); m.put("title", p.title); m.put("text", p.item.text); m.put("secret", p.isSecretPin()); m.put("src", p.item.device == null ? "" : p.item.device); m.put("cat", p.item.timeMs); m.put("ord", Math.max(0, p.ord)); is.add(m); }
+        root.put("i", is);
+        return VaultExport.seal(MiniJson.stringify(root), password);
     }
 
     /**
@@ -964,6 +1094,12 @@ public final class PinboardStore {
             root = MiniJson.asObject(MiniJson.parse(json));
         } catch (Exception e) {
             return false;
+        }
+        if (root.containsKey("i") || root.containsKey("g")) {
+            // Canonical §18.13 plaintext. Convert records into the local pinboard representation.
+            Map<String,Object> legacy = new LinkedHashMap<>(); legacy.put("v", 2L);
+            List<Object> gs = new ArrayList<>(); for (Object o : MiniJson.asArray(root.get("g"))) { Map<String,Object> x = MiniJson.asObject(o); Map<String,Object> g = new LinkedHashMap<>(); g.put("id", x.get("id")); g.put("name", x.get("name")); g.put("color", 0L); gs.add(g); } legacy.put("groups", gs);
+            List<Object> ps = new ArrayList<>(); for (Object o : MiniJson.asArray(root.get("i"))) { Map<String,Object> x = MiniJson.asObject(o); Map<String,Object> p = new LinkedHashMap<>(); p.put("id", x.get("id")); p.put("gid", x.get("gid")); p.put("title", x.get("title")); p.put("at", x.get("cat")); p.put("rev", x.get("rev")); p.put("by", x.get("by")); p.put("secret", x.get("secret")); Map<String,Object> it = new LinkedHashMap<>(); it.put("kind", "text"); it.put("text", x.get("text")); it.put("device", x.get("src")); it.put("time", x.get("cat")); p.put("item", it); ps.add(p); } legacy.put("pins", ps); root = legacy;
         }
         // An explicit import is a recovery path: when the lock came from an unreadable vault file,
         // rename that file aside so the imported data can be saved.

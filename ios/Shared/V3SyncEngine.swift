@@ -31,7 +31,11 @@ final class V3SyncEngine: ObservableObject {
         var id: String { deviceID }
     }
 
-    struct Sender: Equatable, Sendable { let deviceID: String; let name: String; let platform: String }
+    struct Sender: Equatable, Sendable {
+        let deviceID: String; let name: String; let platform: String
+        var instanceID = ""
+        var targetDeviceID = ""
+    }
 
     // MARK: Published state
 
@@ -56,6 +60,13 @@ final class V3SyncEngine: ObservableObject {
     var onImage: ((Data, String, Sender) -> Void)?
     /// OTP code / ephemeral text, with the outer `ttl_seconds`.
     var onEphemeral: ((String, TimeInterval, Bool, Sender) -> Void)?
+    var onControl: ((String, Data, Sender) -> Void)?
+
+    func sendControl(kind: String, raw: Data, target: String? = nil) async -> SendResult {
+        await send(kind: kind, mime: nil, raw: raw, target: target, ttl: 60, control: true)
+    }
+
+    private var controlBackoffUntil = Date.distantPast
 
     // MARK: Internals
 
@@ -117,11 +128,6 @@ final class V3SyncEngine: ObservableObject {
         if state != .idle { state = .idle }
     }
 
-    private func persist() {
-        guard let g = group else { return }
-        store.save(g)
-    }
-
     /// §6.4 / §12: delete every key, roster and relay/hub config.
     func wipe(reason: String) {
         stop()
@@ -132,6 +138,7 @@ final class V3SyncEngine: ObservableObject {
         replay = V3ReplayGuard()
         lastStreamID = nil
         relayLimits = nil
+        controlBackoffUntil = .distantPast
         stopReason = reason
         lastActionMessage = reason
     }
@@ -225,7 +232,7 @@ final class V3SyncEngine: ObservableObject {
                 let code = http?.statusCode ?? 0
                 if code != 200 {
                     var body = Data()
-                    for try await b in bytes { body.append(b); if body.count > 4096 { break } }
+                    for try await b in bytes { if body.count == 4096 { break }; body.append(b) }
                     let err = V3.parseObject(body)?["error"] as? String
                     if code == 403 && err == "revoked" { wipe(reason: Self.kickedMessage); return }
                     if code == 401 {
@@ -251,11 +258,11 @@ final class V3SyncEngine: ObservableObject {
                 authFailures = 0
                 backoff = 5
                 if useRelay { crossNetworkUnavailable = false }
-                state = .connected
                 try await V3HTTP.readEvents(bytes) { [weak self] ev in
                     guard let self, self.generation == gen else { return false }
                     return await self.handleStreamEvent(ev, endpoint: ep, viaRelay: useRelay)
                 }
+                if generation == gen { state = .connecting }
                 if reconnectImmediately { reconnectImmediately = false; continue }
             } catch {
                 if Task.isCancelled || generation != gen { return }
@@ -286,7 +293,9 @@ final class V3SyncEngine: ObservableObject {
                 let before = g.epoch
                 await fetchMailbox(ep)
                 if group?.epoch != before { reconnectImmediately = true; return false }
+                guard let updated = group, Int64(updated.epoch) >= e2, Int64(updated.rosterRev) >= rev else { return false }
             }
+            state = .connected
         case "clip":
             if let id = o?["id"] as? String { lastStreamID = id }
             await receiveAsync(ev.data, via: viaRelay ? .relay : .lanHub)
@@ -299,8 +308,10 @@ final class V3SyncEngine: ObservableObject {
         case "revoked":
             let reason = o?["reason"] as? String
             if reason == "closed" {
-                group?.relayClosed = true
-                persist()
+                var closed = g
+                closed.relayClosed = true
+                guard store.save(closed) else { return false }
+                group = closed
                 lastActionMessage = "中继已关闭此组，跨网络同步不可用"
                 crossNetworkUnavailable = true
                 if !g.hub.isEmpty { reconnectImmediately = true }
@@ -378,8 +389,11 @@ final class V3SyncEngine: ObservableObject {
             g.roster = rs.roster
         }
         if g != group {
+            // Commit durable credentials first. A failed Keychain write must not
+            // expose a new epoch/roster in memory and then reconnect with state
+            // that cannot be recovered after restart.
+            guard store.save(g) else { return }
             group = g
-            persist()
             probeCache.removeAll()
             rebuildPeers()
         }
@@ -399,16 +413,23 @@ final class V3SyncEngine: ObservableObject {
         guard e.senderDeviceID != g.deviceID else { return }                           // §4.6-6
         guard let r = g.roster.first(where: { $0.deviceID == e.senderDeviceID }) else { return }   // §4.6-3
         guard e.targetDeviceID.isEmpty || e.targetDeviceID == g.deviceID else { return }
+        guard let inner = try? e.open(contentKey: keys.content),
+              let (h, raw) = try? V3.parseInner(inner, metaKind: e.metaKind, ephemeral: e.ephemeral) else { return }
         let now = clock.now()
-        if abs(e.ts - now) > 300 {                                                      // §4.6-5
+        let skew = e.ts >= now ? e.ts - now : now - e.ts
+        if skew > 300 {                                                      // §4.6-5, after authentication
             noteFreshnessFailure(sender: r.name, id: e.senderDeviceID, skew: e.ts - now)
             return
         }
-        guard let inner = try? e.open(contentKey: keys.content),
-              let (h, raw) = try? V3.parseInner(inner, metaKind: e.metaKind, ephemeral: e.ephemeral) else { return }
         guard replay.accept(sender: e.senderDeviceID, instance: e.instanceID, seq: e.seq) else { return }   // §4.6-4
-        guard !dedup.seen(kind: h.kind, sha256: h.sha256) else { return }              // §4.4
         let sender = Sender(deviceID: e.senderDeviceID, name: r.name, platform: r.platform)
+        if !["otp", "text", "image"].contains(h.kind) {
+            guard e.ephemeral else { return }
+            onControl?(h.kind, raw, Sender(deviceID: r.deviceID, name: r.name, platform: r.platform,
+                                          instanceID: e.instanceID, targetDeviceID: e.targetDeviceID))
+            return
+        }
+        guard !dedup.seen(kind: h.kind, sha256: h.sha256) else { return }              // §4.4
         lastRoute = via
         switch h.kind {
         case "otp":
@@ -460,7 +481,7 @@ final class V3SyncEngine: ObservableObject {
 
     /// One clip to every device (or one target): LAN-direct first, then the
     /// relay / owner hub. Never retried on `429 quota` (§11).
-    func send(kind: String, mime: String?, raw: Data, target: String?, ttl: Int = 0, lanOnly: Bool = false) async -> SendResult {
+    func send(kind: String, mime: String?, raw: Data, target: String?, ttl: Int = 0, lanOnly: Bool = false, control: Bool = false) async -> SendResult {
         guard let g = group else { return .notPaired }
         let label = kind == "image" ? "图片" : "文本"
         guard raw.count <= V3.maxRawBytes else {
@@ -468,19 +489,19 @@ final class V3SyncEngine: ObservableObject {
             return .tooLarge("max_raw")
         }
         let sha = V3.b64u(V3.sha256(raw))
-        if target == nil, sha == lastSentSHA { return .sent(lastRoute) }   // §4.4 SHOULD
-        let relayAllowed = !lanOnly && !g.relay.isEmpty && !g.relayClosed
+        if !control, target == nil, sha == lastSentSHA { return .sent(lastRoute) }   // §4.4 SHOULD
+        let relayAllowed = !lanOnly && !g.relay.isEmpty && !g.relayClosed && (!control || Date() >= controlBackoffUntil)
         if relayAllowed, let l = relayLimits {
             let cap = kind == "image" ? l.maxImage : l.maxText
             if raw.count > cap {   // §4.7 pre-check: before encryption, no request, no truncation, no retry
                 let lan = lanCandidates(target: target).isEmpty ? "" : "（同一 Wi-Fi 下可发送更大的图片：可选「仅发送给同一 Wi-Fi 的设备」）"
-                notifyQuota("precheck_" + kind,
-                            "\(label) \(Self.formatSize(raw.count))，超过中继上限 \(Self.formatSize(cap))，未发送到其他设备。\(Self.lanAdvice)\(lan)")
+                if !control { notifyQuota("precheck_" + kind,
+                            "\(label) \(Self.formatSize(raw.count))，超过中继上限 \(Self.formatSize(cap))，未发送到其他设备。\(Self.lanAdvice)\(lan)") }
                 return .tooLarge(kind)
             }
         }
         guard let env = try? makeEnvelope(kind: kind, mime: mime, raw: raw, target: target, ttl: ttl) else { return .failed }
-        if target == nil { lastSentSHA = sha }
+        if !control, target == nil { lastSentSHA = sha }
         let body = env.marshal()
         // 1) LAN direct to desktop inboxes (grp), §9.3–§9.4
         let direct = await probedPeers(target: target)
@@ -493,17 +514,20 @@ final class V3SyncEngine: ObservableObject {
                 return n
             }
         }
-        if target != nil && lanOK > 0 { lastRoute = .lanDirect; return .sent(.lanDirect) }
+        guard !control || (group?.roomID == g.roomID && group?.epoch == g.epoch) else { return .stale }
+        if target != nil && lanOK > 0 { if !control { lastRoute = .lanDirect }; return .sent(.lanDirect) }
         // 2) relay (broadcasts always: off-LAN devices + history), else owner hub
         if relayAllowed, let ep = relayEndpoint(g) {
-            var r = await postClip(env, ep)
+            var r = await postClip(env, ep, control: control)
             if r == .stale {   // §11 409: mailbox, re-encrypt with the new epoch, resend once
                 await fetchMailbox(ep)
+                if control { return .stale }
                 if let g2 = group, g2.epoch != env.keyEpoch, let ep2 = relayEndpoint(g2),
                    let env2 = try? makeEnvelope(kind: kind, mime: mime, raw: raw, target: target, ttl: ttl) {
                     r = await postClip(env2, ep2)
                 }
             }
+            if control { return r }
             switch r {
             case .sent(let route):
                 lastRoute = lanOK > 0 ? .lanDirect : route
@@ -517,18 +541,25 @@ final class V3SyncEngine: ObservableObject {
             }
         }
         if !g.hub.isEmpty, group != nil, let ep = hubEndpoint(g), !(target != nil && lanOK > 0) {
-            if case .sent = await postClip(env, ep) { lastRoute = lanOK > 0 ? .lanDirect : .lanHub; return .sent(lastRoute) }
+            if case .sent = await postClip(env, ep, control: control) {
+                if control { return .sent(lanOK > 0 ? .lanDirect : .lanHub) }
+                lastRoute = lanOK > 0 ? .lanDirect : .lanHub; return .sent(lastRoute)
+            }
         }
         if lanOK > 0 { lastRoute = .lanDirect; return .sent(.lanDirect) }
         if relayAllowed && crossNetworkUnavailable { lastActionMessage = RelayConfig.crossNetworkUnavailableNotice }
         return .failed
     }
 
-    private func postClip(_ env: V3.Envelope, _ ep: V3Endpoint) async -> SendResult {
+    private func postClip(_ env: V3.Envelope, _ ep: V3Endpoint, control: Bool = false) async -> SendResult {
         do {
             let r = try await ep.call("POST", "clip", body: env.marshal(), timeout: 60)
             switch r.status {
             case 200: return .sent(ep.prefix.isEmpty ? .lanHub : .relay)
+            case 429 where control:
+                let delay = max(120, r.headers["retry-after"].flatMap(Int.init) ?? 0)
+                if !ep.prefix.isEmpty { controlBackoffUntil = Date().addingTimeInterval(Double(delay)) }
+                return .quota(String(delay))
             case 429 where r.isQuota:
                 let limit = r.quotaLimit ?? "unknown"
                 notifyQuota(limit, Self.quotaMessage(limit, limits: relayLimits))

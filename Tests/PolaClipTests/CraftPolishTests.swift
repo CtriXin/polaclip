@@ -251,3 +251,15 @@ final class SASSanitizeTests: XCTestCase {
         XCTAssertNil(V3.normalizeSAS(SyncTab.sanitizeSAS("48")))
     }
 }
+
+final class StrongShortPasswordTests: XCTestCase {
+    func testStrong12To15CharPasswordsDetectedWithoutFalsePositives() {
+        XCTAssertTrue(Secrets.isSecret("AA~rXL.6T50^UGO"))
+        XCTAssertTrue(Secrets.isSecret("K9#mP2!xQ7@z"))
+        // Ordinary identifiers, filenames, versions and domains stay visible.
+        XCTAssertFalse(Secrets.isSecret("PolaClip2026App"))
+        XCTAssertFalse(Secrets.isSecret("My_Photo_01.png"))
+        XCTAssertFalse(Secrets.isSecret("v1.0.0-beta.2"))
+        XCTAssertFalse(Secrets.isSecret("https://a.b/1"))
+    }
+}

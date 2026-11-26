@@ -48,8 +48,10 @@ final class PinboardStore: ObservableObject {
         var updated = 0
         var unchanged = 0
         var groupsAdded = 0
+        var removed = 0
+        var skipped = 0
 
-        var message: String { "已导入：新增 \(added) 条 · 更新 \(updated) 条 · 已存在 \(unchanged) 条" }
+        var message: String { "已导入：新增 \(added) 条 · 更新 \(updated) 条 · 删除 \(removed) 条 · 跳过 \(skipped) 条" }
     }
 
     struct Diagnostics: Equatable {
@@ -80,6 +82,7 @@ final class PinboardStore: ObservableObject {
         var items: [PinItem] = []
         var tombGroups: [PinGroup] = []
         var tombItems: [PinItem] = []
+        var quarantine: [PinDeleteBatch] = []
     }
 
     // MARK: Published
@@ -100,6 +103,8 @@ final class PinboardStore: ObservableObject {
     let currentBuild: String
     /// The sync device id when paired ("" otherwise); used as the `by` of every local edit.
     var syncDeviceID: @MainActor () -> String = { "" }
+    var syncTime: (() -> Int64)?
+    var onLocalChanges: (([PinGroup], [PinItem]) -> Void)?
 
     private var state = State()
     private var pinnedTexts: Set<String> = []
@@ -152,6 +157,16 @@ final class PinboardStore: ObservableObject {
                     next.items = snap.liveItems
                     next.tombGroups = snap.groups.filter(\.del)
                     next.tombItems = snap.items.filter(\.del)
+                    next.quarantine = snap.quarantine
+                    if !snap.canonicalRecords {
+                        for n in next.groups.indices where !next.groups[n].isBuiltIn && !PinSyncCore.validAuthor(next.groups[n].by) { next.groups[n].by = localDeviceID }
+                        for n in next.items.indices {
+                            if !PinSyncCore.validAuthor(next.items[n].by) { next.items[n].by = localDeviceID }
+                            if (1..<10_000_000_000).contains(next.items[n].cat) { next.items[n].cat *= 1000 }
+                        }
+                        for n in next.tombGroups.indices where !PinSyncCore.validAuthor(next.tombGroups[n].by) { next.tombGroups[n].by = localDeviceID }
+                        for n in next.tombItems.indices where !PinSyncCore.validAuthor(next.tombItems[n].by) { next.tombItems[n].by = localDeviceID }
+                    }
                     lastSaved = PinboardVault.modified(vault.dataURL)
                 } else {
                     lastSaved = nil
@@ -182,7 +197,11 @@ final class PinboardStore: ObservableObject {
 
     private func publish() {
         groups = state.groups
-        items = state.items
+        items = state.items.map { record in
+            var view = record
+            view.gid = PinSyncCore.effectiveGID(record, groups: state.groups)
+            return view
+        }
         pinnedTexts = Set(state.items.map(\.text))
     }
 
@@ -195,8 +214,8 @@ final class PinboardStore: ObservableObject {
 
     /// A random per-install id used as `by` while this phone is not in a sync group. Not a secret.
     private var localDeviceID: String {
-        if let id = prefs.string(forKey: Self.localDeviceKey), !id.isEmpty { return id }
-        let id = "local-" + PinboardIDs.newID()
+        if let id = prefs.string(forKey: Self.localDeviceKey), PinSyncCore.validAuthor(id) { return id }
+        let id = PinboardIDs.newID().replacingOccurrences(of: "-", with: "")
         prefs.set(id, forKey: Self.localDeviceKey)
         return id
     }
@@ -216,43 +235,81 @@ final class PinboardStore: ObservableObject {
             if bi != nil { return false }
             return a.ord != b.ord ? a.ord < b.ord : a.id < b.id
         }
-        let ids = Set(s.groups.map(\.id))
-        for i in s.items.indices {
-            if !ids.contains(s.items[i].gid) { s.items[i].gid = PinboardIDs.common }
-            if s.items[i].gid == PinboardIDs.secret { s.items[i].secret = true }
-        }
+        var groups = s.groups + s.tombGroups, items = s.items + s.tombItems
+        PinSyncCore.normalize(groups: &groups, items: &items)
+        s.groups = groups.filter { !$0.del }
+        s.tombGroups = groups.filter(\.del)
+        s.items = items.filter { !$0.del }
+        s.tombItems = items.filter(\.del)
         s.items.sort { $0.ord != $1.ord ? $0.ord > $1.ord : $0.id < $1.id }
-        pruneTombstones(&s)
-    }
-
-    private func pruneTombstones(_ s: inout State) {
-        let total = s.tombGroups.count + s.tombItems.count
-        guard total > Self.maxTombstones else { return }
-        let cutoff = Int64((clock().timeIntervalSince1970 - Self.tombstoneMaxAge) * 1000)
-        var excess = total - Self.maxTombstones
-        // Only tombstones older than 90 days may go, oldest first.
-        for rev in (s.tombItems.map(\.rev) + s.tombGroups.map(\.rev)).filter({ $0 < cutoff }).sorted() where excess > 0 {
-            if let i = s.tombItems.firstIndex(where: { $0.rev == rev }) { s.tombItems.remove(at: i); excess -= 1 }
-            else if let i = s.tombGroups.firstIndex(where: { $0.rev == rev }) { s.tombGroups.remove(at: i); excess -= 1 }
-        }
     }
 
     private func snapshot(of s: State) -> PinboardSnapshot {
-        PinboardSnapshot(groups: s.groups + s.tombGroups, items: s.items + s.tombItems)
+        var snap = PinboardSnapshot(groups: s.groups + s.tombGroups, items: s.items + s.tombItems)
+        snap.quarantine = s.quarantine
+        return snap
     }
 
     // MARK: Commit
 
     @discardableResult
-    private func commit<T>(_ body: (inout State) -> T?) -> T? {
+    private func commit<T>(local: Bool = true, _ body: (inout State) -> T?) -> T? {
         guard !isLocked else { return nil }
         var next = state
         guard let result = body(&next) else { return nil }
         normalize(&next)
         guard persist(next) else { return nil }
+        let before = snapshot(of: state)
         state = next
         publish()
+        if local {
+            let after = snapshot(of: next)
+            let oldGroups = Set(before.groups), oldItems = Set(before.items)
+            onLocalChanges?(after.groups.filter { !$0.isBuiltIn && !oldGroups.contains($0) },
+                            after.items.filter { $0.by != PinSyncCore.systemBy && !oldItems.contains($0) })
+        }
         return result
+    }
+
+    var syncQuarantine: [PinDeleteBatch] { state.quarantine }
+
+    func setSyncQuarantine(_ next: [PinDeleteBatch]) -> Bool {
+        if state.quarantine == next { return !isLocked }
+        return commit(local: false) { $0.quarantine = next; return true } ?? false
+    }
+
+    func applyRemote(_ result: PinSyncCore.MergeResult, quarantine: [PinDeleteBatch]? = nil) -> Bool {
+        commit(local: false) { s in
+            s.groups = result.groups.filter { !$0.del }; s.tombGroups = result.groups.filter(\.del)
+            s.items = result.items.filter { !$0.del }; s.tombItems = result.items.filter(\.del)
+            if let quarantine { s.quarantine = quarantine }
+            return true
+        } ?? false
+    }
+
+    func purgeSyncedSecrets() -> Bool {
+        guard commit(local: false, { s in
+            s.items.removeAll(where: \.secret); s.tombItems.removeAll(where: \.secret)
+            s.quarantine.removeAll()
+            return true
+        }) == true else { return false }
+        vault?.purgeSavedCopies()
+        return true
+    }
+
+    func resolveDeletes(_ tombs: [PinItem], keep: Bool, syncSecrets: Bool) -> Bool {
+        guard let local = exportSnapshot() else { return false }
+        if !keep {
+            return applyRemote(PinSyncCore.merge(local, PinboardSnapshot(items: tombs), now: nowMillis, k: syncSecrets))
+        }
+        return commit { s in
+            for tomb in tombs {
+                guard syncSecrets || !tomb.secret,
+                      let n = s.items.firstIndex(where: { $0.id == tomb.id && $0.secret == tomb.secret && $0.version < tomb.version }) else { continue }
+                s.items[n].rev = nextRev(after: tomb.rev); s.items[n].by = by
+            }
+            return true
+        } ?? false
     }
 
     private func persist(_ s: State) -> Bool {
@@ -271,8 +328,8 @@ final class PinboardStore: ObservableObject {
         }
     }
 
-    private func nextRev(after old: Int64 = 0) -> Int64 { PinLWW.nextRev(now: clock(), after: old) }
-    private var nowMillis: Int64 { Int64((clock().timeIntervalSince1970 * 1000).rounded()) }
+    private func nextRev(after old: Int64 = 0) -> Int64 { max(nowMillis, old + 1) }
+    private var nowMillis: Int64 { syncTime?() ?? Int64((clock().timeIntervalSince1970 * 1000).rounded()) }
 
     // MARK: Read
 
@@ -325,7 +382,7 @@ final class PinboardStore: ObservableObject {
     func addGroup(name: String, color: String) -> PinGroup? {
         let n = Self.cleanGroupName(name)
         guard !n.isEmpty, !Self.reservedGroupNames.contains(n), !groups.contains(where: { $0.name == n }),
-              groups.count < Self.maxGroups else { return nil }
+              customGroups.count < Self.maxGroups else { return nil }
         return commit { s in
             let g = PinGroup(id: PinboardIDs.newID(), rev: nextRev(), by: by, name: n, color: color, ord: nowMillis)
             s.groups.append(g)
@@ -366,11 +423,6 @@ final class PinboardStore: ObservableObject {
             guard let gi = s.groups.firstIndex(where: { $0.id == id }) else { return nil }
             let gone = s.groups.remove(at: gi)
             s.tombGroups.append(gone.tombstone(rev: nextRev(after: gone.rev), by: by))
-            for i in s.items.indices where s.items[i].gid == id {
-                s.items[i].gid = PinboardIDs.common
-                s.items[i].rev = nextRev(after: s.items[i].rev)
-                s.items[i].by = by
-            }
             return true
         } ?? false
     }
@@ -382,7 +434,7 @@ final class PinboardStore: ObservableObject {
     @discardableResult
     func pin(text: String, title: String, gid: String, source: String? = nil) -> Outcome {
         guard !isLocked else { return .locked }
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .rejected("内容为空") }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 65_536 else { return .rejected("内容为空或超过 64 KiB") }
         guard group(gid) != nil else { return .rejected("分组不存在") }
         let secret = isSecret(text: text, gid: gid)
         var clean = PinboardRemark.clean(title)
@@ -392,7 +444,7 @@ final class PinboardStore: ObservableObject {
         let cleanSource = source.map(PinboardRemark.clean).flatMap { $0.isEmpty ? nil : $0 }
 
         // The same text pinned again into the same group just moves to the top.
-        if let existing = items.first(where: { $0.text == text && $0.gid == gid }) {
+        if let existing = state.items.first(where: { $0.text.utf8.elementsEqual(text.utf8) && $0.gid == gid && $0.secret == secret }) {
             let done: PinItem? = commit { s in
                 guard let i = s.items.firstIndex(where: { $0.id == existing.id }) else { return nil }
                 if !clean.isEmpty { s.items[i].title = clean }
@@ -409,7 +461,7 @@ final class PinboardStore: ObservableObject {
         let done: PinItem? = commit { s in
             let now = nowMillis
             let item = PinItem(id: PinboardIDs.newID(), rev: nextRev(), by: by, gid: gid, title: clean, text: text,
-                               secret: secret, src: cleanSource, cat: now / 1000, ord: now)
+                               secret: secret, src: cleanSource, cat: now, ord: now)
             s.items.append(item)
             return item
         }
@@ -433,6 +485,7 @@ final class PinboardStore: ObservableObject {
         let done: PinItem? = commit { s in
             guard let i = s.items.firstIndex(where: { $0.id == id }) else { return nil }
             s.items[i].title = clean
+            s.items[i].gid = current.gid
             s.items[i].rev = nextRev(after: s.items[i].rev)
             s.items[i].by = by
             return s.items[i]
@@ -445,15 +498,20 @@ final class PinboardStore: ObservableObject {
     func replaceText(_ id: String, text: String) -> Outcome {
         guard !isLocked else { return .locked }
         guard let current = item(id) else { return .rejected("条目不存在") }
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .rejected("内容为空") }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 65_536 else { return .rejected("内容为空或超过 64 KiB") }
         let secret = current.secret || isSecret(text: text, gid: current.gid)
         if secret, PinboardRemark.leaks(title: current.title, secret: text) {
             return .rejected("当前备注名包含新的密钥值，请先修改备注名")
         }
         let done: PinItem? = commit { s in
             guard let i = s.items.firstIndex(where: { $0.id == id }) else { return nil }
+            if secret != current.secret {
+                let (tomb, created) = PinSyncCore.move(s.items[i], to: current.gid, secret: secret, newID: PinboardIDs.newID(), now: nowMillis, by: by)
+                s.tombItems.append(tomb); s.items[i] = created
+            }
             s.items[i].text = text
-            s.items[i].secret = secret
+            s.items[i].gid = current.gid
+            if secret != current.secret { return s.items[i] }
             s.items[i].rev = nextRev(after: s.items[i].rev)
             s.items[i].by = by
             return s.items[i]
@@ -479,13 +537,12 @@ final class PinboardStore: ObservableObject {
             var it = s.items[i]
             it.gid = gid
             it.title = safeTitle
-            it.ord = max(nowMillis, it.ord + 1)
             it.by = by
             if becomesSecret {
-                s.tombItems.append(it.tombstone(rev: nextRev(after: it.rev), by: by))
-                it.id = PinboardIDs.newID()
-                it.secret = true
-                it.rev = nextRev()
+                let (tomb, created) = PinSyncCore.move(s.items[i], to: gid, secret: true, newID: PinboardIDs.newID(), now: nowMillis, by: by)
+                s.tombItems.append(tomb)
+                it = created
+                it.title = safeTitle
             } else {
                 it.rev = nextRev(after: it.rev)
             }
@@ -546,11 +603,19 @@ final class PinboardStore: ObservableObject {
         isLocked ? nil : snapshot(of: state)
     }
 
-    /// Merges a decrypted `.pcvault`. An import never deletes: live records from the backup are added or — when
-    /// newer by `(rev, by)` — replace the local copy, and the backup's tombstones are ignored. While the vault is
-    /// locked the import becomes the new vault and the unreadable file is renamed aside.
+    func importPreview(_ incoming: PinboardSnapshot) -> (restore: Int, delete: Int) {
+        let scopes = incoming.backupScopes ?? ["c", "k"]
+        let groupIDs = Set(incoming.liveGroups.filter { !$0.isBuiltIn }.map(\.id))
+        let itemIDs = Set(incoming.liveItems.map(\.id))
+        return (groupIDs.count + itemIDs.count, state.groups.filter { !$0.isBuiltIn && !groupIDs.contains($0.id) }.count
+                + state.items.filter { scopes.contains($0.secret ? "k" : "c") && !itemIDs.contains($0.id) }.count)
+    }
+
+    /// Replace the scopes covered by the decrypted backup using ordinary, synchronizable local writes.
     func applyImport(_ incoming: PinboardSnapshot) -> Result<ImportSummary, PinboardLockReason> {
-        var summary = ImportSummary()
+        guard incoming.liveGroups.filter({ !$0.isBuiltIn }).count <= Self.maxGroups,
+              incoming.liveItems.count <= Self.maxItems else { return .failure(.io("备份超出常驻库上限")) }
+        var summary = ImportSummary(skipped: incoming.skippedBackupRecords)
         if isLocked {
             guard let vault else { return .failure(.io("没有可用的库")) }
             var fresh = State()
@@ -572,67 +637,36 @@ final class PinboardStore: ObservableObject {
     }
 
     private func merge(_ incoming: PinboardSnapshot, into s: inout State, summary: inout ImportSummary) {
-        // Groups first; a backup group whose name already exists locally maps onto the local group.
-        var gidMap: [String: String] = [:]
-        for g in incoming.liveGroups {
-            if let i = s.groups.firstIndex(where: { $0.id == g.id }) {
-                if !g.isBuiltIn, PinLWW.wins(rev: g.rev, by: g.by, overRev: s.groups[i].rev, by: s.groups[i].by),
-                   !s.groups.contains(where: { $0.name == g.name && $0.id != g.id }) {
-                    s.groups[i] = g
-                }
-                continue
-            }
-            if g.isBuiltIn { continue }   // built-ins are added by normalize
-            let name = Self.cleanGroupName(g.name)
-            if let same = s.groups.first(where: { $0.name == name }) { gidMap[g.id] = same.id; continue }
-            guard !name.isEmpty, !Self.reservedGroupNames.contains(name), s.groups.count < Self.maxGroups else {
-                gidMap[g.id] = PinboardIDs.common
-                continue
-            }
-            var copy = g
-            copy.name = name
-            // A local delete of this group is overridden by the explicit import.
-            if let ti = s.tombGroups.firstIndex(where: { $0.id == g.id }) {
-                copy.rev = nextRev(after: max(copy.rev, s.tombGroups[ti].rev))
-                copy.by = by
-                s.tombGroups.remove(at: ti)
-            }
-            s.groups.append(copy)
-            summary.groupsAdded += 1
+        let scopes = incoming.backupScopes ?? ["c", "k"]
+        let importedGroups = incoming.liveGroups.filter { !$0.isBuiltIn }
+        let importedItems = incoming.liveItems.filter { scopes.contains($0.secret ? "k" : "c") }
+        let groupIDs = Set(importedGroups.map(\.id)), itemIDs = Set(importedItems.map(\.id))
+        var groups = Dictionary((s.groups + s.tombGroups).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var items = Dictionary((s.items + s.tombItems).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for var g in importedGroups {
+            let old = groups[g.id]
+            guard old?.version != g.version else { continue }
+            g.rev = nextRev(after: max(g.rev, old?.rev ?? 0)); g.by = by
+            groups[g.id] = g
+            if old?.del != false { summary.groupsAdded += 1 }
         }
-        // The built-in groups exist even before `normalize` has added them to a fresh state.
-        let known = Set(s.groups.map(\.id)).union(PinboardIDs.builtIn)
-        for var it in incoming.liveItems {
-            it.gid = gidMap[it.gid] ?? it.gid
-            if !known.contains(it.gid) { it.gid = PinboardIDs.common }
-            if it.gid == PinboardIDs.secret { it.secret = true }
-            guard !it.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-            it.title = PinboardRemark.clean(it.title)
-            // The remark guard holds for imported secrets too.
-            if it.title.isEmpty || (it.secret && PinboardRemark.leaks(title: it.title, secret: it.text)) {
-                it.title = it.secret
-                    ? PinboardRemark.suggestedSecretTitle(source: it.src, existingTitles: s.items.map(\.title))
-                    : PinboardRemark.suggestedTitle(text: it.text, source: it.src)
-            }
-            if let i = s.items.firstIndex(where: { $0.id == it.id }) {
-                if PinLWW.wins(rev: it.rev, by: it.by, overRev: s.items[i].rev, by: s.items[i].by) {
-                    s.items[i] = it
-                    summary.updated += 1
-                } else {
-                    summary.unchanged += 1
-                }
-                continue
-            }
-            if s.items.contains(where: { $0.gid == it.gid && $0.text == it.text }) { summary.unchanged += 1; continue }
-            guard s.items.count < Self.maxItems else { continue }
-            if let ti = s.tombItems.firstIndex(where: { $0.id == it.id }) {
-                it.rev = nextRev(after: max(it.rev, s.tombItems[ti].rev))
-                it.by = by
-                s.tombItems.remove(at: ti)
-            }
-            s.items.append(it)
-            summary.added += 1
+        for g in s.groups where !g.isBuiltIn && !groupIDs.contains(g.id) {
+            groups[g.id] = g.tombstone(rev: nextRev(after: g.rev), by: by)
         }
+        for var i in importedItems {
+            let old = items[i.id]
+            if let old, old.secret != i.secret { summary.skipped += 1; continue }
+            if old?.version == i.version { summary.unchanged += 1; continue }
+            i.rev = nextRev(after: max(i.rev, old?.rev ?? 0)); i.by = by
+            items[i.id] = i
+            if old?.del == false { summary.updated += 1 } else { summary.added += 1 }
+        }
+        for i in s.items where scopes.contains(i.secret ? "k" : "c") && !itemIDs.contains(i.id) {
+            items[i.id] = i.tombstone(rev: nextRev(after: i.rev), by: by)
+            summary.removed += 1
+        }
+        s.groups = groups.values.filter { !$0.del }; s.tombGroups = groups.values.filter(\.del)
+        s.items = items.values.filter { !$0.del }; s.tombItems = items.values.filter(\.del)
     }
 
     // MARK: 安全擦除

@@ -75,7 +75,7 @@ struct V3Endpoint: Sendable {
                 throw V3.Failure.format
             }
             let sent = Date()
-            let (data, resp) = try await session.data(for: req)
+            let (data, resp) = try await V3HTTP.cappedData(for: req, session: session)
             let http = resp as? HTTPURLResponse
             var headers: [String: String] = [:]
             for (k, v) in http?.allHeaderFields ?? [:] { headers[String(describing: k).lowercased()] = String(describing: v) }
@@ -96,7 +96,7 @@ struct V3Endpoint: Sendable {
         r.timeoutInterval = timeout
         r.assumesHTTP3Capable = false
         let sent = Date()
-        let (d, resp) = try await V3HTTP.session(for: base, sse: false).data(for: r)
+        let (d, resp) = try await V3HTTP.cappedData(for: r, session: V3HTTP.session(for: base, sse: false))
         guard (resp as? HTTPURLResponse)?.statusCode == 200, let o = V3.parseObject(d) else { throw V3.Failure.format }
         if let ts = V3.int(o["ts"]) { clock?.update(serverTs: ts, sent: sent, received: Date()) }
         return o
@@ -107,6 +107,23 @@ struct V3Endpoint: Sendable {
 struct V3SSEEvent: Sendable { let type: String; let data: Data }
 
 enum V3HTTP {
+    /// Response bodies and single SSE lines are bounded at the protocol's
+    /// own message cap — nothing legitimate is larger.
+    static let maxResponseBytes = V3.maxBody + 4096
+    static let maxSSELineBytes = V3.maxBody + 4096
+
+    /// Reads a bounded response body (audit #7).
+    static func cappedData(for req: URLRequest, session: URLSession) async throws -> (Data, URLResponse) {
+        let (bytes, resp) = try await session.bytes(for: req)
+        var data = Data()
+        data.reserveCapacity(64 * 1024)
+        for try await b in bytes {
+            data.append(b)
+            if data.count > maxResponseBytes { throw V3.Failure.format }
+        }
+        return (data, resp)
+    }
+
     static func isDirect(_ base: String) -> Bool {
         guard let host = URL(string: base)?.host?.lowercased() else { return false }
         return V3.isLoopbackHost(host) || V3.lanHostOK(host)
@@ -141,17 +158,35 @@ enum V3HTTP {
         return URLSession(configuration: cfg)
     }()
 
+    /// Byte-level SSE line splitter with a hard per-line cap (audit #7):
+    /// `bytes.lines` would buffer an unbounded line first.
+    struct LinePump {
+        var buf = Data()
+        mutating func feed(_ b: UInt8) throws -> String? {
+            if b == 0x0A {
+                let s = String(decoding: buf, as: UTF8.self)
+                buf.removeAll(keepingCapacity: true)
+                return s.hasSuffix("\r") ? String(s.dropLast()) : s
+            }
+            buf.append(b)
+            if buf.count > V3HTTP.maxSSELineBytes { throw V3.Failure.format }
+            return nil
+        }
+    }
+
     /// Reads an SSE stream line by line, yielding complete events.
     static func readEvents(_ bytes: URLSession.AsyncBytes, _ onEvent: (V3SSEEvent) async -> Bool) async throws {
         var type = ""
         var data = ""
-        for try await line in bytes.lines {
+        var pump = LinePump()
+        for try await byte in bytes {
             if Task.isCancelled { return }
+            guard let line = try pump.feed(byte) else { continue }
             if line.hasPrefix("event:") {
                 type = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
             } else if line.hasPrefix("data:") {
                 data += line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                // `lines` drops blank separators, so dispatch as soon as data is in.
+                // Dispatch as soon as data is in; blank separators may be absent.
                 let keepGoing = await onEvent(V3SSEEvent(type: type.isEmpty ? "message" : type, data: Data(data.utf8)))
                 type = ""
                 data = ""

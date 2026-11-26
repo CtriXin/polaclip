@@ -222,8 +222,8 @@ struct PolaroidCardView: View {
             }
         }
         .frame(width: width, height: frontHeight, alignment: .topLeading)
-        .clipShape(RoundedRectangle(cornerRadius: 2.5, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 2.5, style: .continuous).strokeBorder(Color.black.opacity(scheme == .dark ? 0.35 : 0.07), lineWidth: 0.5))
+        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(Color.black.opacity(scheme == .dark ? 0.48 : 0.14), lineWidth: 1))
     }
 
     private var paperBackground: some View {
@@ -576,6 +576,14 @@ struct SecretBackFace: View {
                     .minimumScaleFactor(0.6)
             }
             .frame(width: window.width, height: window.height)
+            .overlay(alignment: .bottomTrailing) {
+                Label("复制", systemImage: "doc.on.doc")
+                    .font(.system(size: 9, weight: .semibold))
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Capsule().fill(ink.opacity(0.12)))
+                    .foregroundStyle(ink.opacity(0.75))
+                    .padding(6)
+            }
             .overlay(alignment: .top) {
                 if let title { PinTitleHeader(title: title, tint: tint ?? Paper.vermilion, width: window.width) }
             }

@@ -8,6 +8,10 @@ cd "$(dirname "$0")/.."
 scripts/build-app.sh release
 APP="build/PolaClip.app"
 NAME="PolaClip"
+codesign -dvvv "$APP" 2>&1 | grep -q 'Authority=Developer ID Application:' || {
+  echo "ERROR: $APP is not Developer ID signed; refusing to make a release DMG." >&2
+  exit 1
+}
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 DMG="build/$NAME-$VERSION.dmg"
 

@@ -6,6 +6,7 @@ struct PolaClipApp: App {
     /// 常驻库: main-app-only encrypted vault (never the App Group, never an extension).
     @StateObject private var pinboard = PinboardStore.makeForApp()
     @StateObject private var pinAccess = PinboardAccess()
+    @StateObject private var pinSync = PinboardSync()
     @State private var pending: PendingPairing?
     @State private var notice: String?
 
@@ -15,6 +16,8 @@ struct PolaClipApp: App {
                 .environmentObject(sync)
                 .environmentObject(pinboard)
                 .environmentObject(pinAccess)
+                .environmentObject(pinSync)
+                .safeAreaInset(edge: .top) { PinSyncBanner(sync: pinSync) }
                 .task {
                     // Local edits are stamped with the sync device id once this phone is in a group.
                     let client = sync
@@ -25,6 +28,7 @@ struct PolaClipApp: App {
                         return
                     }
                     #endif
+                    pinSync.attach(sync.engine, store: pinboard)
                     sync.start()
                 }
                 // polaclip://v3/pair deep links never pair silently (§8.2): the user confirms first.

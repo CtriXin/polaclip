@@ -117,16 +117,19 @@ final class ClipboardWatcher {
                                   let raw = try? Data(contentsOf: url) else { continue }
                             let hash = Self.sha256ImageHash(raw)
                             let imgSize = Self.imageDimensions(data: raw)
+                            let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension.lowercased()
+                            let cachedURL = Self.saveToClipsCache(raw, ext: ext) ?? url
                             let pngForSync: Data? = wantSyncImages ? Self.pngData(raw) : nil
                             await MainActor.run {
-                                let item = store.addImageFilePrecomputed(url, size: imgSize, hash: hash, sender: me)
+                                let item = store.addImageFilePrecomputed(cachedURL, size: imgSize, hash: hash, sender: me)
                                 if let png = pngForSync { onCaptured?(nil, png, item) }
                             }
                         }
                     }
                     return
                 }
-                return
+                // Unreadable container URL (e.g. WeChat right-click copy without Full Disk Access):
+                // fall through to raw .png / .tiff data on the same pasteboard!
             }
         }
         // Image data: a screenshot to the clipboard, or "Copy Image".
@@ -244,9 +247,14 @@ final class ClipboardWatcher {
         case .link:
             pb.setString(item.text ?? "", forType: .string)
         case .secret:
-            pb.declareTypes([.string, concealedType], owner: nil)
+            // Concealed + Transient (nspasteboard.org): clipboard managers,
+            // the app switcher preview and our own watcher all skip it —
+            // and the copy self-destructs after 60 s.
+            pb.declareTypes([.string, concealedType, transientType], owner: nil)
             pb.setString(item.text ?? "", forType: .string)
             pb.setString("", forType: concealedType)
+            pb.setString("", forType: transientType)
+            scheduleSecretClear(pasteboard: pb, expected: pb.changeCount)
         case .image:
             guard let url = item.imageURL else { break }
             var objects: [NSPasteboardWriting] = []
@@ -256,5 +264,32 @@ final class ClipboardWatcher {
         }
         ownChangeCount = pb.changeCount
         item.copiedAt = Date()
+    }
+
+    /// Saves copied image bytes into PolaClip's own readable Clips cache so
+    /// dragging the card into sandboxed/Electron apps never hands them a
+    /// WeChat container or transient temp path they cannot read.
+    nonisolated private static func saveToClipsCache(_ data: Data, ext: String) -> URL? {
+        let dir = AppIdentity.cacheDir.appendingPathComponent("Clips", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        let cleanExt = ext.isEmpty ? "png" : ext
+        let url = dir.appendingPathComponent("PolaClip \(f.string(from: Date())) \(UUID().uuidString.prefix(4))").appendingPathExtension(cleanExt)
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    /// 60 秒自动清除 —— but only while the pasteboard still holds exactly the
+    /// secret we wrote (a newer copy must not be wiped).
+    static func scheduleSecretClear(pasteboard pb: NSPasteboard, expected changeCount: Int, after secs: TimeInterval = 60) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + secs) {
+            guard pb.changeCount == changeCount else { return }
+            pb.clearContents()
+            ownChangeCount = pb.changeCount
+        }
     }
 }

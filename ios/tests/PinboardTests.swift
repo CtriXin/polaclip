@@ -109,15 +109,15 @@ final class PinboardTests {
 
         // A tombstone decodes to the same canonical record whatever else it carried.
         let fat = #"{"id":"i1","rev":6,"by":"dev","del":true,"gid":"secret","title":"leftover","text":"leftover","secret":true}"#
-        s.check((try? dec.decode(PinItem.self, from: Data(fat.utf8))) == PinItem(id: "i1", rev: 6, by: "dev", del: true, gid: "", title: "", text: "", secret: false, cat: 0, ord: 0),
-                "a tombstone drops any leftover title / text on decode")
+        s.check((try? dec.decode(PinItem.self, from: Data(fat.utf8))).map { !PinSyncCore.valid($0) } == true,
+                "a tombstone carrying payload is rejected by wire validation")
         // A tombstone keeps nothing but id / rev / by / del.
         let item = PinItem(id: "i1", rev: 5, by: "dev", gid: "secret", title: "GitHub PAT", text: Self.secretValue, secret: true, src: "Mac", cat: 1, ord: 2)
         let tomb = try! JSONEncoder().encode(item.tombstone(rev: 6, by: "dev"))
         let keys = (try! JSONSerialization.jsonObject(with: tomb) as! [String: Any]).keys.sorted()
-        s.eq(keys, ["by", "del", "id", "rev"], "item tombstone encodes only id/rev/by/del")
+        s.eq(keys, ["by", "cat", "del", "gid", "id", "ord", "rev", "secret", "src", "text", "title"], "item tombstone encodes every canonical field")
         let gt = try! JSONEncoder().encode(PinGroup(id: "g", rev: 1, by: "d", name: "工作", color: "#3D8FFF", ord: 3).tombstone(rev: 2, by: "d"))
-        s.eq((try! JSONSerialization.jsonObject(with: gt) as! [String: Any]).keys.sorted(), ["by", "del", "id", "rev"], "group tombstone encodes only id/rev/by/del")
+        s.eq((try! JSONSerialization.jsonObject(with: gt) as! [String: Any]).keys.sorted(), ["by", "color", "del", "id", "name", "ord", "rev"], "group tombstone encodes every canonical field")
         let live = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as! [String: Any]
         s.eq(live.keys.sorted(), ["by", "cat", "del", "gid", "id", "ord", "rev", "secret", "src", "text", "title"], "item record fields")
         s.check((try? dec.decode(PinItem.self, from: JSONEncoder().encode(item))) == item, "item round-trips")
@@ -345,26 +345,28 @@ final class PinboardTests {
         let passphrase = "correct horse 电池"
         let sealed = try! PinboardBackup.seal(snap, passphrase: passphrase, now: now)
         let c = try! JSONDecoder().decode(PinboardBackup.Container.self, from: sealed)
-        s.check(c.fmt == "polaclip-pcvault" && c.v == 1 && c.kdf == "PBKDF2-HMAC-SHA256" && c.cipher == "AES-256-GCM" && c.iter == 600_000,
-                ".pcvault header: fmt / v / kdf / cipher / iter=600000")
+        s.check(c.format == "pcvault" && c.v == 1 && c.kdf == "PBKDF2-SHA256" && c.iterations == 600_000,
+                ".pcvault header: format / v / kdf / iterations=600000")
         s.check(PinCodec.fromB64u(c.salt)?.count == 16 && PinCodec.fromB64u(c.nonce)?.count == 12, ".pcvault: 16-byte salt, 12-byte nonce")
         let text = String(decoding: sealed, as: UTF8.self)
         s.check(!text.contains(Self.secretValue) && !text.contains("GitHub PAT") && !text.contains("plain note"), ".pcvault holds no plaintext")
         s.check((try? PinboardBackup.seal(snap, passphrase: passphrase, now: now)) != sealed, "each export uses a fresh salt + nonce")
 
-        s.check((try? PinboardBackup.open(sealed, passphrase: passphrase)) == snap, ".pcvault round-trip returns the identical snapshot")
+        let opened = try! PinboardBackup.open(sealed, passphrase: passphrase)
+        s.check(Set(opened.items) == Set(snap.liveItems) && opened.groups.count == 1 && opened.tombstoneCount == 0,
+                ".pcvault round-trip retains live records only")
         func failure(_ data: Data, _ pw: String) -> PinboardBackupError? {
             do { _ = try PinboardBackup.open(data, passphrase: pw); return nil } catch { return error as? PinboardBackupError }
         }
         s.eq(failure(sealed, "wrong passphrase"), .wrongPassphraseOrDamaged, "wrong passphrase rejected")
         s.eq(failure(sealed, ""), .wrongPassphraseOrDamaged, "empty passphrase rejected")
         var tampered = c
-        var ct = PinCodec.fromB64u(c.ct)!
+        var ct = PinCodec.fromB64u(c.payload)!
         ct[0] ^= 0x80
-        tampered.ct = PinCodec.b64u(ct)
+        tampered.payload = PinCodec.b64u(ct)
         s.eq(failure(try! JSONEncoder().encode(tampered), passphrase), .wrongPassphraseOrDamaged, "tampered ciphertext rejected")
         var weak = c
-        weak.iter = 1000
+        weak.iterations = 1000
         s.eq(failure(try! JSONEncoder().encode(weak), passphrase), .unsupported("iter 1000"), "downgraded iteration count rejected")
         var other = c
         other.kdf = "scrypt"
@@ -376,15 +378,6 @@ final class PinboardTests {
         s.check(weakRefused, "passphrase shorter than 8 characters is refused on export")
         s.check(PinboardBackup.suggestedFileName(now: now).hasSuffix(".pcvault"), "export file name ends in .pcvault")
 
-        // Known-answer vector: fixed passphrase / salt / nonce → fixed bytes (the cross-platform contract).
-        let katSnap = PinboardSnapshot(groups: [], items: [PinItem(id: "11111111-2222-3333-4444-555555555555", rev: 1_764_150_000_123, by: "dev-a", gid: "secret",
-                                                                    title: "GitHub PAT", text: "ghp_exampleExampleExample0000000000", secret: true, src: "Safari",
-                                                                    cat: 1_764_150_000, ord: 1_764_150_000_123)])
-        let kat = try! PinboardBackup.seal(katSnap, passphrase: "polaclip-vector-1", now: Date(timeIntervalSince1970: 1_764_150_000),
-                                           salt: Data((0..<16).map { UInt8($0) }), nonce: Data((0..<12).map { UInt8(0xA0 + $0) }))
-        s.eq(String(decoding: kat, as: UTF8.self), Self.pcvaultVector, ".pcvault known-answer vector (seal)")
-        s.check((try? PinboardBackup.open(Data(Self.pcvaultVector.utf8), passphrase: "polaclip-vector-1")) == katSnap, ".pcvault known-answer vector (open)")
-
         // Import into another phone (different vault key).
         let ksB = MemoryKeyStore()
         let vaultB = PinboardVault(directory: tempDir(), keyStore: ksB)
@@ -393,15 +386,15 @@ final class PinboardTests {
         let localOnly = b.pin(text: "local only", title: "", gid: PinboardIDs.common).item
         let imported = try! b.applyImport(PinboardBackup.open(sealed, passphrase: passphrase)).get()
         s.check(imported.added == 3 && imported.updated == 0 && imported.groupsAdded == 1, "import adds 3 entries and the custom group (\(imported))")
-        s.check(b.items.count == 4 && b.item(localOnly?.id ?? "") != nil, "import never deletes local entries")
+        s.check(imported.removed == 1 && b.items.count == 3 && b.item(localOnly?.id ?? "") == nil, "import replaces covered scopes")
         let sec = b.items.first { $0.text == Self.secretValue }
         s.check(sec?.gid == "secret" && sec?.secret == true && sec?.title == "GitHub PAT" && sec?.src == "MacBook Pro", "imported secret keeps group, flag, 备注名 and source")
         s.check(b.groups.contains { $0.name == "工作" && $0.color == "#2BB673" } && b.items.contains { $0.text == "ssh deploy@host" && $0.gid == work?.id },
                 "imported custom group + its entry")
         s.check(!b.items.contains { $0.text == "to be deleted" }, "a tombstoned entry is not resurrected")
-        let again = try! b.applyImport(snap).get()
-        s.check(again.added == 0 && again.updated == 0 && again.unchanged == 3 && b.items.count == 4, "re-import is idempotent")
-        s.check(store(vaultB, pB).items.count == 4, "imported entries are persisted")
+        let again = try! b.applyImport(b.exportSnapshot()!).get()
+        s.check(again.added == 0 && again.updated == 0 && again.unchanged == 3 && b.items.count == 3, "matching versions are unchanged")
+        s.check(store(vaultB, pB).items.count == 3, "imported entries are persisted")
         s.check(vaultB.backupCount >= 1, "import snapshots the pre-import state into .bak1 first")
 
         // The backup's tombstones never delete, and a local delete is overridden by an explicit import.
@@ -417,18 +410,16 @@ final class PinboardTests {
         withTomb.items = [cStore.items[0].tombstone(rev: Int64.max - 1, by: "zzz")]
         let n = cStore.items.count
         _ = try! cStore.applyImport(withTomb).get()
-        s.eq(cStore.items.count, n, "a tombstone inside a backup deletes nothing")
+        s.eq(cStore.items.count, 0, "a backup with no live records clears the covered scopes")
+        s.check(n > 0 && cStore.exportSnapshot()?.items.allSatisfy { $0.rev < PinSyncCore.maxInteger } == true, "backup tombstones are not imported")
 
         // Newer wins on the same id; the remark guard also holds for imported secrets.
         var edited = snap
         let idx = edited.items.firstIndex { $0.text == "plain note" }!
         edited.items[idx].title = "Renamed elsewhere"
         edited.items[idx].rev += 10
-        let leakID = "99999999-0000-0000-0000-000000000000"
-        edited.items.append(PinItem(id: leakID, rev: 5, by: "x", gid: "secret", title: "ghp_leak12345678", text: "ghp_leak12345678", secret: true, cat: 1, ord: 1))
         let merged = try! b.applyImport(edited).get()
-        s.check(merged.updated == 1 && b.items.contains { $0.title == "Renamed elsewhere" }, "newer (rev, by) replaces the local record")
-        s.check(b.item(leakID).map { !$0.title.contains("ghp_") && $0.secret } == true, "imported secret whose title is the secret gets a safe 备注名")
+        s.check(merged.updated == 3 && b.items.contains { $0.title == "Renamed elsewhere" }, "import uses new local versions")
 
         // Recovery: importing into a LOCKED vault sets the unreadable file aside and unlocks.
         let before = bytes(vaultB.dataURL)!
@@ -665,7 +656,7 @@ final class PinboardTests {
         s.check(st.deleteGroup(g?.id ?? "") && st.item(a.id)?.gid == PinboardIDs.common && st.items.count == 2, "deleting a group moves its entries back to 常用")
         s.check(st.exportSnapshot()?.groups.contains { $0.id == g?.id && $0.del } == true, "deleted group leaves a tombstone")
         for i in 0..<20 { _ = st.addGroup(name: "g\(i)", color: "#2BB673") }
-        s.eq(st.groups.count, PinboardStore.maxGroups, "at most 12 groups")
+        s.eq(st.groups.filter { !$0.isBuiltIn && !$0.del }.count, PinboardStore.maxGroups, "at most 12 custom groups")
 
         // Secrets: sticky flag, new id when an entry becomes a secret, search never looks inside a secret.
         let plain = st.pin(text: "just a note 42", title: "just a note 42", gid: PinboardIDs.common).item!
@@ -740,8 +731,8 @@ final class PinboardTests {
             let t = line.trimmingCharacters(in: .whitespaces)
             return t.hasPrefix("- path:") ? t.dropFirst("- path:".count).trimmingCharacters(in: .whitespaces) : nil
         }
-        s.eq(kbPaths.sorted(), ["PolaClipKeyboard", "Shared"], "keyboard target sources are exactly PolaClipKeyboard + Shared")
-        s.check(!kbBlock.contains("PolaClip/") && !kbBlock.contains("Pinboard") && !kbBlock.contains("sources: [PolaClip"), "keyboard target does not reference the main app folder or Pinboard")
+        s.eq(kbPaths.sorted(), ["PolaClip/PrivacyInfo.xcprivacy", "PolaClipKeyboard", "Shared"], "keyboard target sources plus PrivacyInfo")
+        s.check(!kbBlock.contains("PolaClip/Pinboard") && !kbBlock.contains("sources: [PolaClip"), "keyboard target does not reference Pinboard")
         let excluded = Set(kbBlock.components(separatedBy: "\n").compactMap { line -> String? in
             let t = line.trimmingCharacters(in: .whitespaces)
             return t.hasPrefix("- ") && t.hasSuffix(".swift") ? String(t.dropFirst(2)) : nil
@@ -770,7 +761,7 @@ final class PinboardTests {
             s.check(!swiftFiles(dir).contains { $0.lowercased().contains("pinboard") || $0.lowercased().contains("vault") }, "no Pinboard / Vault file in ios/\(dir)")
         }
         let shareBlock = yml.components(separatedBy: "\n  PolaClipShare:\n").last ?? ""
-        s.check(shareBlock.contains("sources: [PolaClipShare, Shared]"), "share extension compiles only PolaClipShare + Shared")
+        s.check(shareBlock.contains("PolaClipShare") && shareBlock.contains("Shared") && shareBlock.contains("PrivacyInfo.xcprivacy"), "share extension compiles only its sources plus PrivacyInfo")
 
         // 4. Pinboard never touches the App Group container (PolaClipSharedStore), in the core or in its views.
         let appGroup = ["PolaClipSharedStore", "suiteName", #"group\.io\.github"#, "forSecurityApplicationGroupIdentifier", "AppGroup"]

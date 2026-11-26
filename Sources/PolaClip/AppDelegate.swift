@@ -32,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ClipStore.wipeCache()
+        // 保留策略 must run BEFORE the pinboard vault is first loaded.
+        Pinboard.applyRetentionPolicy()
         setUpMainMenu()
         otp = EphemeralOTPClipboard(pasteboard: SystemEphemeralPasteboard())
 

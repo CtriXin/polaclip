@@ -724,6 +724,9 @@ final class DrawerController {
     private func copy(_ item: ClipItem, mode: CopyMode? = nil) {
         ClipboardWatcher.copy(item, mode: mode)
         model.selectedID = item.id
+        if item.kind == .secret {
+            toast?("doc.on.doc", "已复制「\(item.title ?? "密钥")」· 60 秒后清除", nil)
+        }
         // ⇧ keeps the tray open for copying several cards in a row.
         policy.cardCopied(at: ProcessInfo.processInfo.systemUptime, keepOpen: NSEvent.modifierFlags.contains(.shift))
     }

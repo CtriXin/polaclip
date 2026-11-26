@@ -34,8 +34,35 @@ enum Secrets {
         if let m = keyed.firstMatch(in: t, range: all), m.range(at: 1).location != NSNotFound,
            Double(m.range.length) >= Double(ns.length) * 0.6 { return true }
         if let m = bearer.firstMatch(in: t, range: all), Double(m.range.length) >= Double(ns.length) * 0.6 { return true }
-        if !t.contains(where: \.isWhitespace), t.count >= 16, looksRandom(t) { return true }
+        if !t.contains(where: \.isWhitespace) {
+            if t.count >= 16, looksRandom(t) { return true }
+            if (12...15).contains(t.count), looksStrongShortPassword(t) { return true }
+        }
         return false
+    }
+
+    /// Catches 12–15 char random passwords (e.g. `AA~rXL.6T50^UGO`) that contain
+    /// uppercase + lowercase + digits + symbols with high entropy, while ignoring
+    /// filenames, URLs, paths, and ordinary words.
+    static func looksStrongShortPassword(_ s: String) -> Bool {
+        if s.contains("://") || s.contains("/") || s.contains("\\") { return false }
+        let lower = s.lowercased()
+        for ext in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".pdf", ".zip", ".dmg", ".apk", ".txt", ".md", ".json", ".swift", ".java", ".cs", ".com", ".org", ".net", ".io", ".cn", ".cc"] {
+            if lower.hasSuffix(ext) { return false }
+        }
+        let hasUpper = s.contains(where: { $0.isASCII && $0.isUppercase })
+        let hasLower = s.contains(where: { $0.isASCII && $0.isLowercase })
+        let hasDigit = s.contains(where: { $0.isASCII && $0.isNumber })
+        let hasSymbol = s.contains(where: { $0.isASCII && !$0.isLetter && !$0.isNumber && !$0.isWhitespace })
+        guard hasUpper && hasLower && hasDigit && hasSymbol else { return false }
+        var counts: [Character: Int] = [:]
+        for ch in s { counts[ch, default: 0] += 1 }
+        let n = Double(s.count)
+        let entropy = counts.values.reduce(0.0) { e, k in
+            let p = Double(k) / n
+            return e - p * log2(p)
+        }
+        return entropy >= 3.2
     }
 
     /// Returns the text with secrets masked, and whether anything was masked.

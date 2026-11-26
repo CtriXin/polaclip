@@ -13,7 +13,7 @@ final class PolaSettings: ObservableObject {
 
     private let d: UserDefaults
 
-    private enum K {
+    enum K {
         static let side = "edge.side"
         static let placement = "edge.placement"
         static let topCenter = "edge.topCenter"
@@ -44,6 +44,11 @@ final class PolaSettings: ObservableObject {
         static let maskSecrets = "privacy.maskSecrets"
         static let hideFromScreenCapture = ScreenCaptureProtection.defaultsKey
         static let syncSecrets = "privacy.syncSecrets"
+        /// PinSync v1 (§18.10): 常用分组同步 default on, 密钥分组同步
+        /// default off and opt-in per device, retention per §18.13.
+        static let pinSyncCommon = "pin.syncCommon"
+        static let pinSyncSecrets = "pin.syncSecrets"
+        static let pinRetention = Pinboard.RetentionPolicy.defaultsKey
         static let loadFavicons = "privacy.loadFavicons"
         static let syncScreenshots = "sync.syncScreenshots"
         static let excludedApps = "privacy.excludedApps"
@@ -146,6 +151,12 @@ final class PolaSettings: ObservableObject {
     /// would be invisible to you too. The menu bar icon toggles it live.
     @Published var hideFromScreenCapture: Bool { didSet { d.set(hideFromScreenCapture, forKey: K.hideFromScreenCapture) } }
     @Published var syncSecrets: Bool { didSet { d.set(syncSecrets, forKey: K.syncSecrets) } }
+    /// 常用分组同步 (PinSync scope "c"), default ON (§18.10).
+    @Published var pinSyncCommon: Bool { didSet { d.set(pinSyncCommon, forKey: K.pinSyncCommon) } }
+    /// 密钥分组同步 (PinSync scope "k"), default OFF, per-device opt-in.
+    @Published var pinSyncSecrets: Bool { didSet { d.set(pinSyncSecrets, forKey: K.pinSyncSecrets) } }
+    /// 保留策略 for the local pinboard vault (0 保留 / 1 启动清空 / 2 升级清空).
+    @Published var pinRetention: Int { didSet { d.set(pinRetention, forKey: K.pinRetention) } }
     /// Off by default (A13): expanding the drawer must not ping an intranet host.
     @Published var loadFavicons: Bool { didSet { d.set(loadFavicons, forKey: K.loadFavicons) } }
     /// Off by default (A13): new screenshots land in this Mac's drawer only;
@@ -217,6 +228,9 @@ final class PolaSettings: ObservableObject {
         maskSecrets = bool(K.maskSecrets, true)
         hideFromScreenCapture = bool(K.hideFromScreenCapture, ScreenCaptureProtection.defaultHide)
         syncSecrets = bool(K.syncSecrets, false)
+        pinSyncCommon = bool(K.pinSyncCommon, true)
+        pinSyncSecrets = bool(K.pinSyncSecrets, false)
+        pinRetention = d.integer(forKey: K.pinRetention)
         loadFavicons = bool(K.loadFavicons, Self.defaultLoadFavicons)
         syncScreenshots = bool(K.syncScreenshots, Self.defaultSyncScreenshots)
         excludedApps = d.stringArray(forKey: K.excludedApps) ?? ["com.agilebits.onepassword7", "com.1password.1password", "com.apple.keychainaccess"]

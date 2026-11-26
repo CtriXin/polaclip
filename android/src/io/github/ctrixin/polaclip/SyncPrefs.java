@@ -168,6 +168,11 @@ public final class SyncPrefs {
 
     public static void setSyncSecrets(Context ctx, boolean v) { prefs(ctx).edit().putBoolean("sync_secrets", v).apply(); }
 
+    /** PinSync scope {@code k} opt-in (§18.2「同步密钥分组」): secret pins sync only to peers that also opted in. */
+    public static boolean isPinSyncSecrets(Context ctx) { return prefs(ctx).getBoolean("sync_pin_secrets", false); }
+
+    public static void setPinSyncSecrets(Context ctx, boolean v) { prefs(ctx).edit().putBoolean("sync_pin_secrets", v).apply(); }
+
     // ------------------------------------------------------------------ secret copy verification & retention
 
     /** 每次验证 — every concealed secret copy asks for biometric / device credential. */

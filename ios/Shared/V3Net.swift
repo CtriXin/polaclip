@@ -79,7 +79,7 @@ struct V3Endpoint: Sendable {
                 throw V3.Failure.format
             }
             let sent = Date()
-            let (data, resp) = try await session.data(for: req)
+            let (data, resp) = try await V3HTTP.readBody(req, using: session, limit: 18 * 1024 * 1024)
             let http = resp as? HTTPURLResponse
             var headers: [String: String] = [:]
             for (k, v) in http?.allHeaderFields ?? [:] { headers[String(describing: k).lowercased()] = String(describing: v) }
@@ -100,7 +100,7 @@ struct V3Endpoint: Sendable {
         r.timeoutInterval = timeout
         r.assumesHTTP3Capable = false
         let sent = Date()
-        let (d, resp) = try await V3HTTP.session(for: base, sse: false).data(for: r)
+        let (d, resp) = try await V3HTTP.readBody(r, using: V3HTTP.session(for: base, sse: false), limit: 64 * 1024)
         guard (resp as? HTTPURLResponse)?.statusCode == 200, let o = V3.parseObject(d) else { throw V3.Failure.format }
         if let ts = V3.int(o["ts"]) { clock?.update(serverTs: ts, sent: sent, received: Date()) }
         return o
@@ -138,6 +138,17 @@ enum V3HTTP {
         return sse ? (d ? directSSE : proxySSE) : (d ? directRest : proxyRest)
     }
 
+    static func readBody(_ request: URLRequest, using session: URLSession, limit: Int) async throws -> (Data, URLResponse) {
+        let (stream, response) = try await session.bytes(for: request)
+        guard response.expectedContentLength <= Int64(limit) else { throw V3.Failure.format }
+        var body = Data()
+        for try await byte in stream {
+            guard body.count < limit else { throw V3.Failure.format }
+            body.append(byte)
+        }
+        return (body, response)
+    }
+
     /// The 250 ms LAN probe session (§9.3).
     static let probe: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
@@ -151,15 +162,27 @@ enum V3HTTP {
 
     /// Reads an SSE stream line by line, yielding complete events.
     static func readEvents(_ bytes: URLSession.AsyncBytes, _ onEvent: (V3SSEEvent) async -> Bool) async throws {
+        // A full-size encrypted image is base64url encoded on one SSE data line.
+        let maxLineBytes = 18 * 1024 * 1024
+        let maxEventBytes = maxLineBytes - 5
         var type = ""
         var data = ""
-        for try await line in bytes.lines {
+        var lineBytes = Data()
+        for try await byte in bytes {
+            if byte != 10 {
+                guard lineBytes.count < maxLineBytes else { return }
+                lineBytes.append(byte)
+                continue
+            }
+            if lineBytes.last == 13 { lineBytes.removeLast() }
+            guard let line = String(data: lineBytes, encoding: .utf8) else { return }
+            lineBytes.removeAll(keepingCapacity: true)
             if Task.isCancelled { return }
             if line.hasPrefix("event:") {
                 type = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
             } else if line.hasPrefix("data:") {
                 data += line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                // `lines` drops blank separators, so dispatch as soon as data is in.
+                guard data.utf8.count <= maxEventBytes else { return }
                 let keepGoing = await onEvent(V3SSEEvent(type: type.isEmpty ? "message" : type, data: Data(data.utf8)))
                 type = ""
                 data = ""
@@ -214,7 +237,7 @@ struct V3Joiner {
         r.assumesHTTP3Capable = false
         if let body { r.httpBody = body; r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let s = t.slotToken { r.setValue(V3.b64u(s), forHTTPHeaderField: "X-Pola-Slot-Token") }
-        let (d, resp) = try await t.session.data(for: r)
+        let (d, resp) = try await V3HTTP.readBody(r, using: t.session, limit: 256 * 1024)
         return ((resp as? HTTPURLResponse)?.statusCode ?? 0, d)
     }
 

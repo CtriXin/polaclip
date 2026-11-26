@@ -63,7 +63,9 @@ struct PinGroup: Codable, Equatable, Identifiable, Hashable {
         del = try c.decodeIfPresent(Bool.self, forKey: .del) ?? false
         guard !del else {
             // A tombstone is only id / rev / by / del, whatever else the record carried.
-            name = ""; color = ""; ord = 0
+            name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+            color = try c.decodeIfPresent(String.self, forKey: .color) ?? ""
+            ord = try c.decodeIfPresent(Int64.self, forKey: .ord) ?? 0
             return
         }
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
@@ -77,7 +79,6 @@ struct PinGroup: Codable, Equatable, Identifiable, Hashable {
         try c.encode(rev, forKey: .rev)
         try c.encode(by, forKey: .by)
         try c.encode(del, forKey: .del)
-        guard !del else { return }   // a tombstone keeps no name
         try c.encode(name, forKey: .name)
         try c.encode(color, forKey: .color)
         try c.encode(ord, forKey: .ord)
@@ -101,7 +102,7 @@ struct PinItem: Codable, Equatable, Identifiable, Hashable {
     var secret: Bool
     /// Where it came from (device / app name), display only.
     var src: String?
-    /// Created at, unix seconds.
+    /// Created at, Unix milliseconds.
     var cat: Int64
     /// Sort key, larger = nearer the top.
     var ord: Int64
@@ -120,17 +121,13 @@ struct PinItem: Codable, Equatable, Identifiable, Hashable {
         rev = try c.decodeIfPresent(Int64.self, forKey: .rev) ?? 0
         by = try c.decodeIfPresent(String.self, forKey: .by) ?? ""
         del = try c.decodeIfPresent(Bool.self, forKey: .del) ?? false
-        guard !del else {
-            // A tombstone is only id / rev / by / del, whatever else the record carried.
-            gid = ""; title = ""; text = ""; secret = false; src = nil; cat = 0; ord = 0
-            return
-        }
-        gid = try c.decodeIfPresent(String.self, forKey: .gid) ?? PinboardIDs.common
+        gid = try c.decodeIfPresent(String.self, forKey: .gid) ?? (del ? "" : PinboardIDs.common)
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
         // Fail closed: anything filed under 密钥 is a secret even when the flag is missing.
         secret = try c.decodeIfPresent(Bool.self, forKey: .secret) ?? (gid == PinboardIDs.secret)
-        src = try c.decodeIfPresent(String.self, forKey: .src)
+        let source = try c.decodeIfPresent(String.self, forKey: .src)
+        src = source == "" ? nil : source
         cat = try c.decodeIfPresent(Int64.self, forKey: .cat) ?? 0
         ord = try c.decodeIfPresent(Int64.self, forKey: .ord) ?? 0
     }
@@ -141,18 +138,17 @@ struct PinItem: Codable, Equatable, Identifiable, Hashable {
         try c.encode(rev, forKey: .rev)
         try c.encode(by, forKey: .by)
         try c.encode(del, forKey: .del)
-        guard !del else { return }   // a tombstone keeps no title and no text
         try c.encode(gid, forKey: .gid)
         try c.encode(title, forKey: .title)
         try c.encode(text, forKey: .text)
         try c.encode(secret, forKey: .secret)
-        try c.encodeIfPresent(src, forKey: .src)
+        try c.encode(src ?? "", forKey: .src)
         try c.encode(cat, forKey: .cat)
         try c.encode(ord, forKey: .ord)
     }
 
     func tombstone(rev: Int64, by: String) -> PinItem {
-        PinItem(id: id, rev: rev, by: by, del: true, gid: "", title: "", text: "", secret: false, src: nil, cat: 0, ord: 0)
+        PinItem(id: id, rev: rev, by: by, del: true, gid: "", title: "", text: "", secret: secret, src: nil, cat: 0, ord: 0)
     }
 }
 
@@ -164,18 +160,31 @@ struct PinboardSnapshot: Codable, Equatable {
     var v: Int
     var groups: [PinGroup]
     var items: [PinItem]
+    var backupScopes: [String]? = nil
+    var skippedBackupRecords = 0
+    var quarantine: [PinDeleteBatch] = []
+    var canonicalRecords = true
 
     init(v: Int = PinboardSnapshot.currentVersion, groups: [PinGroup] = [], items: [PinItem] = []) {
         self.v = v; self.groups = groups; self.items = items
     }
 
-    private enum Keys: String, CodingKey { case v, groups, items }
+    private enum Keys: String, CodingKey { case v, groups, items, quarantine, canonicalRecords }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         v = try c.decodeIfPresent(Int.self, forKey: .v) ?? PinboardSnapshot.currentVersion
         groups = try c.decodeIfPresent([PinGroup].self, forKey: .groups) ?? []
         items = try c.decodeIfPresent([PinItem].self, forKey: .items) ?? []
+        quarantine = try c.decodeIfPresent([PinDeleteBatch].self, forKey: .quarantine) ?? []
+        canonicalRecords = try c.decodeIfPresent(Bool.self, forKey: .canonicalRecords) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(v, forKey: .v); try c.encode(groups, forKey: .groups); try c.encode(items, forKey: .items)
+        try c.encode(canonicalRecords, forKey: .canonicalRecords)
+        if !quarantine.isEmpty { try c.encode(quarantine, forKey: .quarantine) }
     }
 
     var liveGroups: [PinGroup] { groups.filter { !$0.del } }
@@ -194,6 +203,11 @@ struct PinboardSnapshot: Codable, Equatable {
         guard let p = try? JSONDecoder().decode(Peek.self, from: json) else { return nil }
         return p.v ?? currentVersion
     }
+}
+
+struct PinDeleteBatch: Codable, Equatable {
+    var name: String
+    var records: [PinItem]
 }
 
 enum PinLWW {

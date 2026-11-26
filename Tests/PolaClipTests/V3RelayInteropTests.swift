@@ -139,6 +139,12 @@ final class V3RelayInteropTests: XCTestCase {
         XCTAssertEqual(owner.pairingWindow.remainingAttempts, 2)
         let ok = await owner.enterSAS(V3.formatSAS(sas))
         XCTAssertTrue(ok)
+        // §7.3: a matching SAS only ASKS — the owner must explicitly allow.
+        XCTAssertNotNil(owner.pairingWindow.sasConfirm)
+        XCTAssertNil(joiner.group, "a matched SAS must not enroll by itself")
+        let allowed = await owner.confirmSASMatch(true)
+        XCTAssertTrue(allowed)
+        XCTAssertNil(owner.pairingWindow.sasConfirm)
         try await until("grant adopted") { joiner.group != nil }
         try await until("joiner connected") { joiner.state == .connected }
     }

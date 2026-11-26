@@ -96,6 +96,8 @@ final class DrawerModel: ObservableObject {
             return
         }
         guard Self.canPin(item), let text = item.text else { return }
+        // Secrets always go through the 备注名 prompt — never auto-titled.
+        if pinboard.isSecret(text: text, group: group) { beginPin(item, group: group); return }
         let title = Pinboard.suggestedTitle(for: item)
         if pinboard.pin(text: text, title: title, group: group, source: item.isRemote ? item.sender.name : item.sourceApp) != nil {
             onToast?("pin.fill", "已收入常驻「\(group)」", title)
@@ -103,7 +105,17 @@ final class DrawerModel: ObservableObject {
     }
 
     func pinText(_ text: String, group: String) {
-        let title = Pinboard.suggestedTitle(text: text, source: nil, secret: pinboard.isSecret(text: text, group: group))
+        let secret = pinboard.isSecret(text: text, group: group)
+        // Secrets always go through the 备注名 prompt — never auto-titled.
+        if secret {
+            var p = PinPrompt(mode: .manual, clip: nil,
+                              title: Pinboard.suggestedTitle(text: text, source: nil, secret: true),
+                              groupName: group)
+            p.text = text
+            pinPrompt = p
+            return
+        }
+        let title = Pinboard.suggestedTitle(text: text, source: nil, secret: false)
         if pinboard.pin(text: text, title: title, group: group) != nil { onToast?("pin.fill", "已收入常驻「\(group)」", title) }
     }
 
@@ -147,8 +159,14 @@ final class DrawerModel: ObservableObject {
         guard var p = pinPrompt else { return false }
         switch p.mode {
         case .pin:
-            guard let clip = p.clip, let text = clip.text,
-                  pinboard.pin(text: text, title: p.title, group: p.groupName,
+            guard let clip = p.clip, let text = clip.text else { return false }
+            if pinboard.isSecret(text: text, group: p.groupName),
+               Pinboard.cleanTitle(p.title) == text.trimmingCharacters(in: .whitespacesAndNewlines) {
+                p.error = "备注名不能等于密钥内容（备注名会明文显示）"
+                pinPrompt = p
+                return false
+            }
+            guard pinboard.pin(text: text, title: p.title, group: p.groupName,
                                source: clip.isRemote ? clip.sender.name : clip.sourceApp) != nil else { return false }
             onToast?("pin.fill", "已收入常驻「\(p.groupName)」", Pinboard.cleanTitle(p.title))
         case .newGroup:
@@ -173,6 +191,12 @@ final class DrawerModel: ObservableObject {
         case .manual:
             guard !p.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 p.error = "请输入内容"
+                pinPrompt = p
+                return false
+            }
+            if pinboard.isSecret(text: p.text, group: p.groupName),
+               Pinboard.cleanTitle(p.title) == p.text.trimmingCharacters(in: .whitespacesAndNewlines) {
+                p.error = "备注名不能等于密钥内容（备注名会明文显示）"
                 pinPrompt = p
                 return false
             }

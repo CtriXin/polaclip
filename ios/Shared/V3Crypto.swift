@@ -833,6 +833,9 @@ struct V3Clock: Sendable {
     func now(_ local: Date = Date()) -> Int64 { Int64(local.timeIntervalSince1970.rounded(.down)) + offset }
     mutating func update(serverTs: Int64, sent: Date, received: Date) {
         let mid = (sent.timeIntervalSince1970 + received.timeIntervalSince1970) / 2
-        offset = serverTs - Int64(mid.rounded())
+        let local = mid.rounded()
+        let boundedServer = max(-9_223_372_036.0, min(9_223_372_036.0, Double(serverTs)))
+        let raw = boundedServer - local
+        offset = Int64(max(-31_536_000.0, min(31_536_000.0, raw)))
     }
 }

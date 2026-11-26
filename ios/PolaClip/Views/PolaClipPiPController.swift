@@ -28,7 +28,11 @@ final class PolaClipPiPController: NSObject, ObservableObject {
         let copiedNotice: Bool
     }
 
+    #if POLACLIP_ENABLE_PIP_AUDIO
     @Published private(set) var isSupported = AVPictureInPictureController.isPictureInPictureSupported()
+    #else
+    @Published private(set) var isSupported = false
+    #endif
     @Published private(set) var isActive = false
     @Published private(set) var statusMessage: String?
 
@@ -40,6 +44,7 @@ final class PolaClipPiPController: NSObject, ObservableObject {
     static let renderSize = CGSize(width: 640, height: 176)
 
     func attach(layer: AVSampleBufferDisplayLayer) {
+        #if POLACLIP_ENABLE_PIP_AUDIO
         guard displayLayer !== layer else { return }
         displayLayer = layer
         layer.videoGravity = .resizeAspect
@@ -60,6 +65,7 @@ final class PolaClipPiPController: NSObject, ObservableObject {
         if let snap = lastSnapshot {
             enqueueFrame(for: snap)
         }
+        #endif
     }
 
     func update(snapshot: Snapshot) {
@@ -77,6 +83,7 @@ final class PolaClipPiPController: NSObject, ObservableObject {
     }
 
     func start(snapshot: Snapshot) {
+        #if POLACLIP_ENABLE_PIP_AUDIO
         lastSnapshot = snapshot
         guard AVPictureInPictureController.isPictureInPictureSupported() else {
             statusMessage = "当前设备暂不支持画中画"
@@ -109,6 +116,7 @@ final class PolaClipPiPController: NSObject, ObservableObject {
                 }
             }
         }
+        #endif
     }
 
     func stop() {
@@ -132,6 +140,7 @@ final class PolaClipPiPController: NSObject, ObservableObject {
     // MARK: - Audio Session (.mixWithOthers, active only while PiP runs)
 
     private func configureAudioSession(active: Bool) {
+#if POLACLIP_ENABLE_PIP_AUDIO
         let session = AVAudioSession.sharedInstance()
         do {
             if active {
@@ -143,6 +152,9 @@ final class PolaClipPiPController: NSObject, ObservableObject {
         } catch {
             // Non-fatal in simulator or restricted environments.
         }
+#else
+        _ = active
+#endif
     }
 
     // MARK: - Live Polaroid Narrow Strip Renderer

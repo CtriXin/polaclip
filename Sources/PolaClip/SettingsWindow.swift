@@ -1054,6 +1054,30 @@ struct SyncTab: View {
                     // Step 2: Enter 6-digit SAS shown on the new device
                     VStack(alignment: .leading, spacing: 8) {
                         StepLabel(number: "2", title: "输入新设备上显示的 6 位校验码完成绑定")
+                        if let c = w.sasConfirm {
+                            // §7.3: the digits matched — the owner must still
+                            // explicitly allow or deny this device (audit #11).
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "checkmark.shield.fill").foregroundStyle(.green)
+                                    Text("校验码一致：是否允许「\(c.deviceName)」加入同步组？")
+                                        .font(.callout.weight(.semibold))
+                                }
+                                Text("仅当新设备上显示的 6 位数字与本机完全一致时才允许。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                HStack(spacing: 10) {
+                                    Button {
+                                        Task { await sync.confirmSASMatch(true) }
+                                    } label: { Label("允许加入", systemImage: "checkmark.circle.fill") }
+                                        .buttonStyle(.borderedProminent)
+                                    Button(role: .destructive) {
+                                        Task { await sync.confirmSASMatch(false) }
+                                    } label: { Text("拒绝") }
+                                }
+                            }
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.green.opacity(0.08)))
+                        }
                         if !w.pending.isEmpty {
                             HStack(spacing: 6) {
                                 Image(systemName: "person.badge.clock.fill").foregroundStyle(Paper.accent)
@@ -1474,7 +1498,7 @@ struct PrivacyTab: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("链接卡加载网站图标", isOn: $settings.loadFavicons)
             }
-            PinboardSettingsSection(pinboard: .shared)
+            PinboardSettingsSection(pinboard: .shared, settings: settings, sync: sync)
             Section("不记录这些 App") {
                 ForEach(settings.excludedApps, id: \.self) { bid in
                     HStack {

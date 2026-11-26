@@ -62,14 +62,28 @@ final class PinboardTests: XCTestCase {
         XCTAssertEqual(b.items(in: "密钥").first?.text, "hunter2-super-secret")
     }
 
-    func testWrongKeyIsQuarantinedNotOverwritten() throws {
+    func testWrongKeyLocksVaultFileUntouched() throws {
         let vault = PinboardVault(directory: dir)
         Pinboard(vault: vault).pin(text: "keep me", title: "t", group: "常用")
+        let before = try Data(contentsOf: vault.dataURL)
         try PinboardVault.writeSecure(SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }, to: vault.keyURL)
         let b = Pinboard(vault: vault)
+        // Vault v2: an unreadable vault LOCKS — the file is left exactly as it
+        // was, nothing is quarantined, nothing is overwritten on save.
+        XCTAssertTrue(b.isLocked)
         XCTAssertTrue(b.items.isEmpty)
-        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
-        XCTAssertTrue(names.contains { $0.hasPrefix("pinboard.enc.unreadable-") }, "\(names)")
+        XCTAssertEqual(try Data(contentsOf: vault.dataURL), before, "cipher file untouched")
+        var names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertFalse(names.contains { $0.contains("unreadable") }, "\(names)")
+        b.pin(text: "must not overwrite", title: "x", group: "常用")
+        XCTAssertEqual(try Data(contentsOf: vault.dataURL), before, "a locked vault never saves")
+        // Only an explicit user reset quarantines the file.
+        let c = Pinboard(vault: vault)
+        XCTAssertTrue(c.isLocked)
+        c.resetVault()
+        names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertTrue(names.contains { $0.hasPrefix("pinboard2.enc.unreadable-") }, "\(names)")
+        XCTAssertFalse(c.isLocked)
     }
 
     func testCustomGroupsRenameRecolorDelete() throws {
