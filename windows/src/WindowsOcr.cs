@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
-using System.IO;
 
 namespace PolaClip
 {
@@ -35,65 +34,133 @@ namespace PolaClip
             try
             {
                 Type engineType = Type.GetType("Windows.Media.Ocr.OcrEngine, Windows.Media.Ocr, ContentType=WindowsRuntime");
+                Type ocrResultType = Type.GetType("Windows.Media.Ocr.OcrResult, Windows.Media.Ocr, ContentType=WindowsRuntime");
+                Type ocrLineType = Type.GetType("Windows.Media.Ocr.OcrLine, Windows.Media.Ocr, ContentType=WindowsRuntime");
                 Type streamType = Type.GetType("Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime");
-                if (engineType == null || streamType == null) throw new PlatformNotSupportedException(MissingLanguageMessage);
-                object engine = engineType.GetMethod("TryCreateFromUserProfileLanguages", BindingFlags.Public | BindingFlags.Static).Invoke(null, null);
-                if (engine == null)
+                Type writerType = Type.GetType("Windows.Storage.Streams.DataWriter, Windows.Storage.Streams, ContentType=WindowsRuntime");
+                Type decoderType = Type.GetType("Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime");
+                Type pixelFormatType = Type.GetType("Windows.Graphics.Imaging.BitmapPixelFormat, Windows.Graphics.Imaging, ContentType=WindowsRuntime");
+                Type alphaModeType = Type.GetType("Windows.Graphics.Imaging.BitmapAlphaMode, Windows.Graphics.Imaging, ContentType=WindowsRuntime");
+                Type languageType = Type.GetType("Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime");
+                if (engineType == null || ocrResultType == null || ocrLineType == null || streamType == null || writerType == null || decoderType == null)
+                    throw new PlatformNotSupportedException(MissingLanguageMessage);
+
+                object engine = engineType.GetMethod("TryCreateFromUserProfileLanguages", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null).Invoke(null, null);
+                if (engine == null && languageType != null)
                 {
-                    var langs = engineType.GetProperty("AvailableRecognizerLanguages").GetValue(null, null) as System.Collections.IEnumerable;
+                    var langs = engineType.GetProperty("AvailableRecognizerLanguages", BindingFlags.Public | BindingFlags.Static).GetValue(null, null) as System.Collections.IEnumerable;
                     var names = new List<string>();
-                    if (langs != null) foreach (object lang in langs) names.Add(Convert.ToString(lang.GetType().GetProperty("LanguageTag").GetValue(lang, null)));
+                    PropertyInfo tagProp = languageType.GetProperty("LanguageTag");
+                    if (langs != null && tagProp != null)
+                        foreach (object lang in langs) names.Add(Convert.ToString(tagProp.GetValue(lang, null)));
                     string preferred = SelectPreferredLanguageTag(names);
                     if (preferred == null) throw new InvalidOperationException(MissingLanguageMessage);
-                    Type languageType = Type.GetType("Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime");
                     object language = Activator.CreateInstance(languageType, new object[] { preferred });
-                    engine = engineType.GetMethod("TryCreateFromLanguage", BindingFlags.Public | BindingFlags.Static).Invoke(null, new[] { language });
+                    MethodInfo tryFromLang = FindMethod(engineType, "TryCreateFromLanguage", BindingFlags.Public | BindingFlags.Static, 1);
+                    engine = tryFromLang.Invoke(null, new[] { language });
                 }
                 if (engine == null) throw new InvalidOperationException(MissingLanguageMessage);
+
                 using (var stream = (IDisposable)Activator.CreateInstance(streamType))
                 {
-                    Type writerType = Type.GetType("Windows.Storage.Streams.DataWriter, Windows.Storage.Streams, ContentType=WindowsRuntime");
+                    MethodInfo writeBytes = FindMethod(writerType, "WriteBytes", BindingFlags.Public | BindingFlags.Instance, 1);
+                    MethodInfo storeAsync = FindMethod(writerType, "StoreAsync", BindingFlags.Public | BindingFlags.Instance, 0);
+                    MethodInfo flushAsync = FindMethod(writerType, "FlushAsync", BindingFlags.Public | BindingFlags.Instance, 0);
+                    MethodInfo detachStream = FindMethod(writerType, "DetachStream", BindingFlags.Public | BindingFlags.Instance, 0);
                     using (var writer = (IDisposable)Activator.CreateInstance(writerType, new[] { stream }))
                     {
-                        writerType.GetMethod("WriteBytes").Invoke(writer, new object[] { png });
-                        Await(writerType.GetMethod("StoreAsync").Invoke(writer, null));
-                        Await(writerType.GetMethod("FlushAsync").Invoke(writer, null));
+                        writeBytes.Invoke(writer, new object[] { png });
+                        Await(storeAsync.Invoke(writer, null), storeAsync.ReturnType);
+                        Await(flushAsync.Invoke(writer, null), flushAsync.ReturnType);
+                        // Detach before disposing DataWriter, otherwise WinRT closes the underlying InMemoryRandomAccessStream (RO_E_CLOSED).
+                        detachStream.Invoke(writer, null);
                     }
-                    streamType.GetMethod("Seek").Invoke(stream, new object[] { (ulong)0 });
-                    Type decoderType = Type.GetType("Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime");
-                    object decoder = Await(decoderType.GetMethod("CreateAsync", BindingFlags.Public | BindingFlags.Static).Invoke(null, new[] { stream }));
-                    object bitmap = Await(decoderType.GetMethod("GetSoftwareBitmapAsync").Invoke(decoder, null));
-                    Type bitmapType = bitmap.GetType();
-                    object result = Await(engineType.GetMethod("RecognizeAsync").Invoke(engine, new[] { bitmap }));
-                    var lines = new List<string>();
-                    var enumerable = result.GetType().GetProperty("Lines").GetValue(result, null) as System.Collections.IEnumerable;
-                    if (enumerable != null) foreach (object line in enumerable)
+
+                    FindMethod(streamType, "Seek", BindingFlags.Public | BindingFlags.Instance, 1).Invoke(stream, new object[] { (ulong)0 });
+
+                    MethodInfo createDecoder = FindMethod(decoderType, "CreateAsync", BindingFlags.Public | BindingFlags.Static, 1);
+                    object decoder = Await(createDecoder.Invoke(null, new[] { stream }), createDecoder.ReturnType);
+
+                    object bitmap = null;
+                    try
                     {
-                        object text = line.GetType().GetProperty("Text").GetValue(line, null);
-                        lines.Add(Convert.ToString(text));
+                        MethodInfo getBitmap2 = (pixelFormatType != null && alphaModeType != null)
+                            ? FindMethod(decoderType, "GetSoftwareBitmapAsync", BindingFlags.Public | BindingFlags.Instance, 2)
+                            : null;
+                        if (getBitmap2 != null)
+                        {
+                            object bgra8 = Enum.Parse(pixelFormatType, "Bgra8");
+                            object premul = Enum.Parse(alphaModeType, "Premultiplied");
+                            bitmap = Await(getBitmap2.Invoke(decoder, new[] { bgra8, premul }), getBitmap2.ReturnType);
+                        }
+                        else
+                        {
+                            MethodInfo getBitmap0 = FindMethod(decoderType, "GetSoftwareBitmapAsync", BindingFlags.Public | BindingFlags.Instance, 0);
+                            bitmap = Await(getBitmap0.Invoke(decoder, null), getBitmap0.ReturnType);
+                        }
+
+                        MethodInfo recognizeAsync = FindMethod(engineType, "RecognizeAsync", BindingFlags.Public | BindingFlags.Instance, 1);
+                        object result = Await(recognizeAsync.Invoke(engine, new[] { bitmap }), recognizeAsync.ReturnType);
+                        var lines = new List<string>();
+                        PropertyInfo linesProp = ocrResultType.GetProperty("Lines");
+                        PropertyInfo textProp = ocrLineType.GetProperty("Text");
+                        var enumerable = linesProp == null ? null : linesProp.GetValue(result, null) as System.Collections.IEnumerable;
+                        if (enumerable != null && textProp != null)
+                        {
+                            foreach (object line in enumerable)
+                            {
+                                object text = textProp.GetValue(line, null);
+                                lines.Add(Convert.ToString(text));
+                            }
+                        }
+                        return JoinLines(lines);
                     }
-                    return JoinLines(lines);
+                    finally
+                    {
+                        var disp = bitmap as IDisposable;
+                        if (disp != null) disp.Dispose();
+                    }
                 }
             }
-            catch (TargetInvocationException ex) { throw new InvalidOperationException(ex.InnerException == null ? MissingLanguageMessage : ex.InnerException.Message); }
+            catch (TargetInvocationException ex)
+            {
+                Exception inner = ex.InnerException;
+                throw new InvalidOperationException(inner == null ? MissingLanguageMessage : inner.Message, inner);
+            }
         }
 
-        static object Await(object operation)
+        static MethodInfo FindMethod(Type type, string name, BindingFlags flags, int paramCount)
+        {
+            foreach (MethodInfo m in type.GetMethods(flags))
+            {
+                if (m.Name == name && m.GetParameters().Length == paramCount) return m;
+            }
+            throw new MissingMethodException(type.FullName, name + "(" + paramCount + ")");
+        }
+
+        static object Await(object operation, Type declaredReturnType)
         {
             if (operation == null) throw new InvalidOperationException(MissingLanguageMessage);
-            Type t = operation.GetType();
-            PropertyInfo status = t.GetProperty("Status");
+            Type asyncInfoType = Type.GetType("Windows.Foundation.IAsyncInfo, Windows.Foundation, ContentType=WindowsRuntime");
+            Type opType = declaredReturnType ?? operation.GetType();
+            PropertyInfo statusProp = (asyncInfoType == null ? null : asyncInfoType.GetProperty("Status")) ?? opType.GetProperty("Status") ?? operation.GetType().GetProperty("Status");
+            PropertyInfo errorProp = (asyncInfoType == null ? null : asyncInfoType.GetProperty("ErrorCode")) ?? opType.GetProperty("ErrorCode");
             DateTime until = DateTime.UtcNow.AddSeconds(15);
-            while (status != null && Convert.ToInt32(status.GetValue(operation, null)) == 0)
+            while (statusProp != null && Convert.ToInt32(statusProp.GetValue(operation, null)) == 0)
             {
                 if (DateTime.UtcNow > until) throw new TimeoutException("Windows OCR 超时");
                 Thread.Sleep(10);
             }
-            int code = status == null ? 1 : Convert.ToInt32(status.GetValue(operation, null));
+            int code = statusProp == null ? 1 : Convert.ToInt32(statusProp.GetValue(operation, null));
             try
             {
-                if (code == 3) throw new InvalidOperationException(MissingLanguageMessage);
-                MethodInfo get = t.GetMethod("GetResults");
+                if (code == 3)
+                {
+                    Exception err = errorProp == null ? null : errorProp.GetValue(operation, null) as Exception;
+                    throw new InvalidOperationException(err == null || string.IsNullOrEmpty(err.Message) ? MissingLanguageMessage : err.Message, err);
+                }
+                if (code == 2) throw new OperationCanceledException("文字识别已取消");
+                MethodInfo get = opType.GetMethod("GetResults", Type.EmptyTypes) ?? operation.GetType().GetMethod("GetResults", Type.EmptyTypes);
                 return get == null ? null : get.Invoke(operation, null);
             }
             finally
