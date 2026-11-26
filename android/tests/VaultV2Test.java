@@ -161,9 +161,9 @@ public class VaultV2Test {
         // soft-deleted pin tombstone (del:true) is not imported
         byte[] dv = VaultExport.seal("{\"v\":2,\"pins\":[{\"id\":\"p9\",\"gid\":\"common\",\"del\":true,"
                 + "\"item\":{\"kind\":\"text\",\"text\":\"gone\",\"device\":\"M\",\"platform\":\"m\",\"hash\":\"hg\",\"time\":1}}]}",
-                "pw".toCharArray());
+                "legacy-test-pw".toCharArray());
         PinboardStore di = new PinboardStore();
-        check(di.importVault(dv, "pw".toCharArray()) && di.pinCount() == 0, "del:true pin tombstone skipped on import");
+        check(di.importVault(dv, "legacy-test-pw".toCharArray()) && di.pinCount() == 0, "del:true pin tombstone skipped on import");
 
         // ============ eraseVault purges vault + backups
         File d7 = Files.createTempDirectory("v2wipe").toFile();

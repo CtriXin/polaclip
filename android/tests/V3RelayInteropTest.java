@@ -71,18 +71,20 @@ public class V3RelayInteropTest {
             args.add("-admin-token-file");
             args.add(f.getPath());
         }
-        ProcessBuilder pb = new ProcessBuilder(args).redirectErrorStream(true).redirectOutput(new File(tmp, "relay-" + port + ".log"));
-        relays.add(pb.start());
+        File log = new File(tmp, "relay-" + port + ".log");
+        Process process = new ProcessBuilder(args).redirectErrorStream(true).redirectOutput(log).start();
+        relays.add(process);
         String base = "http://127.0.0.1:" + port;
         long end = System.currentTimeMillis() + 10000;
-        while (System.currentTimeMillis() < end) {
+        Exception healthError = null;
+        while (process.isAlive() && System.currentTimeMillis() < end) {
             try {
                 Map<String, Object> o = V3Net.health(base, null, 1000);
                 if (Long.valueOf(3).equals(V3Crypto.jlong(o.get("protocol")))) return new String[]{base, admin};
-            } catch (Exception ignored) {}
+            } catch (Exception e) { healthError = e; }
             Thread.sleep(100);
         }
-        throw new IllegalStateException("relay did not start");
+        throw new IllegalStateException("relay did not start: " + Files.readString(log.toPath()), healthError);
     }
 
     /** Recording host: captures delivered clips and persisted credentials. */
@@ -244,6 +246,7 @@ public class V3RelayInteropTest {
         long survivorEpoch = survivor.group().epoch;
         survivor.stop();                                   // offline during the kick
         V3Sync.Group kickedCreds = member.group().copy();
+        V3Sync.Group ownerBeforeKick = owner.group().copy();
 
         check(owner.kick(member.deviceId()), "owner kick → 200 (revoke + next_epoch + rekey mailbox, atomic)");
         check(owner.group().epoch == survivorEpoch + 1, "owner epoch rotated to " + (survivorEpoch + 1));
@@ -254,6 +257,7 @@ public class V3RelayInteropTest {
         V3Net.Response kr = kep.get("devices");
         check(kr.status == 403 && "revoked".equals(kr.error()), "revoked credentials → 403 revoked");
         V3Sync.Group og = owner.group();
+        testApplyMailboxCrashRecoveryKeepsKickedDeviceAbsent(ownerBeforeKick, og, kickedCreds.deviceId);
         V3Net.Endpoint oep = new V3Net.Endpoint(relay, "/r/" + og.roomId, og.deviceId, og.deviceKeys().relayAuth, owner.clock);
         oep.ownerKey = og.ownerKeys().authRelay;
         V3Net.Response ko = oep.call("POST", "devices/kick", ("{\"device_id\":\"" + og.deviceId + "\",\"next_epoch\":9,\"mailbox\":[]}").getBytes(StandardCharsets.UTF_8), true);
@@ -290,6 +294,19 @@ public class V3RelayInteropTest {
     }
 
     // ================================================================== public profile
+
+    static void testApplyMailboxCrashRecoveryKeepsKickedDeviceAbsent(V3Sync.Group before, V3Sync.Group after,
+                                                                    String kickedId) {
+        Rec recovery = new Rec("owner restart");
+        V3Sync restarted = new V3Sync(recovery, "android", "Owner", before);
+        restarted.fetchMailbox(null);
+        V3Sync.Group recovered = restarted.group();
+        V3Sync.Group persisted = V3Sync.Group.fromJson(recovery.persisted);
+        check(before.inRoster(kickedId) && recovered.epoch == after.epoch && !recovered.inRoster(kickedId)
+                        && recovered.activeMembers().stream().noneMatch(m -> m.deviceId.equals(kickedId))
+                        && recovered.revoked.contains(kickedId) && persisted != null && !persisted.inRoster(kickedId),
+                "testApplyMailboxCrashRecoveryKeepsKickedDeviceAbsent");
+    }
 
     static void publicRelay() throws Exception {
         String[] r = startRelay("public");

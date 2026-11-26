@@ -60,6 +60,17 @@ final class KeystoreKeys {
         return kg.generateKey();
     }
 
+    static synchronized SecretKey notSecretKey() throws Exception {
+        String alias = "polaclip.not-secret.v1";
+        SecretKey key = getExisting(alias);
+        if (key != null) return key;
+        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore");
+        generator.init(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+                .setKeySize(256)
+                .build());
+        return generator.generateKey();
+    }
+
     /** Read-only box: fails when the alias is missing — never silently re-keys existing ciphertext. */
     static SecretBox boxExisting(final String alias) {
         return new SecretBox(() -> {

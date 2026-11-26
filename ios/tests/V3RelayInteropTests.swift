@@ -65,9 +65,9 @@ final class V3RelayInteropTests {
         throw TestTimeout(what: "relay start")
     }
 
-    private func makeEngine(_ name: String, store: V3MemoryStore = V3MemoryStore()) -> V3SyncEngine {
+    private func makeEngine(_ name: String, store: V3MemoryStore = V3MemoryStore(), defaults: UserDefaults? = nil) -> V3SyncEngine {
         let suite = "polaclip-ios-v3-\(UUID().uuidString)"
-        let d = UserDefaults(suiteName: suite)!
+        let d = defaults ?? UserDefaults(suiteName: suite)!
         let e = V3SyncEngine(store: store, defaults: d, deviceName: name)
         engines.append(e)
         return e
@@ -139,7 +139,8 @@ final class V3RelayInteropTests {
         owner.connect()
         try await until("owner SSE ready") { owner.connected }
 
-        let phone = makeEngine("Test iPhone")
+        let phoneDefaults = UserDefaults(suiteName: "polaclip-ios-private-\(UUID())")!
+        let phone = makeEngine("Test iPhone", defaults: phoneDefaults)
         var phoneTexts: [String] = [], phoneOTPs: [(String, TimeInterval, Bool)] = [], phoneImages: [Data] = []
         phone.onText = { t, _ in phoneTexts.append(t) }
         phone.onEphemeral = { t, ttl, otp, _ in phoneOTPs.append((t, ttl, otp)) }
@@ -150,6 +151,8 @@ final class V3RelayInteropTests {
         s.eq(phone.group?.roster.count, 2, "roster has owner + iPhone")
         s.eq(phone.group?.roster.first { $0.deviceID == phone.group?.deviceID }?.platform, "ios", "iPhone enrolled as platform ios")
         s.check(phone.relayLimits?.profile == "private", "limits cached from /api/health")
+        try testAuthenticatedTimestampExtremesAreRejected(phone, owner: owner)
+        s.check(phoneTexts.isEmpty, "testAuthenticatedTimestampExtremesAreRejected: neither extreme reaches the clipboard")
 
         // 2) E2EE text / binary-framed image / ephemeral OTP over the relay only
         phone.lanDirectEnabled = false
@@ -195,7 +198,8 @@ final class V3RelayInteropTests {
         }
 
         // 4) third device, roster mailbox, then atomic kick + epoch rotation while it is offline
-        let survivor = makeEngine("Office iPad")
+        let survivorDefaults = UserDefaults(suiteName: "polaclip-ios-private-\(UUID())")!
+        let survivor = makeEngine("Office iPad", defaults: survivorDefaults)
         var survivorTexts: [String] = []
         survivor.onText = { t, _ in survivorTexts.append(t) }
         try await pair(owner, survivor)
@@ -206,11 +210,13 @@ final class V3RelayInteropTests {
         try await Task.sleep(nanoseconds: 200_000_000)
         let kickedCreds = phone.group!
 
+        PolaClipSharedStore.remember(.init(id: 1, kind: "text", text: "before kick", device: "test"), defaults: phoneDefaults)
         let kr = try await owner.kick(kickedCreds.deviceID)
         s.check(kr.status == 200 && V3.int(kr.json?["epoch"]) == Int64(survivorEpoch + 1), "atomic kick → 200, epoch \(survivorEpoch + 1)")
         try await until("kicked iPhone wiped its keys") { phone.group == nil }
         s.eq(phone.stopReason, V3SyncEngine.kickedMessage, "kicked copy 已被移出该组，需要重新配对")
 
+        s.check(PolaClipSharedStore.recent(defaults: phoneDefaults).isEmpty, "testSharedHistoryWipeOnKickAndLeave: kick clears App Group history")
         let dk = try kickedCreds.deviceKeys()
         let kickedEp = V3Endpoint(base: relay, prefix: "/r/\(kickedCreds.roomID)", deviceID: kickedCreds.deviceID, devKey: dk.relayAuth, clock: V3ClockBox())
         let rv = try await kickedEp.call("GET", "devices")
@@ -242,10 +248,66 @@ final class V3RelayInteropTests {
         s.eq(r6, .sent(.relay), "survivor sends at the new epoch")
         try await until("owner got epoch-2 text") { owner.receivedTexts.contains("survivor at epoch 2") }
 
+        try await testPinSyncOutboundOffSuppressesAllFourPaths(survivor, owner: owner, defaults: survivorDefaults)
+
         // leave (§6.6): credentials revoked, keys wiped
+        PolaClipSharedStore.remember(.init(id: 2, kind: "text", text: "before leave", device: "test"), defaults: survivorDefaults)
         await survivor.leave()
+        s.check(PolaClipSharedStore.recent(defaults: survivorDefaults).isEmpty, "testSharedHistoryWipeOnKickAndLeave: leave clears App Group history")
         s.check(survivor.group == nil && survivor.stopReason != nil, "leave wipes local keys")
         print("V3RelayInteropTests: private profile — room/init, SAS pairing, text/image/OTP, LAN, kick+rekey+catch-up OK")
+    }
+
+    private func testAuthenticatedTimestampExtremesAreRejected(_ engine: V3SyncEngine, owner: V3TestOwner) throws {
+        for timestamp in [Int64.min, Int64.max, Int64.max] {
+            let envelope = try owner.envelope(kind: "text", raw: Data("extreme timestamp".utf8),
+                                              timestamp: timestamp)
+            engine.receive(envelope.marshal(), via: .relay)
+        }
+        s.check(engine.clockSkewNotice != nil, "testAuthenticatedTimestampExtremesAreRejected: authenticated freshness rejection handles extreme skew")
+    }
+
+    /// The actual PinboardSync transport is attached to a live engine with a real relay peer.
+    private func testPinSyncOutboundOffSuppressesAllFourPaths(_ engine: V3SyncEngine, owner: V3TestOwner, defaults: UserDefaults) async throws {
+        defaults.set(false, forKey: V3SyncEngine.outboundSyncEnabledKey)
+        let board = PinboardStore(vault: nil, prefs: defaults, sharedDefaults: defaults)
+        let sync = PinboardSync(prefs: defaults)
+        sync.attach(engine, store: board)
+        let clip = board.pin(text: "local pin for pause test", title: "", gid: "common").item!
+        let remote = PinItem(id: PinboardIDs.newID(), rev: clip.rev, by: owner.deviceID,
+                             gid: "common", title: "", text: "remote pin for pause test", secret: false, cat: 1, ord: 1)
+        let emptyStamp: [String: Any] = ["n": 0, "h": PinSyncCore.hash("")]
+        let sender = V3SyncEngine.Sender(deviceID: owner.deviceID, name: "test owner", platform: "macos", instanceID: "test")
+        var targeted = sender
+        targeted.targetDeviceID = engine.group!.deviceID
+
+        func control(_ body: [String: Any], from sender: V3SyncEngine.Sender) throws {
+            engine.onControl?("pin", try JSONSerialization.data(withJSONObject: body), sender)
+        }
+        let before = owner.receivedTexts.count
+        // digest scheduling, digest-triggered index, index-triggered push, and want reply.
+        try control(["v": 1, "t": "digest", "sc": ["c": emptyStamp, "k": emptyStamp]], from: sender)
+        try control(PinSyncCore.index(.init(), scope: "c"), from: targeted)
+        let delta = PinSyncCore.deltaChunks(groups: [], items: [remote], want: .init(i: [clip.id])).messages[0]
+        let sent = try await owner.send(kind: "pin", raw: delta, target: targeted.targetDeviceID)
+        s.eq(sent.status, 200, "testPinSyncOutboundOffSuppressesAllFourPaths: owner sends encrypted inbound pin via relay")
+        try await until("inbound pin is applied during outbound pause") { board.item(remote.id) != nil }
+        let denied = await engine.sendControl(kind: "pin", raw: delta, target: owner.deviceID)
+        s.eq(denied, .failed, "testPinSyncOutboundOffSuppressesAllFourPaths: final transport gate")
+        try await Task.sleep(for: .seconds(5.5))
+        s.eq(owner.receivedTexts.count, before, "testPinSyncOutboundOffSuppressesAllFourPaths: no digest, index, proactive delta or want reply")
+        s.check(board.item(remote.id) != nil, "testPinSyncOutboundOffSuppressesAllFourPaths: inbound pin still applies")
+
+        defaults.set(true, forKey: V3SyncEngine.outboundSyncEnabledKey)
+        let secret = board.pin(text: "local pin that belongs only to secret scope", title: "", gid: "secret").item!
+        let wantBoth = PinSyncCore.deltaChunks(groups: [], items: [], want: .init(i: [clip.id, secret.id])).messages[0]
+        engine.onControl?("pin", wantBoth, targeted)
+        try await until("positive control: peer receives resumed PinSync delta") { owner.receivedTexts.count > before }
+        let reply = owner.receivedTexts.dropFirst(before).compactMap { V3.parseObject(Data($0.utf8)) }
+            .first { $0["t"] as? String == "delta" }
+        let ids = (reply?["i"] as? [[String: Any]])?.compactMap { $0["id"] as? String }
+        s.eq(ids, [clip.id], "testPinSyncOutboundOffSuppressesAllFourPaths: resume sends common wants only with local k disabled")
+        s.check(reply?["fk"] == nil, "testPinSyncOutboundOffSuppressesAllFourPaths: local k disabled excludes secret floor")
     }
 
     // MARK: 2 public profile: pre-check + 429 quota without retry, then relay down → 跨网络暂不可用

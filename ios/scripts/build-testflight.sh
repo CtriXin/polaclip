@@ -20,8 +20,11 @@ fi
 
 if command -v xcodegen >/dev/null; then
   xcodegen generate
+elif /usr/bin/grep -Fq 'scripts/prepare-app-info.sh' PolaClip.xcodeproj/project.pbxproj 2>/dev/null; then
+  echo "xcodegen not found; using the existing generated project with PiP-linked plist processing" >&2
 else
-  echo "xcodegen not found; using existing PolaClip.xcodeproj" >&2
+  echo "Generate the current Xcode project with xcodegen before archiving." >&2
+  exit 1
 fi
 
 mkdir -p build

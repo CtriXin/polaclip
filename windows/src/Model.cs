@@ -44,7 +44,7 @@ namespace PolaClip
         bool secret;
         public bool Secret
         {
-            get { return SecretOverrides.Effective(secret, PinGroup == PinboardStore.SecretGroupName, Settings.GetString("NotSecretHashes"), Text); }
+            get { return SecretOverrides.Effective(secret, PinGroup == PinboardStore.SecretGroupName, Settings.GetString(SecretOverrides.SettingsKey), Text); }
             set { secret = value; }
         }
 

@@ -10,6 +10,10 @@ struct PolaClipApp: App {
     @State private var pending: PendingPairing?
     @State private var notice: String?
 
+    init() {
+        NotSecretOverrides.removeLegacyPreferences()
+    }
+
     var body: some Scene {
         WindowGroup {
             PolaroidFeedView()

@@ -16,6 +16,7 @@ final class DrawerModel: ObservableObject {
     @Published var presented = false
     @Published var pinned = false
     @Published var revealedID: UUID?
+    @Published var recognizingIDs: Set<UUID> = []
     @Published var side: EdgeSide = .left
     /// The top floating film tray (default) or the side edge drawer.
     @Published var layout: DrawerLayout = .top
@@ -79,7 +80,10 @@ final class DrawerModel: ObservableObject {
     }
 
     func markNotSecret(_ item: ClipItem) {
-        PolaSettings.shared.markNotSecret(item.contentHash)
+        guard let text = item.text, PolaSettings.shared.markNotSecret(text) else {
+            onToast?("exclamationmark.triangle", "无法保存显示设置", nil)
+            return
+        }
         if revealedID == item.id { revealedID = nil }
         objectWillChange.send()
         onToast?("eye", "已解除密码隐藏，将显示原文", nil)

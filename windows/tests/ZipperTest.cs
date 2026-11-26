@@ -40,6 +40,9 @@ static class ZipperTest
         Check(!SecretDetector.LooksSecret("Report1!.pdf"), "secret: filename rejected");
         Check(!SecretDetector.LooksSecret("Ab1!Ab1!Ab1!"), "secret: repeated sequence rejected");
         Check(!SecretDetector.LooksSecret("hello123"), "secret: simple string rejected");
+#if NET8_0_OR_GREATER
+        SecretOverrides.SetTestKey(new byte[32]);
+#endif
         string marked = SecretOverrides.Add("", "sample");
         Check(!SecretOverrides.Effective(true, false, marked, "sample"), "secret override unmasks matching text");
         Check(SecretOverrides.Effective(true, true, marked, "sample"), "secret group overrides unmask");
@@ -128,6 +131,7 @@ static class ZipperTest
         }
         failures += V3RelayInteropTests.Run();
         failures += PinboardVaultTests.Run();
+        failures += FableRound2Tests.Run();
         Console.WriteLine(failures == 0 ? "ALL PASS" : failures + " FAILED");
         Environment.Exit(failures == 0 ? 0 : 1);
     }

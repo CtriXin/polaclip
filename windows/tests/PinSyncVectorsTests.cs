@@ -18,23 +18,199 @@ static class PinSyncVectorsTests
     static byte[] Hex(string s) { var b = new byte[s.Length / 2]; for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(s.Substring(i * 2, 2), 16); return b; }
     static string Fmt(string f, int i) { int p = f.IndexOf("%06x", StringComparison.Ordinal); return p < 0 ? f : f.Substring(0, p) + i.ToString("x6") + f.Substring(p + 4); }
     public static string Find() { string p = Environment.GetEnvironmentVariable("POLACLIP_PIN_VECTORS"); if (!String.IsNullOrEmpty(p) && File.Exists(p)) return p; string[] ps = { "../spec/pin-sync-vectors.json", "../../spec/pin-sync-vectors.json" }; foreach (var x in ps) if (File.Exists(x)) return Path.GetFullPath(x); return null; }
+    static bool B(Dictionary<string, object> o, string k) { return V3.Bool(V3.Get(o, k)).Value; }
+    static string S(Dictionary<string, object> o, string k) { return V3.StrOf(o, k); }
+    static PinSyncCore.State State(Dictionary<string, object> o, string k)
+    {
+        return PinSyncCore.DecodeState(Obj(V3.Get(o, k)));
+    }
+    static List<PinSyncCore.Item> Items(Dictionary<string, object> o, string k)
+    {
+        return Arr(o, k).Select(x => PinSyncCore.ItemFromJson(Obj(x))).ToList();
+    }
+    static bool Same(PinSyncCore.State a, PinSyncCore.State b)
+    {
+        return PinSyncCore.StateFingerprint(a) == PinSyncCore.StateFingerprint(b);
+    }
+    static bool SameItems(IEnumerable<PinSyncCore.Item> a, IEnumerable<PinSyncCore.Item> b)
+    {
+        return a.Select(PinSyncCore.ItemJson).SequenceEqual(b.Select(PinSyncCore.ItemJson));
+    }
+    static bool Digests(PinSyncCore.State state, Dictionary<string, object> want)
+    {
+        foreach (var pair in want)
+        {
+            int n; string h;
+            PinSyncCore.Digest(state, pair.Key, out n, out h);
+            if (n != L(Obj(pair.Value), "n") || h != S(Obj(pair.Value), "h")) return false;
+        }
+        return true;
+    }
+
     static void Digest(Dictionary<string, object> root)
     {
-        foreach (var x in Arr(root, "digest")) { var v = Obj(x); var s = PinSyncCore.DecodeState(Obj(V3.Get(v, "state"))); int n; string h; PinSyncCore.Digest(s, V3.StrOf(v, "scope"), out n, out h); Check(n == (int)L(v, "n") && h == V3.StrOf(v, "h"), "digest " + V3.StrOf(v, "id")); }
+        foreach (var v in Arr(root, "digest").Select(Obj))
+        {
+            var state = State(v, "state");
+            string scope = S(v, "scope");
+            var lines = PinSyncCore.DigestLines(state, scope);
+            string canonical = PinSyncCore.Canonical(lines);
+            int n; string h;
+            PinSyncCore.Digest(state, scope, out n, out h);
+            Check(n == L(v, "n") && h == S(v, "h") && canonical == S(v, "canonical") &&
+                lines.SequenceEqual(Arr(v, "lines").Cast<string>()) &&
+                V3.Hex(V3.Sha256(V3.Utf8(canonical))) == S(v, "sha256_hex"), "PinSync digest " + S(v, "id"));
+        }
     }
+
     static void Merge(Dictionary<string, object> root)
     {
-        foreach (var x in Arr(root, "merge")) { var v = Obj(x); List<PinSyncCore.Drop> drops; var got = PinSyncCore.Merge(PinSyncCore.DecodeState(Obj(V3.Get(v, "local"))), PinSyncCore.DecodeState(Obj(V3.Get(v, "incoming"))), L(v, "now_ms"), V3.Bool(V3.Get(v, "k_enabled")).Value, out drops); Check(PinSyncCore.StateFingerprint(got) == PinSyncCore.StateFingerprint(PinSyncCore.DecodeState(Obj(V3.Get(v, "expect")))), "merge " + V3.StrOf(v, "id")); }
+        foreach (var v in Arr(root, "merge").Select(Obj))
+        {
+            List<PinSyncCore.Drop> drops;
+            var local = State(v, "local"); var input = State(v, "incoming"); var expected = State(v, "expect");
+            var got = PinSyncCore.Merge(local, input, L(v, "now_ms"), B(v, "k_enabled"), out drops);
+            var actualDrops = drops.Select(x => x.Type + "|" + x.Id + "|" + x.Reason);
+            var expectedDrops = Arr(v, "drops").Select(Obj).Select(x => S(x, "type") + "|" + S(x, "id") + "|" + S(x, "reason"));
+            bool ok = Same(got, expected) && actualDrops.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(expectedDrops.OrderBy(x => x, StringComparer.Ordinal));
+            string id = S(v, "id");
+            if (id == "M16" || id == "M17")
+                ok &= Same(PinSyncCore.Merge(input, local, L(v, "now_ms"), B(v, "k_enabled"), out drops), expected);
+            Check(ok, "PinSync merge " + id);
+        }
+        foreach (var v in Arr(root, "orphan").Select(Obj))
+        {
+            var cur = State(v, "local");
+            bool ok = true;
+            foreach (var step in Arr(v, "steps").Select(Obj))
+            {
+                List<PinSyncCore.Drop> drops;
+                cur = PinSyncCore.Merge(cur, State(step, "incoming"), L(v, "now_ms"), B(v, "k_enabled"), out drops);
+                ok &= Same(cur, State(step, "expect")) && Digests(cur, Obj(V3.Get(step, "digests")));
+                foreach (var target in Arr(step, "effective").Select(Obj))
+                {
+                    var item = cur.FindItem(S(target, "id"));
+                    ok &= item != null && item.Gid == S(target, "gid") &&
+                        PinSyncCore.EffectiveGid(cur, item) == S(target, "effective_gid");
+                }
+            }
+            Check(ok, "PinSync orphan " + S(v, "id"));
+        }
     }
+
     static void Special(Dictionary<string, object> root)
     {
-        foreach (var x in Arr(root, "scope_move")) { var v = Obj(x); var old = PinSyncCore.DecodeState(Obj(V3.Get(v, "before"))).I.First(z => z.Id == V3.StrOf(v, "old_id")); PinSyncCore.Item t, c; PinSyncCore.MoveScope(old, V3.StrOf(v, "new_id"), V3.StrOf(v, "to_gid"), V3.Bool(V3.Get(v, "to_secret")).Value, L(v, "now_ms"), V3.StrOf(v, "self"), out t, out c); var et = PinSyncCore.DecodeState(new Dictionary<string, object> { { "i", new List<object> { V3.Get(v, "expect_tombstone") } } }).I[0]; var ec = PinSyncCore.DecodeState(new Dictionary<string, object> { { "i", new List<object> { V3.Get(v, "expect_created") } } }).I[0]; Check(PinSyncCore.StateFingerprint(new PinSyncCore.State { I = new List<PinSyncCore.Item> { t } }) == PinSyncCore.StateFingerprint(new PinSyncCore.State { I = new List<PinSyncCore.Item> { et } }) && PinSyncCore.StateFingerprint(new PinSyncCore.State { I = new List<PinSyncCore.Item> { c } }) == PinSyncCore.StateFingerprint(new PinSyncCore.State { I = new List<PinSyncCore.Item> { ec } }), "scope_move " + V3.StrOf(v, "id")); }
-        foreach (var x in Arr(root, "dedup")) { var v = Obj(x); List<PinSyncCore.Item> syn; var got = PinSyncCore.Dedup(PinSyncCore.DecodeState(Obj(V3.Get(v, "state"))), out syn); Check(PinSyncCore.StateFingerprint(got) == PinSyncCore.StateFingerprint(PinSyncCore.DecodeState(Obj(V3.Get(v, "expect")))), "dedup " + V3.StrOf(v, "id")); }
-        foreach (var x in Arr(root, "tombstone_gc")) { var v = Obj(x); var s = new PinSyncCore.State(); foreach (var g in Arr(v, "generate")) { var q = Obj(g); int count = (int)L(q, "count"); for (int i = 1; i <= count; i++) s.I.Add(new PinSyncCore.Item { Id = Fmt(V3.StrOf(q, "id_format"), i), Rev = L(q, "rev_base") + i * L(q, "rev_step"), By = V3.StrOf(q, "by"), Del = true, Secret = V3.Bool(V3.Get(q, "secret")).Value }); } List<string> rm; var got = PinSyncCore.TrimTombstones(s, (int)L(v, "max"), out rm); var ids = Arr(v, "expect_removed_ids").Cast<string>().ToList(); Check(rm.Count == ids.Count && ids.All(z => rm.Contains("i\t" + z)), "tombstone_gc " + V3.StrOf(v, "id")); }
+        foreach (var v in Arr(root, "scope_move").Select(Obj))
+        {
+            var before = State(v, "before");
+            var old = before.FindItem(S(v, "old_id"));
+            PinSyncCore.Item tomb, item;
+            PinSyncCore.MoveScope(old, S(v, "new_id"), S(v, "to_gid"), B(v, "to_secret"), L(v, "now_ms"), S(v, "self"), out tomb, out item);
+            var expected = new[] { PinSyncCore.ItemFromJson(Obj(v["expect_tombstone"])), PinSyncCore.ItemFromJson(Obj(v["expect_created"])) };
+            List<PinSyncCore.Drop> drops;
+            var after = PinSyncCore.Merge(before, new PinSyncCore.State { I = new List<PinSyncCore.Item> { tomb, item } },
+                L(v, "now_ms"), true, out drops);
+            Check(SameItems(new[] { tomb, item }, expected) && Same(after, State(v, "after")) &&
+                Digests(before, Obj(v["digests_before"])) && Digests(after, Obj(v["digests_after"])), "PinSync scope move " + S(v, "id"));
+        }
+        foreach (var v in Arr(root, "dedup").Select(Obj))
+        {
+            List<PinSyncCore.Item> synth;
+            var got = PinSyncCore.Dedup(State(v, "state"), out synth);
+            Check(Same(got, State(v, "expect")) && SameItems(synth, Items(v, "synthesized")), "PinSync dedup " + S(v, "id"));
+        }
+        foreach (var v in Arr(root, "tombstone_gc").Select(Obj))
+        {
+            var state = new PinSyncCore.State { I = Items(v, "live") };
+            foreach (var q in Arr(v, "generate").Select(Obj))
+                for (int i = 1; i <= L(q, "count"); i++)
+                    state.I.Add(new PinSyncCore.Item { Id = Fmt(S(q, "id_format"), i), Rev = L(q, "rev_base") + i * L(q, "rev_step"),
+                        By = S(q, "by"), Del = true, Secret = B(q, "secret") });
+            List<string> removed;
+            var after = PinSyncCore.TrimTombstones(state, (int)L(v, "max"), out removed);
+            Check(removed.Select(key => key.Substring(2)).SequenceEqual(Arr(v, "expect_removed_ids").Cast<string>()) &&
+                Digests(state, Obj(v["digests_before"])) && Digests(after, Obj(v["digests_after"])) &&
+                (!v.ContainsKey("expect_fc") || (after.Fc == L(v, "expect_fc") && SameItems(after.I.Where(it => !it.Del), Items(v, "expect_live")))),
+                "PinSync tombstone floor " + S(v, "id"));
+        }
+        var bulk = Obj(root["bulk_gate"]);
+        foreach (var v in Arr(bulk, "table").Select(Obj))
+            Check(PinSyncCore.GateTriggered((int)L(v, "live"), (int)L(v, "deletions")) == B(v, "triggered"),
+                "PinSync bulk threshold L=" + L(v, "live") + " D=" + L(v, "deletions"));
+        foreach (var v in Arr(bulk, "scenarios").Select(Obj))
+        {
+            var got = PinSyncCore.ApplyBatch(State(v, "local"), State(v, "incoming"), L(v, "now_ms"), B(v, "k_enabled"));
+            Check(Same(got.State, State(v, "expect")) && got.Live == L(v, "live") && got.Deletions == L(v, "deletions") &&
+                got.Triggered == B(v, "triggered") && SameItems(got.Quarantined, Items(v, "quarantined")), "PinSync bulk " + S(v, "id"));
+        }
     }
+
+    static void Wire(Dictionary<string, object> root)
+    {
+        var wire = Obj(root["wire"]);
+        var messages = Arr(wire, "messages").Select(Obj).ToDictionary(v => S(v, "id"));
+        var state = State(Obj(Arr(root, "digest")[4]), "state");
+        foreach (var pair in messages)
+        {
+            var v = pair.Value;
+            string body = S(v, "body");
+            byte[] raw = V3.Utf8(body);
+            var msg = PinSyncCore.ParseBody(raw);
+            var header = V3.InnerHeaderJson("pin", null, raw);
+            int size = 4 + header.Length + raw.Length;
+            string generated = null;
+            if (msg != null)
+            {
+                if (msg.T == "digest") generated = PinSyncCore.DigestMessage(state, msg.HasK);
+                else if (msg.T == "index")
+                    generated = PinSyncCore.IndexMessage(pair.Key == "W6" ? new PinSyncCore.State { Fc = msg.Floor } : state, msg.Scope);
+                else if (msg.T == "delta")
+                    generated = PinSyncCore.DeltaMessage(msg.G, msg.I, msg.WantG, msg.WantI, msg.More, msg.Fc, msg.Fk);
+            }
+            Check(generated == body && raw.Length == L(v, "body_len") && Encoding.UTF8.GetString(header) == S(v, "header_json") &&
+                size == L(v, "inner_unpadded_len") && PinSyncCore.Bucket(size) == L(v, "inner_padded_len"), "PinSync wire " + pair.Key);
+        }
+        foreach (var v in Arr(wire, "envelopes").Select(Obj))
+        {
+            var envelope = V3.ParseEnvelope(V3.Utf8(S(v, "envelope_json")));
+            byte[] inner = envelope.Open(Hex(S(v, "content_key_hex")));
+            V3.InnerHeader header;
+            byte[] body = V3.ParseInner(inner, envelope.MetaKind, envelope.Ephemeral, out header);
+            Check(header.Kind == "pin" && Encoding.UTF8.GetString(envelope.Aad) == S(v, "aad") &&
+                Encoding.UTF8.GetString(body) == S(messages[S(v, "message")], "body") &&
+                V3.Hex(V3.Sha256(inner)) == S(v, "inner_sha256_hex") && inner.Length == L(v, "inner_len"), "PinSync envelope " + S(v, "id"));
+        }
+    }
+
     static void Vault(Dictionary<string, object> root)
     {
-        var v = Obj(V3.Get(root, "pcvault")); var p = PinSyncCore.VaultPassword(V3.StrOf(v, "password")); var k = PinSyncCore.Pbkdf2(Hex(V3.StrOf(v, "password_utf8_hex")), Hex(V3.StrOf(v, "salt_hex")), (int)L(v, "iterations"), 32); Check(V3.Hex(k) == V3.StrOf(v, "key_hex"), "pcvault 600k PBKDF2"); var file = PinSyncCore.SealVault(p, Hex(V3.StrOf(v, "salt_hex")), Hex(V3.StrOf(v, "nonce_hex")), V3.Utf8(V3.StrOf(v, "plaintext")), (int)L(v, "iterations")); Check(Encoding.UTF8.GetString(file) == V3.StrOf(v, "file"), "pcvault canonical 600k decrypt/seal"); Check(Encoding.UTF8.GetString(PinSyncCore.OpenVault(file, p)) == V3.StrOf(v, "plaintext"), "pcvault canonical open");
+        var v = Obj(root["pcvault"]);
+        var password = PinSyncCore.VaultPassword(S(v, "password_nfd_input"));
+        byte[] salt = Hex(S(v, "salt_hex")), nonce = Hex(S(v, "nonce_hex"));
+        var key = PinSyncCore.Pbkdf2(password, salt, (int)L(v, "iterations"), 32);
+        var file = PinSyncCore.SealVault(password, salt, nonce, V3.Utf8(S(v, "plaintext")), (int)L(v, "iterations"));
+        Check(V3.Hex(password) == S(v, "password_utf8_hex") && V3.Hex(key) == S(v, "key_hex") &&
+            Encoding.UTF8.GetString(file) == S(v, "file") &&
+            Encoding.UTF8.GetString(PinSyncCore.OpenVault(file, password)) == S(v, "plaintext"), "PinSync pcvault canonical");
+        foreach (var n in Arr(v, "negative").Select(Obj))
+        {
+            string kind = null;
+            try { PinSyncCore.OpenVault(V3.Utf8(S(n, "file")), V3.Utf8(S(n, "password"))); }
+            catch (PinSyncCore.PinSyncException ex) { kind = ex.Kind; }
+            Check(kind == S(n, "expect"), "PinSync pcvault " + S(n, "id"));
+        }
     }
-    public static int Run(string path) { failures = 0; if (path == null || !File.Exists(path)) { Check(false, "pin-sync vectors present"); return failures; } var root = V3.ParseObject(File.ReadAllBytes(path)); Digest(root); Merge(root); Special(root); Vault(root); Console.WriteLine("PinSync vectors: 100% sections exercised"); return failures; }
+
+    public static int Run(string path)
+    {
+        failures = 0;
+        if (path == null || !File.Exists(path)) { Check(false, "pin-sync vectors present"); return failures; }
+        var root = V3.ParseObject(File.ReadAllBytes(path));
+        Digest(root);
+        Merge(root);
+        Special(root);
+        Wire(root);
+        Vault(root);
+        return failures;
+    }
 }

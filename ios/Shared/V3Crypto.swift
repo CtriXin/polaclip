@@ -375,7 +375,7 @@ enum V3 {
         if o["mime"] != nil && mime == nil { throw Failure.inner }
         switch kind {
         case "text": guard metaKind == "text", mime == nil else { throw Failure.inner }
-        case "otp": guard metaKind == "text", ephemeral, mime == nil else { throw Failure.inner }
+        case "otp", "pin": guard metaKind == "text", ephemeral, mime == nil else { throw Failure.inner }
         case "image": guard metaKind == "image", let m = mime, imageMimes.contains(m) else { throw Failure.inner }
         default: throw Failure.inner
         }
@@ -403,7 +403,14 @@ enum V3 {
         return String(p.dropFirst(prefix.count))
     }
 
-    static func skewOK(_ ts: Int64, now: Int64) -> Bool { abs(now - ts) <= skewSeconds }
+    static func timestampSkew(_ ts: Int64, now: Int64) -> Int64 {
+        let (difference, overflow) = ts.subtractingReportingOverflow(now)
+        return overflow ? (ts < now ? Int64.min : Int64.max) : difference
+    }
+
+    static func skewOK(_ ts: Int64, now: Int64) -> Bool {
+        timestampSkew(ts, now: now).magnitude <= UInt64(skewSeconds)
+    }
 
     struct SignedHeaders: Equatable, Sendable {
         var fields: [String: String]

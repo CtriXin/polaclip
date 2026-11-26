@@ -251,11 +251,14 @@ final class ClipDetailSheet {
             revealBtn.setOnClickListener(v -> reveal());
             btns.add(revealBtn);
 
-            if (it.isSecret() && !SyncPrefs.isUnhiddenSecret(act, it.hash)
+            if (it.isSecret() && !SyncPrefs.isUnhiddenSecret(act, it.text)
                     && (pin == null || !PinboardStore.GROUP_SECRET.equals(pin.groupId))) {
                 LinearLayout notSecret = ui.actionButton(R.drawable.ic_eye, "这不是密码（显示原文）", 0);
                 notSecret.setOnClickListener(v -> {
-                    SyncPrefs.markNotSecret(act, it.hash);
+                    if (!SyncPrefs.markNotSecret(act, it.text)) {
+                        Toast.makeText(act, "无法保存解除隐藏设置", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                     Toast.makeText(act, "已解除密码隐藏，将显示原文", Toast.LENGTH_SHORT).show();
                     dialog.dismiss();
                     if (onChanged != null) onChanged.run();

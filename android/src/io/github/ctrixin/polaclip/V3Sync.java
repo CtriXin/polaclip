@@ -188,6 +188,9 @@ public final class V3Sync {
          * {@code directed} = the envelope was targeted at this device.
          */
         default void onControl(String kind, byte[] raw, boolean directed, Sender s) {}
+        default void onControl(String kind, byte[] raw, boolean directed, Sender s, String instanceId) {
+            onControl(kind, raw, directed, s);
+        }
         /** SSE {@code ready} handled and mailbox applied (§18.8.4 T1). */
         default void onReady() {}
         void onChanged();
@@ -437,6 +440,20 @@ public final class V3Sync {
         changed();
     }
 
+    boolean handleRevokedResponse(String roomId, String deviceId, V3Net.Response response) {
+        return response.status == 403 && "revoked".equals(response.error())
+                && wipeRevokedMember(roomId, deviceId, KICKED_NOTICE);
+    }
+
+    private boolean wipeRevokedMember(String roomId, String deviceId, String message) {
+        synchronized (writeLock) {
+            Group g = group;
+            if (g == null || g.isOwner() || !g.roomId.equals(roomId) || !g.deviceId.equals(deviceId)) return false;
+            wipe(message);
+            return true;
+        }
+    }
+
     // ------------------------------------------------------------------ event stream (relay or owner hub)
 
     private void runStream(int gen) {
@@ -485,7 +502,7 @@ public final class V3Sync {
                 if (code != 200) {
                     V3Net.Response r = new V3Net.Response(code, V3Net.readAll(c.getErrorStream(), 8192), new HashMap<>());
                     String err = r.error();
-                    if (code == 403 && "revoked".equals(err)) { wipe(KICKED_NOTICE); return; }
+                    if (handleRevokedResponse(g.roomId, g.deviceId, r)) return;
                     if (code == 401 && "stale_ts".equals(err)) {
                         String st = c.getHeaderField("X-Pola-Server-Ts");
                         if (st != null) try { clock.update(Long.parseLong(st.trim()), System.currentTimeMillis(), System.currentTimeMillis()); } catch (NumberFormatException ignored) {}
@@ -543,7 +560,7 @@ public final class V3Sync {
     }
 
     /** Returns false to end this stream. */
-    private boolean handleEvent(String type, String data, V3Net.Endpoint ep, boolean viaRelay) {
+    boolean handleEvent(String type, String data, V3Net.Endpoint ep, boolean viaRelay) {
         Group g = group;
         if (g == null) return false;
         Map<String, Object> o = V3Crypto.parseObject(data);
@@ -571,10 +588,6 @@ public final class V3Sync {
             }
             case "devices": {
                 updateDevices(o == null ? null : o.get("devices"));
-                if (g.isOwner() && o != null && o.get("left") instanceof String) {
-                    String left = (String) o.get("left");
-                    exec.execute(() -> rotate(left, true));
-                }
                 return true;
             }
             case "mailbox": {
@@ -586,9 +599,10 @@ public final class V3Sync {
                 return true;
             }
             case "revoked": {
-                String reason = o == null ? null : (String) o.get("reason");
+                String reason = o == null ? "" : MiniJson.str(o, "reason", "");
                 if ("closed".equals(reason)) {
                     synchronized (writeLock) {
+                        if (group == null || !group.roomId.equals(g.roomId)) return false;
                         Group c = group.copy();
                         c.relayClosed = true;
                         if (!setGroup(c)) log("relay-closed state could not be persisted");
@@ -598,8 +612,9 @@ public final class V3Sync {
                     changed();
                     return false;
                 }
-                wipe("left".equals(reason) ? "已退出同步组" : KICKED_NOTICE);
-                return false;
+                if (o == null || !g.deviceId.equals(MiniJson.str(o, "device_id", ""))) return true;
+                return !wipeRevokedMember(g.roomId, g.deviceId,
+                        "left".equals(reason) ? "已退出同步组" : KICKED_NOTICE);
             }
             case "pair": {
                 if (g.isOwner() && o != null) exec.execute(() -> handleRelayPair(o, ep));
@@ -655,7 +670,7 @@ public final class V3Sync {
         try {
             V3Net.Response r = ep.get("mailbox");
             if (r.status == 410) { lastActionMessage = "离线过久，需要重新配对"; state = "离线过久，需要重新配对"; changed(); return; }
-            if (r.status == 403 && "revoked".equals(r.error())) { wipe(KICKED_NOTICE); return; }
+            if (handleRevokedResponse(g.roomId, g.deviceId, r)) return;
             Map<String, Object> o = r.json();
             if (r.status != 200 || o == null) return;
             List<V3Crypto.MailboxMsg> msgs = new ArrayList<>();
@@ -691,7 +706,7 @@ public final class V3Sync {
                 g.groupSecret = rk.groupSecret;
                 g.epoch = rk.keyEpoch;
                 g.rosterRev = rk.rosterRev;
-                g.roster = rk.roster;
+                g.roster = new ArrayList<>(rk.roster);
                 changedAny = true;
                 log("rekey applied -> epoch " + g.epoch);
             }
@@ -699,10 +714,19 @@ public final class V3Sync {
             for (V3Crypto.MailboxPlain p : opened) if (p.kind.equals("roster") && p.keyEpoch == g.epoch && p.rosterRev > g.rosterRev && (rs == null || p.rosterRev > rs.rosterRev)) rs = p;
             if (rs != null) {
                 g.rosterRev = rs.rosterRev;
-                g.roster = rs.roster;
+                g.roster = new ArrayList<>(rs.roster);
                 changedAny = true;
             }
             if (changedAny) {
+                if (g.isOwner()) {
+                    g.roster.removeIf(r -> g.revoked.contains(r.deviceId));
+                    for (Member member : g.activeMembers()) {
+                        if (!g.inRoster(member.deviceId)) {
+                            member.revokedAt = nowIso();
+                            if (!g.revoked.contains(member.deviceId)) g.revoked.add(member.deviceId);
+                        }
+                    }
+                }
                 if (!setGroup(g)) log("mailbox-derived credentials could not be persisted");
                 synchronized (probeCache) { probeCache.clear(); }
                 changed();
@@ -755,7 +779,7 @@ public final class V3Sync {
         switch (in.kind) {
             case "pin":
                 if (in.raw.length > PinSyncCore.PIN_MAX_MSG_BYTES) return false;  // §18.2
-                host.onControl(in.kind, in.raw, !e.targetDeviceId.isEmpty(), s);
+                host.onControl(in.kind, in.raw, !e.targetDeviceId.isEmpty(), s, e.instanceId);
                 break;
             case "otp":
                 host.onEphemeral(V3Crypto.str(in.raw), true, Math.max(1, e.ttlSeconds), s);
@@ -933,7 +957,7 @@ public final class V3Sync {
             if (r.status == 200) return new SendResult(Outcome.SENT, ep.prefix.isEmpty() ? "lan_hub" : ROUTE_RELAY, null);
             if (r.isQuota()) return new SendResult(Outcome.QUOTA, ep.prefix.isEmpty() ? "lan_hub" : ROUTE_RELAY, r.quotaLimit());
             if (r.status == 409 && "stale_epoch".equals(r.error())) return new SendResult(Outcome.STALE, ep.prefix.isEmpty() ? "lan_hub" : ROUTE_RELAY, null);
-            if (r.status == 403 && "revoked".equals(r.error())) { wipe(KICKED_NOTICE); return new SendResult(Outcome.FAILED, null, null); }
+            if (handleRevokedResponse(env.roomId, env.senderDeviceId, r)) return new SendResult(Outcome.FAILED, null, null);
             return new SendResult(Outcome.FAILED, ep.prefix.isEmpty() ? "lan_hub" : ROUTE_RELAY, null);
         } catch (IOException e) {
             return new SendResult(Outcome.FAILED, ep.prefix.isEmpty() ? "lan_hub" : ROUTE_RELAY, null);
@@ -954,7 +978,7 @@ public final class V3Sync {
                 return new SendResult(Outcome.QUOTA, null, limit);
             }
             if (r.status == 409 && "stale_epoch".equals(r.error())) return new SendResult(Outcome.STALE, null, null);
-            if (r.status == 403 && "revoked".equals(r.error())) { wipe(KICKED_NOTICE); return new SendResult(Outcome.FAILED, null, null); }
+            if (handleRevokedResponse(env.roomId, env.senderDeviceId, r)) return new SendResult(Outcome.FAILED, null, null);
             log("POST clip -> " + r.status + " " + r.error());
             return new SendResult(Outcome.FAILED, null, null);
         } catch (IOException e) {
@@ -1421,15 +1445,15 @@ public final class V3Sync {
         if (deviceId.equals(g.ownerDeviceId)) { lastActionMessage = "不能断开组主机"; return false; }
         boolean member = false;
         for (Member m : g.activeMembers()) if (m.deviceId.equals(deviceId)) member = true;
-        return member && rotate(deviceId, false);
+        return member && rotate(deviceId);
     }
 
-    private boolean rotate(String id, boolean left) {
+    private boolean rotate(String id) {
         synchronized (writeLock) {
             Group g0 = group;
             if (g0 == null || !g0.isOwner() || g0.epoch >= 0xFFFFFFFFL) return false;
             if (id != null) {
-                if (!left && g0.relay.isEmpty()) {
+                if (g0.relay.isEmpty()) {
                     lastActionMessage = RelayConfig.MISSING_RELAY_NOTICE;
                     changed();
                     return false;
@@ -1454,7 +1478,7 @@ public final class V3Sync {
                 V3Net.Endpoint ep = relayEndpoint(g0);
                 String batch = joinJson(msgs);
                 try {
-                    V3Net.Response r = id != null && !left
+                    V3Net.Response r = id != null
                             ? ep.call("POST", "devices/kick", V3Crypto.utf8("{\"device_id\":\"" + id + "\",\"next_epoch\":" + g.epoch + ",\"mailbox\":[" + batch + "]}"), true)
                             : ep.call("POST", "epoch", V3Crypto.utf8("{\"next_epoch\":" + g.epoch + ",\"mailbox\":[" + batch + "]}"), true);
                     if (r.status != 200) {
@@ -1474,7 +1498,7 @@ public final class V3Sync {
                 return false;
             }
             synchronized (probeCache) { probeCache.clear(); }
-            lastActionMessage = left ? name + " 已退出，组密钥已轮换" : "已断开 " + name + "，组密钥已轮换（epoch " + g.epoch + "）";
+            lastActionMessage = "已断开 " + name + "，组密钥已轮换（epoch " + g.epoch + "）";
         }
         if (!group.relay.isEmpty()) start();         // reconnect with the new epoch's lan_hint
         changed();

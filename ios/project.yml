@@ -20,7 +20,8 @@ targets:
     type: application
     platform: iOS
     sources:
-      - PolaClip
+      - path: PolaClip
+        excludes: [Info.plist]
       - Shared
       - path: PolaClip/PrivacyInfo.xcprivacy
         buildPhase: resources
@@ -44,7 +45,6 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        UIBackgroundModes: [audio]
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -57,9 +57,20 @@ targets:
             UTTypeConformsTo: [public.data]
             UTTypeTagSpecification:
               public.filename-extension: [pcvault]
+    preBuildScripts:
+      - name: Prepare app Info.plist
+        script: |
+          /bin/bash "${SRCROOT}/scripts/prepare-app-info.sh" "${SCRIPT_INPUT_FILE_0}" "${SCRIPT_OUTPUT_FILE_0}" "${SWIFT_ACTIVE_COMPILATION_CONDITIONS}"
+        inputFiles:
+          - $(SRCROOT)/PolaClip/Info.plist
+          - $(SRCROOT)/scripts/prepare-app-info.sh
+        outputFiles:
+          - $(DERIVED_FILE_DIR)/PolaClip-Info.plist
+        basedOnDependencyAnalysis: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.ctrixin.polaclip
+        INFOPLIST_FILE: $(DERIVED_FILE_DIR)/PolaClip-Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_ENTITLEMENTS: PolaClip/PolaClip.entitlements

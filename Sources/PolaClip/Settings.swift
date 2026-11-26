@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import Combine
+import CryptoKit
 import ServiceManagement
 
 /// Every user preference, in the PolaClip preferences domain only.
@@ -12,6 +13,8 @@ final class PolaSettings: ObservableObject {
     static let shared = PolaSettings()
 
     private let d: UserDefaults
+    private let loadNotSecretKey: () throws -> SymmetricKey
+    private var notSecretKey: SymmetricKey?
 
     enum K {
         static let side = "edge.side"
@@ -44,6 +47,7 @@ final class PolaSettings: ObservableObject {
         static let stripMarkdown = "clip.stripMarkdownOnDefaultCopy"
         static let maskSecrets = "privacy.maskSecrets"
         static let notSecretHashes = "privacy.notSecretHashes"
+        static let notSecretTags = "privacy.notSecretTags"
         static let hideFromScreenCapture = ScreenCaptureProtection.defaultsKey
         static let syncSecrets = "privacy.syncSecrets"
         /// PinSync v1 (§18.10): 常用分组同步 default on, 密钥分组同步
@@ -150,19 +154,53 @@ final class PolaSettings: ObservableObject {
 
     // Privacy & groups
     @Published var maskSecrets: Bool { didSet { d.set(maskSecrets, forKey: K.maskSecrets) } }
-    /// Content hashes explicitly marked by the user as "这不是密码", capped at 200.
-    @Published var notSecretHashes: [String] { didSet { d.set(notSecretHashes, forKey: K.notSecretHashes) } }
+    /// Device-local tags for text explicitly marked as "这不是密码", capped at 200.
+    @Published var notSecretTags: [String] { didSet { d.set(notSecretTags, forKey: K.notSecretTags) } }
 
-    func isNotSecret(_ hash: String) -> Bool {
-        !hash.isEmpty && notSecretHashes.contains(hash)
+    private func notSecretTag(_ text: String) -> String? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        if notSecretKey == nil { notSecretKey = try? loadNotSecretKey() }
+        guard let notSecretKey else { return nil }
+        let message = Data(("POLACLIP-NOT-SECRET\n" + value).utf8)
+        return V3.b64u(Data(HMAC<SHA256>.authenticationCode(for: message, using: notSecretKey)))
     }
 
-    func markNotSecret(_ hash: String) {
-        guard !hash.isEmpty, !notSecretHashes.contains(hash) else { return }
-        var next = notSecretHashes
-        next.append(hash)
+    func isNotSecret(_ text: String) -> Bool {
+        guard !notSecretTags.isEmpty, let tag = notSecretTag(text) else { return false }
+        return notSecretTags.contains(tag)
+    }
+
+    @discardableResult
+    func markNotSecret(_ text: String) -> Bool {
+        guard let tag = notSecretTag(text) else { return false }
+        guard !notSecretTags.contains(tag) else { return true }
+        var next = notSecretTags
+        next.append(tag)
         if next.count > 200 { next.removeFirst(next.count - 200) }
-        notSecretHashes = next
+        notSecretTags = next
+        return true
+    }
+
+    static func deviceNotSecretKey(directory: URL, backend: PinboardKeyBackend?) throws -> SymmetricKey {
+        let url = directory.appendingPathComponent("not-secret.key")
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path) {
+            let key = try Data(contentsOf: url)
+            guard key.count == 32 else { throw PinboardVault.VaultError.badKey }
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            if let backend, backend.read() == key || backend.store(key) {
+                try fm.removeItem(at: url)
+            }
+            return SymmetricKey(data: key)
+        }
+        if let key = backend?.read(), key.count == 32 { return SymmetricKey(data: key) }
+        let key = V3.random(32)
+        if backend?.store(key) != true {
+            try PinboardVault(directory: directory, keyBackend: nil).ensureDirectory()
+            try PinboardVault.writeSecure(key, to: url)
+        }
+        return SymmetricKey(data: key)
     }
     /// 防投屏隐身 (default on): every PolaClip window is excluded from screen
     /// sharing / recording. Turn off when controlling this Mac through a
@@ -208,8 +246,14 @@ final class PolaSettings: ObservableObject {
 
     /// `defaults` is injectable so tests use a throwaway suite, never the
     /// app's real preferences.
-    init(defaults: UserDefaults = AppIdentity.defaults) {
+    init(defaults: UserDefaults = AppIdentity.defaults, loadNotSecretKey: (() throws -> SymmetricKey)? = nil) {
         self.d = defaults
+        self.loadNotSecretKey = loadNotSecretKey ?? {
+            let directory = DemoMode.isActive ? DemoMode.live.cacheDir : PinboardVault.defaultDirectory
+            let backend = !DemoMode.isActive && KeychainPinboardKeyBackend.isAvailableForThisProcess
+                ? KeychainPinboardKeyBackend(account: "not-secret-hmac-key") : nil
+            return try Self.deviceNotSecretKey(directory: directory, backend: backend)
+        }
         let d = defaults
         func double(_ k: String, _ def: Double, _ range: ClosedRange<Double>) -> Double {
             guard d.object(forKey: k) != nil else { return def }
@@ -246,7 +290,8 @@ final class PolaSettings: ObservableObject {
         let limit = d.integer(forKey: K.historyLimit)
         historyLimit = limit > 0 ? HistoryLimit.clamp(limit) : HistoryLimit.defaultValue
         maskSecrets = bool(K.maskSecrets, true)
-        notSecretHashes = d.stringArray(forKey: K.notSecretHashes) ?? []
+        d.removeObject(forKey: K.notSecretHashes)
+        notSecretTags = d.stringArray(forKey: K.notSecretTags) ?? []
         hideFromScreenCapture = bool(K.hideFromScreenCapture, ScreenCaptureProtection.defaultHide)
         syncSecrets = bool(K.syncSecrets, false)
         pinSyncCommon = bool(K.pinSyncCommon, true)

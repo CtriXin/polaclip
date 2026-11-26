@@ -88,7 +88,7 @@ final class PolaClipSyncClient: ObservableObject {
     static let temporaryImageTTL: TimeInterval = 10 * 60
     static let expiredImageNotice = "这张临时图片已过期，已自动移出列表"
     static let syncSecretsKey = "syncSecrets"
-    static let outboundSyncEnabledKey = "outboundSyncEnabled"
+    static let outboundSyncEnabledKey = V3SyncEngine.outboundSyncEnabledKey
     static let stripMarkdownKey = "stripMarkdown"
     static let deviceNameKey = "customDeviceName"
     static let userRelayKey = "v3.defaultRelayURL"
@@ -128,7 +128,11 @@ final class PolaClipSyncClient: ObservableObject {
             self?.devices = peers.map { Device(id: $0.deviceID, name: $0.name, platform: $0.platform, connected_at: nil, lanDirect: $0.lanURL != nil) }
         }.store(in: &bag)
         engine.$state.sink { [weak self] s in self?.connected = s == .connected }.store(in: &bag)
-        engine.$stopReason.sink { [weak self] r in self?.authProblem = r }.store(in: &bag)
+        engine.$stopReason.sink { [weak self] reason in
+            guard let self else { return }
+            self.authProblem = reason
+            if reason != nil { self.clearLocalHistory() }
+        }.store(in: &bag)
         engine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
         engine.onText = { [weak self] text, s in self?.ingest(kind: "text", text: text, image: nil, mime: nil, sender: s) }
         engine.onImage = { [weak self] data, mime, s in self?.ingest(kind: "image", text: nil, image: data, mime: mime, sender: s) }
@@ -252,7 +256,12 @@ final class PolaClipSyncClient: ObservableObject {
 
     /// Leaves the group (`POST devices/leave`) and deletes every local key (§6.6, §12).
     func unpair() {
+        clearLocalHistory()
         Task { await engine.leave() }
+    }
+
+    private func clearLocalHistory() {
+        PolaClipSharedStore.wipe()
         clips.removeAll()
         imageCache.clearAll()
         burnOTP()
@@ -450,10 +459,21 @@ final class PolaClipSyncClient: ObservableObject {
         }
     }
 
+    nonisolated static let concealedPasteboardType = "org.nspasteboard.ConcealedType"
+
+    @MainActor
+    static func isConcealed(_ pasteboard: UIPasteboard) -> Bool {
+        pasteboard.contains(pasteboardTypes: [concealedPasteboardType])
+    }
+
     nonisolated static func writePasteboard(text: String, expiresAfter ttl: TimeInterval?) {
         var options: [UIPasteboard.OptionsKey: Any] = [.localOnly: true]
-        if let ttl { options[.expirationDate] = Date().addingTimeInterval(ttl) }
-        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: options)
+        var item: [String: Any] = [UTType.utf8PlainText.identifier: text]
+        if let ttl {
+            options[.expirationDate] = Date().addingTimeInterval(ttl)
+            item[concealedPasteboardType] = Data()
+        }
+        UIPasteboard.general.setItems([item], options: options)
     }
 
     #if DEBUG

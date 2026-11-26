@@ -199,8 +199,27 @@ final class CrossSync: ObservableObject {
         var live: Int
         var deletions: Int
         var quarantined: [PinSyncCore.Item]
+        var heldFloorC: Int64
+        var heldFloorK: Int64
     }
     @Published private(set) var pinGate: PinGate?
+
+    private struct PinBatchKey: Hashable {
+        let sender: String
+        let instance: String
+    }
+    private struct PinBatch {
+        var count = 0
+        var overflow = false
+        var state = PinSyncCore.State()
+        var wantG = Set<String>()
+        var wantI = Set<String>()
+        var timeout: Task<Void, Never>?
+    }
+    private var pinBatches: [PinBatchKey: PinBatch] = [:]
+    private var pinSendTask: Task<Void, Never>?
+    /// Captures outbound bodies at the transport boundary in tests.
+    var pinSendOverride: ((Data, String?) -> Void)?
 
     private var pinSentState = PinSyncCore.State()   // what peers last heard
     private var pinPeerK = Set<String>()             // devices whose digest lists "k"
@@ -333,7 +352,7 @@ final class CrossSync: ObservableObject {
     }
 
     /// §6.4: wipe every group secret (kicked / left / dissolved).
-    func wipeGroup(message: String?) {
+    func wipeGroup(message: String?, wipeSecretPins: Bool = true) {
         stop()
         group = nil
         V3SecureStore.wipe(directory: tokenDirectory, keychain: useKeychain)
@@ -348,7 +367,7 @@ final class CrossSync: ObservableObject {
         // §18: a kicked device loses the secret scope it was opted into.
         if ud.bool(forKey: PolaSettings.K.pinSyncSecrets) {
             ud.set(false, forKey: PolaSettings.K.pinSyncSecrets)
-            Task { @MainActor in (pinboardOverride ?? Pinboard.shared).wipeSecretScope() }
+            if wipeSecretPins { Task { @MainActor in (pinboardOverride ?? Pinboard.shared).wipeSecretScope() } }
         }
         pinPeerK.removeAll()
         pinSentState = PinSyncCore.State()
@@ -389,6 +408,7 @@ final class CrossSync: ObservableObject {
         healthTask?.cancel(); healthTask = nil
         pinDebounce?.cancel(); pinDebounce = nil
         pinDigestTask?.cancel(); pinDigestTask = nil
+        resetPinTransport()
         hub?.stop(); hub = nil
         lanAdvertiser?.stop(); lanAdvertiser = nil
         lanListenURL = ""
@@ -536,10 +556,8 @@ final class CrossSync: ObservableObject {
                     var body = Data()
                     for try await b in bytes { body.append(b); if body.count > 4096 { break } }
                     let err = V3.parseObject(body)?["error"] as? String
-                    if code == 403 && err == "revoked" {
-                        wipeGroup(message: "已被移出该组，需要重新配对")
-                        return
-                    }
+                    guard runGeneration == gen else { return }
+                    if handleRevokedHTTP(status: code, error: err, deviceID: ep.deviceID) { return }
                     if code == 401 && err == "stale_ts", let st = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Pola-Server-Ts").flatMap({ Int64($0) }) {
                         clock.update(serverTs: st, sent: Date(), received: Date())
                         authFailures += 1
@@ -585,7 +603,7 @@ final class CrossSync: ObservableObject {
     }
 
     /// Returns false to end this stream (reconnect / stop decided by caller).
-    private func handleStreamEvent(_ ev: V3SSEEvent, endpoint ep: V3Endpoint, viaRelay: Bool) async -> Bool {
+    func handleStreamEvent(_ ev: V3SSEEvent, endpoint ep: V3Endpoint, viaRelay: Bool) async -> Bool {
         guard let g = group else { return false }
         let o = V3.parseObject(ev.data)
         switch ev.type {
@@ -607,7 +625,8 @@ final class CrossSync: ObservableObject {
             if g.isOwner, viaRelay, let e = V3.parseEnvelope(ev.data) { hub?.publish(envelope: e, from: e.senderDeviceID) }
         case "devices":
             updateDevices(o?["devices"], viaRelay: viaRelay)
-            if g.isOwner, let left = o?["left"] as? String { memberLeft(left) }
+            // devices.left is unauthenticated relay metadata. Never mutate the
+            // owner's signed roster from it.
         case "mailbox":
             let before = g.epoch
             await fetchMailbox(ep)
@@ -626,7 +645,13 @@ final class CrossSync: ObservableObject {
                 crossNetworkUnavailable = true
                 return false
             case .wipeSelf(let reason):
-                wipeGroup(message: reason == "left" ? "已退出同步组" : "已被移出该组，需要重新配对")
+                let message: String
+                switch reason {
+                case "closed": message = "中继已关闭此组，需要重新配对"
+                case "left": message = "已退出同步组"
+                default: message = "已被移出该组，需要重新配对"
+                }
+                wipeGroup(message: message, wipeSecretPins: reason != "left" && reason != "closed")
                 return false
             }
         case "pair":
@@ -642,10 +667,18 @@ final class CrossSync: ObservableObject {
     enum RevokedVerdict: Equatable { case ignore, roomClosed, wipeSelf(reason: String) }
 
     static func revokedVerdict(isOwner: Bool, reason: String?, deviceID: String?, selfID: String) -> RevokedVerdict {
-        if reason == "closed" { return .roomClosed }
+        if reason == "closed" { return isOwner ? .roomClosed : .wipeSelf(reason: "closed") }
         if isOwner { return .ignore }
         guard deviceID == selfID else { return .ignore }
         return .wipeSelf(reason: reason ?? "kicked")
+    }
+
+    @discardableResult
+    func handleRevokedHTTP(status: Int, error: String?, deviceID: String) -> Bool {
+        guard status == 403, error == "revoked", let g = group,
+              g.deviceID == deviceID, !g.isOwner else { return false }
+        wipeGroup(message: "已被移出该组，需要重新配对")
+        return true
     }
 
     private func updateDevices(_ raw: Any?, viaRelay: Bool) {
@@ -689,7 +722,8 @@ final class CrossSync: ObservableObject {
         do {
             let r = try await ep.call("GET", "mailbox")
             if r.status == 410 { lastActionMessage = "离线过久，需要重新配对"; state = .error("离线过久，需要重新配对"); return }
-            if r.status == 403 && r.error == "revoked" { wipeGroup(message: "已被移出该组，需要重新配对"); return }
+            if handleRevokedHTTP(status: r.status, error: r.error, deviceID: ep.deviceID) { return }
+            guard group?.roomID == g.roomID, group?.deviceID == g.deviceID else { return }
             guard r.status == 200, let arr = r.json?["messages"] as? [Any] else { return }
             applyMailbox(arr.compactMap(V3.MailboxMsg.from), wrapKey: wrap)
         } catch { logDiag("mailbox fetch failed: \(error.localizedDescription)") }
@@ -698,6 +732,7 @@ final class CrossSync: ObservableObject {
     /// Applies the newest rekey, then a newer roster for the resulting epoch.
     func applyMailbox(_ msgs: [V3.MailboxMsg], wrapKey: Data) {
         guard var g = group else { return }
+        let previousEpoch = g.epoch
         let opened: [V3.MailboxPlain] = msgs.compactMap { m in
             guard m.roomID == g.roomID, m.deviceID == g.deviceID, let pt = try? m.open(wrapKey: wrapKey) else { return nil }
             return V3.checkMailboxPlain(m, plaintext: pt, ownerID: g.ownerDeviceID, selfID: g.deviceID)
@@ -715,9 +750,34 @@ final class CrossSync: ObservableObject {
             g.roster = rs.roster
         }
         if g != group {
+            if g.isOwner {
+                // A relay kick can commit before the owner persists locally.
+                // The authenticated owner mailbox recovers the roster and also
+                // revokes the removed members' local hub credentials.
+                let active = Set(g.roster.map(\.deviceID))
+                let now = ISO8601DateFormatter().string(from: Date())
+                for ix in g.members.indices {
+                    let id = g.members[ix].deviceID
+                    guard !active.contains(id) || g.revoked.contains(id) || g.members[ix].revokedAt != nil else { continue }
+                    if g.members[ix].revokedAt == nil { g.members[ix].revokedAt = now }
+                    if !g.revoked.contains(id) { g.revoked.append(id) }
+                    g.hubRekey[id] = nil
+                    g.hubRoster[id] = nil
+                }
+                g.roster.removeAll { g.revoked.contains($0.deviceID) }
+                if g.epoch != previousEpoch {
+                    let msgs = mailboxBatch(g, kind: "rekey", groupSecret: g.groupSecret, includeOwner: false)
+                    g.hubRekey = Dictionary(uniqueKeysWithValues: msgs.map { ($0.deviceID, $0.json) })
+                    g.hubRoster = [:]
+                }
+            }
             group = g
             persist()
-            hub?.update(context: hubContext(g)!)
+            if g.epoch != previousEpoch {
+                resetPinTransport()
+                sendPinDigest()
+            }
+            if let context = hubContext(g) { hub?.update(context: context) }
             probeCache.removeAll()
             rebuildOnline()
         }
@@ -749,7 +809,7 @@ final class CrossSync: ObservableObject {
             return
         }
         guard replay.accept(sender: e.senderDeviceID, instance: e.instanceID, seq: e.seq) else { return }  // §4.6-4
-        if h.kind == "pin" { handlePin(raw, from: e.senderDeviceID); return }          // §18: never reaches the feed
+        if h.kind == "pin" { handlePin(raw, from: e.senderDeviceID, instance: e.instanceID); return }          // §18: never reaches the feed
         if blockedDeviceIDs().contains(e.senderDeviceID) { return }
         guard !dedup.seen(kind: h.kind, sha256: h.sha256) else { return }               // §4.4
         let r = g.roster.first { $0.deviceID == e.senderDeviceID }
@@ -935,7 +995,7 @@ final class CrossSync: ObservableObject {
             case 409 where r.error == "stale_epoch":
                 return .stale
             case 403 where r.error == "revoked":
-                wipeGroup(message: "已被移出该组，需要重新配对")
+                handleRevokedHTTP(status: r.status, error: r.error, deviceID: ep.deviceID)
                 return .failed
             default:
                 logDiag("POST clip → \(r.status) \(r.error ?? "")")
@@ -979,27 +1039,78 @@ final class CrossSync: ObservableObject {
     var pinSecretOn: Bool { ud.bool(forKey: PolaSettings.K.pinSyncSecrets) }
     var pinSyncActive: Bool { isEnabled && group != nil && (pinCommonOn || pinSecretOn) }
 
-    /// Sends one PinSync message body on the dedicated control path —
-    /// ephemeral inner `kind:"pin"`, `ttl:60`, never touching the clipboard
-    /// path: no `lastSentSHA`, no ClipStore, no feed/history (§18.2).
-    private func sendPin(body: Data, target: String? = nil) async {
-        guard pinSyncActive, let g = group else { return }
+    private var pinOutboundOn: Bool {
+        pinSyncActive && (ud.object(forKey: PolaSettings.K.outboundSync) == nil || ud.bool(forKey: PolaSettings.K.outboundSync))
+    }
+
+    private func resetPinTransport() {
+        pinSendTask?.cancel()
+        pinSendTask = nil
+        for batch in pinBatches.values { batch.timeout?.cancel() }
+        pinBatches.removeAll()
+        pinPeerK.removeAll()
+        pinIndexCooldown.removeAll()
+        pinSeenOnline.removeAll()
+    }
+
+    /// Serialize complete outbound batches so their `more` frames cannot interleave.
+    private func queuePin(_ bodies: [Data], target: String? = nil) {
+        guard pinOutboundOn else { return }
+        let previous = pinSendTask
+        let generation = runGeneration
+        pinSendTask = Task { [weak self] in
+            await previous?.value
+            guard let self, !Task.isCancelled, self.runGeneration == generation else { return }
+            for body in bodies {
+                guard !Task.isCancelled, self.runGeneration == generation else { return }
+                await self.sendPin(body: body, target: target)
+            }
+        }
+    }
+
+    private func canSendPin(_ msg: (type: String, object: [String: Any]), target: String?) -> Bool {
+        guard pinOutboundOn, !Task.isCancelled else { return false }
+        let canSendSecret = pinSecretOn && (target.map(pinPeerK.contains) ?? false)
+        switch msg.type {
+        case "digest":
+            let scopes = msg.object["sc"] as? [String: Any]
+            return (pinSecretOn || scopes?["k"] == nil) && (pinCommonOn || scopes?["c"] == nil)
+        case "index":
+            return msg.object["s"] as? String == PinSyncCore.scopeSecret ? canSendSecret : pinCommonOn
+        case "delta":
+            let state = PinSyncCore.decodeState(msg.object)
+            if !canSendSecret, state.floorK > 0 || state.i.contains(where: \.secret) { return false }
+            if !pinCommonOn, state.floorC > 0 || !state.g.isEmpty || state.i.contains(where: { !$0.secret }) { return false }
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Routes an ephemeral PinSync envelope without touching clipboard state.
+    private func sendPin(body: Data, target: String?) async {
+        guard let msg = PinSyncCore.parseBody(body), canSendPin(msg, target: target), let g = group else { return }
         guard Date() >= pinBackoffUntil else { return }
         pinRate = pinRate.filter { Date().timeIntervalSince($0) < 60 }
         guard pinRate.count < 12 else { return }
+        if let pinSendOverride { pinSendOverride(body, target); return }
         guard let env = try? makeEnvelope(kind: "pin", mime: nil, raw: body, target: target, ttl: 60) else { return }
         pinRate.append(Date())
+        let peers = await probedPeers(target: target)
         let wire = env.marshal()
-        for p in await probedPeers(target: target) { _ = await Self.postDirect(body: wire, to: p.url, endpoint: p.ep) }
+        func canContinue() -> Bool {
+            group?.roomID == g.roomID && group?.epoch == g.epoch && canSendPin(msg, target: target)
+        }
+        for p in peers {
+            guard canContinue() else { return }
+            _ = await Self.postDirect(body: wire, to: p.url, endpoint: p.ep)
+        }
+        guard canContinue() else { return }
         if g.isOwner { hub?.publish(envelope: env, from: g.deviceID) }
-        if !g.relay.isEmpty && !g.relayClosed, let ep = relayEndpoint(g) {
-            if let r = try? await ep.call("POST", "clip", body: wire, timeout: 30), r.status == 429 {
-                pinBackoffUntil = Date().addingTimeInterval(120)   // §18.12 429 backoff
-            }
-        } else if !g.isOwner, let ep = hubEndpoint(g) {
-            if let r = try? await ep.call("POST", "clip", body: wire, timeout: 30), r.status == 429 {
-                pinBackoffUntil = Date().addingTimeInterval(120)
-            }
+        let endpoint = !g.relay.isEmpty && !g.relayClosed ? relayEndpoint(g) : (g.isOwner ? nil : hubEndpoint(g))
+        if let ep = endpoint, let r = try? await ep.call("POST", "clip", body: wire, timeout: 30) {
+            if r.status == 429 { pinBackoffUntil = Date().addingTimeInterval(120) }
+            handleRevokedHTTP(status: r.status, error: r.error, deviceID: ep.deviceID)
         }
     }
 
@@ -1017,9 +1128,9 @@ final class CrossSync: ObservableObject {
 
     /// §18.11: digest on SSE ready / device online / every 30 min.
     func sendPinDigest() {
-        guard pinSyncActive else { return }
+        guard pinOutboundOn else { return }
         let body = pinDigestBody()
-        Task { await sendPin(body: Data(body.utf8)) }
+        queuePin([Data(body.utf8)])
     }
 
     private func startPinDigestLoop() {
@@ -1035,40 +1146,37 @@ final class CrossSync: ObservableObject {
 
     /// Pinboard local-mutation hook: the delta is debounced 800 ms (§18.11).
     func pinLocalEdit() {
-        guard pinSyncActive else { return }
+        guard pinOutboundOn else { return }
         pinDebounce?.cancel()
         pinDebounce = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
             guard !Task.isCancelled, let self else { return }
-            await self.sendPinDelta()
+            self.sendPinDelta()
         }
     }
 
-    /// Records in `cur` whose (rev, by, del) tuple differs from `old`.
+    /// Records whose full version differs from the last advertised version.
     static func pinDiff(cur: PinSyncCore.State, old: PinSyncCore.State) -> PinSyncCore.State {
         let og = Dictionary(old.g.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let oi = Dictionary(old.i.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var d = PinSyncCore.State()
-        d.g = cur.g.filter { r in og[r.id].map { $0.rev != r.rev || $0.by != r.by || $0.del != r.del } ?? true }
-        d.i = cur.i.filter { r in oi[r.id].map { $0.rev != r.rev || $0.by != r.by || $0.del != r.del } ?? true }
-        return d
+        return PinSyncCore.State(
+            g: cur.g.filter { r in og[r.id].map { $0.rev != r.rev || $0.by != r.by || PinSyncCore.contentHash($0) != PinSyncCore.contentHash(r) } ?? true },
+            i: cur.i.filter { r in oi[r.id].map { $0.rev != r.rev || $0.by != r.by || PinSyncCore.contentHash($0) != PinSyncCore.contentHash(r) } ?? true },
+            floorC: cur.floorC > old.floorC ? cur.floorC : 0, floorK: cur.floorK > old.floorK ? cur.floorK : 0)
     }
 
-    private func sendPinDelta() async {
-        guard pinSyncActive else { return }
+    private func sendPinDelta() {
+        guard pinOutboundOn else { return }
         let cur = pinboard.syncState()
         let diff = Self.pinDiff(cur: cur, old: pinSentState)
-        guard !diff.g.isEmpty || !diff.i.isEmpty else { return }
-        // Scope "c" records are broadcast; "k" records go only to peers that
-        // advertised "k" in their own digest (§18.10).
         let cItems = diff.i.filter { !$0.secret }
-        let kItems = diff.i.filter { $0.secret }
-        if pinCommonOn {
-            for body in PinSyncCore.chunkDelta(g: diff.g, i: cItems) { await sendPin(body: body) }
+        let kItems = diff.i.filter(\.secret)
+        if pinCommonOn, !diff.g.isEmpty || !cItems.isEmpty || diff.floorC > 0 {
+            queuePin(PinSyncCore.chunkDelta(g: diff.g, i: cItems, floorC: cur.floorC))
         }
-        if pinSecretOn, !kItems.isEmpty {
-            for peer in pinPeerK {
-                for body in PinSyncCore.chunkDelta(g: [], i: kItems) { await sendPin(body: body, target: peer) }
+        if pinSecretOn, !kItems.isEmpty || diff.floorK > 0 {
+            for peer in pinPeerK.intersection(Set(otherDevices.compactMap(\.deviceID))) {
+                queuePin(PinSyncCore.chunkDelta(g: [], i: kItems, floorK: cur.floorK, peerK: true), target: peer)
             }
         }
         pinSentState = cur
@@ -1076,99 +1184,158 @@ final class CrossSync: ObservableObject {
 
     // MARK: Incoming PinSync
 
-    private func handlePin(_ raw: Data, from sender: String) {
+    func handlePin(_ raw: Data, from sender: String, instance: String) {
         guard pinSyncActive, let msg = PinSyncCore.parseBody(raw) else { return }
         switch msg.type {
         case "digest": handlePinDigest(msg.object, from: sender)
         case "index": handlePinIndex(msg.object, from: sender)
-        case "delta": handlePinDelta(msg.object, from: sender)
+        case "delta": handlePinDelta(msg.object, key: PinBatchKey(sender: sender, instance: instance))
         default: break
         }
     }
 
     private func handlePinDigest(_ o: [String: Any], from sender: String) {
         guard let sc = o["sc"] as? [String: Any] else { return }
-        if sc[PinSyncCore.scopeSecret] != nil { pinPeerK.insert(sender) }
+        if sc[PinSyncCore.scopeSecret] is [String: Any] { pinPeerK.insert(sender) }
+        else { pinPeerK.remove(sender) }
+        guard pinOutboundOn else { return }
         let s = pinboard.syncState()
         for scope in [PinSyncCore.scopeCommon, PinSyncCore.scopeSecret]
         where scope == PinSyncCore.scopeCommon ? pinCommonOn : pinSecretOn {
             guard let ent = sc[scope] as? [String: Any], let h = ent["h"] as? String else { continue }
-            guard PinSyncCore.digest(s, scope: scope).h != h else { continue }
+            let digest = PinSyncCore.digest(s, scope: scope)
+            guard digest.h != h || V3.int(ent["n"]) != Int64(digest.n) else { continue }
             let key = "\(sender)\t\(scope)"
             if let t = pinIndexCooldown[key], Date().timeIntervalSince(t) < 30 { continue }
             pinIndexCooldown[key] = Date()
-            let body = PinSyncCore.indexMessage(s, scope: scope)
-            Task { await sendPin(body: Data(body.utf8), target: sender) }
+            queuePin([Data(PinSyncCore.indexMessage(s, scope: scope).utf8)], target: sender)
         }
     }
 
-    private static func indexTuple(_ a: [Any]) -> (id: String, rev: Int64, by: String, del: Bool)? {
-        guard a.count == 4, let id = a[0] as? String, let rev = V3.int(a[1]),
-              let by = a[2] as? String, let del = V3.int(a[3]) else { return nil }
-        return (id, rev, by, del != 0)
+    private struct PinVersion {
+        var rev: Int64
+        var by: String
+        var ch: String
+        func newer(than other: PinVersion) -> Bool {
+            PinSyncCore.newer(revA: rev, byA: by, chA: ch, revB: other.rev, byB: other.by, chB: other.ch)
+        }
     }
 
     private func handlePinIndex(_ o: [String: Any], from sender: String) {
-        guard let (scope, gT, iT) = PinSyncCore.indexEntries(o) else { return }
-        if scope == PinSyncCore.scopeCommon && !pinCommonOn { return }
-        if scope == PinSyncCore.scopeSecret && !pinSecretOn { return }
+        guard pinOutboundOn, let (scope, groupTuples, itemTuples, advertisedFloor) = PinSyncCore.indexEntries(o) else { return }
+        let secret = scope == PinSyncCore.scopeSecret
+        guard secret ? pinSecretOn && pinPeerK.contains(sender) : pinCommonOn else { return }
         let s = pinboard.syncState()
-        var peerG: [String: (Int64, String, Bool)] = [:]
-        var peerI: [String: (Int64, String, Bool)] = [:]
-        for t in gT { if let x = Self.indexTuple(t) { peerG[x.id] = (x.rev, x.by, x.del) } }
-        for t in iT { if let x = Self.indexTuple(t) { peerI[x.id] = (x.rev, x.by, x.del) } }
-        var send = PinSyncCore.State()
-        var wantG: [String] = [], wantI: [String] = []
-        if scope == PinSyncCore.scopeCommon {
-            for r in s.g {
-                if let p = peerG[r.id] {
-                    if PinSyncCore.newer(revA: r.rev, byA: r.by, revB: p.0, byB: p.1) { send.g.append(r) }
-                    else if r.rev != p.0 || r.by != p.1 || r.del != p.2 { wantG.append(r.id) }
-                } else { send.g.append(r) }
+        let latest = Pinboard.nowMS() + PinSyncCore.futureSkewMS
+        let remoteFloor = advertisedFloor <= latest ? max(0, advertisedFloor) : 0
+        let localFloor = s.floor(scope)
+        let floor = max(localFloor, remoteFloor)
+
+        func diff<Record>(_ records: [Record], tuples: [[Any]], id: KeyPath<Record, String>,
+                          version: (Record) -> PinVersion) -> ([Record], [String]) {
+            var peer: [String: PinVersion] = [:]
+            for t in tuples {
+                guard t.count == 4 || t.count == 5, let key = t[0] as? String, PinSyncCore.isUUID(key),
+                      let rev = V3.int(t[1]), rev > floor, rev <= latest,
+                      let by = t[2] as? String, V3.isHex32(by),
+                      let deleted = V3.int(t[3]), deleted == 0 || deleted == 1 else { continue }
+                let ch = t.count == 5 ? t[4] as? String : ""
+                guard let ch, ch.isEmpty || V3.b64uDecode(ch, length: 32) != nil else { continue }
+                let candidate = PinVersion(rev: rev, by: by, ch: ch)
+                if peer[key].map({ candidate.newer(than: $0) }) ?? true { peer[key] = candidate }
+            }
+            var push: [Record] = [], want = Set(peer.keys)
+            for record in records {
+                let local = version(record)
+                guard local.rev > floor else { continue }
+                let key = record[keyPath: id]
+                if let remote = peer[key] {
+                    if !remote.newer(than: local) { want.remove(key) }
+                    if local.newer(than: remote) { push.append(record) }
+                } else {
+                    push.append(record)
+                }
+            }
+            return (push, want.sorted())
+        }
+
+        let (groups, wantG) = diff(secret ? [] : s.g, tuples: groupTuples, id: \.id) {
+            PinVersion(rev: $0.rev, by: $0.by, ch: PinSyncCore.contentHash($0))
+        }
+        let (items, wantI) = diff(s.i.filter { $0.secret == secret }, tuples: itemTuples, id: \.id) {
+            PinVersion(rev: $0.rev, by: $0.by, ch: PinSyncCore.contentHash($0))
+        }
+        guard !groups.isEmpty || !items.isEmpty || !wantG.isEmpty || !wantI.isEmpty || localFloor > remoteFloor else { return }
+        queuePin(PinSyncCore.chunkDelta(g: groups, i: items, wantG: wantG, wantI: wantI,
+                                       floorC: secret ? 0 : localFloor, floorK: secret ? localFloor : 0,
+                                       peerK: secret), target: sender)
+    }
+
+    private func handlePinDelta(_ o: [String: Any], key: PinBatchKey) {
+        guard let more = V3.bool(o["more"]) else { return }
+        // Only one unfinished batch per sender process, with a bound on
+        // simultaneous processes as well as a bound on each batch.
+        guard pinBatches[key] != nil || pinBatches.count < PinSyncCore.maxBatchMessages else { return }
+        var batch = pinBatches.removeValue(forKey: key) ?? PinBatch()
+        batch.timeout?.cancel()
+        if batch.count >= PinSyncCore.maxBatchMessages {
+            batch = PinBatch(count: PinSyncCore.maxBatchMessages, overflow: true)
+        } else {
+            let incoming = PinSyncCore.decodeState(o)
+            let now = Pinboard.nowMS() + PinSyncCore.futureSkewMS
+            batch.count += 1
+            batch.state.g.append(contentsOf: incoming.g)
+            batch.state.i.append(contentsOf: incoming.i)
+            if incoming.floorC <= now { batch.state.floorC = max(batch.state.floorC, incoming.floorC) }
+            if incoming.floorK <= now { batch.state.floorK = max(batch.state.floorK, incoming.floorK) }
+            if let want = o["want"] as? [String: Any] {
+                batch.wantG.formUnion(want["g"] as? [String] ?? [])
+                batch.wantI.formUnion(want["i"] as? [String] ?? [])
             }
         }
-        for r in s.i where r.secret == (scope == PinSyncCore.scopeSecret) {
-            if let p = peerI[r.id] {
-                if PinSyncCore.newer(revA: r.rev, byA: r.by, revB: p.0, byB: p.1) { send.i.append(r) }
-                else if r.rev != p.0 || r.by != p.1 || r.del != p.2 { wantI.append(r.id) }
-            } else { send.i.append(r) }
+        if !more {
+            if !batch.overflow { applyPinBatch(batch, sender: key.sender) }
+            return
         }
-        for (id, _) in peerG where !s.g.contains(where: { $0.id == id }) { wantG.append(id) }
-        for (id, _) in peerI where !s.i.contains(where: { $0.id == id }) { wantI.append(id) }
-        for body in PinSyncCore.chunkDelta(g: send.g, i: send.i, wantG: wantG, wantI: wantI) {
-            Task { await sendPin(body: body, target: sender) }
+        batch.timeout = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 30_000_000_000) }
+            catch { return }
+            guard let self, let expired = self.pinBatches.removeValue(forKey: key), !expired.overflow else { return }
+            self.applyPinBatch(expired, sender: key.sender)
         }
+        pinBatches[key] = batch
     }
 
-    private func handlePinDelta(_ o: [String: Any], from sender: String) {
-        var inc = PinSyncCore.decodeState(o)
-        if !pinCommonOn { inc.g = []; inc.i = inc.i.filter { $0.secret } }
+    private func applyPinBatch(_ batch: PinBatch, sender: String) {
+        guard pinSyncActive else { return }
+        var inc = batch.state
+        if !pinCommonOn { inc.g = []; inc.i = inc.i.filter(\.secret); inc.floorC = 0 }
+        let before = pinboard.syncState()
         let res = pinboard.mergeSync(inc, kEnabled: pinSecretOn)
-        pinSentState = pinboard.syncState()
+        // Keep unsent local edits visible to the next proactive diff.
+        if pinSentState == before { pinSentState = res.state }
         if res.triggered {
             pinGate = PinGate(senderName: group?.name(of: sender) ?? "设备",
-                              live: res.live, deletions: res.deletions, quarantined: res.quarantined)
+                              live: res.live, deletions: res.deletions, quarantined: res.quarantined,
+                              heldFloorC: res.heldFloorC, heldFloorK: res.heldFloorK)
         }
-        // A `want` list asks for the full records behind index ids.
-        guard let want = o["want"] as? [String: Any] else { return }
-        let s = pinboard.syncState()
-        var wg = ((want["g"] as? [String]) ?? []).compactMap { id in s.g.first { $0.id == id } }
-        var wi = ((want["i"] as? [String]) ?? []).compactMap { id in s.i.first { $0.id == id } }
-        if !pinCommonOn { wg = []; wi = wi.filter { $0.secret } }
-        if !pinSecretOn || !pinPeerK.contains(sender) { wi = wi.filter { !$0.secret } }
+        guard pinOutboundOn else { return }
+        let s = res.state
+        let peerK = pinSecretOn && pinPeerK.contains(sender)
+        let wg = pinCommonOn ? s.g.filter { batch.wantG.contains($0.id) } : []
+        let wi = s.i.filter { batch.wantI.contains($0.id) && ($0.secret ? peerK : pinCommonOn) }
         guard !wg.isEmpty || !wi.isEmpty else { return }
-        for body in PinSyncCore.chunkDelta(g: wg, i: wi) { Task { await sendPin(body: body, target: sender) } }
+        queuePin(PinSyncCore.chunkDelta(g: wg, i: wi, peerK: peerK), target: sender)
     }
 
-    /// §18.9 gate decision: 应用 merges the held-back tombstones through the
-    /// unchecked merge path; 忽略并恢复 keeps the state mergeSync installed.
+    /// Apply the confirmed floor and explicit deletions together.
     func resolvePinGate(_ apply: Bool) {
         guard let gate = pinGate else { return }
         pinGate = nil
         guard apply else { return }
-        var inc = PinSyncCore.State()
-        inc.i = gate.quarantined
-        let (merged, _) = PinSyncCore.merge(pinboard.syncState(), inc, nowMS: Pinboard.nowMS(), kEnabled: true)
+        let inc = PinSyncCore.State(i: pinCommonOn ? gate.quarantined : gate.quarantined.filter(\.secret),
+                                    floorC: pinCommonOn ? gate.heldFloorC : 0, floorK: gate.heldFloorK)
+        let (merged, _) = PinSyncCore.merge(pinboard.syncState(), inc, nowMS: Pinboard.nowMS(), kEnabled: pinSecretOn)
         pinboard.applySync(PinSyncCore.normalize(merged))
         pinSentState = pinboard.syncState()
     }
@@ -1617,8 +1784,10 @@ final class CrossSync: ObservableObject {
         hub?.notifyMailbox(deviceIDs: msgs.map(\.deviceID), epoch: g.epoch, rosterRev: g.rosterRev)
         probeCache.removeAll()
         lastActionMessage = left ? "\(name) 已退出，组密钥已轮换" : "已断开 \(name)，组密钥已轮换（epoch \(g.epoch)）"
+        resetPinTransport()
         if !g.relay.isEmpty { startStream(runGeneration) }   // reconnect with the new epoch's lan_hint
         rebuildOnline()
+        sendPinDigest()
         return true
     }
 

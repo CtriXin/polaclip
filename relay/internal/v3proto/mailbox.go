@@ -6,6 +6,9 @@ import (
 	"strconv"
 )
 
+// MaxMailboxCiphertext is the maximum decoded mailbox ciphertext size.
+const MaxMailboxCiphertext = 16 << 10
+
 // MailboxMsg is the §6.5 per-device owner→device control message.
 type MailboxMsg struct {
 	V          int    `json:"v"`
@@ -48,7 +51,7 @@ func (m *MailboxMsg) Validate() error {
 	if _, err := DecodeB64u(m.Nonce, 12); err != nil {
 		return bad("nonce")
 	}
-	if ct, err := DecodeB64u(m.Ciphertext, -1); err != nil || len(ct) < 16 || len(ct) > 256<<10 {
+	if ct, err := DecodeB64u(m.Ciphertext, -1); err != nil || len(ct) < 16 || len(ct) > MaxMailboxCiphertext {
 		return bad("ciphertext")
 	}
 	return nil

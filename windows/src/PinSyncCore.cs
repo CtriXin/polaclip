@@ -19,6 +19,7 @@ namespace PolaClip
         public const int MaxItems = 400;
         public const int MaxGroups = 12;
         public const int MaxTombstones = 500;
+        public const int MaxBatchMessages = 64;
         public const int MaxItemTextBytes = 65536;
         public const int MaxTitleBytes = 256;
         public const int MaxGroupNameBytes = 64;
@@ -43,7 +44,9 @@ namespace PolaClip
         public const string VaultKDF = "PBKDF2-SHA256";
         public const string VaultAAD = "PCVAULT1";
         public const int VaultIter = 600000;
-        public const int VaultMaxIter = 10000000;
+        public const int VaultMinPassphraseLen = 8;
+        public const int VaultMaxIter = 2000000;
+        public const long VaultMaxFileBytes = 64L * 1024 * 1024;
 
         // Drop reasons (§18.5).
         public const string DropInvalid = "invalid";
@@ -124,12 +127,14 @@ namespace PolaClip
         {
             public List<Group> G = new List<Group>();
             public List<Item> I = new List<Item>();
+            public long Fc, Fk;
 
             public State Clone()
             {
                 var s = new State();
                 s.G.AddRange(G.Select(g => g.Clone()));
                 s.I.AddRange(I.Select(i => i.Clone()));
+                s.Fc = Fc; s.Fk = Fk;
                 return s;
             }
 
@@ -206,12 +211,31 @@ namespace PolaClip
             return string.CompareOrdinal(byA, byB) > 0;
         }
 
+        public static bool Newer(long revA, string byA, string chA, long revB, string byB, string chB)
+        {
+            if (revA != revB) return revA > revB;
+            int c = string.CompareOrdinal(byA ?? "", byB ?? "");
+            return c != 0 ? c > 0 : string.CompareOrdinal(chA ?? "", chB ?? "") > 0;
+        }
+
+        static string Ns(string s) { s = s ?? ""; return V3.Dec(Encoding.UTF8.GetByteCount(s)) + ":" + s; }
+        public static string ContentHash(Group g)
+        {
+            string p = "g\n" + (g.Del ? "1" : "0") + "\n" + Ns(g.Name) + "\n" + Ns(g.Color) + "\n" + V3.Dec(g.Ord) + "\n";
+            return V3.B64u(V3.Sha256(V3.Utf8(p)));
+        }
+        public static string ContentHash(Item i)
+        {
+            string p = "i\n" + (i.Del ? "1" : "0") + "\n" + (i.Secret ? "1" : "0") + "\n" + Ns(i.Gid) + "\n" + Ns(i.Title) + "\n" + Ns(i.Text) + "\n" + Ns(i.Src) + "\n" + V3.Dec(i.Cat) + "\n" + V3.Dec(i.Ord) + "\n";
+            return V3.B64u(V3.Sha256(V3.Utf8(p)));
+        }
+
         /// The rev a device assigns to its own write (§18.3).
         public static long LocalRev(long nowMs, long oldRev) { return oldRev + 1 > nowMs ? oldRev + 1 : nowMs; }
 
         public static State Sorted(State s)
         {
-            var o = new State();
+            var o = new State { Fc = s.Fc, Fk = s.Fk };
             o.G.AddRange(s.G.OrderBy(g => g.Id, StringComparer.Ordinal));
             o.I.AddRange(s.I.OrderBy(i => i.Id, StringComparer.Ordinal));
             return o;
@@ -222,11 +246,13 @@ namespace PolaClip
         public static List<string> DigestLines(State s, string scope)
         {
             var outL = new List<string>();
+            long floor = scope == ScopeSecret ? s.Fk : s.Fc;
+            if (floor > 0) outL.Add("f\t" + V3.Dec(floor));
             if (scope == ScopeCommon)
-                foreach (var g in s.G) outL.Add("g\t" + g.Id + "\t" + V3.Dec(g.Rev) + "\t" + g.By + "\t" + (g.Del ? "1" : "0"));
+                foreach (var g in s.G) outL.Add("g\t" + g.Id + "\t" + V3.Dec(g.Rev) + "\t" + g.By + "\t" + (g.Del ? "1" : "0") + "\t" + (ContentHash(g)));
             bool want = scope == ScopeSecret;
             foreach (var it in s.I)
-                if (it.Secret == want) outL.Add("i\t" + it.Id + "\t" + V3.Dec(it.Rev) + "\t" + it.By + "\t" + (it.Del ? "1" : "0"));
+                if (it.Secret == want) outL.Add("i\t" + it.Id + "\t" + V3.Dec(it.Rev) + "\t" + it.By + "\t" + (it.Del ? "1" : "0") + "\t" + (ContentHash(it)));
             outL.Sort(StringComparer.Ordinal);
             return outL;
         }
@@ -248,37 +274,98 @@ namespace PolaClip
 
         // ------------------------------------------------------------------ merge (§18.5)
 
-        /// Applies incoming records to local with the §18.5 rules, in order:
-        /// validate → scope → future-clock guard → secret immutability → LWW.
-        /// No normalization and no bulk-delete gating.
+        static bool Newer(Group a, Group b)
+        {
+            return Newer(a.Rev, a.By, ContentHash(a), b.Rev, b.By, ContentHash(b));
+        }
+
+        static bool Newer(Item a, Item b)
+        {
+            return Newer(a.Rev, a.By, ContentHash(a), b.Rev, b.By, ContentHash(b));
+        }
+
+        static void KeepWinner<T>(Dictionary<string, T> records, string id, T record, Func<T, T, bool> newer)
+        {
+            T previous;
+            if (!records.TryGetValue(id, out previous) || newer(record, previous)) records[id] = record;
+        }
+
+        static List<T> MergeRecords<T>(Dictionary<string, T> local, Dictionary<string, T> incoming,
+            Dictionary<string, T> tombstones, Func<T, bool> deleted, Func<T, T, bool> newer,
+            int cap, string type, List<Drop> drops)
+        {
+            var inserts = new List<string>();
+            foreach (var pair in incoming)
+            {
+                T current;
+                bool exists = local.TryGetValue(pair.Key, out current);
+                if (exists && !newer(pair.Value, current)) continue;
+                if (deleted(pair.Value) || (exists && !deleted(current))) local[pair.Key] = pair.Value;
+                else
+                {
+                    T tomb;
+                    if (tombstones.TryGetValue(pair.Key, out tomb) && (!exists || newer(tomb, current)))
+                        local[pair.Key] = tomb;
+                    inserts.Add(pair.Key);
+                }
+            }
+            int live = local.Values.Count(x => !deleted(x));
+            inserts.Sort(StringComparer.Ordinal);
+            foreach (string id in inserts)
+            {
+                if (live >= cap) drops.Add(new Drop(type, id, "limit_exceeded"));
+                else { local[id] = incoming[id]; live++; }
+            }
+            return local.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Value).ToList();
+        }
+
         public static State Merge(State local, State inp, long nowMs, bool kEnabled, out List<Drop> drops)
         {
-            var gm = new Dictionary<string, Group>();
-            var im = new Dictionary<string, Item>();
-            foreach (var g in local.G) gm[g.Id] = g;
-            foreach (var it in local.I) im[it.Id] = it;
             drops = new List<Drop>();
+            long future = nowMs + FutureSkewMs;
+            long fc = local.Fc, fk = local.Fk;
+            if (inp.Fc > future) drops.Add(new Drop("f", ScopeCommon, DropFuture));
+            else fc = Math.Max(fc, inp.Fc);
+            if (inp.Fk > 0)
+            {
+                if (!kEnabled) drops.Add(new Drop("f", ScopeSecret, DropScopeOff));
+                else if (inp.Fk > future) drops.Add(new Drop("f", ScopeSecret, DropFuture));
+                else fk = Math.Max(fk, inp.Fk);
+            }
+            var groups = new Dictionary<string, Group>();
+            var groupTombs = new Dictionary<string, Group>();
             foreach (var g in inp.G)
             {
                 if (!g.Valid()) { drops.Add(new Drop("g", g.Id, DropInvalid)); continue; }
-                if (g.Rev > nowMs + FutureSkewMs) { drops.Add(new Drop("g", g.Id, DropFuture)); continue; }
-                Group l;
-                if (!gm.TryGetValue(g.Id, out l) || Newer(g.Rev, g.By, l.Rev, l.By)) gm[g.Id] = g;
+                if (g.Rev > future) { drops.Add(new Drop("g", g.Id, DropFuture)); continue; }
+                if (g.Rev <= fc) { drops.Add(new Drop("g", g.Id, "stale_floor")); continue; }
+                KeepWinner(groups, g.Id, g, Newer);
+                if (g.Del) KeepWinner(groupTombs, g.Id, g, Newer);
             }
+            var im = local.I.ToDictionary(it => it.Id);
+            var items = new Dictionary<string, Item>();
+            var itemTombs = new Dictionary<string, Item>();
             foreach (var it in inp.I)
             {
                 if (!it.Valid()) { drops.Add(new Drop("i", it.Id, DropInvalid)); continue; }
                 if (it.Secret && !kEnabled) { drops.Add(new Drop("i", it.Id, DropScopeOff)); continue; }
-                if (it.Rev > nowMs + FutureSkewMs) { drops.Add(new Drop("i", it.Id, DropFuture)); continue; }
-                Item l;
-                bool has = im.TryGetValue(it.Id, out l);
-                if (has && l.Secret != it.Secret) { drops.Add(new Drop("i", it.Id, DropSecret)); continue; }
-                if (!has || Newer(it.Rev, it.By, l.Rev, l.By)) im[it.Id] = it;
+                if (it.Rev > future) { drops.Add(new Drop("i", it.Id, DropFuture)); continue; }
+                Item existing;
+                if ((im.TryGetValue(it.Id, out existing) || items.TryGetValue(it.Id, out existing)) && existing.Secret != it.Secret)
+                { drops.Add(new Drop("i", it.Id, DropSecret)); continue; }
+                if (it.Rev <= (it.Secret ? fk : fc)) { drops.Add(new Drop("i", it.Id, "stale_floor")); continue; }
+                KeepWinner(items, it.Id, it, Newer);
+                if (it.Del) KeepWinner(itemTombs, it.Id, it, Newer);
             }
-            var o = new State();
-            o.G.AddRange(gm.Values.OrderBy(g => g.Id, StringComparer.Ordinal));
-            o.I.AddRange(im.Values.OrderBy(i => i.Id, StringComparer.Ordinal));
-            return o;
+            var gm = local.G.Where(g => g.Rev > fc || groups.ContainsKey(g.Id)).ToDictionary(g => g.Id);
+            foreach (var it in local.I)
+                if (it.Rev <= (it.Secret ? fk : fc) && !items.ContainsKey(it.Id)) im.Remove(it.Id);
+            return new State
+            {
+                Fc = fc, Fk = fk,
+                G = MergeRecords(gm, groups, groupTombs, g => g.Del, Newer, MaxGroups, "g", drops),
+                I = MergeRecords(im, items, itemTombs, it => it.Del, Newer, MaxItems, "i", drops)
+            };
         }
 
         // ------------------------------------------------------------------ normalization (§18.6)
@@ -315,37 +402,27 @@ namespace PolaClip
             return s;
         }
 
-        sealed class TombKey { public string Typ, Id, By; public long Rev; }
-
-        /// §18.6 N2: per scope keep only the MaxTombstones tombstones with the
-        /// largest (rev, by, id); the rest are removed outright. Returns the
-        /// removed "type\tid" keys, sorted.
         public static State TrimTombstones(State s, int max, out List<string> removedKeys)
         {
-            s = Sorted(s);
-            var removed = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var scope in new[] { ScopeCommon, ScopeSecret })
+            s = Sorted(s.Clone());
+            var c = s.G.Where(g => g.Del).Select(g => g.Rev)
+                .Concat(s.I.Where(it => it.Del && !it.Secret).Select(it => it.Rev));
+            var k = s.I.Where(it => it.Del && it.Secret).Select(it => it.Rev);
+            s.Fc = Math.Max(s.Fc, c.OrderByDescending(r => r).Skip(max).FirstOrDefault());
+            s.Fk = Math.Max(s.Fk, k.OrderByDescending(r => r).Skip(max).FirstOrDefault());
+            removedKeys = s.G.Where(g => g.Del && g.Rev <= s.Fc).Select(g => "g\t" + g.Id)
+                .Concat(s.I.Where(it => it.Del && it.Rev <= (it.Secret ? s.Fk : s.Fc)).Select(it => "i\t" + it.Id))
+                .OrderBy(id => id, StringComparer.Ordinal).ToList();
+            s.G.RemoveAll(g => g.Del && g.Rev <= s.Fc);
+            s.I.RemoveAll(it => it.Del && it.Rev <= (it.Secret ? s.Fk : s.Fc));
+            foreach (var g in s.G)
+                if (g.Rev <= s.Fc && s.Fc < MaxRev) { g.Rev = s.Fc + 1; g.By = SystemBy; }
+            foreach (var it in s.I)
             {
-                var ts = new List<TombKey>();
-                if (scope == ScopeCommon)
-                    foreach (var g in s.G) if (g.Del) ts.Add(new TombKey { Typ = "g", Id = g.Id, By = g.By, Rev = g.Rev });
-                foreach (var it in s.I)
-                    if (it.Del && it.Secret == (scope == ScopeSecret)) ts.Add(new TombKey { Typ = "i", Id = it.Id, By = it.By, Rev = it.Rev });
-                if (ts.Count <= max) continue;
-                ts.Sort(delegate (TombKey x, TombKey y)   // newest first
-                {
-                    if (x.Rev != y.Rev) return x.Rev > y.Rev ? -1 : 1;
-                    int c = string.CompareOrdinal(y.By, x.By); if (c != 0) return c;
-                    c = string.CompareOrdinal(y.Id, x.Id); if (c != 0) return c;
-                    return string.CompareOrdinal(y.Typ, x.Typ);
-                });
-                for (int i = max; i < ts.Count; i++) removed.Add(ts[i].Typ + "\t" + ts[i].Id);
+                long floor = it.Secret ? s.Fk : s.Fc;
+                if (it.Rev <= floor && floor < MaxRev) { it.Rev = floor + 1; it.By = SystemBy; }
             }
-            var o = new State();
-            foreach (var g in s.G) if (!removed.Contains("g\t" + g.Id)) o.G.Add(g);
-            foreach (var it in s.I) if (!removed.Contains("i\t" + it.Id)) o.I.Add(it);
-            removedKeys = removed.OrderBy(k => k, StringComparer.Ordinal).ToList();
-            return o;
+            return s;
         }
 
         /// N1 then N2.
@@ -404,19 +481,26 @@ namespace PolaClip
             var after = new Dictionary<string, Item>();
             foreach (var it in merged.I) after[it.Id] = it;
             var killed = new List<Item>();
+            bool holdC = false, holdK = false;
             foreach (var it in local.I)
             {
                 if (it.Del) continue;
                 res.Live++;
                 Item a;
+                long floor = it.Secret ? merged.Fk : merged.Fc;
+                bool covered = it.Rev <= floor && floor > (it.Secret ? local.Fk : local.Fc);
                 if (after.TryGetValue(it.Id, out a) && a.Del) killed.Add(a);
+                else if (a == null && covered) killed.Add(Tombstone(it, floor, SystemBy));
+                else continue;
+                if (covered && it.Secret) holdK = true;
+                if (covered && !it.Secret) holdC = true;
             }
             res.Deletions = killed.Count;
             res.Triggered = GateTriggered(res.Live, res.Deletions);
             if (res.Triggered)
             {
                 var hold = new HashSet<string>(killed.Select(t => t.Id), StringComparer.Ordinal);
-                var kept = new State();
+                var kept = new State { Fc = holdC ? local.Fc : inp.Fc, Fk = holdK ? local.Fk : inp.Fk };
                 kept.G.AddRange(inp.G);
                 foreach (var it in inp.I) if (!(it.Del && hold.Contains(it.Id))) kept.I.Add(it);
                 List<Drop> d2;
@@ -472,7 +556,7 @@ namespace PolaClip
                 {
                     if (!first) b.Append(','); first = false;
                     b.Append('[').Append(V3.JsonString(g.Id)).Append(',').Append(V3.Dec(g.Rev)).Append(',')
-                     .Append(V3.JsonString(g.By)).Append(',').Append(g.Del ? '1' : '0').Append(']');
+                     .Append(V3.JsonString(g.By)).Append(',').Append(g.Del ? '1' : '0').Append(',').Append(V3.JsonString(ContentHash(g))).Append(']');
                 }
             b.Append("],\"i\":[");
             first = true;
@@ -482,13 +566,14 @@ namespace PolaClip
                 if (it.Secret != want) continue;
                 if (!first) b.Append(','); first = false;
                 b.Append('[').Append(V3.JsonString(it.Id)).Append(',').Append(V3.Dec(it.Rev)).Append(',')
-                 .Append(V3.JsonString(it.By)).Append(',').Append(it.Del ? '1' : '0').Append(']');
+                 .Append(V3.JsonString(it.By)).Append(',').Append(it.Del ? '1' : '0').Append(',').Append(V3.JsonString(ContentHash(it))).Append(']');
             }
-            return b.Append("]}").ToString();
+            long floor = scope == ScopeSecret ? s.Fk : s.Fc;
+            return b.Append("],\"f\":").Append(V3.Dec(floor)).Append("}").ToString();
         }
 
         /// `t:"delta"`: want.g and want.i always present; nil slices become [].
-        public static string DeltaMessage(List<Group> g, List<Item> i, List<string> wantG, List<string> wantI, bool more)
+        public static string DeltaMessage(List<Group> g, List<Item> i, List<string> wantG, List<string> wantI, bool more, long fc = 0, long fk = 0)
         {
             var b = new StringBuilder("{\"v\":1,\"t\":\"delta\",\"g\":[");
             bool first = true;
@@ -502,7 +587,10 @@ namespace PolaClip
             b.Append("],\"i\":[");
             first = true;
             foreach (var x in wantI ?? new List<string>()) { if (!first) b.Append(','); first = false; b.Append(V3.JsonString(x)); }
-            return b.Append("]},\"more\":").Append(more ? "true" : "false").Append('}').ToString();
+            b.Append("]},\"more\":").Append(more ? "true" : "false");
+            if (fc > 0) b.Append(",\"fc\":").Append(V3.Dec(fc));
+            if (fk > 0) b.Append(",\"fk\":").Append(V3.Dec(fk));
+            return b.Append('}').ToString();
         }
 
         /// The padded inner-frame size for an unpadded inner of n bytes (§18.2), or 0.
@@ -525,16 +613,19 @@ namespace PolaClip
             public List<Item> I = new List<Item>();
             public List<string> WantG = new List<string>(), WantI = new List<string>();
             public bool More;
+            public long Floor, Fc, Fk;
         }
 
         static string[] Tuple4(object v)
         {
             var a = v as List<object>;
-            if (a == null || a.Count != 4) return null;
+            if (a == null || (a.Count != 4 && a.Count != 5)) return null;
             string id = a[0] as string, by = a[2] as string;
             long? rev = V3.Int(a[1]), del = V3.Int(a[3]);
-            if (id == null || by == null || rev == null || del == null) return null;
-            return new[] { id, V3.Dec(rev.Value), by, V3.Dec(del.Value) };
+            if (!IsUuid(id) || !IsBy(by) || rev == null || rev < 1 || rev > MaxRev || (del != 0 && del != 1)) return null;
+            string ch = a.Count == 5 ? a[4] as string : "";
+            if (ch == null || (ch != "" && V3.B64uDecode(ch, 32) == null)) return null;
+            return new[] { id, V3.Dec(rev.Value), by, V3.Dec(del.Value), ch };
         }
 
         static bool StrList(object v, List<string> into)
@@ -587,6 +678,9 @@ namespace PolaClip
                         var g = V3.Get(o, "g") as List<object>;
                         var i = V3.Get(o, "i") as List<object>;
                         if (g == null || i == null) return null;
+                        long? floor = V3.Int(V3.Get(o, "f"));
+                        if ((o.ContainsKey("f") && floor == null) || floor < 0 || floor > MaxRev || (s == ScopeSecret && g.Count != 0)) return null;
+                        m.Floor = floor ?? 0;
                         foreach (var x in g) { var t4 = Tuple4(x); if (t4 == null) return null; m.IndexG.Add(t4); }
                         foreach (var x in i) { var t4 = Tuple4(x); if (t4 == null) return null; m.IndexI.Add(t4); }
                         return m;
@@ -601,6 +695,10 @@ namespace PolaClip
                         foreach (var x in g) { var gr = GroupFromJson(x as Dictionary<string, object>); if (gr == null) return null; m.G.Add(gr); }
                         foreach (var x in i) { var it = ItemFromJson(x as Dictionary<string, object>); if (it == null) return null; m.I.Add(it); }
                         if (!StrList(V3.Get(want, "g"), m.WantG) || !StrList(V3.Get(want, "i"), m.WantI)) return null;
+                        long? fc = V3.Int(V3.Get(o, "fc")), fk = V3.Int(V3.Get(o, "fk"));
+                        if ((o.ContainsKey("fc") && fc == null) || (o.ContainsKey("fk") && fk == null) ||
+                            fc < 0 || fk < 0 || fc > MaxRev || fk > MaxRev) return null;
+                        m.Fc = fc ?? 0; m.Fk = fk ?? 0;
                         m.More = more.Value;
                         return m;
                     }
@@ -643,7 +741,7 @@ namespace PolaClip
         /// A whole {g, i} record set (vector `state` / delta `want` replies).
         public static State DecodeState(Dictionary<string, object> o)
         {
-            var s = new State();
+            var s = new State { Fc = V3.Int(V3.Get(o, "fc")) ?? 0, Fk = V3.Int(V3.Get(o, "fk")) ?? 0 };
             var g = o == null ? null : V3.Get(o, "g") as List<object>;
             var i = o == null ? null : V3.Get(o, "i") as List<object>;
             if (g != null) foreach (var x in g) { var r = GroupFromJson(x as Dictionary<string, object>); if (r != null) s.G.Add(r); }
@@ -659,7 +757,7 @@ namespace PolaClip
             for (int i = 0; i < st.G.Count; i++) { if (i > 0) b.Append(','); b.Append(GroupJson(st.G[i])); }
             b.Append("],\"i\":[");
             for (int i = 0; i < st.I.Count; i++) { if (i > 0) b.Append(','); b.Append(ItemJson(st.I[i])); }
-            return b.Append("]}").ToString();
+            return b.Append("],\"fc\":").Append(V3.Dec(st.Fc)).Append(",\"fk\":").Append(V3.Dec(st.Fk)).Append('}').ToString();
         }
 
         // ------------------------------------------------------------------ §18.8.5 chunking
@@ -668,7 +766,7 @@ namespace PolaClip
         /// ≤ maxBytes. want goes only on the first message; all but the last
         /// carry more:true. A single record that alone exceeds the limit is
         /// skipped (§18.8.5 "过大，未同步") and counted in `oversize`.
-        public static List<string> ChunkDelta(List<Group> g, List<Item> i, List<string> wantG, List<string> wantI, int maxBytes, out int oversize)
+        public static List<string> ChunkDelta(List<Group> g, List<Item> i, List<string> wantG, List<string> wantI, int maxBytes, out int oversize, long fc = 0, long fk = 0)
         {
             var msgs = new List<string>();
             oversize = 0;
@@ -684,7 +782,7 @@ namespace PolaClip
                 // reserve room for this message's own JSON skeleton
                 while (idx < total)
                 {
-                    int size = Encoding.UTF8.GetByteCount(DeltaMessage(curG, curI, firstMsg ? wantG : null, firstMsg ? wantI : null, true));
+                    int size = Encoding.UTF8.GetByteCount(DeltaMessage(curG, curI, firstMsg ? wantG : null, firstMsg ? wantI : null, true, firstMsg ? fc : 0, firstMsg ? fk : 0));
                     string cand = idx < gg.Count ? GroupJson(gg[idx]) : ItemJson(ii[idx - gg.Count]);
                     int sep = (idx < gg.Count ? curG.Count : curI.Count) > 0 ? 1 : 0;
                     if (size + Encoding.UTF8.GetByteCount(cand) + sep > maxBytes)
@@ -700,7 +798,7 @@ namespace PolaClip
                     idx++;
                 }
                 bool last = idx >= total;
-                msgs.Add(DeltaMessage(curG, curI, firstMsg ? wantG : null, firstMsg ? wantI : null, !last));
+                msgs.Add(DeltaMessage(curG, curI, firstMsg ? wantG : null, firstMsg ? wantI : null, !last && (msgs.Count + 1) % MaxBatchMessages != 0, firstMsg ? fc : 0, firstMsg ? fk : 0));
                 firstMsg = false;
                 curG = new List<Group>();
                 curI = new List<Item>();
@@ -710,6 +808,14 @@ namespace PolaClip
         }
 
         // ------------------------------------------------------------------ .pcvault v1 (§18.13)
+
+        public static bool ValidVaultPassphrase(string value)
+        {
+            if (value == null || !TextOk(value, 1, int.MaxValue)) return false;
+            int length = 0;
+            foreach (char c in value) if (!char.IsLowSurrogate(c)) length++;
+            return length >= VaultMinPassphraseLen;
+        }
 
         /// UTF-8(NFC(passphrase)) — never trimmed, never case-folded.
         public static byte[] VaultPassword(string passphrase)
@@ -771,7 +877,7 @@ namespace PolaClip
         /// Kind = format_reject | auth_fail.
         public static byte[] OpenVault(byte[] file, byte[] password)
         {
-            if (file == null || file.Length > 96L * 1024 * 1024) throw new PinSyncException(VaultFormatError);
+            if (file == null || file.Length > VaultMaxFileBytes) throw new PinSyncException(VaultFormatError);
             var top = V3.ParseObject(file);
             if (top == null || top.Count != VaultFields.Length) throw new PinSyncException(VaultFormatError);
             foreach (var k in VaultFields) if (!top.ContainsKey(k)) throw new PinSyncException(VaultFormatError);
@@ -832,6 +938,8 @@ namespace PolaClip
             public List<string> WantG = new List<string>(), WantI = new List<string>();
             public DateTime Last;
             public bool Ended;
+            public long Fc, Fk;
+            public int Count;
         }
 
         /// Local-write debounce (§18.8.4): 1 s quiet, at most 5 s merge.
@@ -849,6 +957,7 @@ namespace PolaClip
         /// This device's `by`: group device_id when paired, else the stable local id.
         public Func<string> SelfBy = () => "00000000000000000000000000000000";
         public Func<bool> KEnabled = () => false;
+        public Func<bool> OutboundEnabled = () => true;
         /// Online roster device_ids (peers only) — used to address scope-k deltas.
         public Func<HashSet<string>> OnlinePeerIds = () => new HashSet<string>();
         public Func<string, string> PeerName = id => "设备";
@@ -873,6 +982,7 @@ namespace PolaClip
 
         void Enqueue(string target, string body, double delaySec, bool queueable)
         {
+            if (!OutboundEnabled()) return;
             pending.Add(new OutMsg { Target = target, Body = body, Due = DateTime.UtcNow.AddSeconds(delaySec), Queueable = queueable });
         }
 
@@ -880,9 +990,17 @@ namespace PolaClip
         /// messages are dropped; delta slices are deferred (MAY queue, §18.10).
         void Drain(DateTime now)
         {
+            if (!OutboundEnabled()) { pending.Clear(); return; }
             for (int i = 0; i < pending.Count; i++)
             {
                 var m = pending[i];
+                var message = PinSyncCore.ParseBody(V3.Utf8(m.Body));
+                bool peerHasK;
+                bool allowK = KEnabled() && !string.IsNullOrEmpty(m.Target) &&
+                    peerK.TryGetValue(m.Target, out peerHasK) && peerHasK;
+                if (message == null || ((message.Scope == "k" || message.Fk > 0 || message.I.Any(it => it.Secret)) && !allowK))
+                { pending.RemoveAt(i--); continue; }
+                if (message.HasK && !KEnabled()) { pending.RemoveAt(i--); continue; }
                 if (m.Due > now) continue;
                 if (!BudgetOk(now))
                 {
@@ -931,8 +1049,8 @@ namespace PolaClip
                 if (dirtyFirst != DateTime.MinValue &&
                     ((now - dirtyLast).TotalSeconds >= 1 || (now - dirtyFirst).TotalSeconds >= 5))
                 {
-                    pushG = new List<PinSyncCore.Group>(dirtyG); dirtyG.Clear();
-                    pushI = new List<PinSyncCore.Item>(dirtyI); dirtyI.Clear();
+                    pushG = dirtyG.Select(g => State.FindGroup(g.Id)).Where(g => g != null).ToList(); dirtyG.Clear();
+                    pushI = dirtyI.Select(it => State.FindItem(it.Id)).Where(it => it != null).ToList(); dirtyI.Clear();
                     dirtyFirst = dirtyLast = DateTime.MinValue;
                 }
                 if (digestDue != DateTime.MinValue && digestDue <= now) { digestDue = DateTime.MinValue; wantDigest = true; }
@@ -941,7 +1059,7 @@ namespace PolaClip
                 {
                     // T2 re-arms on every digest firing (fired or dropped).
                     heartbeatDue = now.AddMinutes(30).AddSeconds(rng.Next(-300, 300));
-                    if (BudgetOk(now))
+                    if (OutboundEnabled() && BudgetOk(now))
                     {
                         string body = PinSyncCore.DigestMessage(State, KEnabled());
                         pending.Add(new OutMsg { Target = "", Body = body, Due = now, Queueable = false });
@@ -966,6 +1084,16 @@ namespace PolaClip
 
         // ------------------------------------------------------------------ local writes (store → engine)
 
+        public void LoadReplica(PinSyncCore.State state)
+        {
+            lock (gate)
+            {
+                State = PinSyncCore.Normalize(state);
+                pending.Clear(); dirtyG.Clear(); dirtyI.Clear(); batches.Clear(); quarantined.Clear();
+                dirtyFirst = dirtyLast = DateTime.MinValue;
+            }
+        }
+
         /// Adopts store edits as §18.3 local writes (rev = LocalRev, by = self)
         /// and buffers them for the debounced push. `storeState` carries live
         /// records + the store's tombstone records (same record shapes).
@@ -980,24 +1108,24 @@ namespace PolaClip
                 foreach (var g in storeState.G)
                 {
                     var rec = State.FindGroup(g.Id);
-                    if (rec != null && rec.Del) continue;                       // remote tombstone wins; store will drop it
-                    if (rec != null && rec.PayloadEquals(g) && rec.By == g.By) continue;
-                    g.Rev = PinSyncCore.LocalRev(now, rec == null ? 0 : rec.Rev);
+                    if (g.Del || (rec != null && rec.Del)) continue;
+                    if (!g.Valid() || (rec != null && rec.PayloadEquals(g) && rec.By == g.By && rec.Rev == g.Rev)) continue;
+                    g.Rev = PinSyncCore.LocalRev(now, Math.Max(State.Fc, rec == null ? 0 : rec.Rev));
                     g.By = self;
                     changed.G.Add(g);
                 }
                 foreach (var it in storeState.I)
                 {
                     var rec = State.FindItem(it.Id);
-                    if (rec != null && rec.Del) continue;
-                    if (rec != null && rec.PayloadEquals(it) && rec.By == it.By) continue;
-                    it.Rev = PinSyncCore.LocalRev(now, rec == null ? 0 : rec.Rev);
+                    if (it.Del || (rec != null && rec.Del)) continue;
+                    if (!it.Valid() || (rec != null && rec.PayloadEquals(it) && rec.By == it.By && rec.Rev == it.Rev)) continue;
+                    it.Rev = PinSyncCore.LocalRev(now, Math.Max(it.Secret ? State.Fk : State.Fc, rec == null ? 0 : rec.Rev));
                     it.By = self;
                     changed.I.Add(it);
                 }
                 // a live engine record missing in the store = locally deleted → tombstone
-                var liveIds = new HashSet<string>(storeState.I.Select(i => i.Id), StringComparer.Ordinal);
-                var liveG = new HashSet<string>(storeState.G.Select(g => g.Id), StringComparer.Ordinal);
+                var liveIds = new HashSet<string>(storeState.I.Where(i => !i.Del).Select(i => i.Id), StringComparer.Ordinal);
+                var liveG = new HashSet<string>(storeState.G.Where(g => !g.Del).Select(g => g.Id), StringComparer.Ordinal);
                 foreach (var g in State.G)
                     if (!g.Del && !liveG.Contains(g.Id))
                         changed.G.Add(new PinSyncCore.Group { Id = g.Id, Rev = PinSyncCore.LocalRev(now, g.Rev), By = self, Del = true });
@@ -1007,20 +1135,23 @@ namespace PolaClip
                 if (changed.G.Count == 0 && changed.I.Count == 0) return;
                 // local writes merge straight in (no gate: the user confirmed locally, §18.9)
                 List<PinSyncCore.Drop> drops;
-                State = PinSyncCore.Merge(State, changed, now, KEnabled(), out drops);
+                State = PinSyncCore.Merge(State, changed, now, true, out drops);
                 State = PinSyncCore.Normalize(State);
                 foreach (var g in changed.G)
                 {
-                    dirtyG.RemoveAll(x => x.Id == g.Id); dirtyG.Add(g);
-                    if (dirtyFirst == DateTime.MinValue) dirtyFirst = DateTime.UtcNow;
-                    dirtyLast = DateTime.UtcNow;
+                    var current = State.FindGroup(g.Id);
+                    if (current == null) continue;
+                    dirtyG.RemoveAll(x => x.Id == g.Id); dirtyG.Add(current);
                 }
                 foreach (var it in changed.I)
                 {
-                    dirtyI.RemoveAll(x => x.Id == it.Id); dirtyI.Add(it);
-                    if (dirtyFirst == DateTime.MinValue) dirtyFirst = DateTime.UtcNow;
-                    dirtyLast = DateTime.UtcNow;
+                    var current = State.FindItem(it.Id);
+                    if (current == null) continue;
+                    dirtyI.RemoveAll(x => x.Id == it.Id); dirtyI.Add(current);
                 }
+                if (dirtyFirst == DateTime.MinValue) dirtyFirst = DateTime.UtcNow;
+                dirtyLast = DateTime.UtcNow;
+                ApplyStore(State.Clone());
             }
         }
 
@@ -1033,7 +1164,7 @@ namespace PolaClip
             if (g.Count > 0 || cItems.Count > 0)
             {
                 int over;
-                foreach (var body in PinSyncCore.ChunkDelta(g, cItems, null, null, PinSyncCore.MaxMsgBytes, out over))
+                foreach (var body in PinSyncCore.ChunkDelta(g, cItems, null, null, PinSyncCore.MaxMsgBytes, out over, State.Fc))
                     Enqueue("", body, 0, true);
             }
             if (kItems.Count > 0 && KEnabled())
@@ -1043,7 +1174,7 @@ namespace PolaClip
                 foreach (var t in targets)
                 {
                     int over;
-                    foreach (var body in PinSyncCore.ChunkDelta(null, kItems, null, null, PinSyncCore.MaxMsgBytes, out over))
+                    foreach (var body in PinSyncCore.ChunkDelta(null, kItems, null, null, PinSyncCore.MaxMsgBytes, out over, 0, State.Fk))
                         Enqueue(t, body, 0, true);
                 }
             }
@@ -1074,6 +1205,7 @@ namespace PolaClip
         {
             peerK[sender] = m.HasK;
             int n; string h;
+            if (!OutboundEnabled()) return;
             bool kBoth = m.HasK && KEnabled();
             foreach (var scope in kBoth ? new[] { "c", "k" } : new[] { "c" })
             {
@@ -1091,6 +1223,7 @@ namespace PolaClip
 
         void OnIndexLocked(string sender, PinSyncCore.Msg m, long nowMs, DateTime nowD)
         {
+            if (!OutboundEnabled()) return;
             string scope = m.Scope;
             if (scope == PinSyncCore.ScopeSecret)
             {
@@ -1104,13 +1237,15 @@ namespace PolaClip
             var pushI = new List<PinSyncCore.Item>();
             var wantG = new List<string>();
             var wantI = new List<string>();
+            long localFloor = scope == "k" ? State.Fk : State.Fc;
+            long peerFloor = m.Floor <= nowMs + PinSyncCore.FutureSkewMs ? m.Floor : 0;
             // push: our scope-s records missing from the index or strictly newer
             if (scope == PinSyncCore.ScopeCommon)
                 foreach (var g in State.G)
                 {
                     string[] e;
-                    if (!idx.TryGetValue("g\t" + g.Id, out e) ||
-                        PinSyncCore.Newer(g.Rev, g.By, long.Parse(e[1], CultureInfo.InvariantCulture), e[2]))
+                    if (g.Rev > peerFloor && (!idx.TryGetValue("g\t" + g.Id, out e) ||
+                        PinSyncCore.Newer(g.Rev, g.By, PinSyncCore.ContentHash(g), long.Parse(e[1], CultureInfo.InvariantCulture), e[2], e[4])))
                         pushG.Add(g);
                 }
             bool wantSecret = scope == PinSyncCore.ScopeSecret;
@@ -1118,8 +1253,8 @@ namespace PolaClip
             {
                 if (it.Secret != wantSecret) continue;
                 string[] e;
-                if (!idx.TryGetValue("i\t" + it.Id, out e) ||
-                    PinSyncCore.Newer(it.Rev, it.By, long.Parse(e[1], CultureInfo.InvariantCulture), e[2]))
+                if (it.Rev > peerFloor && (!idx.TryGetValue("i\t" + it.Id, out e) ||
+                    PinSyncCore.Newer(it.Rev, it.By, PinSyncCore.ContentHash(it), long.Parse(e[1], CultureInfo.InvariantCulture), e[2], e[4])))
                     pushI.Add(it);
             }
             // want: index ids we lack or where the index is strictly newer —
@@ -1128,21 +1263,25 @@ namespace PolaClip
             foreach (var t in m.IndexG)
             {
                 long rev = long.Parse(t[1], CultureInfo.InvariantCulture);
-                if (rev > nowMs + PinSyncCore.FutureSkewMs) continue;
+                if (rev <= localFloor || rev > nowMs + PinSyncCore.FutureSkewMs) continue;
                 var g = State.FindGroup(t[0]);
-                if (g == null || PinSyncCore.Newer(rev, t[2], g.Rev, g.By)) wantG.Add(t[0]);
+                if (g == null || PinSyncCore.Newer(rev, t[2], t[4], g.Rev, g.By, PinSyncCore.ContentHash(g))) wantG.Add(t[0]);
             }
             foreach (var t in m.IndexI)
             {
                 long rev = long.Parse(t[1], CultureInfo.InvariantCulture);
-                if (rev > nowMs + PinSyncCore.FutureSkewMs) continue;
+                if (rev <= localFloor || rev > nowMs + PinSyncCore.FutureSkewMs) continue;
                 if (qua.Contains(t[0] + "\t" + rev)) continue;
                 var it = State.FindItem(t[0]);
-                if (it == null || PinSyncCore.Newer(rev, t[2], it.Rev, it.By)) wantI.Add(t[0]);
+                if (it == null || PinSyncCore.Newer(rev, t[2], t[4], it.Rev, it.By, PinSyncCore.ContentHash(it))) wantI.Add(t[0]);
             }
-            if (pushG.Count == 0 && pushI.Count == 0 && wantG.Count == 0 && wantI.Count == 0) return;
+            long sendFloor = localFloor > peerFloor ? localFloor : 0;
+            if (peerFloor > localFloor)
+                Enqueue(sender, PinSyncCore.IndexMessage(State, scope), 0, false);
+            if (pushG.Count == 0 && pushI.Count == 0 && wantG.Count == 0 && wantI.Count == 0 && sendFloor == 0) return;
             int over;
-            foreach (var body in PinSyncCore.ChunkDelta(pushG, pushI, wantG, wantI, PinSyncCore.MaxMsgBytes, out over))
+            foreach (var body in PinSyncCore.ChunkDelta(pushG, pushI, wantG, wantI, PinSyncCore.MaxMsgBytes, out over,
+                wantSecret ? 0 : sendFloor, wantSecret ? sendFloor : 0))
                 Enqueue(sender, body, 0, true);
         }
 
@@ -1153,7 +1292,9 @@ namespace PolaClip
             if (!batches.TryGetValue(key, out b) || b.Ended) { b = new BatchBuf(); batches[key] = b; }
             if (b.G.Count == 0 && b.I.Count == 0) { b.WantG.AddRange(m.WantG); b.WantI.AddRange(m.WantI); }
             b.G.AddRange(m.G); b.I.AddRange(m.I); b.Last = nowD;
-            if (!m.More) FinishBatchLocked(key);
+            b.Fc = Math.Max(b.Fc, m.Fc); b.Fk = Math.Max(b.Fk, m.Fk);
+            if (!m.More || ++b.Count >= PinSyncCore.MaxBatchMessages) FinishBatchLocked(key);
+            if (!OutboundEnabled()) return;
             // want reply: the records we hold (secret only when peer_k[sender]);
             // the answering delta's own want MUST be empty (§18.8.4).
             bool peerHasK;
@@ -1161,7 +1302,7 @@ namespace PolaClip
             var rg = new List<PinSyncCore.Group>();
             var ri = new List<PinSyncCore.Item>();
             foreach (var id in m.WantG) { var g = State.FindGroup(id); if (g != null) rg.Add(g); }
-            foreach (var id in m.WantI) { var it = State.FindItem(id); if (it != null && (!it.Secret || peerHasK)) ri.Add(it); }
+            foreach (var id in m.WantI) { var it = State.FindItem(id); if (it != null && (!it.Secret || (KEnabled() && peerHasK))) ri.Add(it); }
             if (rg.Count > 0 || ri.Count > 0)
             {
                 int over;
@@ -1178,7 +1319,7 @@ namespace PolaClip
             // strip tombstones already quarantined at the same version — a
             // re-delivered held tombstone never re-counts toward the gate (§18.9)
             var qua = new HashSet<string>(quarantined.Select(q => q.Id + "\t" + q.Rev), StringComparer.Ordinal);
-            var inp = new PinSyncCore.State();
+            var inp = new PinSyncCore.State { Fc = b.Fc, Fk = b.Fk };
             inp.G.AddRange(b.G);
             foreach (var it in b.I) if (!(it.Del && qua.Contains(it.Id + "\t" + it.Rev))) inp.I.Add(it);
             var res = PinSyncCore.ApplyBatch(State, inp, NowMs(), KEnabled());
@@ -1266,7 +1407,7 @@ namespace PolaClip
             {
                 if (!KEnabled()) return;
                 var kept = State.I.Where(i => !i.Secret).ToList();
-                if (kept.Count != State.I.Count) { State.I = kept; wiped = true; }
+                if (kept.Count != State.I.Count || State.Fk != 0) { State.I = kept; State.Fk = 0; wiped = true; }
                 quarantined.Clear(); peerK.Clear(); pending.Clear(); batches.Clear();
                 dirtyI.RemoveAll(x => x.Secret); if (dirtyI.Count == 0 && dirtyG.Count == 0) dirtyFirst = dirtyLast = DateTime.MinValue;
             }

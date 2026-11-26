@@ -118,6 +118,8 @@ struct PinboardSnapshot: Codable, Equatable {
     /// PinSync tombstones kept so deletions still propagate (§18.4).
     var groupTombs: [PinSyncCore.Group]?
     var itemTombs: [PinSyncCore.Item]?
+    var floorC: Int64?
+    var floorK: Int64?
 }
 
 // MARK: - Encrypted vault
@@ -396,6 +398,8 @@ final class Pinboard: ObservableObject {
     /// Tombstones retained so deletions propagate via PinSync (§18.4).
     private var groupTombs: [PinSyncCore.Group] = []
     private var itemTombs: [PinSyncCore.Item] = []
+    private var floorC: Int64 = 0
+    private var floorK: Int64 = 0
     /// Fired on every LOCAL mutation (debounced into a PinSync delta);
     /// remote installs via `applySync` do not fire it.
     var onLocalChange: (@MainActor () -> Void)?
@@ -437,6 +441,8 @@ final class Pinboard: ObservableObject {
         items = snap?.items ?? []
         groupTombs = snap?.groupTombs ?? []
         itemTombs = snap?.itemTombs ?? []
+        floorC = snap?.floorC ?? 0
+        floorK = snap?.floorK ?? 0
         // The built-in groups always exist, first and in order.
         for (i, def) in Self.defaultGroups.enumerated() {
             if let idx = groups.firstIndex(where: { $0.name == def.name }) {
@@ -452,13 +458,35 @@ final class Pinboard: ObservableObject {
     }
 
     private func persist() {
+        compactTombstones()
         cache = cache.filter { id, _ in items.contains { $0.id == id } }
         if let vault, !isLocked {
-            do { try vault.save(PinboardSnapshot(groups: groups, items: items, groupTombs: groupTombs, itemTombs: itemTombs)) } catch {
+            do {
+                try vault.save(PinboardSnapshot(groups: groups, items: items, groupTombs: groupTombs,
+                                                itemTombs: itemTombs, floorC: floorC, floorK: floorK))
+            } catch {
                 log.error("pinboard save failed: \(String(describing: error), privacy: .public)")
             }
         }
         if !applyingSync { onLocalChange?() }
+    }
+
+    private func compactTombstones() {
+        guard groupTombs.count + itemTombs.count > PinSyncCore.maxTombstones else { return }
+        var state = syncState()
+        guard !PinSyncCore.trimTombstones(&state).isEmpty else { return }
+        floorC = state.floorC; floorK = state.floorK
+        groupTombs = state.g.filter(\.del); itemTombs = state.i.filter(\.del)
+        let groupsByID = Dictionary(uniqueKeysWithValues: state.g.filter { !$0.del }.map { ($0.id, $0) })
+        let itemsByID = Dictionary(uniqueKeysWithValues: state.i.filter { !$0.del }.map { ($0.id, $0) })
+        for ix in groups.indices {
+            guard let r = groupsByID[groups[ix].id.uuidString.lowercased()] else { continue }
+            groups[ix].rev = r.rev; groups[ix].by = r.by
+        }
+        for ix in items.indices {
+            guard let r = itemsByID[syncID(items[ix])] else { continue }
+            items[ix].rev = r.rev; items[ix].by = r.by
+        }
     }
 
     // MARK: Groups
@@ -473,9 +501,10 @@ final class Pinboard: ObservableObject {
     @discardableResult
     func addGroup(name: String, color: PinColor) -> PinGroup? {
         let n = Self.cleanName(name)
-        guard !n.isEmpty, group(named: n) == nil, n != "最近" else { return nil }
+        guard customGroups.count < PinSyncCore.maxGroups, !n.isEmpty,
+              group(named: n) == nil, n != "最近" else { return nil }
         var g = PinGroup(name: n, color: color)
-        let (rev, by) = Self.writeStamp(oldRev: nil)
+        let (rev, by) = Self.writeStamp(oldRev: floorC)
         g.rev = rev; g.by = by; g.ord = rev
         groups.append(g)
         persist()
@@ -543,12 +572,15 @@ final class Pinboard: ObservableObject {
             persist()
             return existing
         }
+        guard items.count < PinSyncCore.maxItems else { return nil }
         var t = Self.cleanTitle(title)
         if t.isEmpty { t = Self.suggestedTitle(text: text, source: source, secret: isSecret(text: text, group: groupName)) }
         var item = PinnedItem(title: t, text: text, groupName: groupName, source: source)
         let ms = Self.nowMS()
-        item.rev = ms; item.by = Self.syncBy; item.cat = ms; item.ord = ms
-        item.syncSecret = isSecret(text: text, group: groupName)
+        let secret = isSecret(text: text, group: groupName)
+        item.rev = PinSyncCore.localRev(nowMS: ms, oldRev: secret ? floorK : floorC)
+        item.by = Self.syncBy; item.cat = ms; item.ord = ms
+        item.syncSecret = secret
         items.insert(item, at: 0)
         persist()
         return item
@@ -572,7 +604,7 @@ final class Pinboard: ObservableObject {
         var it = items.remove(at: idx)
         let wasSecret = it.syncSecret ?? isSecret(it)
         let toSecret = isSecret(text: it.text, group: groupName)
-        let (rev, by) = Self.writeStamp(oldRev: it.rev)
+        let (rev, by) = Self.writeStamp(oldRev: max(it.rev ?? 0, toSecret ? floorK : floorC))
         if wasSecret != toSecret {
             // A scope move re-IDs the record: the old id is tombstoned in
             // the old scope and a fresh record lands in the new one (§18.4).
@@ -704,7 +736,7 @@ final class Pinboard: ObservableObject {
 
     /// The full replica state — live records plus tombstones (§18.4).
     func syncState() -> PinSyncCore.State {
-        var s = PinSyncCore.State(g: groupTombs, i: itemTombs)
+        var s = PinSyncCore.State(g: groupTombs, i: itemTombs, floorC: floorC, floorK: floorK)
         for g in groups where !g.isBuiltIn {
             var r = PinSyncCore.Group()
             r.id = g.id.uuidString.lowercased()
@@ -735,6 +767,7 @@ final class Pinboard: ObservableObject {
         cache.removeAll()
         groupTombs = s.g.filter { $0.del }
         itemTombs = s.i.filter { $0.del }
+        floorC = s.floorC; floorK = s.floorK
         var groups: [PinGroup] = Self.defaultGroups
         var nameByGid: [String: String] = [:]
         for r in s.g where !r.del {
@@ -777,20 +810,41 @@ final class Pinboard: ObservableObject {
     // MARK: - `.pcvault` export / import (§18.13)
 
     /// Encrypted `.pcvault` of every live record (scopes actually in use).
-    func exportVault(passphrase: String) throws -> Data {
+    func exportVault(passphrase: String) async throws -> Data {
         let s = syncState()
         var scopes = [PinSyncCore.scopeCommon]
         if s.i.contains(where: { $0.secret && !$0.del }) { scopes.append(PinSyncCore.scopeSecret) }
         let plain = PinSyncCore.VaultPlain(v: 1, exported_at: Int64(Date().timeIntervalSince1970),
                                            sc: scopes, g: s.g.filter { !$0.del }, i: s.i.filter { !$0.del })
-        return try PinSyncCore.exportVault(plain, passphrase: passphrase)
+        return try await PinSyncCore.runVaultWork {
+            try PinSyncCore.exportVault(plain, passphrase: passphrase)
+        }
     }
 
     /// Decrypts and merges a `.pcvault`; format vs passphrase errors are
     /// distinguishable via `PinSyncCore.VaultError`.
-    func importVault(data: Data, passphrase: String) throws {
-        let plain = try PinSyncCore.importVault(data, passphrase: passphrase)
+    func importVault(from url: URL, passphrase: String) async throws {
+        let plain = try await PinSyncCore.runVaultWork {
+            try PinSyncCore.importVault(PinSyncCore.readVaultFile(url), passphrase: passphrase)
+        }
+        try validateVaultImport(plain)
         mergeSync(PinSyncCore.State(g: plain.g, i: plain.i), kEnabled: true)
+    }
+
+    func validateVaultImport(_ plain: PinSyncCore.VaultPlain) throws {
+        let scopes = Set(plain.sc)
+        guard plain.v == 1, !scopes.isEmpty,
+              scopes.isSubset(of: [PinSyncCore.scopeCommon, PinSyncCore.scopeSecret]),
+              plain.g.allSatisfy({ !$0.del && PinSyncCore.valid($0) && scopes.contains(PinSyncCore.scopeCommon) }),
+              plain.i.allSatisfy({ !$0.del && PinSyncCore.valid($0) &&
+                  scopes.contains($0.secret ? PinSyncCore.scopeSecret : PinSyncCore.scopeCommon) })
+        else { throw PinSyncCore.VaultError.format }
+        let localGroups = customGroups.map { $0.id.uuidString.lowercased() }
+        let localItems = items.map(syncID)
+        guard plain.g.count <= PinSyncCore.maxGroups, plain.i.count <= PinSyncCore.maxItems,
+              Set(localGroups + plain.g.map(\.id)).count <= PinSyncCore.maxGroups,
+              Set(localItems + plain.i.map(\.id)).count <= PinSyncCore.maxItems
+        else { throw PinSyncCore.VaultError.capacity }
     }
 
     // MARK: - Vault v2 actions & retention
@@ -801,7 +855,7 @@ final class Pinboard: ObservableObject {
         vault?.quarantine()
         groups = Self.defaultGroups
         items = []
-        groupTombs = []; itemTombs = []; cache.removeAll()
+        groupTombs = []; itemTombs = []; floorC = 0; floorK = 0; cache.removeAll()
         isLocked = false; lockReason = nil; lockKind = nil
         persist()
     }
@@ -830,7 +884,7 @@ final class Pinboard: ObservableObject {
         vault?.wipeAll()
         groups = Self.defaultGroups
         items = []
-        groupTombs = []; itemTombs = []; cache.removeAll()
+        groupTombs = []; itemTombs = []; floorC = 0; floorK = 0; cache.removeAll()
         isLocked = false; lockReason = nil; lockKind = nil
         let d = UserDefaults.standard
         d.set(false, forKey: PolaSettings.K.pinSyncSecrets)
@@ -842,6 +896,7 @@ final class Pinboard: ObservableObject {
     func wipeSecretScope() {
         items.removeAll { isSecret($0) && ($0.syncSecret ?? false || $0.groupName == Self.secretGroupName) }
         itemTombs.removeAll { $0.secret }
+        floorK = 0
         cache.removeAll()
         persist()
     }

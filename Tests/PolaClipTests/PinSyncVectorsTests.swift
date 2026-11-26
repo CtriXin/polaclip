@@ -59,6 +59,9 @@ final class PinSyncVectorsTests: XCTestCase {
         XCTAssertEqual(P.gatePercent, c["PIN_GATE_PERCENT"] as? Int)
         XCTAssertEqual(P.vaultIterations, c["PCVAULT_ITERATIONS"] as? Int)
         XCTAssertEqual(P.vaultMaxIterations, c["PCVAULT_MAX_ITERATIONS"] as? Int)
+        XCTAssertEqual(P.maxBatchMessages, c["PIN_MAX_BATCH_MESSAGES"] as? Int)
+        XCTAssertEqual(P.vaultMinPassphraseLength, c["PCVAULT_MIN_PASSPHRASE_LEN"] as? Int)
+        XCTAssertEqual(P.vaultMaxFileBytes, c["PCVAULT_MAX_FILE_BYTES"] as? Int)
         XCTAssertEqual(P.vaultAAD, c["PCVAULT_AAD"] as? String)
     }
 
@@ -193,6 +196,7 @@ final class PinSyncVectorsTests: XCTestCase {
                     st.i.append(it)
                 }
             }
+            st.i += items(tv["live"])
             for scope in ["c", "k"] {
                 let w = obj(obj(tv["digests_before"])[scope])
                 let (n, h) = P.digest(st, scope: scope)
@@ -201,6 +205,10 @@ final class PinSyncVectorsTests: XCTestCase {
             }
             let removed = P.trimTombstones(&st, max: tv["max"] as! Int)
             XCTAssertEqual(removed.map { String($0.dropFirst(2)) }, tv["expect_removed_ids"] as? [String], "\(id) removed")
+            if let floor = V3.int(tv["expect_fc"]) { XCTAssertEqual(st.floorC, floor, "\(id) floor") }
+            if tv["expect_live"] != nil {
+                XCTAssertEqual(st.i.filter { !$0.del }, items(tv["expect_live"]), "\(id) promoted")
+            }
             if let after = tv["digests_after"] as? [String: Any] {
                 for scope in ["c", "k"] {
                     let w = obj(after[scope])
@@ -255,7 +263,16 @@ final class PinSyncVectorsTests: XCTestCase {
             case "digest":
                 body = P.digestMessage(st, kEnabled: id == "W1")
             case "index":
-                body = P.indexMessage(st, scope: id == "W4" ? "k" : "c")
+                let scope = id == "W4" ? "k" : "c"
+                if id == "W6" {
+                    let o = V3.parseObject(Data((m["body"] as! String).utf8))!
+                    let index = P.indexEntries(o)
+                    XCTAssertEqual(index?.scope, scope)
+                    XCTAssertEqual(index?.floor, 1_764_057_600_000)
+                    body = P.indexMessage(P.State(floorC: 1_764_057_600_000), scope: scope)
+                } else {
+                    body = P.indexMessage(st, scope: scope)
+                }
             case "delta":
                 // Rebuild from the vector body itself: decode records + want.
                 let o = V3.parseObject(Data((m["body"] as! String).utf8))!
@@ -263,7 +280,8 @@ final class PinSyncVectorsTests: XCTestCase {
                 let want = obj(o["want"])
                 body = P.deltaMessage(g: ds.g, i: ds.i,
                                       wantG: want["g"] as? [String] ?? [], wantI: want["i"] as? [String] ?? [],
-                                      more: o["more"] as? Bool ?? false)
+                                      more: o["more"] as? Bool ?? false,
+                                      floorC: ds.floorC, floorK: ds.floorK, peerK: id == "W7")
             default:
                 XCTFail("\(id): unknown t"); continue
             }
@@ -349,8 +367,12 @@ final class PinSyncVectorsTests: XCTestCase {
     }
 
     func testPCVaultFastKDFVectors() {
-        // RFC 6070-style fast vectors embedded in the generator test names is
-        // not present; verify pbkdf2 against known answers instead.
+        for v in arr(obj(Self.root["pcvault"])["kdf"]) {
+            let key = P.pbkdf2(password: V3.hexDecode(v["password_hex"] as! String)!,
+                               salt: V3.hexDecode(v["salt_hex"] as! String)!,
+                               rounds: v["iterations"] as! Int, dkLen: v["dk_len"] as! Int)
+            XCTAssertEqual(V3.hex(key), v["dk_hex"] as? String, v["id"] as! String)
+        }
         XCTAssertEqual(V3.hex(P.pbkdf2(password: Data("password".utf8), salt: Data("salt".utf8), rounds: 1, dkLen: 32)),
                        "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
         XCTAssertEqual(V3.hex(P.pbkdf2(password: Data("password".utf8), salt: Data("salt".utf8), rounds: 2, dkLen: 32)),

@@ -386,6 +386,7 @@ struct PinboardSettingsSection: View {
     @State private var deleteTarget: PinnedItem?
     @State private var confirmWipe = false
     @State private var vaultNotice: String?
+    @State private var vaultBusy = false
 
     var body: some View {
         if pinboard.isLocked { lockBanner }
@@ -526,7 +527,7 @@ struct PinboardSettingsSection: View {
                 HStack(spacing: 10) {
                     Button("重试") { pinboard.retryUnlock() }
                     Button("从备份恢复") { _ = pinboard.restoreLatestBackup() }
-                    Button("导入备份…") { importVault() }
+                    Button("导入备份…") { importVault() }.disabled(vaultBusy)
                     Button("新建空库") { pinboard.resetVault() }
                 }
                 .controlSize(.small)
@@ -573,6 +574,7 @@ struct PinboardSettingsSection: View {
                     Button("导出备份…") { exportVault() }
                     Button("导入备份…") { importVault() }
                 }
+                .disabled(vaultBusy)
                 .controlSize(.small)
             }
             if let vaultNotice {
@@ -597,17 +599,43 @@ struct PinboardSettingsSection: View {
 
     // MARK: `.pcvault` panels
 
-    /// Minimal passphrase prompt — SecureField inside an NSAlert.
-    private func askPassphrase(_ message: String) -> String? {
+    private func askPassphrase(confirm: Bool) -> String? {
         let a = NSAlert()
-        a.messageText = message
+        a.messageText = confirm ? "设置备份口令" : "输入备份口令"
+        if confirm { a.informativeText = "口令至少需要 \(PinSyncCore.vaultMinPassphraseLength) 个字符。" }
         a.addButton(withTitle: "确定")
         a.addButton(withTitle: "取消")
         let f = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        a.accessoryView = f
+        f.placeholderString = "口令"
+        let repeated = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        if confirm {
+            repeated.placeholderString = "确认口令"
+            let fields = NSStackView(views: [f, repeated])
+            fields.orientation = .vertical
+            fields.alignment = .leading
+            fields.spacing = 8
+            fields.frame.size = NSSize(width: 240, height: 56)
+            f.widthAnchor.constraint(equalToConstant: 240).isActive = true
+            repeated.widthAnchor.constraint(equalTo: f.widthAnchor).isActive = true
+            f.nextKeyView = repeated
+            a.accessoryView = fields
+        } else {
+            a.accessoryView = f
+        }
         a.window.initialFirstResponder = f
-        guard a.runModal() == .alertFirstButtonReturn, !f.stringValue.isEmpty else { return nil }
-        return f.stringValue
+        while a.runModal() == .alertFirstButtonReturn {
+            let pass = f.stringValue
+            if confirm, pass.count < PinSyncCore.vaultMinPassphraseLength {
+                a.informativeText = "口令至少需要 \(PinSyncCore.vaultMinPassphraseLength) 个字符，请重新输入。"
+            } else if confirm, !pass.utf8.elementsEqual(repeated.stringValue.utf8) {
+                a.informativeText = "两次输入的口令不一致，请重新确认。"
+            } else if !pass.isEmpty {
+                return pass
+            } else {
+                a.informativeText = "请输入备份口令。"
+            }
+        }
+        return nil
     }
 
     private func exportVault() {
@@ -615,28 +643,42 @@ struct PinboardSettingsSection: View {
         p.nameFieldStringValue = "polaclip-pinboard.pcvault"
         p.allowedContentTypes = [.init(filenameExtension: "pcvault") ?? .data]
         guard p.runModal() == .OK, let url = p.url,
-              let pass = askPassphrase("设置备份密码（用于解密此 .pcvault 文件）") else { return }
-        do {
-            try pinboard.exportVault(passphrase: pass).write(to: url, options: .atomic)
-            vaultNotice = "已导出加密备份"
-        } catch {
-            vaultNotice = "导出失败：\(error.localizedDescription)"
+              let pass = askPassphrase(confirm: true) else { return }
+        vaultBusy = true
+        vaultNotice = "正在导出备份…"
+        Task { @MainActor in
+            defer { vaultBusy = false }
+            do {
+                let file = try await pinboard.exportVault(passphrase: pass)
+                try await PinSyncCore.runVaultWork { try file.write(to: url, options: .atomic) }
+                vaultNotice = "已导出加密备份"
+            } catch {
+                vaultNotice = "无法导出备份"
+            }
         }
     }
 
     private func importVault() {
         let p = NSOpenPanel()
         p.allowedContentTypes = [.init(filenameExtension: "pcvault") ?? .data]
-        guard p.runModal() == .OK, let url = p.url, let data = try? Data(contentsOf: url) else {
-            vaultNotice = "无法读取所选文件"
-            return
-        }
-        guard let pass = askPassphrase("输入该 .pcvault 文件的备份密码") else { return }
-        do {
-            try pinboard.importVault(data: data, passphrase: pass)
-            vaultNotice = "已导入并合并"
-        } catch {
-            vaultNotice = "导入失败：密码错误或文件不是有效的加密备份"
+        guard p.runModal() == .OK, let url = p.url,
+              let pass = askPassphrase(confirm: false) else { return }
+        vaultBusy = true
+        vaultNotice = "正在导入备份…"
+        Task { @MainActor in
+            defer { vaultBusy = false }
+            do {
+                try await pinboard.importVault(from: url, passphrase: pass)
+                vaultNotice = "已导入并合并"
+            } catch PinSyncCore.VaultError.fileTooLarge {
+                vaultNotice = "备份文件超过 64 MB，无法导入"
+            } catch PinSyncCore.VaultError.capacity {
+                vaultNotice = "导入后将超过收藏容量，备份未导入"
+            } catch PinSyncCore.VaultError.auth {
+                vaultNotice = "备份口令错误"
+            } catch {
+                vaultNotice = "无法读取有效的备份文件"
+            }
         }
     }
 

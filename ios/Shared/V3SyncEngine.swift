@@ -62,8 +62,17 @@ final class V3SyncEngine: ObservableObject {
     var onEphemeral: ((String, TimeInterval, Bool, Sender) -> Void)?
     var onControl: ((String, Data, Sender) -> Void)?
 
-    func sendControl(kind: String, raw: Data, target: String? = nil) async -> SendResult {
-        await send(kind: kind, mime: nil, raw: raw, target: target, ttl: 60, control: true)
+    nonisolated static let outboundSyncEnabledKey = "outboundSyncEnabled"
+
+    var outboundSyncEnabled: Bool {
+        defaults.object(forKey: Self.outboundSyncEnabledKey) == nil || defaults.bool(forKey: Self.outboundSyncEnabledKey)
+    }
+
+    func sendControl(kind: String, raw: Data, target: String? = nil,
+                     allowed: @MainActor () -> Bool = { true }) async -> SendResult {
+        await send(kind: kind, mime: nil, raw: raw, target: target, ttl: 60, control: true) {
+            (kind != "pin" || self.outboundSyncEnabled) && allowed()
+        }
     }
 
     private var controlBackoffUntil = Date.distantPast
@@ -101,6 +110,7 @@ final class V3SyncEngine: ObservableObject {
         self.platform = platform
         if V3Migration.wipeLegacy(defaults: defaults, legacyKeychainWipe: legacyKeychainWipe) {
             store.wipe()
+            PolaClipSharedStore.wipe(defaults: defaults)
             stopReason = V3Migration.notice
         }
         group = store.load()
@@ -132,10 +142,13 @@ final class V3SyncEngine: ObservableObject {
     func wipe(reason: String) {
         stop()
         store.wipe()
+        PolaClipSharedStore.wipe(defaults: defaults)
         group = nil
         peers = []
         rawDevices = []
         replay = V3ReplayGuard()
+        dedup = V3ContentDedup()
+        lastSentSHA = nil
         lastStreamID = nil
         relayLimits = nil
         controlBackoffUntil = .distantPast
@@ -415,10 +428,9 @@ final class V3SyncEngine: ObservableObject {
         guard e.targetDeviceID.isEmpty || e.targetDeviceID == g.deviceID else { return }
         guard let inner = try? e.open(contentKey: keys.content),
               let (h, raw) = try? V3.parseInner(inner, metaKind: e.metaKind, ephemeral: e.ephemeral) else { return }
-        let now = clock.now()
-        let skew = e.ts >= now ? e.ts - now : now - e.ts
-        if skew > 300 {                                                      // §4.6-5, after authentication
-            noteFreshnessFailure(sender: r.name, id: e.senderDeviceID, skew: e.ts - now)
+        let skew = V3.timestampSkew(e.ts, now: clock.now())
+        if skew.magnitude > 300 {                                                      // §4.6-5, after authentication
+            noteFreshnessFailure(sender: r.name, id: e.senderDeviceID, skew: skew)
             return
         }
         guard replay.accept(sender: e.senderDeviceID, instance: e.instanceID, seq: e.seq) else { return }   // §4.6-4
@@ -449,7 +461,7 @@ final class V3SyncEngine: ObservableObject {
         list.append(now)
         freshnessFailures[id] = list
         if list.count >= 2 {
-            clockSkewNotice = "“\(name)”的时间与本机相差约 \(max(1, abs(skew) / 60)) 分钟，部分内容未同步；请开启两台设备的自动对时"
+            clockSkewNotice = "“\(name)”的时间与本机相差约 \(max(1, skew.magnitude / 60)) 分钟，部分内容未同步；请开启两台设备的自动对时"
         }
     }
 
@@ -481,7 +493,9 @@ final class V3SyncEngine: ObservableObject {
 
     /// One clip to every device (or one target): LAN-direct first, then the
     /// relay / owner hub. Never retried on `429 quota` (§11).
-    func send(kind: String, mime: String?, raw: Data, target: String?, ttl: Int = 0, lanOnly: Bool = false, control: Bool = false) async -> SendResult {
+    func send(kind: String, mime: String?, raw: Data, target: String?, ttl: Int = 0, lanOnly: Bool = false, control: Bool = false,
+              allowed: @MainActor () -> Bool = { true }) async -> SendResult {
+        guard allowed() else { return .failed }
         guard let g = group else { return .notPaired }
         let label = kind == "image" ? "图片" : "文本"
         guard raw.count <= V3.maxRawBytes else {
@@ -505,6 +519,7 @@ final class V3SyncEngine: ObservableObject {
         let body = env.marshal()
         // 1) LAN direct to desktop inboxes (grp), §9.3–§9.4
         let direct = await probedPeers(target: target)
+        guard allowed(), !control || (group?.roomID == g.roomID && group?.epoch == g.epoch) else { return .stale }
         var lanOK = 0
         if !direct.isEmpty {
             lanOK = await withTaskGroup(of: Bool.self) { grp in
@@ -517,6 +532,7 @@ final class V3SyncEngine: ObservableObject {
         guard !control || (group?.roomID == g.roomID && group?.epoch == g.epoch) else { return .stale }
         if target != nil && lanOK > 0 { if !control { lastRoute = .lanDirect }; return .sent(.lanDirect) }
         // 2) relay (broadcasts always: off-LAN devices + history), else owner hub
+        guard allowed() else { return .failed }
         if relayAllowed, let ep = relayEndpoint(g) {
             var r = await postClip(env, ep, control: control)
             if r == .stale {   // §11 409: mailbox, re-encrypt with the new epoch, resend once
@@ -540,7 +556,7 @@ final class V3SyncEngine: ObservableObject {
                 crossNetworkUnavailable = true
             }
         }
-        if !g.hub.isEmpty, group != nil, let ep = hubEndpoint(g), !(target != nil && lanOK > 0) {
+        if allowed(), !g.hub.isEmpty, group != nil, let ep = hubEndpoint(g), !(target != nil && lanOK > 0) {
             if case .sent = await postClip(env, ep, control: control) {
                 if control { return .sent(lanOK > 0 ? .lanDirect : .lanHub) }
                 lastRoute = lanOK > 0 ? .lanDirect : .lanHub; return .sent(lastRoute)
@@ -734,13 +750,14 @@ final class V3SyncEngine: ObservableObject {
     /// Writes the grant to secure storage (replacing any previous group's keys) and connects.
     @discardableResult
     func adopt(grant: V3.Grant) -> Bool {
-        stop()
-        store.wipe()
         let g = V3GroupState(grant: grant)
         guard store.save(g) else { return false }
+        stop()
+        PolaClipSharedStore.wipe(defaults: defaults)
         group = g
         replay = V3ReplayGuard()
         dedup = V3ContentDedup()
+        lastSentSHA = nil
         lastStreamID = nil
         relayLimits = nil
         stopReason = nil
@@ -753,9 +770,9 @@ final class V3SyncEngine: ObservableObject {
     // MARK: Leave (§6.6)
 
     func leave() async {
-        guard let g = group else { return }
-        if let ep = controlEndpoint(g) { _ = try? await ep.call("POST", "devices/leave", body: Data("{}".utf8), timeout: 6) }
+        let endpoint = group.flatMap(controlEndpoint)
         wipe(reason: "已退出同步组并删除本机密钥")
+        if let endpoint { _ = try? await endpoint.call("POST", "devices/leave", body: Data("{}".utf8), timeout: 6) }
     }
 
     // MARK: Test hooks

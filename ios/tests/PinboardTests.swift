@@ -73,7 +73,7 @@ final class PinboardTests {
     }
 
     private func store(_ vault: PinboardVault?, _ p: UserDefaults, build: String = "5") -> PinboardStore {
-        PinboardStore(vault: vault, prefs: p, currentBuild: build, clock: { [unowned self] in self.now })
+        PinboardStore(vault: vault, prefs: p, sharedDefaults: p, currentBuild: build, clock: { [unowned self] in self.now })
     }
 
     private func bytes(_ url: URL) -> Data? { try? Data(contentsOf: url) }
@@ -763,11 +763,16 @@ final class PinboardTests {
         let shareBlock = yml.components(separatedBy: "\n  PolaClipShare:\n").last ?? ""
         s.check(shareBlock.contains("PolaClipShare") && shareBlock.contains("Shared") && shareBlock.contains("PrivacyInfo.xcprivacy"), "share extension compiles only its sources plus PrivacyInfo")
 
-        // 4. Pinboard never touches the App Group container (PolaClipSharedStore), in the core or in its views.
+        // 4. The pinboard may wipe shared clipboard history on local erasure. No pin data reaches the App Group.
         let appGroup = ["PolaClipSharedStore", "suiteName", #"group\.io\.github"#, "forSecurityApplicationGroupIdentifier", "AppGroup"]
         for f in pinFiles {
-            let found = Self.hits(read("PolaClip/Pinboard/\(f)") ?? "", appGroup)
-            s.check(found.isEmpty, "PolaClip/Pinboard/\(f) never touches the App Group (found \(found))")
+            var code = read("PolaClip/Pinboard/\(f)") ?? ""
+            if f == "PinboardStore.swift" {
+                code = code.replacingOccurrences(of: "sharedDefaults: UserDefaults = PolaClipSharedStore.defaults", with: "")
+                    .replacingOccurrences(of: "PolaClipSharedStore.wipe(defaults: sharedDefaults)", with: "")
+            }
+            let found = Self.hits(code, appGroup)
+            s.check(found.isEmpty, "PolaClip/Pinboard/\(f) keeps pin data out of the App Group (found \(found))")
         }
         let views = read("PolaClip/Views/PinboardViews.swift")
         s.check(views != nil && Self.hits(views ?? "", appGroup).isEmpty, "PinboardViews.swift never touches the App Group")

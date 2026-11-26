@@ -7,10 +7,19 @@ import (
 	"polaclip-relay/internal/v3proto"
 )
 
-const (
-	maxSmallBody   = 8 << 10  // init / enroll / slot / respond-free bodies
-	maxMailboxBody = 16 << 10 // kick / epoch / mailbox batches
-)
+const maxSmallBody = 8 << 10 // init / enroll / slot / respond-free bodies
+
+func (s *server) maxMailboxBody() int64 {
+	maxDev := s.cfg.Limits.MaxDevicesPerRoom
+	if maxDev < 1 {
+		maxDev = 1
+	}
+	limit := int64(4<<10) + maxDev*int64(24<<10)
+	if s.cfg.Guard.MaxBody > 0 && limit > s.cfg.Guard.MaxBody {
+		limit = s.cfg.Guard.MaxBody
+	}
+	return limit
+}
 
 func (s *server) persistOr500(q *req) bool {
 	if err := s.persistLocked(); err != nil {
@@ -276,7 +285,7 @@ func (s *server) notifyMailboxLocked(rm *room, msgs []v3proto.MailboxMsg) {
 // ---------------------------------------------------------------- POST /devices/kick (§6.4)
 
 func (s *server) handleKick(q *req) {
-	if !s.authenticate(q, authOpts{owner: true, maxBody: maxMailboxBody}) {
+	if !s.authenticate(q, authOpts{owner: true, maxBody: s.maxMailboxBody()}) {
 		return
 	}
 	var b rotateBody
@@ -358,7 +367,7 @@ type epochBody struct {
 }
 
 func (s *server) handleEpoch(q *req) {
-	if !s.authenticate(q, authOpts{owner: true, maxBody: maxMailboxBody}) {
+	if !s.authenticate(q, authOpts{owner: true, maxBody: s.maxMailboxBody()}) {
 		return
 	}
 	var b epochBody
@@ -474,7 +483,7 @@ type mailboxPostBody struct {
 }
 
 func (s *server) handleMailboxPost(q *req) {
-	if !s.authenticate(q, authOpts{owner: true, maxBody: maxMailboxBody}) {
+	if !s.authenticate(q, authOpts{owner: true, maxBody: s.maxMailboxBody()}) {
 		return
 	}
 	var b mailboxPostBody

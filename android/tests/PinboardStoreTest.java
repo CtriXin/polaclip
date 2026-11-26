@@ -66,7 +66,8 @@ public class PinboardStoreTest {
         check(s.pinsIn(g.id).size() == 1 && s.groupsOf(text("work note", "Mac", 1)).contains(g.id), "pin / groupsOf");
         check(!s.removeGroup("common") && !s.removeGroup("secret"), "built-in groups cannot be removed");
         for (int i = 0; i < 20; i++) s.addGroup("g" + i, 0);
-        check(s.groups().size() == PinboardStore.MAX_GROUPS, "group count is capped");
+        check(s.groups().stream().filter(group -> !group.builtin).count() == PinboardStore.MAX_GROUPS,
+                "custom group count is capped");
 
         // ---- persistence round trip
         check(s.save() && f.isFile() && !s.isDirty(), "save() writes the file atomically");

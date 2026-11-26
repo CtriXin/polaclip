@@ -92,10 +92,7 @@ final class PinboardAccess: ObservableObject {
     /// 一键复制 for a secret: local-only (never Universal Clipboard), gone after 60 s, and remembered (by hash)
     /// so 「发送剪贴板」 refuses to echo it to other devices. The value is never shown on screen.
     func copyConcealed(_ text: String) {
-        UIPasteboard.general.setItems(
-            [[UTType.utf8PlainText.identifier: text]],
-            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(PinboardCopy.concealedTTL)]
-        )
+        PolaClipSyncClient.writePasteboard(text: text, expiresAfter: PinboardCopy.concealedTTL)
         noteConcealedCopy(text)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }

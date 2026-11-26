@@ -5,7 +5,7 @@ import Combine
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let settings = PolaSettings.shared
     private let store = ClipStore.shared
-    private let sync = CrossSync.shared
+    private lazy var sync = CrossSync.shared
 
     private var statusItem: NSStatusItem!
     private var edge: EdgeTriggerController!
@@ -32,8 +32,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ClipStore.wipeCache()
-        // 保留策略 must run BEFORE the pinboard vault is first loaded.
-        Pinboard.applyRetentionPolicy()
+        // CrossSync and the drawer can load the pinboard during setup.
+        Self.applyLaunchRetention(isDemo: DemoMode.isActive) {
+            Pinboard.applyRetentionPolicy(defaults: AppIdentity.defaults)
+        }
         setUpMainMenu()
         otp = EphemeralOTPClipboard(pasteboard: SystemEphemeralPasteboard())
 
@@ -91,6 +93,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .dropFirst()
             .sink { [weak self] hide in self?.applyScreenCaptureProtection(hide) }
             .store(in: &bag)
+        Publishers.CombineLatest3(settings.$outboundSyncEnabled, settings.$pinSyncCommon, settings.$pinSyncSecrets)
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.sync.sendPinDigest() }
+            .store(in: &bag)
         store.$unreadRemote
             .receive(on: RunLoop.main)
             .sink { [weak self] n in
@@ -117,6 +124,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !settings.onboardingDone {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.onboarding.show() }
         }
+    }
+
+    static func applyLaunchRetention(isDemo: Bool, apply: () -> Void) {
+        guard !isDemo else { return }
+        apply()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

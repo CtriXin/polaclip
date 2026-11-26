@@ -756,11 +756,15 @@ final class DrawerController {
     }
 
     private func recognizeText(_ item: ClipItem) {
-        guard item.kind == .image, let url = item.imageURL else { return }
-        toast?("text.viewfinder", "正在识别图片文字…", nil)
+        let id = item.id
+        guard item.kind == .image, let url = item.imageURL,
+              !model.recognizingIDs.contains(id) else { return }
+        model.recognizingIDs.insert(id)
+        toast?("text.viewfinder", "正在识别中，稍后将会直接复制到剪贴板中", nil)
         ImageOCR.recognize(url: url) { [weak self] result in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.model.recognizingIDs.remove(id)
                 switch result {
                 case .success(let text):
                     guard !text.isEmpty else {

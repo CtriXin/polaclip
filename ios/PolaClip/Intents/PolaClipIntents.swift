@@ -2,10 +2,11 @@ import AppIntents
 import UniformTypeIdentifiers
 import UIKit
 
-/// Sends the current iPhone clipboard over Protocol v3 (E2EE) — usable from Shortcuts, Siri, Back Tap, and Action Button.
+/// Sends the current clipboard over Protocol v3 (E2EE) from supported system actions.
 struct SendClipboardToPolaClipIntent: AppIntent {
     static var title: LocalizedStringResource = "发送剪贴板到 PolaClip"
     static var description = IntentDescription("将当前设备的剪贴板加密同步到已配对的设备。")
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     static var openAppWhenRun = false
 
     @MainActor
@@ -14,6 +15,9 @@ struct SendClipboardToPolaClipIntent: AppIntent {
         guard sync.isPaired else { return .result(dialog: "请先打开 PolaClip 完成扫码配对。") }
         guard sync.outboundSyncEnabled else { return .result(dialog: "已暂停将本机复制同步到其他设备，请先在设置开启。") }
         let pb = UIPasteboard.general
+        guard !PolaClipSyncClient.isConcealed(pb) else {
+            return .result(dialog: "剪贴板包含受保护的内容，未发送。")
+        }
         if let text = pb.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             do {
                 try await sync.send(text: text, kind: "text")
@@ -39,6 +43,7 @@ struct SendClipboardToPolaClipIntent: AppIntent {
 struct SendLatestScreenshotIntent: AppIntent {
     static var title: LocalizedStringResource = "截屏并发送"
     static var description = IntentDescription("发送传入的截图或最近 5 分钟内的最新截屏到已配对设备，适合轻点背面或操作按钮。")
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     static var openAppWhenRun = false
 
     @Parameter(title: "截图", supportedTypeIdentifiers: ["public.image"])

@@ -18,10 +18,18 @@ public final class ShareActivity extends Activity {
             String type = intent.getType();
             if (type != null && type.startsWith("text/")) {
                 String text = intent.getStringExtra(Intent.EXTRA_TEXT);
-                if (text != null && !text.trim().isEmpty()) {
-                    SyncEngine.get().pushText(this, text);
-                    Toast.makeText(this, "已发送到 PolaClip", Toast.LENGTH_SHORT).show();
-                }
+                if (ShareIntake.confirmText(text,
+                        send -> new AlertDialog.Builder(this).setTitle("发送文本")
+                                .setMessage("文本将以端到端加密发送到当前同步组。是否继续？")
+                                .setNegativeButton("取消", (d, w) -> finish())
+                                .setPositiveButton("发送", (d, w) -> send.run())
+                                .setOnCancelListener(d -> finish())
+                                .show(),
+                        value -> {
+                            SyncEngine.get().pushText(this, value);
+                            Toast.makeText(this, "已发送到 PolaClip", Toast.LENGTH_SHORT).show();
+                            finish();
+                        })) return;
             } else if (type != null && type.startsWith("image/")) {
                 Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
                 if (uri == null || !ShareIntake.acceptsUriScheme(uri.getScheme())) {

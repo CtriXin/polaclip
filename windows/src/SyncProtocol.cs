@@ -234,6 +234,17 @@ namespace PolaClip
             }
         }
 
+        public void ClearLegacySecretHashes()
+        {
+            lock (ioLock)
+            {
+                EnsureLoadedLocked();
+                bool removed = values.Remove("NotSecretHashes");
+                if (values.Remove("SecretOverrides")) removed = true;
+                if (removed) SaveLocked();
+            }
+        }
+
         public void SetString(string key, string value)
         {
             value = (value ?? "").Replace("\r", " ").Replace("\n", " ");
@@ -241,22 +252,28 @@ namespace PolaClip
             {
                 EnsureLoadedLocked();
                 values[key] = value;
-                if (loadFailed) return; // Falbe audit #6: preserve unreadable file rather than clobbering it
-                try
-                {
-                    string dir = Path.GetDirectoryName(filePath);
-                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                    var lines = new List<string>();
-                    foreach (var kv in values) lines.Add(kv.Key + "=" + kv.Value);
-                    string tmp = filePath + ".tmp";
-                    File.WriteAllLines(tmp, lines);
-                    if (File.Exists(filePath)) File.Replace(tmp, filePath, null);
-                    else File.Move(tmp, filePath);
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                SaveLocked();
             }
         }
+
+        void SaveLocked()
+        {
+            if (loadFailed) return;
+            try
+            {
+                string dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                var lines = new List<string>();
+                foreach (var kv in values) lines.Add(kv.Key + "=" + kv.Value);
+                string tmp = filePath + ".tmp";
+                File.WriteAllLines(tmp, lines);
+                if (File.Exists(filePath)) File.Replace(tmp, filePath, null);
+                else File.Move(tmp, filePath);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
     }
 
     /// Small UI-free helpers shared by the app and the unit tests (Protocol v3;

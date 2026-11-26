@@ -28,18 +28,23 @@ final class PinboardSync: ObservableObject {
     private var queue: [Packet] = []
     private var batches: [String: Batch] = [:]
     private var identity: String?
-    private let prefs = UserDefaults.standard
+    private let prefs: UserDefaults
+
+    init(prefs: UserDefaults = .standard) { self.prefs = prefs }
 
     private struct Packet {
         var data: Data
         var target: String?
         var secret: Bool
+        var advertisesSecret: Bool = false
     }
 
     private struct Batch {
         var groups: [PinGroup] = []
         var items: [PinItem] = []
-        var bytes = 0
+        var count = 0
+        var fc: Int64 = 0
+        var fk: Int64 = 0
         var timeout: Task<Void, Never>?
     }
 
@@ -85,7 +90,7 @@ final class PinboardSync: ObservableObject {
                 self.pending = []
                 _ = store.setSyncQuarantine([])
             }
-            if reason == V3SyncEngine.kickedMessage || reason == "已退出同步组" { self.setSecrets(false) }
+            if reason == V3SyncEngine.kickedMessage || reason.hasPrefix("已退出同步组") { self.setSecrets(false) }
         }.store(in: &subscriptions)
         if prefs.bool(forKey: "polaclip.pin.purgePending") {
             _ = retryPurge()
@@ -105,7 +110,7 @@ final class PinboardSync: ObservableObject {
         syncSecrets = value
         prefs.set(value, forKey: "polaclip.pin.syncSecrets")
         if !value {
-            queue.removeAll(where: \.secret)
+            queue.removeAll { $0.secret || $0.advertisesSecret }
             localItems = localItems.filter { !$0.value.secret }
             // Discard in-flight receive batches, not persisted deletion decisions.
             for batch in batches.values { batch.timeout?.cancel() }
@@ -133,7 +138,7 @@ final class PinboardSync: ObservableObject {
     }
 
     private func localChange(_ groups: [PinGroup], _ items: [PinItem]) {
-        guard engine?.isConnected == true else { return }
+        guard engine?.isConnected == true, engine?.outboundSyncEnabled == true else { return }
         for g in groups { localGroups[g.id] = g }
         for i in items where syncSecrets || !i.secret { localItems[i.id] = i }
         let now = Date()
@@ -145,10 +150,11 @@ final class PinboardSync: ObservableObject {
             let groups = self.localGroups.values.sorted { $0.id < $1.id }
             let items = self.localItems.values.sorted { $0.id < $1.id }
             self.firstEdit = nil; self.localGroups.removeAll(); self.localItems.removeAll()
-            self.sendDelta(groups, items.filter { !$0.secret }, to: nil)
+            guard let snapshot = self.store?.exportSnapshot() else { return }
+            self.sendDelta(groups, items.filter { !$0.secret }, fc: snapshot.fc, to: nil)
             if self.syncSecrets {
                 for peer in self.engine?.peers ?? [] where self.peerK.contains(peer.deviceID) {
-                    self.sendDelta([], items.filter(\.secret), to: peer.deviceID)
+                    self.sendDelta([], items.filter(\.secret), fk: snapshot.fk, to: peer.deviceID)
                 }
             }
         }
@@ -169,30 +175,35 @@ final class PinboardSync: ObservableObject {
         guard let snapshot = store?.exportSnapshot() else { return }
         let scopes = syncSecrets ? ["c", "k"] : ["c"]
         let values = Dictionary(uniqueKeysWithValues: scopes.map { scope in
-            let digest = PinSyncCore.digest(groups: snapshot.groups, items: snapshot.items, scope: scope)
+            let digest = PinSyncCore.digest(snapshot, scope: scope)
             return (scope, ["n": digest.n, "h": digest.h] as [String: Any])
         })
-        sendObject(["v": 1, "t": "digest", "sc": values], to: nil)
+        sendObject(["v": 1, "t": "digest", "sc": values], to: nil, advertisesSecret: syncSecrets)
     }
 
-    private func sendObject(_ object: [String: Any], to target: String?, secret: Bool = false) {
+    private func sendObject(_ object: [String: Any], to target: String?, secret: Bool = false, advertisesSecret: Bool = false) {
         guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
-        enqueue(Packet(data: data, target: target, secret: secret), mayQueue: false)
+        enqueue(Packet(data: data, target: target, secret: secret, advertisesSecret: advertisesSecret), mayQueue: false)
     }
 
     private var cap: Int { min(PinSyncCore.maxMessageBytes, engine?.relayLimits?.maxText ?? PinSyncCore.maxMessageBytes) }
 
-    private func sendDelta(_ groups: [PinGroup], _ items: [PinItem], need: PinSyncCore.Want = .init(), to target: String?) {
+    private func sendDelta(_ groups: [PinGroup], _ items: [PinItem], need: PinSyncCore.Want = .init(),
+                           fc: Int64 = 0, fk: Int64 = 0, secretWant: Bool = false, to target: String?) {
+        guard engine?.outboundSyncEnabled == true else { return }
         let canSendK = syncSecrets && (target.map(peerK.contains) ?? false)
+        guard !secretWant || canSendK else { return }
         let items = items.filter { !$0.secret || canSendK }
-        let (messages, tooBig) = PinSyncCore.deltaChunks(groups: groups, items: items, want: need, cap: cap)
+        let secret = canSendK && (fk > 0 || items.contains(where: \.secret) || secretWant)
+        let (messages, tooBig) = PinSyncCore.deltaChunks(groups: groups, items: items, want: need,
+                                                        fc: fc, fk: fk, secretTarget: canSendK, cap: cap)
         oversized.subtract(groups.map(\.id) + items.map(\.id))
         oversized.formUnion(tooBig)
-        for data in messages { enqueue(Packet(data: data, target: target, secret: items.contains(where: \.secret)), mayQueue: true) }
+        for data in messages { enqueue(Packet(data: data, target: target, secret: secret), mayQueue: true) }
     }
 
     private func enqueue(_ packet: Packet, mayQueue: Bool) {
-        guard engine?.isConnected == true, packet.data.count <= cap, queue.count < 256 else { return }
+        guard engine?.isConnected == true, engine?.outboundSyncEnabled == true, packet.data.count <= cap, queue.count < 256 else { return }
         sent.removeAll { ProcessInfo.processInfo.systemUptime - $0 >= 60 }
         guard mayQueue || sent.count + queue.count < 12 else { return }
         queue.append(packet)
@@ -204,6 +215,7 @@ final class PinboardSync: ObservableObject {
     private func sendQueued(_ generation: Int) async {
         defer { if generation == session { drain = nil } }
         while generation == session, !Task.isCancelled, let engine, engine.isConnected, !queue.isEmpty {
+            guard engine.outboundSyncEnabled else { queue.removeAll(); return }
             let tick = ProcessInfo.processInfo.systemUptime
             sent.removeAll { tick - $0 >= 60 }
             if sent.count >= 12, let first = sent.first {
@@ -214,7 +226,11 @@ final class PinboardSync: ObservableObject {
             if packet.secret && (!syncSecrets || !(packet.target.map(peerK.contains) ?? false)) { continue }
             if let target = packet.target, engine.group?.roster.contains(where: { $0.deviceID == target }) != true { continue }
             sent.append(tick)
-            let result = await engine.sendControl(kind: "pin", raw: packet.data, target: packet.target)
+            let result = await engine.sendControl(kind: "pin", raw: packet.data, target: packet.target) { [weak self] in
+                guard let self, self.session == generation else { return false }
+                if packet.advertisesSecret && !self.syncSecrets { return false }
+                return !packet.secret || self.syncSecrets && (packet.target.map(self.peerK.contains) ?? false)
+            }
             if case .quota(let seconds) = result, generation == session {
                 retryDigest?.cancel()
                 retryDigest = Task { [weak self] in
@@ -237,8 +253,8 @@ final class PinboardSync: ObservableObject {
             if scopes["k"] != nil && secret == nil { return }
             if secret != nil { peerK.insert(id) } else { peerK.remove(id) }
             for (scope, remote) in [("c", common), ("k", secret)] {
-                guard let remote, scope == "c" || syncSecrets,
-                      PinSyncCore.digest(groups: snapshot.groups, items: snapshot.items, scope: scope).stamp != remote else { continue }
+                guard engine?.outboundSyncEnabled == true, let remote, scope == "c" || syncSecrets,
+                      PinSyncCore.digest(snapshot, scope: scope).stamp != remote else { continue }
                 let key = "\(id)/\(scope)", now = Date()
                 guard now.timeIntervalSince(indexSent[key] ?? .distantPast) >= 30 else { continue }
                 indexSent[key] = now
@@ -251,35 +267,31 @@ final class PinboardSync: ObservableObject {
         case "index":
             guard !sender.targetDeviceID.isEmpty, let scope = message["s"] as? String,
                   scope == "c" || scope == "k" && syncSecrets,
-                  let gs = versions(message["g"]), let its = versions(message["i"]), scope == "c" || gs.isEmpty else { return }
+                  let gs = PinSyncCore.versions(message["g"]), let its = PinSyncCore.versions(message["i"]),
+                  scope == "c" || gs.isEmpty, let floor = parseFloor(message["f"]) else { return }
             if scope == "k" { peerK.insert(id) }
-            let groups = snapshot.groups.filter { scope == "c" && !$0.isBuiltIn }
-            let items = snapshot.items.filter { $0.secret == (scope == "k") }
-            let localG = groups.reduce(into: [String: PinSyncCore.Version]()) { $0[$1.id] = $1.version }
-            let localI = items.reduce(into: [String: PinSyncCore.Version]()) { $0[$1.id] = $1.version }
-            let cutoff = (store.syncTime?() ?? 0) + PinSyncCore.futureSkewMs
-            let blocked = pending.flatMap(\.records)
-            let want = PinSyncCore.Want(g: gs.keys.sorted().filter { key in
-                guard let v = gs[key], v.rev <= cutoff else { return false }
-                return localG[key].map { $0 < v } ?? true
-            }, i: its.keys.sorted().filter { key in
-                guard let v = its[key], v.rev <= cutoff, !blocked.contains(where: { $0.id == key && $0.version == v }) else { return false }
-                return localI[key].map { $0 < v } ?? true
-            })
-            sendDelta(groups.filter { g in gs[g.id].map { $0 < g.version } ?? true },
-                      items.filter { i in its[i.id].map { $0 < i.version } ?? true }, need: want, to: id)
+            let diff = PinSyncCore.indexDiff(snapshot, scope: scope, remoteG: gs, remoteI: its, remoteFloor: floor,
+                                             now: store.syncTime?() ?? 0, blocked: pending.flatMap(\.records))
+            if diff.shouldSend {
+                sendDelta(diff.groups, diff.items, need: diff.want, fc: scope == "c" ? diff.floor : 0,
+                          fk: scope == "k" ? diff.floor : 0, secretWant: scope == "k", to: id)
+            }
         case "delta":
             guard let g = message["g"] as? [Any], let i = message["i"] as? [Any],
                   let want = message["want"] as? [String: Any], let wg = want["g"] as? [String], let wi = want["i"] as? [String],
-                  let more = V3.bool(message["more"]) else { return }
+                  let more = V3.bool(message["more"]),
+                  let fc = parseFloor(message["fc"]), let fk = parseFloor(message["fk"]) else { return }
             let key = "\(id)/\(sender.instanceID)"
             var batch = batches.removeValue(forKey: key) ?? Batch()
             batch.timeout?.cancel()
-            batch.bytes += raw.count
-            guard batch.bytes <= 96 * 1024 * 1024 else { return }
+            batch.count += 1
+            guard batch.count <= PinSyncCore.maxBatchMessages else { return }
+            let limit = PinSyncCore.futureLimit(store.syncTime?() ?? 0)
+            if fc <= limit { batch.fc = max(batch.fc, fc) }
+            if syncSecrets, !sender.targetDeviceID.isEmpty, fk <= limit { batch.fk = max(batch.fk, fk) }
             batch.groups += g.compactMap(PinSyncCore.group)
             batch.items += i.compactMap(PinSyncCore.item).filter { !$0.secret || syncSecrets && !sender.targetDeviceID.isEmpty }
-            if more {
+            if more && batch.count < PinSyncCore.maxBatchMessages {
                 batch.timeout = Task { [weak self] in
                     if await Self.wait(30), let self, let open = self.batches.removeValue(forKey: key) { self.apply(open, sender: sender) }
                 }
@@ -289,7 +301,7 @@ final class PinboardSync: ObservableObject {
             if !requestedG.isEmpty || !requestedI.isEmpty {
                 let current = store.exportSnapshot() ?? snapshot
                 sendDelta(current.groups.filter { !$0.isBuiltIn && requestedG.contains($0.id) },
-                          current.items.filter { requestedI.contains($0.id) }, to: id)
+                          current.items.filter { requestedI.contains($0.id) && (!$0.secret || !sender.targetDeviceID.isEmpty) }, to: id)
             }
         default: break
         }
@@ -297,12 +309,16 @@ final class PinboardSync: ObservableObject {
 
     private func apply(_ batch: Batch, sender: V3SyncEngine.Sender) {
         guard let store, let current = store.exportSnapshot() else { return }
-        let incoming = PinboardSnapshot(groups: batch.groups, items: batch.items)
-        let result = PinSyncCore.merge(current, incoming, now: store.syncTime?() ?? 0, k: syncSecrets,
-                                       quarantine: pending.flatMap(\.records), gateEnabled: true)
+        let incoming = PinboardSnapshot(groups: batch.groups, items: batch.items, fc: batch.fc, fk: batch.fk)
+        let result = PinSyncCore.applyBatch(current, incoming, now: store.syncTime?() ?? 0, k: syncSecrets,
+                                            quarantine: pending.flatMap(\.records))
         var next = pending
         if !result.quarantined.isEmpty { next.append(Pending(name: sender.name, records: result.quarantined)) }
-        let changed = Set(current.groups) != Set(result.groups) || Set(current.items) != Set(result.items)
+        let changed = current.fc != result.state.fc || current.fk != result.state.fk
+            || Dictionary(uniqueKeysWithValues: current.groups.filter { !$0.isBuiltIn }.map { ($0.id, $0.version) })
+                != Dictionary(uniqueKeysWithValues: result.groups.map { ($0.id, $0.version) })
+            || Dictionary(uniqueKeysWithValues: current.items.map { ($0.id, $0.version) })
+                != Dictionary(uniqueKeysWithValues: result.items.map { ($0.id, $0.version) })
         guard changed || !result.quarantined.isEmpty else { return }
         if store.applyRemote(result, quarantine: next) {
             pending = next
@@ -316,24 +332,14 @@ final class PinboardSync: ObservableObject {
         return .init(n: Int(n), h: h)
     }
 
-    private func versions(_ raw: Any?) -> [String: PinSyncCore.Version]? {
-        guard let tuples = raw as? [[Any]] else { return nil }
-        var output: [String: PinSyncCore.Version] = [:]
-        for a in tuples {
-            guard a.count == 4, let id = a[0] as? String, PinSyncCore.validID(id), let rev = V3.int(a[1]),
-                  (1...PinSyncCore.maxInteger).contains(rev), let by = a[2] as? String, PinSyncCore.validAuthor(by),
-                  let del = V3.int(a[3]), (0...1).contains(del), output[id] == nil else { return nil }
-            output[id] = .init(rev: rev, by: by)
-        }
-        return output
+    private func parseFloor(_ raw: Any?) -> Int64? {
+        guard let raw else { return 0 }
+        guard let floor = V3.int(raw), (0...PinSyncCore.maxInteger).contains(floor) else { return nil }
+        return floor
     }
 
     private func sendIndex(_ scope: String, to peer: String) {
         guard let snapshot = store?.exportSnapshot(), scope == "c" || syncSecrets && peerK.contains(peer) else { return }
-        let groups: [[Any]] = scope == "c" ? snapshot.groups.filter { !$0.isBuiltIn }.sorted { $0.id < $1.id }
-            .map { [$0.id, $0.rev, $0.by, $0.del ? 1 : 0] } : []
-        let items: [[Any]] = snapshot.items.filter { $0.secret == (scope == "k") }.sorted { $0.id < $1.id }
-            .map { [$0.id, $0.rev, $0.by, $0.del ? 1 : 0] }
-        sendObject(["v": 1, "t": "index", "s": scope, "g": groups, "i": items], to: peer, secret: scope == "k")
+        sendObject(PinSyncCore.index(snapshot, scope: scope), to: peer, secret: scope == "k")
     }
 }

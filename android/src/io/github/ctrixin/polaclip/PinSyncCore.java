@@ -21,6 +21,7 @@ public final class PinSyncCore {
     public static final int PIN_MAX_TITLE_BYTES = 256;
     public static final int PIN_MAX_GROUP_NAME_BYTES = 64;
     public static final int PIN_MAX_SRC_BYTES = 128;
+    public static final int MAX_BATCH_MESSAGES = 64;
     public static final int PIN_MAX_MSG_BYTES = 180000;
     public static final long PIN_FUTURE_SKEW_MS = 600000;
     public static final long PIN_MAX_REV = (1L << 53) - 1;
@@ -108,6 +109,7 @@ public final class PinSyncCore {
     /** Sorted-by-id copy (the reference keeps slices sorted by id for readable output). */
     public static Map<String, Object> sorted(Map<String, Object> s) {
         Map<String, Object> out = state();
+        copyFloors(s, out);
         List<Map<String, Object>> g = new ArrayList<>(list(s, "g")), i = new ArrayList<>(list(s, "i"));
         Comparator<Map<String, Object>> byId = Comparator.comparing(PinSyncCore::id);
         g.sort(byId);
@@ -148,13 +150,60 @@ public final class PinSyncCore {
                 && cat >= 0 && cat <= PIN_MAX_REV && ord >= 0 && ord <= PIN_MAX_REV;
     }
 
-    /** §18.5 version comparison: (rev, by) lexicographic — higher rev, then bytewise-larger by. */
-    public static boolean newer(long revA, String byA, long revB, String byB) {
-        return revA != revB ? revA > revB : byA.compareTo(byB) > 0;
+    public static String floorKey(String scope) { return SCOPE_SECRET.equals(scope) ? "fk" : "fc"; }
+
+    public static long floor(Map<String, Object> state, String scope) {
+        return num(state, floorKey(scope));
     }
 
-    private static boolean newer(Map<String, Object> a, Map<String, Object> b) {
-        return newer(num(a, "rev"), str(a, "by"), num(b, "rev"), str(b, "by"));
+    public static void setFloor(Map<String, Object> state, String scope, long floor) {
+        if (floor > 0) state.put(floorKey(scope), floor);
+        else state.remove(floorKey(scope));
+    }
+
+    static void copyFloors(Map<String, Object> from, Map<String, Object> to) {
+        setFloor(to, SCOPE_COMMON, floor(from, SCOPE_COMMON));
+        setFloor(to, SCOPE_SECRET, floor(from, SCOPE_SECRET));
+    }
+
+    static String scope(Map<String, Object> record) {
+        return bool(record, "secret") ? SCOPE_SECRET : SCOPE_COMMON;
+    }
+
+    private static String bit(boolean value) { return value ? "1" : "0"; }
+
+    private static String ns(String value) { return utf8len(value) + ":" + value; }
+
+    public static String contentHash(Map<String, Object> r, String type) {
+        String payload = "g".equals(type)
+                ? ns(str(r, "name")) + "\n" + ns(str(r, "color")) + "\n"
+                : bit(bool(r, "secret")) + "\n" + ns(str(r, "gid")) + "\n" + ns(str(r, "title"))
+                    + "\n" + ns(str(r, "text")) + "\n" + ns(str(r, "src")) + "\n" + num(r, "cat") + "\n";
+        String preimage = type + "\n" + bit(bool(r, "del")) + "\n" + payload + num(r, "ord") + "\n";
+        try {
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest(preimage.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    public static boolean newer(long revA, String byA, long revB, String byB) {
+        return newer(revA, byA, "", revB, byB, "");
+    }
+
+    public static boolean newer(long revA, String byA, String chA, long revB, String byB, String chB) {
+        if (revA != revB) return revA > revB;
+        int by = byA.compareTo(byB);
+        return by == 0 ? chA.compareTo(chB) > 0 : by > 0;
+    }
+
+    static boolean newer(Map<String, Object> a, Map<String, Object> b, String type) {
+        long ar = num(a, "rev"), br = num(b, "rev");
+        String ab = str(a, "by"), bb = str(b, "by");
+        return ar == br && ab.equals(bb)
+                ? contentHash(a, type).compareTo(contentHash(b, type)) > 0
+                : newer(ar, ab, br, bb);
     }
 
     /** §18.3: rev = max(now_ms, old.rev + 1). */
@@ -165,14 +214,15 @@ public final class PinSyncCore {
     /** Sorted canonical lines of one scope, WITHOUT the trailing "\n" (§18.7). */
     public static List<String> digestLines(Map<String, Object> s, String scope) {
         List<String> out = new ArrayList<>();
+        if (floor(s, scope) > 0) out.add("f\t" + floor(s, scope));
         if (SCOPE_COMMON.equals(scope)) {
             for (Map<String, Object> g : list(s, "g"))
-                out.add("g\t" + id(g) + "\t" + num(g, "rev") + "\t" + str(g, "by") + "\t" + (bool(g, "del") ? "1" : "0"));
+                out.add("g\t" + id(g) + "\t" + num(g, "rev") + "\t" + str(g, "by") + "\t" + bit(bool(g, "del")) + "\t" + contentHash(g, "g"));
         }
         boolean wantSecret = SCOPE_SECRET.equals(scope);
         for (Map<String, Object> it : list(s, "i")) {
             if (bool(it, "secret") == wantSecret)
-                out.add("i\t" + id(it) + "\t" + num(it, "rev") + "\t" + str(it, "by") + "\t" + (bool(it, "del") ? "1" : "0"));
+                out.add("i\t" + id(it) + "\t" + num(it, "rev") + "\t" + str(it, "by") + "\t" + bit(bool(it, "del")) + "\t" + contentHash(it, "i"));
         }
         Collections.sort(out);
         return out;
@@ -211,40 +261,86 @@ public final class PinSyncCore {
         return d;
     }
 
-    /**
-     * §18.5 LWW merge: validate → scope → future-clock guard → secret immutability → LWW.
-     * No normalization and no bulk-delete gating (that is {@link #applyBatch}).
-     * @return {@code {state, drops}} — state sorted by id; drops in (groups, then items) incoming order.
-     */
+    /** Validate records, apply floors and reconcile live records in two passes. */
     public static Map<String, Object> merge(Map<String, Object> local, Map<String, Object> in, long nowMs, boolean kEnabled) {
-        Map<String, Map<String, Object>> gm = new HashMap<>(), im = new HashMap<>();
-        for (Map<String, Object> g : list(local, "g")) gm.put(id(g), g);
-        for (Map<String, Object> it : list(local, "i")) im.put(id(it), it);
+        Map<String, Object> out = state();
         List<Map<String, Object>> drops = new ArrayList<>();
-        for (Map<String, Object> g : list(in, "g")) {
-            if (!validGroup(g)) { drops.add(drop("g", id(g), DROP_INVALID)); continue; }
-            if (num(g, "rev") > nowMs + PIN_FUTURE_SKEW_MS) { drops.add(drop("g", id(g), DROP_FUTURE_REV)); continue; }
-            Map<String, Object> l = gm.get(id(g));
-            if (l == null || newer(g, l)) gm.put(id(g), g);
+        for (String scope : Arrays.asList(SCOPE_COMMON, SCOPE_SECRET)) {
+            long proposed = floor(in, scope);
+            long previous = floor(local, scope);
+            if (proposed > 0 && SCOPE_SECRET.equals(scope) && !kEnabled) {
+                drops.add(drop("f", scope, DROP_SCOPE_DISABLED));
+            } else if (proposed > nowMs + PIN_FUTURE_SKEW_MS) {
+                drops.add(drop("f", scope, DROP_FUTURE_REV));
+            } else {
+                previous = Math.max(previous, proposed);
+            }
+            setFloor(out, scope, previous);
         }
-        for (Map<String, Object> it : list(in, "i")) {
-            if (!validItem(it)) { drops.add(drop("i", id(it), DROP_INVALID)); continue; }
-            if (bool(it, "secret") && !kEnabled) { drops.add(drop("i", id(it), DROP_SCOPE_DISABLED)); continue; }
-            if (num(it, "rev") > nowMs + PIN_FUTURE_SKEW_MS) { drops.add(drop("i", id(it), DROP_FUTURE_REV)); continue; }
-            Map<String, Object> l = im.get(id(it));
-            if (l != null && bool(l, "secret") != bool(it, "secret")) {
-                drops.add(drop("i", id(it), DROP_SECRET_CHANGED));
+        List<Map<String, Object>> capDrops = new ArrayList<>();
+        mergeRecords(local, in, out, drops, capDrops, "g", nowMs, kEnabled, PIN_MAX_GROUPS);
+        mergeRecords(local, in, out, drops, capDrops, "i", nowMs, kEnabled, PIN_MAX_ITEMS);
+        drops.addAll(capDrops);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("state", sorted(out));
+        result.put("drops", drops);
+        return result;
+    }
+
+    private static void mergeRecords(Map<String, Object> local, Map<String, Object> in, Map<String, Object> out,
+                                     List<Map<String, Object>> drops, List<Map<String, Object>> capDrops,
+                                     String type, long now, boolean kEnabled, int cap) {
+        boolean group = "g".equals(type);
+        Map<String, Map<String, Object>> current = new HashMap<>();
+        Map<String, Map<String, Object>> candidates = new TreeMap<>();
+        Map<String, Map<String, Object>> tombstones = new HashMap<>();
+        for (Map<String, Object> r : list(local, type)) current.put(id(r), r);
+        for (Map<String, Object> r : list(in, type)) {
+            if (r == null) continue;
+            String id = id(r), scope = group ? SCOPE_COMMON : scope(r);
+            Map<String, Object> existing = current.get(id), candidate = candidates.get(id);
+            String reason = null;
+            if (!(group ? validGroup(r) : validItem(r))) reason = DROP_INVALID;
+            else if (!kEnabled && SCOPE_SECRET.equals(scope)) reason = DROP_SCOPE_DISABLED;
+            else if (num(r, "rev") > now + PIN_FUTURE_SKEW_MS) reason = DROP_FUTURE_REV;
+            else if (!group && ((existing != null && !scope(existing).equals(scope))
+                    || (candidate != null && !scope(candidate).equals(scope)))) reason = DROP_SECRET_CHANGED;
+            else if (num(r, "rev") <= floor(out, scope)) reason = "stale_floor";
+            if (reason != null) {
+                drops.add(drop(type, id, reason));
                 continue;
             }
-            if (l == null || newer(it, l)) im.put(id(it), it);
+            if (candidate == null || newer(r, candidate, type)) candidates.put(id, r);
+            Map<String, Object> tomb = tombstones.get(id);
+            if (bool(r, "del") && (tomb == null || newer(r, tomb, type))) tombstones.put(id, r);
         }
-        Map<String, Object> out = state();
-        ((List<Map<String, Object>>) out.get("g")).addAll(gm.values());
-        ((List<Map<String, Object>>) out.get("i")).addAll(im.values());
-        Map<String, Object> res = new LinkedHashMap<>();
-        res.put("state", sorted(out));
-        res.put("drops", drops);
-        return res;
+        current.values().removeIf(r -> num(r, "rev") <= floor(out, group ? SCOPE_COMMON : scope(r))
+                && !candidates.containsKey(id(r)));
+        List<Map<String, Object>> newLive = new ArrayList<>();
+        for (Map<String, Object> r : candidates.values()) {
+            String id = id(r);
+            Map<String, Object> existing = current.get(id);
+            if (existing != null && !newer(r, existing, type)) continue;
+            if (bool(r, "del") || (existing != null && !bool(existing, "del"))) {
+                current.put(id, r);
+            } else {
+                Map<String, Object> tomb = tombstones.get(id);
+                if (tomb != null && (existing == null || newer(tomb, existing, type))) current.put(id, tomb);
+                newLive.add(r);
+            }
+        }
+        int live = 0;
+        for (Map<String, Object> r : current.values()) if (!bool(r, "del")) live++;
+        for (Map<String, Object> r : newLive) {
+            if (live >= cap) capDrops.add(drop(type, id(r), "limit_exceeded"));
+            else {
+                current.put(id(r), r);
+                live++;
+            }
+        }
+        for (Map<String, Object> r : current.values()) {
+            if (num(r, "rev") > floor(out, group ? SCOPE_COMMON : scope(r))) list(out, type).add(r);
+        }
     }
 
     // ------------------------------------------------------------------ §18.6 normalization
@@ -299,38 +395,40 @@ public final class PinSyncCore {
      * @return {@code {state, removed}} — removed is the sorted list of "type\tid" keys.
      */
     public static Map<String, Object> trimTombstones(Map<String, Object> s0, int max) {
-        Map<String, Object> s = sorted(s0);
-        Set<String> removed = new HashSet<>();
-        for (String scope : new String[]{SCOPE_COMMON, SCOPE_SECRET}) {
-            List<Map<String, Object>> ts = new ArrayList<>();
-            List<String> types = new ArrayList<>();
-            if (SCOPE_COMMON.equals(scope)) {
-                for (Map<String, Object> g : list(s, "g")) if (bool(g, "del")) { ts.add(g); types.add("g"); }
+        Map<String, Object> out = state();
+        List<String> removed = new ArrayList<>();
+        for (String scope : Arrays.asList(SCOPE_COMMON, SCOPE_SECRET)) {
+            List<Long> tombRevs = new ArrayList<>();
+            for (String type : Arrays.asList("g", "i")) {
+                for (Map<String, Object> r : list(s0, type)) {
+                    if ((type.equals("g") ? SCOPE_COMMON : scope(r)).equals(scope) && bool(r, "del"))
+                        tombRevs.add(num(r, "rev"));
+                }
             }
-            for (Map<String, Object> it : list(s, "i")) {
-                if (bool(it, "del") && bool(it, "secret") == SCOPE_SECRET.equals(scope)) { ts.add(it); types.add("i"); }
+            long floor = floor(s0, scope);
+            if (tombRevs.size() > max) {
+                tombRevs.sort(Collections.reverseOrder());
+                floor = Math.max(floor, tombRevs.get(max));
             }
-            if (ts.size() <= max) continue;
-            List<Integer> order = new ArrayList<>();
-            for (int i = 0; i < ts.size(); i++) order.add(i);
-            order.sort((a, b) -> {          // newest first: (rev, by, id, type) descending
-                Map<String, Object> x = ts.get(a), y = ts.get(b);
-                int c = Long.compare(num(y, "rev"), num(x, "rev"));
-                if (c != 0) return c;
-                c = str(y, "by").compareTo(str(x, "by"));
-                if (c != 0) return c;
-                c = id(y).compareTo(id(x));
-                if (c != 0) return c;
-                return types.get(b).compareTo(types.get(a));
-            });
-            for (int i = max; i < order.size(); i++) {
-                int idx = order.get(i);
-                removed.add(types.get(idx) + "\t" + id(ts.get(idx)));
+            setFloor(out, scope, floor);
+            for (String type : Arrays.asList("g", "i")) {
+                for (Map<String, Object> r : list(s0, type)) {
+                    if (!(type.equals("g") ? SCOPE_COMMON : scope(r)).equals(scope)) continue;
+                    if (floor > 0 && num(r, "rev") <= floor) {
+                        if (bool(r, "del")) {
+                            removed.add(type + "\t" + id(r));
+                            continue;
+                        }
+                        if (floor < PIN_MAX_REV) {
+                            r = new LinkedHashMap<>(r);
+                            r.put("rev", floor + 1);
+                            r.put("by", PIN_SYSTEM_BY);
+                        }
+                    }
+                    list(out, type).add(r);
+                }
             }
         }
-        Map<String, Object> out = state();
-        for (Map<String, Object> g : list(s, "g")) if (!removed.contains("g\t" + id(g))) list(out, "g").add(g);
-        for (Map<String, Object> it : list(s, "i")) if (!removed.contains("i\t" + id(it))) list(out, "i").add(it);
         List<String> keys = new ArrayList<>(removed);
         Collections.sort(keys);
         Map<String, Object> res = new LinkedHashMap<>();
@@ -396,19 +494,32 @@ public final class PinSyncCore {
         Map<String, Map<String, Object>> after = new HashMap<>();
         for (Map<String, Object> it : list(merged, "i")) after.put(id(it), it);
         long live = 0;
+        Set<String> heldFloors = new HashSet<>();
         List<Map<String, Object>> killed = new ArrayList<>();
         for (Map<String, Object> it : list(local, "i")) {
             if (bool(it, "del")) continue;
             live++;
             Map<String, Object> a = after.get(id(it));
+            String scope = scope(it);
+            long floor = floor(merged, scope);
+            boolean covered = floor > floor(local, scope) && num(it, "rev") <= floor;
             if (a != null && bool(a, "del")) killed.add(a);
+            else if (a == null && covered) killed.add(tombstone(it, floor, PIN_SYSTEM_BY));
+            else continue;
+            if (covered) heldFloors.add(scope);
         }
         long deletions = killed.size();
         boolean triggered = gateTriggered(live, deletions);
+        Map<String, Object> heldFloorState = state();
         if (triggered) {
             Set<String> hold = new HashSet<>();
             for (Map<String, Object> t : killed) hold.add(id(t));
             Map<String, Object> kept = state();
+            copyFloors(in, kept);
+            for (String scope : heldFloors) {
+                setFloor(heldFloorState, scope, floor(merged, scope));
+                setFloor(kept, scope, floor(local, scope));
+            }
             list(kept, "g").addAll(list(in, "g"));
             for (Map<String, Object> it : list(in, "i")) if (!(bool(it, "del") && hold.contains(id(it)))) list(kept, "i").add(it);
             merged = (Map<String, Object>) merge(local, kept, nowMs, kEnabled).get("state");
@@ -417,6 +528,7 @@ public final class PinSyncCore {
             killed = new ArrayList<>();
         }
         Map<String, Object> res = new LinkedHashMap<>();
+        copyFloors(heldFloorState, res);
         res.put("state", normalize(merged));
         res.put("drops", m.get("drops"));
         res.put("live", live);
@@ -440,7 +552,7 @@ public final class PinSyncCore {
         return msg;
     }
 
-    /** {@code {"v":1,"t":"index","s":scope,"g":[[id,rev,by,del]…],"i":[…]}} — sorted by id; s:"k" has g=[]. */
+    /** {@code {"v":1,"t":"index","s":scope,"g":[[id,rev,by,del,ch]…],"i":[…],"f":floor}} — sorted by id; s:"k" has g=[]. */
     public static Map<String, Object> newIndexMsg(Map<String, Object> s, String scope) {
         s = sorted(s);
         Map<String, Object> msg = new LinkedHashMap<>();
@@ -450,21 +562,28 @@ public final class PinSyncCore {
         List<Object> g = new ArrayList<>(), i = new ArrayList<>();
         if (SCOPE_COMMON.equals(scope)) {
             for (Map<String, Object> r : list(s, "g"))
-                g.add(Arrays.asList(id(r), num(r, "rev"), str(r, "by"), bool(r, "del") ? 1L : 0L));
+                g.add(Arrays.asList(id(r), num(r, "rev"), str(r, "by"), bool(r, "del") ? 1L : 0L, contentHash(r, "g")));
         }
         boolean wantSecret = SCOPE_SECRET.equals(scope);
         for (Map<String, Object> r : list(s, "i")) {
             if (bool(r, "secret") == wantSecret)
-                i.add(Arrays.asList(id(r), num(r, "rev"), str(r, "by"), bool(r, "del") ? 1L : 0L));
+                i.add(Arrays.asList(id(r), num(r, "rev"), str(r, "by"), bool(r, "del") ? 1L : 0L, contentHash(r, "i")));
         }
         msg.put("g", g);
         msg.put("i", i);
+        msg.put("f", floor(s, scope));
         return msg;
     }
 
     /** {@code {"v":1,"t":"delta","g":[…],"i":[…],"want":{"g":[…],"i":[…]},"more":bool}}. */
     public static Map<String, Object> newDeltaMsg(List<Map<String, Object>> g, List<Map<String, Object>> i,
                                                   List<String> wantG, List<String> wantI, boolean more) {
+        return newDeltaMsg(g, i, wantG, wantI, more, 0, 0);
+    }
+
+    public static Map<String, Object> newDeltaMsg(List<Map<String, Object>> g, List<Map<String, Object>> i,
+                                                  List<String> wantG, List<String> wantI, boolean more,
+                                                  long fc, long fk) {
         Map<String, Object> want = new LinkedHashMap<>();
         want.put("g", new ArrayList<>(wantG));
         want.put("i", new ArrayList<>(wantI));
@@ -475,6 +594,8 @@ public final class PinSyncCore {
         msg.put("i", new ArrayList<>(i));
         msg.put("want", want);
         msg.put("more", more);
+        setFloor(msg, SCOPE_COMMON, fc);
+        setFloor(msg, SCOPE_SECRET, fk);
         return msg;
     }
 
@@ -493,6 +614,11 @@ public final class PinSyncCore {
      */
     public static Map<String, Object> chunkDelta(List<Map<String, Object>> g, List<Map<String, Object>> i,
                                                  List<String> wantG, List<String> wantI) {
+        return chunkDelta(g, i, wantG, wantI, 0, 0);
+    }
+
+    public static Map<String, Object> chunkDelta(List<Map<String, Object>> g, List<Map<String, Object>> i,
+                                                 List<String> wantG, List<String> wantI, long fc, long fk) {
         List<Map<String, Object>> all = new ArrayList<>(g);
         all.addAll(i);
         int gCount = g.size();
@@ -505,21 +631,30 @@ public final class PinSyncCore {
             List<Map<String, Object>> tryG = new ArrayList<>(curG), tryI = new ArrayList<>(curI);
             if (idx < gCount) tryG.add(r); else tryI.add(r);
             Map<String, Object> body = newDeltaMsg(tryG, tryI, firstMsg ? wantG : Collections.<String>emptyList(),
-                    firstMsg ? wantI : Collections.<String>emptyList(), true);
+                    firstMsg ? wantI : Collections.<String>emptyList(), true, fc, fk);
             if (MiniJson.stringify(body).getBytes(StandardCharsets.UTF_8).length > PIN_MAX_MSG_BYTES) {
                 if (curG.isEmpty() && curI.isEmpty()) { skipped.add(r); continue; }
                 messages.add(encode(curG, curI, firstMsg ? wantG : Collections.<String>emptyList(),
-                        firstMsg ? wantI : Collections.<String>emptyList(), true));
+                        firstMsg ? wantI : Collections.<String>emptyList(),
+                        (messages.size() + 1) % MAX_BATCH_MESSAGES != 0, fc, fk));
                 firstMsg = false;
                 curG = new ArrayList<>(); curI = new ArrayList<>();
                 if (idx < gCount) curG.add(r); else curI.add(r);
+                if (encode(curG, curI, Collections.emptyList(), Collections.emptyList(), true, fc, fk).length
+                        > PIN_MAX_MSG_BYTES) {
+                    skipped.add(r);
+                    curG.clear();
+                    curI.clear();
+                }
             } else {
                 curG = tryG; curI = tryI;
             }
         }
-        if (!curG.isEmpty() || !curI.isEmpty() || messages.isEmpty())
+        if (!curG.isEmpty() || !curI.isEmpty() || messages.isEmpty()
+                || messages.size() % MAX_BATCH_MESSAGES != 0) {
             messages.add(encode(curG, curI, firstMsg ? wantG : Collections.<String>emptyList(),
-                    firstMsg ? wantI : Collections.<String>emptyList(), false));
+                    firstMsg ? wantI : Collections.<String>emptyList(), false, fc, fk));
+        }
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("messages", messages);
         res.put("skipped", skipped);
@@ -527,7 +662,7 @@ public final class PinSyncCore {
     }
 
     private static byte[] encode(List<Map<String, Object>> g, List<Map<String, Object>> i,
-                                 List<String> wg, List<String> wi, boolean more) {
-        return MiniJson.stringify(newDeltaMsg(g, i, wg, wi, more)).getBytes(StandardCharsets.UTF_8);
+                                 List<String> wg, List<String> wi, boolean more, long fc, long fk) {
+        return MiniJson.stringify(newDeltaMsg(g, i, wg, wi, more, fc, fk)).getBytes(StandardCharsets.UTF_8);
     }
 }

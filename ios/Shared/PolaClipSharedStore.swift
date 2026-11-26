@@ -20,7 +20,7 @@ enum PolaClipSharedStore {
     private static let maxRememberedTextLength = 16_384
 
     /// Recent text cards, secrets filtered out (also purges any written by an older version).
-    static func recent() -> [RecentClip] {
+    static func recent(defaults: UserDefaults = Self.defaults) -> [RecentClip] {
         guard let data = defaults.data(forKey: recentKey) else { return [] }
         let all = (try? JSONDecoder().decode([RecentClip].self, from: data)) ?? []
         let safe = all.filter { !PolaClipSecurity.looksSecret($0.text) }
@@ -28,13 +28,13 @@ enum PolaClipSharedStore {
         return safe
     }
 
-    static func remember(_ clip: RecentClip) {
+    static func remember(_ clip: RecentClip, defaults: UserDefaults = Self.defaults) {
         guard clip.kind == "text" || clip.kind == "link", clip.text.utf8.count <= maxRememberedTextLength,
               !PolaClipSecurity.looksSecret(clip.text) else { return }
-        var list = recent().filter { $0.id != clip.id && $0.text != clip.text }
+        var list = recent(defaults: defaults).filter { $0.id != clip.id && $0.text != clip.text }
         list.insert(clip, at: 0)
         if let data = try? JSONEncoder().encode(Array(list.prefix(recentLimit))) { defaults.set(data, forKey: recentKey) }
     }
 
-    static func wipe() { defaults.removeObject(forKey: recentKey) }
+    static func wipe(defaults: UserDefaults = Self.defaults) { defaults.removeObject(forKey: recentKey) }
 }

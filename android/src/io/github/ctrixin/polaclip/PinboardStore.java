@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -47,8 +48,8 @@ import java.util.Map;
  */
 public final class PinboardStore {
     public static final int MAX_HISTORY = 120;
-    public static final int MAX_GROUPS = 12;
-    public static final int MAX_PINS = 400;
+    public static final int MAX_GROUPS = PinSyncCore.PIN_MAX_GROUPS;
+    public static final int MAX_PINS = PinSyncCore.PIN_MAX_ITEMS;
     public static final int MAX_TOMBSTONES = 1000;
     private static final long TOMBSTONE_TTL_MS = 30L * 24 * 3600 * 1000;
     /** Built-in group ids (v2): 常用 and 密钥. The legacy ids {@code fav} / {@code sec} migrate on load. */
@@ -70,6 +71,8 @@ public final class PinboardStore {
         public String name;
         public int color;
         public final boolean builtin;
+        private long wireRev;
+        private String wireBy = "";
         Group(String id, String name, int color, boolean builtin) {
             this.id = id;
             this.name = name;
@@ -90,6 +93,8 @@ public final class PinboardStore {
         public String by = "";
         /** v2: manual order hint; -1 = not set (keeps file order). */
         public long ord = -1;
+        private String wireGid;
+        private Boolean wireSecret;
         Pin(String id, String groupId, String title, long pinnedAt, ClipItem item) {
             this.id = id;
             this.groupId = groupId;
@@ -98,7 +103,7 @@ public final class PinboardStore {
             this.item = item;
         }
         /** A pin is confidential when it sits in 密钥 or its content was detected as a secret. */
-        public boolean isSecretPin() { return GROUP_SECRET.equals(groupId) || (item != null && item.isSecret()); }
+        public boolean isSecretPin() { return wireSecret != null ? wireSecret : GROUP_SECRET.equals(groupId) || (item != null && item.isSecret()); }
     }
 
     private final File file;         // combined mode (legacy single file); null in split mode
@@ -115,6 +120,8 @@ public final class PinboardStore {
     private final List<Pin> pins = new ArrayList<>();
     private long seq = 0;
     private long ordSeq = 0;
+    private long floorC, floorK;
+    private Runnable clearImageCache = () -> {};
     private boolean historyDirty = false;
     private boolean vaultDirty = false;
     private boolean locked = false;
@@ -275,6 +282,16 @@ public final class PinboardStore {
         return retry();
     }
 
+    synchronized void setImageCacheClearer(Runnable clear) { clearImageCache = clear; }
+
+    synchronized void clearSecretPins() {
+        if (pins.removeIf(Pin::isSecretPin) || floorK > 0) {
+            floorK = 0;
+            markVault();
+        }
+        if (save() && vaultTarget() != null) deleteBackups(vaultTarget());
+    }
+
     /** Last-resort recovery: renames every unreadable file aside ({@code .corrupt.<ts>}) and unlocks. */
     public synchronized boolean resetLocked() {
         if (!locked) return false;
@@ -295,6 +312,7 @@ public final class PinboardStore {
      * {@code .bak1..3} so the erased secrets cannot be recovered from a backup either. Recent history stays.
      */
     public synchronized boolean eraseVault() {
+        clearImageCache.run();
         pins.clear();
         for (int i = groups.size() - 1; i >= 0; i--) if (!groups.get(i).builtin) groups.remove(i);
         File vf = vaultTarget();
@@ -454,6 +472,7 @@ public final class PinboardStore {
     }
 
     public synchronized void clearHistory() {
+        clearImageCache.run();
         if (history.isEmpty()) return;
         long now = System.currentTimeMillis();
         for (ClipItem it : history) {
@@ -482,6 +501,7 @@ public final class PinboardStore {
     public synchronized boolean applyRetention(int policy, String version) {
         boolean wiped = false;
         if (policy == RETENTION_CLEAR_ON_LAUNCH) {
+            clearImageCache.run();
             if (!history.isEmpty()) { history.clear(); markHistory(); wiped = true; }
         } else if (policy == RETENTION_CLEAR_ON_UPGRADE) {
             if (!appVersion.isEmpty() && version != null && !version.isEmpty() && !appVersion.equals(version)) {
@@ -498,6 +518,7 @@ public final class PinboardStore {
 
     /** Full local wipe (retention upgrade mode): history + pins + custom groups; tombstones are kept. */
     public synchronized void wipeLocal() {
+        clearImageCache.run();
         history.clear();
         pins.clear();
         for (int i = groups.size() - 1; i >= 0; i--) if (!groups.get(i).builtin) groups.remove(i);
@@ -516,10 +537,12 @@ public final class PinboardStore {
         return null;
     }
 
+    private long customGroupCount() { return groups.stream().filter(g -> !g.builtin).count(); }
+
     /** New custom group; null when the name is blank / duplicate or the limit is reached. */
     public synchronized Group addGroup(String name, int color) {
         String n = name == null ? "" : name.trim();
-        if (n.isEmpty() || n.length() > 12 || groups.size() >= MAX_GROUPS) return null;
+        if (n.isEmpty() || n.length() > 12 || customGroupCount() >= MAX_GROUPS) return null;
         for (Group g : groups) if (g.name.equalsIgnoreCase(n)) return null;
         Group g = new Group(java.util.UUID.randomUUID().toString(), n, color, false);
         groups.add(g);
@@ -553,6 +576,7 @@ public final class PinboardStore {
         for (Pin p : pins) {
             if (p.groupId.equals(id)) {
                 p.groupId = GROUP_FAV;
+                p.wireGid = null;
                 p.rev++;
             }
         }
@@ -646,6 +670,7 @@ public final class PinboardStore {
      */
     public synchronized Map<String, Object> pinSyncRecords() {
         Map<String, Object> out = PinSyncCore.state();
+        writeFloors(out);
         Map<String, String> gidMap = new HashMap<>();
         int gOrd = 0;
         for (Group g : groups) {
@@ -657,6 +682,7 @@ public final class PinboardStore {
             r.put("name", g.name);
             r.put("color", String.format(Locale.ROOT, "#%06X", g.color & 0xFFFFFF));
             r.put("ord", (long) gOrd++);
+            if (g.wireRev > 0) { r.put("rev", g.wireRev); r.put("by", g.wireBy); }
             PinSyncCore.list(out, "g").add(r);
         }
         for (Pin p : pins) {
@@ -666,13 +692,14 @@ public final class PinboardStore {
             if (gid == null) gid = PinSyncCore.GROUP_COMMON;
             Map<String, Object> r = new LinkedHashMap<>();
             r.put("id", PinSyncCore.recordId(p.id, "i"));
-            r.put("gid", gid);
+            r.put("gid", p.wireGid == null ? gid : p.wireGid);
             r.put("title", p.title);
             r.put("text", p.item.text);
             r.put("secret", p.isSecretPin());
             r.put("src", p.item.device == null ? "" : p.item.device);
             r.put("cat", p.pinnedAt);
             r.put("ord", Math.max(0, p.ord));
+            if (p.wireGid != null) { r.put("rev", p.rev); r.put("by", p.by); }
             PinSyncCore.list(out, "i").add(r);
         }
         return out;
@@ -684,6 +711,8 @@ public final class PinboardStore {
      * {@code secret:true} pins land in 密钥. Tombstoned records simply disappear.
      */
     public synchronized void applyPinSyncState(Map<String, Object> shadow) {
+        floorC = PinSyncCore.floor(shadow, "c");
+        floorK = PinSyncCore.floor(shadow, "k");
         List<Map<String, Object>> liveG = new ArrayList<>();
         for (Map<String, Object> g : PinSyncCore.list(shadow, "g"))
             if (!PinSyncCore.bool(g, "del")) liveG.add(g);
@@ -702,8 +731,11 @@ public final class PinboardStore {
                 try { color = 0xFF000000 | Integer.parseInt(hex.substring(1), 16); } catch (NumberFormatException ignored) {}
             }
             String name = PinSyncCore.str(g, "name");
-            if (name.isEmpty() || groups.size() >= MAX_GROUPS) continue;
-            groups.add(new Group(PinSyncCore.str(g, "id"), name, color, false));
+            if (name.isEmpty() || customGroupCount() >= MAX_GROUPS) continue;
+            Group projected = new Group(PinSyncCore.str(g, "id"), name, color, false);
+            projected.wireRev = PinSyncCore.num(g, "rev");
+            projected.wireBy = PinSyncCore.str(g, "by");
+            groups.add(projected);
         }
         List<Map<String, Object>> liveI = new ArrayList<>();
         for (Map<String, Object> it : PinSyncCore.list(shadow, "i"))
@@ -736,6 +768,9 @@ public final class PinboardStore {
             p.rev = Math.max(1, PinSyncCore.num(r, "rev"));
             p.by = PinSyncCore.str(r, "by");
             p.ord = PinSyncCore.num(r, "ord");
+            p.wireGid = PinSyncCore.str(r, "gid");
+            p.wireSecret = secret;
+            ordSeq = Math.max(ordSeq, p.ord + 1);
             pins.add(p);
         }
         markVault();
@@ -889,13 +924,23 @@ public final class PinboardStore {
         root.put("app_version", appVersion);
     }
 
+    private void writeFloors(Map<String, Object> root) {
+        PinSyncCore.setFloor(root, "c", floorC);
+        PinSyncCore.setFloor(root, "k", floorK);
+    }
+
     private void writeVaultMap(Map<String, Object> root) {
+        writeFloors(root);
         List<Object> g = new ArrayList<>();
         for (Group x : groups) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", x.id);
             m.put("name", x.name);
             m.put("color", (long) x.color);
+            if (x.wireRev > 0) {
+                m.put("rev", x.wireRev);
+                m.put("by", x.wireBy);
+            }
             g.add(m);
         }
         root.put("groups", g);
@@ -910,7 +955,9 @@ public final class PinboardStore {
             m.put("at", x.pinnedAt);
             m.put("rev", x.rev);
             m.put("by", x.by);
-            m.put("ord", ord++);
+            m.put("ord", x.ord < 0 ? ord : x.ord);
+            ord++;
+            if (x.wireGid != null) m.put("wire_gid", x.wireGid);
             m.put("secret", x.isSecretPin());
             m.put("item", x.item.toMap());
             p.add(m);
@@ -1009,9 +1056,12 @@ public final class PinboardStore {
     }
 
     private void fromVaultMap(Map<String, Object> root) {
+        floorC = PinSyncCore.floor(root, "c");
+        floorK = PinSyncCore.floor(root, "k");
         seq = Math.max(seq, MiniJson.lng(root, "seq", 0));
         for (Object o : MiniJson.asArray(root.get("groups"))) {
             Map<String, Object> m = MiniJson.asObject(o);
+            if (m == null) continue;
             String rawId = MiniJson.str(m, "id", "");
             String id = normalizeGroupId(rawId);
             String name = MiniJson.str(m, "name", "");
@@ -1020,15 +1070,18 @@ public final class PinboardStore {
             Group existing = group(id);
             if (existing != null) {
                 existing.color = color;               // built-ins keep their name, may be recoloured
-            } else if (!name.isEmpty() && groups.size() < MAX_GROUPS) {
-                groups.add(new Group(id, name, color, false));
+            } else if (!name.isEmpty() && customGroupCount() < MAX_GROUPS) {
+                Group loaded = new Group(id, name, color, false);
+                loaded.wireRev = MiniJson.lng(m, "rev", 0);
+                loaded.wireBy = MiniJson.str(m, "by", "");
+                groups.add(loaded);
             }
         }
         List<Pin> loaded = new ArrayList<>();
         boolean anyOrd = false;
         for (Object o : MiniJson.asArray(root.get("pins"))) {
             Map<String, Object> m = MiniJson.asObject(o);
-            if (MiniJson.bool(m, "del", false)) continue;                 // v2 soft-deleted pin tombstone
+            if (m == null || MiniJson.bool(m, "del", false)) continue;                 // v2 soft-deleted pin tombstone
             ClipItem it = ClipItem.fromMap(MiniJson.asObject(m.get("item")));
             String rawGid = MiniJson.str(m, "gid", MiniJson.str(m, "group", ""));
             String gid = normalizeGroupId(rawGid.isEmpty() ? "x" : rawGid);
@@ -1044,6 +1097,11 @@ public final class PinboardStore {
             p.rev = Math.max(1, MiniJson.lng(m, "rev", 1));
             p.by = MiniJson.str(m, "by", it.device);
             p.ord = MiniJson.lng(m, "ord", -1);
+            ordSeq = Math.max(ordSeq, p.ord + 1);
+            if (m.get("wire_gid") instanceof String) {
+                p.wireGid = MiniJson.str(m, "wire_gid", "");
+                p.wireSecret = MiniJson.bool(m, "secret", false);
+            }
             if (p.ord >= 0) anyOrd = true;
             loaded.add(p);
         }
@@ -1060,59 +1118,95 @@ public final class PinboardStore {
     // ------------------------------------------------------------------ .pcvault export / import
 
     /** Password-protected {@code .pcvault} export of the whole vault (PBKDF2 600k + AES-256-GCM). */
-    public synchronized byte[] exportVault(char[] password) throws Exception {
-        Map<String,Object> root = new LinkedHashMap<>();
-        root.put("v", 1L); root.put("exported_at", System.currentTimeMillis());
-        List<Object> scopes = new ArrayList<>(); scopes.add("c");
-        boolean hasSecret = false;
-        for (Pin p : pins) if (p.isSecretPin() && !p.item.isOtp()) { hasSecret = true; break; }
-        if (hasSecret) scopes.add("k");
-        root.put("sc", scopes);
-        List<Object> gs = new ArrayList<>();
-        for (Group g : groups) if (!g.builtin) { Map<String,Object> m = new LinkedHashMap<>(); m.put("id", g.id); m.put("rev", 1L); m.put("by", "00000000000000000000000000000000"); m.put("del", false); m.put("name", g.name); m.put("color", String.format(Locale.ROOT, "#%06X", g.color & 0xFFFFFF)); m.put("ord", 0L); gs.add(m); }
-        root.put("g", gs);
-        List<Object> is = new ArrayList<>();
-        for (Pin p : pins) { if (p.item.isOtp()) continue; Map<String,Object> m = new LinkedHashMap<>(); m.put("id", p.id); m.put("rev", Math.max(1, p.rev)); m.put("by", p.by.matches("[0-9a-f]{32}") ? p.by : "00000000000000000000000000000000"); m.put("del", false); m.put("gid", p.groupId); m.put("title", p.title); m.put("text", p.item.text); m.put("secret", p.isSecretPin()); m.put("src", p.item.device == null ? "" : p.item.device); m.put("cat", p.item.timeMs); m.put("ord", Math.max(0, p.ord)); is.add(m); }
-        root.put("i", is);
-        return VaultExport.seal(MiniJson.stringify(root), password);
+    public byte[] exportVault(char[] password) throws Exception {
+        return VaultExport.seal(vaultExportJson(), password);
     }
 
-    /**
-     * Imports a {@code .pcvault} (replaces groups + pins; history is untouched). Custom groups are dropped and
-     * the built-ins re-seeded, then the vault JSON is applied with the same legacy-id migration as disk load.
-     * @return true on success (the vault is marked dirty; caller should save).
-     */
-    public synchronized boolean importVault(byte[] blob, char[] password) {
-        final String json;
+    private synchronized String vaultExportJson() {
+        Map<String, Object> root = vaultRecords();
+        root.put("v", 1L);
+        root.put("exported_at", System.currentTimeMillis());
+        List<String> scopes = new ArrayList<>();
+        scopes.add("c");
+        if (floorK > 0 || pins.stream().anyMatch(p -> p.isSecretPin() && !p.item.isOtp())) scopes.add("k");
+        root.put("sc", scopes);
+        return MiniJson.stringify(root);
+    }
+
+    private Map<String, Object> vaultRecords() {
+        Map<String, Object> root = pinSyncRecords();
+        Map<String, Pin> pinsById = new HashMap<>();
+        for (Pin pin : pins) pinsById.put(PinSyncCore.recordId(pin.id, "i"), pin);
+        for (String type : Arrays.asList("g", "i")) {
+            for (Map<String, Object> record : PinSyncCore.list(root, type)) {
+                Pin pin = "i".equals(type) ? pinsById.get(PinSyncCore.str(record, "id")) : null;
+                long floor = PinSyncCore.floor(root, PinSyncCore.scope(record));
+                long rev = pin == null ? PinSyncCore.num(record, "rev") : pin.rev;
+                String by = pin == null ? PinSyncCore.str(record, "by") : pin.by;
+                record.put("rev", Math.max(floor + 1, rev));
+                record.put("by", by.matches("[0-9a-f]{32}") ? by : PinSyncCore.PIN_SYSTEM_BY);
+                record.put("del", false);
+            }
+        }
+        return root;
+    }
+
+    /** Replaces the vault with the backup. The KDF runs outside the store monitor. */
+    public boolean importVault(byte[] blob, char[] password) {
         try {
-            json = VaultExport.open(blob, password);
+            Map<String, Object> root = MiniJson.asObject(MiniJson.parse(VaultExport.open(blob, password)));
+            return root != null && installVault(root);
         } catch (Exception e) {
             return false;
         }
-        Map<String, Object> root;
-        try {
-            root = MiniJson.asObject(MiniJson.parse(json));
-        } catch (Exception e) {
-            return false;
-        }
+    }
+
+    private synchronized boolean installVault(Map<String, Object> root) {
+        Map<String, Object> state = null;
         if (root.containsKey("i") || root.containsKey("g")) {
-            // Canonical §18.13 plaintext. Convert records into the local pinboard representation.
-            Map<String,Object> legacy = new LinkedHashMap<>(); legacy.put("v", 2L);
-            List<Object> gs = new ArrayList<>(); for (Object o : MiniJson.asArray(root.get("g"))) { Map<String,Object> x = MiniJson.asObject(o); Map<String,Object> g = new LinkedHashMap<>(); g.put("id", x.get("id")); g.put("name", x.get("name")); g.put("color", 0L); gs.add(g); } legacy.put("groups", gs);
-            List<Object> ps = new ArrayList<>(); for (Object o : MiniJson.asArray(root.get("i"))) { Map<String,Object> x = MiniJson.asObject(o); Map<String,Object> p = new LinkedHashMap<>(); p.put("id", x.get("id")); p.put("gid", x.get("gid")); p.put("title", x.get("title")); p.put("at", x.get("cat")); p.put("rev", x.get("rev")); p.put("by", x.get("by")); p.put("secret", x.get("secret")); Map<String,Object> it = new LinkedHashMap<>(); it.put("kind", "text"); it.put("text", x.get("text")); it.put("device", x.get("src")); it.put("time", x.get("cat")); p.put("item", it); ps.add(p); } legacy.put("pins", ps); root = legacy;
+            Map<String, Object> incoming = PinSyncCore.state();
+            PinSyncCore.copyFloors(root, incoming);
+            List<Object> scopes = MiniJson.asArray(root.get("sc"));
+            boolean coversK = !root.containsKey("sc") || scopes.contains("k");
+            if (!coversK) PinSyncCore.setFloor(incoming, "k", 0);
+            for (String type : Arrays.asList("g", "i")) {
+                for (Object value : MiniJson.asArray(root.get(type))) {
+                    Map<String, Object> record = MiniJson.asObject(value);
+                    if (record != null && !PinSyncCore.bool(record, "del")
+                            && (coversK || !PinSyncCore.bool(record, "secret"))) PinSyncCore.list(incoming, type).add(record);
+                }
+            }
+            Map<String, Object> kept = PinSyncCore.state();
+            if (!coversK) {
+                PinSyncCore.setFloor(kept, "k", floorK);
+                for (Map<String, Object> record : PinSyncCore.list(vaultRecords(), "i")) {
+                    if (PinSyncCore.bool(record, "secret")) PinSyncCore.list(kept, "i").add(record);
+                }
+            }
+            state = MiniJson.asObject(PinSyncCore.merge(kept, incoming, System.currentTimeMillis(), true).get("state"));
+            state = PinSyncCore.normalize(state);
+        } else if (!root.containsKey("pins") && !root.containsKey("groups")) {
+            return false;
         }
-        // An explicit import is a recovery path: when the lock came from an unreadable vault file,
-        // rename that file aside so the imported data can be saved.
+        // Keep an unreadable original aside so this explicit recovery can save.
         File vf = vaultTarget();
         if (locked && vf != null && vf.isFile() && !peekLoadable(vf)) {
             File aside = new File(vf.getPath() + ".corrupt." + System.currentTimeMillis());
-            try { Files.move(vf.toPath(), aside.toPath(), StandardCopyOption.REPLACE_EXISTING); } catch (Exception ignored) {}
+            try {
+                Files.move(vf.toPath(), aside.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                return false;
+            }
             updateLockState();
         }
-        pins.clear();
-        groups.clear();
-        addBuiltIns();
-        fromVaultMap(root);
+        if (state != null) {
+            applyPinSyncState(state);
+        } else {
+            pins.clear();
+            groups.clear();
+            addBuiltIns();
+            fromVaultMap(root);
+        }
         markVault();
         return true;
     }

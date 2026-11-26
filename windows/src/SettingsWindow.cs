@@ -37,7 +37,9 @@ namespace PolaClip
         string lastShape = "";
         DispatcherTimer syncTicker;
         CheckBox syncEnableToggle;
-        CheckBox outboundToggle;
+        CheckBox outboundToggle, pinSecretToggle;
+        StackPanel pinBulkCard;
+        TextBlock pinBulkText;
         Ellipse statusDot;
         TextBlock statusLabel;
         TextBlock transportBadgeText;
@@ -60,6 +62,8 @@ namespace PolaClip
         Button revealPairBtn;
         TextBlock pendingText;
         TextBox sasBox;
+        StackPanel sasConfirmationCard;
+        TextBlock sasConfirmationText;
         TextBlock pairMessage;
         TextBox relayDefaultBox;
         TextBox deviceBox;
@@ -830,8 +834,18 @@ namespace PolaClip
             lastShape = SyncShape();
 
             var outbound = new StackPanel();
-            outbound.Children.Add(mt.ToggleRow("将本机复制同步到其他设备", "关闭后仍可接收其他设备的内容", Privacy.OutboundSyncEnabled, v => { if (!loading) Privacy.OutboundSyncEnabled = v; }, out outboundToggle));
+            outbound.Children.Add(mt.ToggleRow("将本机复制和常驻条目同步到其他设备", "关闭后仍可接收其他设备的内容", Privacy.OutboundSyncEnabled, v => { if (!loading) Privacy.OutboundSyncEnabled = v; }, out outboundToggle));
+            outbound.Children.Add(mt.ToggleRow("同步密钥条目", "仅向同样开启此设置的设备发送", sync.PinSyncSecretEnabled,
+                v => { if (!loading) sync.PinSyncSecretEnabled = v; }, out pinSecretToggle));
             syncRoot.Children.Add(mt.CardBox(outbound));
+            pinBulkCard = new StackPanel();
+            pinBulkText = mt.SubText("");
+            pinBulkCard.Children.Add(pinBulkText);
+            var bulkActions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            bulkActions.Children.Add(mt.PrimaryButton("应用删除", () => sync.ResolvePinBulkDelete(true), 30));
+            bulkActions.Children.Add(mt.SecondaryButton("忽略并恢复", () => sync.ResolvePinBulkDelete(false), 30));
+            pinBulkCard.Children.Add(bulkActions);
+            syncRoot.Children.Add(pinBulkCard);
 
             string effectiveRelay = RelayConfig.EffectiveRelay(null, sync.RelayUrl);
             string activeRelay = sync.IsPaired && sync.Group != null ? sync.Group.Relay : effectiveRelay;
@@ -1210,7 +1224,7 @@ namespace PolaClip
                 sasBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) { e.Handled = true; SubmitSas(); } };
                 sasIn.Margin = new Thickness(0, 0, 8, 0);
                 sasRow.Children.Add(sasIn);
-                var okBtn = mt.PrimaryButton("确认加入", SubmitSas, 34);
+                var okBtn = mt.PrimaryButton("核对校验码", SubmitSas, 34);
                 Grid.SetColumn(okBtn, 1);
                 sasRow.Children.Add(okBtn);
                 var closeBtn = mt.SecondaryButton("关闭窗口", () => { sync.ClosePairingWindow(); RefreshStatus(); }, 34);
@@ -1221,6 +1235,16 @@ namespace PolaClip
                 pairPanel.Children.Add(sasRow);
                 pairMessage = new TextBlock { FontSize = 11.5, Foreground = ModernTheme.B(mt.Warning), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
                 pairPanel.Children.Add(pairMessage);
+                sasConfirmationCard = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+                sasConfirmationText = mt.SubText("");
+                sasConfirmationCard.Children.Add(sasConfirmationText);
+                var decisions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+                var allow = mt.PrimaryButton("确认并允许加入", () => DecideSas(true), 34);
+                allow.Margin = new Thickness(0, 0, 8, 0);
+                decisions.Children.Add(allow);
+                decisions.Children.Add(mt.SecondaryButton("拒绝", () => DecideSas(false), 34));
+                sasConfirmationCard.Children.Add(decisions);
+                pairPanel.Children.Add(sasConfirmationCard);
                 pair.Children.Add(pairPanel);
                 c1.Children.Add(Subtle(pair));
             }
@@ -1300,10 +1324,19 @@ namespace PolaClip
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
                     sasBox.Text = "";
-                    SetFeedback(ok ? sync.LastActionMessage : (sync.PairingWindow.Message ?? "校验码不一致"), !ok);
+                    SetFeedback(ok ? "校验码一致，请确认是否允许设备加入" : (sync.PairingWindow.Message ?? "校验码不一致"), !ok);
                     RefreshStatus();
                 }));
             });
+        }
+
+        void DecideSas(bool allow)
+        {
+            sync.ConfirmSas(allow, ok => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                SetFeedback(ok ? "设备已加入" : allow ? "设备未能加入，请重新配对" : "已拒绝设备加入", allow && !ok);
+                RefreshStatus();
+            })));
         }
 
         void ToggleRevealPairing()
@@ -1371,7 +1404,10 @@ namespace PolaClip
             loading = true;
             syncEnableToggle.IsChecked = sync.Enabled;
             if (outboundToggle != null) outboundToggle.IsChecked = Privacy.OutboundSyncEnabled;
+            if (pinSecretToggle != null) pinSecretToggle.IsChecked = sync.PinSyncSecretEnabled;
             loading = false;
+            pinBulkCard.Visibility = sync.PinBulkPending ? Visibility.Visible : Visibility.Collapsed;
+            pinBulkText.Text = "「" + sync.PinBulkPeerName + "」请求删除 " + sync.PinBulkCount + " 条常驻条目";
             statusLabel.Text = sync.StatusSummary;
             switch (sync.State)
             {
@@ -1421,6 +1457,10 @@ namespace PolaClip
                     pendingText.Text = pw.Pending.Count == 0 ? "等待新设备连接…（新设备会显示 6 位校验码）" : "待确认：" + string.Join("、", pw.Pending.ToArray());
                 }
                 pairMessage.Text = pw.Message ?? "";
+                var pending = sync.PendingSasConfirm;
+                sasConfirmationCard.Visibility = pending == null ? Visibility.Collapsed : Visibility.Visible;
+                sasConfirmationText.Text = pending == null ? "" : "允许「" + pending.Name +
+                    "」加入同步组？\n校验码 " + V3.FormatSas(pending.Sas);
             }
 
             if (devicesPanel == null) return;
@@ -1831,12 +1871,12 @@ namespace PolaClip
         }
 
         /// Export the vault as a password-protected .pcvault (PBKDF2-HMAC-SHA256 600k + AES-256-GCM).
-        void ExportPcVaultFlow()
+        async void ExportPcVaultFlow()
         {
             string pwd, confirm;
             if (!ModernTheme.ShowInputDialog(this, "导出加密备份", "备份密码（用于解密此备份，请牢记）", "", "输入备份密码…", "确认密码", "", "再次输入…", out pwd, out confirm))
                 return;
-            if (string.IsNullOrEmpty(pwd)) { SetPinFeedback("备份密码不能为空", true); return; }
+            if (!PinSyncCore.ValidVaultPassphrase(pwd)) { SetPinFeedback("备份密码至少需要 8 个字符", true); return; }
             if (pwd != confirm) { SetPinFeedback("两次输入的密码不一致", true); return; }
             var dlg = new Microsoft.Win32.SaveFileDialog
             {
@@ -1846,16 +1886,15 @@ namespace PolaClip
                 DefaultExt = ".pcvault"
             };
             if (dlg.ShowDialog(this) != true) return;
-            string err;
-            if (ctl.Pinboard.ExportEncrypted(dlg.FileName, pwd, out err))
+            await RunVaultOperation("正在导出加密备份…", "已导出加密备份到 " + dlg.FileName, "导出失败", () =>
             {
-                SetPinFeedback("已导出加密备份到 " + dlg.FileName, false);
-            }
-            else SetPinFeedback("导出失败：" + err, true);
+                string error;
+                return ctl.Pinboard.ExportEncrypted(dlg.FileName, pwd, out error) ? null : error;
+            });
         }
 
         /// Import a .pcvault encrypted backup (replaces local vault contents, unlocks if locked).
-        void ImportPcVaultFlow()
+        async void ImportPcVaultFlow()
         {
             var dlg = new Microsoft.Win32.OpenFileDialog
             {
@@ -1863,17 +1902,30 @@ namespace PolaClip
                 Filter = "PolaClip 加密备份 (*.pcvault)|*.pcvault|所有文件 (*.*)|*.*"
             };
             if (dlg.ShowDialog(this) != true) return;
-            string env;
-            try { env = System.IO.File.ReadAllText(dlg.FileName); }
-            catch (Exception ex) { SetPinFeedback("无法读取备份文件：" + ex.Message, true); return; }
             string pwd, unused;
             if (!ModernTheme.ShowInputDialog(this, "导入加密备份", "备份密码", "", "输入导出时设置的备份密码…", null, null, null, out pwd, out unused))
                 return;
-            string err;
-            if (ctl.Pinboard.ImportEncrypted(env, pwd, out err))
-                SetPinFeedback("已从加密备份恢复常驻库", false);
-            else
-                SetPinFeedback("导入失败：" + err, true);
+            await RunVaultOperation("正在读取加密备份…", "已从加密备份恢复常驻库", "导入失败", () =>
+            {
+                string error;
+                return ctl.Pinboard.ImportEncryptedFile(dlg.FileName, pwd, out error) ? null : error;
+            });
+        }
+
+        async System.Threading.Tasks.Task RunVaultOperation(string progress, string success, string failure, Func<string> work)
+        {
+            IsEnabled = false;
+            SetPinFeedback(progress, false);
+            try
+            {
+                string error = await PinboardStore.RunVaultWork(work).ConfigureAwait(false);
+                Dispatcher.Invoke(new Action(() => SetPinFeedback(error == null ? success : failure + "：" + error, error != null)));
+            }
+            catch (Exception ex)
+            {
+                Dispatcher.Invoke(new Action(() => SetPinFeedback(failure + "：" + ex.Message, true)));
+            }
+            finally { Dispatcher.Invoke(new Action(() => IsEnabled = true)); }
         }
     }
 }

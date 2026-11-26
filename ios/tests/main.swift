@@ -26,6 +26,8 @@ func runAll() async -> Int32 {
     suites.append(PinboardTests(iosRoot: args[4]).run())
     suites.append(PinSyncVectorsTests(path: args[4] + "/../spec/pin-sync-vectors.json").run())
 
+    suites.append(await Track3Tests(iosRoot: args[4]).run())
+
     if args.count >= 4 {
         let interop = await V3RelayInteropTests(relayBinary: args[3]).run()
         suites.append(interop)

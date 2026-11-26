@@ -508,7 +508,7 @@ relay 注册表只存最小集合（不含名称、平台、`device_secret`）�
 }
 ```
 
-- `kind ∈ {"rekey", "roster"}`。
+- `kind ∈ {"rekey", "roster"}`。单条 mailbox 消息的 `ciphertext` 解码后为 16–16,384 字节（包含 GCM tag）。`/api/mailbox`、`/api/devices/kick` 和 `/api/epoch` 的 POST body 上限为 `4 KiB + max(1, max_devices_per_room) × 24 KiB`，再以已配置的正数全局 body 上限封顶。
 - 密钥 `wrap_key_{接收方}`；AAD（6 行，`\n` 连接，末尾无换行）：
 
   ```
@@ -1235,7 +1235,7 @@ rc1 的 R1（PIN 非 PAKE，可离线穷举）已随 PIN 删除而消失（S2）
 - **R8 无前向保密**：同 §1.3（S10-a）。
 - **R9 公共 relay 配额是尽力限制**：§10.5 的计数器只在内存、重启清零，按 IP / 房间计量，可被多 IP 或多房间绕过；它们用于控制滥用与成本，不是安全边界（安全性只来自 §3–§7 的密码学）。公共 relay 可见的元数据同 R4；运营者可随时关房（§10.5.3），客户端降级到 LAN（§11.1）。
 - **R10 配对 slot token 可被嗅探**：`invite` 模式下 `slot_token` 经 LAN 明文 HTTP 或 relay 传输，嗅探者 / relay 可用它消耗剩余的 `invite` commit 配额（≤ 3，可用性），但没有 `invite_token` 无法通过 `proof_J`，不影响 §7.1 的 9 × 10⁻⁶ 界。
-- **R11 PinSync 墓碑裁剪后的复活**：每个 scope 只保留 500 条墓碑（§18.6 N2）。长期离线的设备若仍持有某条目的旧 live 版本，而该条目的墓碑已被更新的 500 条墓碑挤出，则它上线后会把该条目带回全组。可再次删除；v1 接受该行为以换取有界存储与确定性裁剪。
+- **R11 PinSync 墓碑裁剪后的复活**：每个 scope 只保留 500 条墓碑（§18.6 N2），裁剪同时推进 `fc`/`fk` floor。floor 内的旧 live 记录会提升为 `(floor+1, PIN_SYSTEM_BY)`，收到 `rev <= floor` 的记录按 `stale_floor` 丢弃，因此裁剪后的离线旧版本不能复活。
 - **R12 被踢设备上的机密常驻条目**：kick 之后 scope `k` 的本地擦除（§18.12）依赖被踢设备在线且运行诚实客户端；已经同步到该设备的机密条目应视为泄露（同 §1.3「不防已入组设备在被踢前已经看到的内容」）。
 - **R13 PinSync 组内信任与时钟**：任何当前成员都能写入任意 `by` 的记录、删除或覆盖任意条目（R3 的推论）；批量删除闸（§18.9）与未来时钟护栏（§18.5）只限制误操作与时钟错误的破坏面，不是访问控制。`rev` 依赖各设备校正后的时钟，时钟偏快（≤ 10 分钟）的设备在并发编辑中占优。
 
@@ -1266,7 +1266,7 @@ rc1 的 R1（PIN 非 PAKE，可离线穷举）已随 PIN 删除而消失（S2）
 
 ## 18. PinSync v1：常驻条目（Pinboard）同步
 
-> 一句话：**常驻条目与分组是一组带 `(rev, by)` 版本的 LWW 记录；设备之间用 `digest → index → delta` 做反熵同步，消息装在普通 v3 信封里（`meta_kind:"text"` + `ephemeral:true` + `ttl_seconds:60`，内层 `kind:"pin"`），relay 零改动、零落盘；非机密条目（scope `c`）默认同步，机密条目（scope `k`）按设备 opt-in 且只定向发送。**
+> 一句话：**常驻条目与分组是一组带 `(rev, by, ch)` 版本的 LWW 记录；设备之间用 `digest → index → delta` 做反熵同步，消息装在普通 v3 信封里（`meta_kind:"text"` + `ephemeral:true` + `ttl_seconds:60`，内层 `kind:"pin"`），relay 零改动、零落盘；非机密条目（scope `c`）默认同步，机密条目（scope `k`）按设备 opt-in 且只定向发送。**
 
 PinSync 是 v3.0 之上的增量：不升 `v`、不改外层信封、不改 AAD、不改任何 relay / hub 路由（S11：扩展一律放加密内层）。本节的 MUST 只约束**启用了 PinSync** 的客户端；未实现或关闭 PinSync 的客户端只需满足 §18.2 的"静默丢弃"。
 
@@ -1276,7 +1276,7 @@ PinSync 是 v3.0 之上的增量：不升 `v`、不改外层信封、不改 AAD�
 |---|---|
 | 记录（record） | 一条 `Group` 或 `Item`（§18.3），含墓碑 |
 | live / 墓碑（tombstone） | `del:false` / `del:true` 的记录 |
-| 版本 | 二元组 `(rev, by)` |
+| 版本 | 三元组 `(rev, by, ch)` |
 | scope | `"c"`（common）或 `"k"`（secret keys），§18.4 |
 | `now_ms` | 校正后时钟（§5.3）的 Unix **毫秒** |
 | 本机 | 执行规则的设备；`self` = 本机 `device_id` |
@@ -1389,18 +1389,21 @@ created   = old 的副本，改写 { id: <新 UUID>, rev: r, by: self, gid: <目
 
 ### 18.5 合并（LWW，normative）
 
-对收到的每条记录 `R`，按以下顺序处理，命中即停止：
+副本状态为 `{"g":[<Group>…],"i":[<Item>…],"fc":<floor>,"fk":<floor>}`，两个数组按 ID 排序，零值 floor 可省略。先合并各 scope 的 floor，取本机与有效入站值的最大值。入站 floor 超过 `now_ms + 600000` 时忽略（`future_rev`）。本机未启用 `k` 时忽略入站 `fk`（`scope_disabled`）。
 
-1. **合法性**：`R` 不合法（§18.3）→ 丢弃（`invalid`）。
-2. **scope**：`R` 是 `secret:true` 的 Item 且本机未启用 `k` → 丢弃（`scope_disabled`）。
-3. **未来时钟护栏**：`R.rev > now_ms + 600,000`（10 分钟）→ **忽略**（`future_rev`）：不合并、不落盘、不转发；之后它的 `rev` 进入窗口时再经 digest 流程取得。`R.rev = now_ms + 600,000` 被接受。
-4. **`secret` 不可变**：本机已有同 `id` 的 Item 且 `secret` 不同 → 丢弃（`secret_changed`）。
-5. **LWW**：本机没有该 `id` → 采用 `R`。否则比较版本，**字典序 `(rev, by)`**：`rev` 大者胜；`rev` 相等时 `by` 按 ASCII 字节序大者胜。`R` 胜 → 整条替换本机记录；否则保留本机记录。`(rev, by)` 完全相等视为同一版本，不做任何事。
+逐条检查入站记录，命中即丢弃：
 
-- 墓碑与 live 记录用同一规则比较：较新的墓碑删除较旧的编辑；较新的编辑**复活**较旧的墓碑。
-- Group 记录只走第 1、3、5 步。
-- 丢弃 / 忽略都是静默的（只进诊断计数），不提示用户、不回复发送方。
-- 合并是幂等、可交换、可结合的：同一批记录以任意顺序、任意次数应用，结果相同。
+1. 记录违反 §18.3 → `invalid`。
+2. Item 为 `secret:true` 且本机未启用 `k` → `scope_disabled`。
+3. `rev > now_ms + 600000` → `future_rev`。等于边界时接受。
+4. Item 与已知同 ID 记录的 `secret` 不同 → `secret_changed`。
+5. `rev <=` 对应 scope 的合并后 floor → `stale_floor`。Group 使用 `fc`。
+
+删除 `rev <= floor` 的本机记录，除非该 ID 有通过上述检查的入站替换版本。比较同一 ID 的版本时，按 `(rev, by, ch)` 取最大值：`rev` 按数值比较，`by` 和 `ch` 按 ASCII 字节序比较。`ch` 是 §18.7 的 `content_hash`。三个值完全相等视为同一版本。
+
+- 第一遍应用胜出的墓碑和已有 live ID 的更新。
+- 第二遍对新 live 记录和复活记录，Group 与 Item 分别按 ID 字节序升序插入。达到对应上限后拒绝新增 live 记录（`limit_exceeded`），保留已有 live 记录及未被成功复活的墓碑。
+- 丢弃只计入诊断。按记录报告时，`type` 为 `g` 或 `i`，`id` 是记录 ID。报告 floor 丢弃时，`type` 为 `f`，`id` 为 `c` 或 `k`。
 
 ### 18.6 归一化（normalization）
 
@@ -1418,7 +1421,7 @@ PIN_SYSTEM_BY = "00000000000000000000000000000000"
 - 不同 `gid`、不同 `secret`、或 `text` 字节不同（包括仅大小写或空白不同）的条目不是重复。墓碑不参与。
 - 本机创建条目前 SHOULD 先在 UI 上阻止同组重复；若仍产生重复，同样按 N1 处理。
 
-**N2 墓碑裁剪。** **每个 scope** 至多保留 `PIN_MAX_TOMBSTONES = 500` 条墓碑（scope `c` = Group 墓碑 + `secret:false` 的 Item 墓碑；scope `k` = `secret:true` 的 Item 墓碑）。超出时按 `(rev, by, id)` 字典序保留**最大**的 500 条，其余**直接删除记录**（不再出现在 digest / index 中）。裁剪只依赖记录集合本身，因此记录集相同的设备裁剪结果相同。MUST NOT 按本机时间或"墓碑年龄"裁剪。
+**N2 墓碑裁剪。** 每个 scope 至多保留 `PIN_MAX_TOMBSTONES = 500` 条墓碑。scope `c` 包含 Group 和 `secret:false` 的 Item，scope `k` 包含 `secret:true` 的 Item。超出上限时，将该 scope 的 floor 推进到当前 floor 与按修订号降序排列后第 501 条墓碑的 `rev` 的较大值。移除全部 `rev <= floor` 的墓碑，因此边界处同 revision 的墓碑可以一并裁掉。该 scope 内仍存活且 `rev <= floor` 的记录保留载荷，并更新为 `rev = floor + 1`、`by = PIN_SYSTEM_BY`。裁剪依赖记录集合与已有 floor，MUST NOT 按本机时间或墓碑年龄裁剪。
 
 **N3 孤儿归属（有效分组）。** live Item 的**有效分组** `effective_gid`：`gid` 为 `"common"` / `"secret"` 时即 `gid`；否则若本机存在该 `id` 的 **live** Group 记录则为 `gid`；否则为 `"common"`。
 
@@ -1428,22 +1431,24 @@ PIN_SYSTEM_BY = "00000000000000000000000000000000"
 - 本机之后编辑某个孤儿条目时，MUST 把当时的有效分组写入 `gid`。
 - UI 一律按 `effective_gid` 展示与筛选。
 
-**收敛性**：§18.5 是标准的 LWW 寄存器集合；N1 产生的是普通 LWW 记录、N2 是记录集合的确定函数、N3 不改状态，因此任意两台 scope 配置相同的设备在交换完全部记录后状态逐字节一致（digest 相等）。
+**收敛性**：LWW 以完整版本三元组确定赢家，同记录集及同 floor 的副本产生相同的归一化结果。达到 live 上限时，各副本会保留各自已有的 live ID，因此并发新建可能使 digest 持续不同。
 
 ### 18.7 Digest
 
 对一个 scope，取该 scope 的全部记录（live + 墓碑），每条生成一行：
 
 ```
-<type> "\t" <id> "\t" <rev> "\t" <by> "\t" <del> "\n"
+<type> "\t" <id> "\t" <rev> "\t" <by> "\t" <del> "\t" <content_hash> "\n"
 ```
 
+`content_hash` 是记录载荷的 `b64u(SHA-256(preimage))`。Group 的 preimage 为 `g\n<del>\n<ns(name)>\n<ns(color)>\n<ord>\n`，Item 的 preimage 为 `i\n<del>\n<secret>\n<ns(gid)>\n<ns(title)>\n<ns(text)>\n<ns(src)>\n<cat>\n<ord>\n`，其中 `ns(x)` 是 UTF-8 字节长度、冒号和字符串本身。`del` 与 `secret` 使用 `0`/`1`，整数使用十进制且无前导零，字符串直接使用 UTF-8 字节。长度前缀不带尾逗号，每段后的换行为 LF（0x0A）。
+
 - `type`：Group 为 `g`，Item 为 `i`；`rev`：十进制、无前导零；`del`：`1` / `0`；分隔符是 TAB（0x09），**每行（含最后一行）以 `\n`（0x0A）结尾**。
-- 行按**字节序升序**排序后直接拼接。（`type` 与定长的 `id` 构成唯一前缀，因此等价于按 `(type, id)` 排序：全部 `g` 行在前。）
+- scope floor 大于 0 时加入一行 `f\t<floor>\n`，整数以十进制表示。所有行按字节序升序排序后直接拼接，floor 行排在记录行之前。
 - `h = b64u(SHA-256(拼接结果))`（43 字符，无 padding）；`n` = 行数。
 - 空 scope：`n = 0`，`h = b64u(SHA-256(""))` = `47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU`。
 - scope `c` 的行 = 全部 Group + `secret:false` 的 Item；scope `k` 的行 = `secret:true` 的 Item（没有 `g` 行）。内置分组没有记录，不产生行。
-- digest 只覆盖 `(type, id, rev, by, del)`；载荷由 `(rev, by)` 唯一确定（§18.3 写入规则）。两台设备某 scope 的 `(n, h)` 相等 ⇔ 该 scope 已一致。
+- digest 覆盖完整的六列 `(type, id, rev, by, del, content_hash)`。记录版本按 `(rev, by, content_hash)` 比较，其中 `rev` 按数值、其余按 ASCII 字节序比较，content hash 用于相同 `(rev, by)` 的确定性决胜。
 
 ### 18.8 消息与同步流程
 
@@ -1460,15 +1465,15 @@ PIN_SYSTEM_BY = "00000000000000000000000000000000"
 #### 18.8.2 `index`
 
 ```json
-{"v":1,"t":"index","s":"c","g":[["<id>",<rev>,"<by>",0],…],"i":[["<id>",<rev>,"<by>",1],…]}
+{"v":1,"t":"index","s":"c","g":[["<id>",<rev>,"<by>",0,"<ch>"],…],"i":[["<id>",<rev>,"<by>",1,"<ch>"],…],"f":0}
 ```
 
-一个 scope 的全部记录的版本列表：每项是四元组 `[id, rev, by, del]`，`del` 为 `0` / `1`，SHOULD 按 `id` 排序。`s:"k"` 时 `g` MUST 为 `[]`。`index` 恒为定向，且**不切分**（上限内的单 scope index 恒小于 `PIN_MAX_MSG_BYTES`）。
+一个 scope 的全部记录的版本列表：每项是五元组 `[id, rev, by, del, content_hash]`，消息 MUST 携带其 scope 的 floor 字段 `f`，无 floor 时为 0。`del` 为 `0` / `1`，SHOULD 按 `id` 排序。`s:"k"` 时 `g` MUST 为 `[]`。`index` 恒为定向，且**不切分**（上限内的单 scope index 恒小于 `PIN_MAX_MSG_BYTES`）。
 
 #### 18.8.3 `delta`
 
 ```json
-{"v":1,"t":"delta","g":[<Group>…],"i":[<Item>…],"want":{"g":["<id>"…],"i":["<id>"…]},"more":false}
+{"v":1,"t":"delta","g":[<Group>…],"i":[<Item>…],"want":{"g":["<id>"…],"i":["<id>"…]},"more":false,"fc":<floor>,"fk":<floor>}
 ```
 
 | 成员 | 说明 |
@@ -1476,6 +1481,8 @@ PIN_SYSTEM_BY = "00000000000000000000000000000000"
 | `g` / `i` | 推送的完整记录（§18.3），可为空数组 |
 | `want` | 请求对方回发的记录 `id`；两个数组都 MUST 出现，可为空 |
 | `more` | `true` = 同一 batch 还有后续消息；batch 的最后一条为 `false` |
+
+`fc` / `fk` 是可选的非零 scope floor，省略表示 0。`fk` 只能发给已知启用 `k` 的对端，并遵循 scope `k` 的定向发送约束。接收端按 §18.5 合并 floor，并以 `stale_floor` 丢弃 `rev <= floor` 的入站记录。
 
 #### 18.8.4 流程（normative）
 
@@ -1494,14 +1501,14 @@ PIN_SYSTEM_BY = "00000000000000000000000000000000"
 **响应：**
 
 1. **收到 `P` 的 `digest`**：更新 `peer_k[P]`。对双方都启用的每个 scope `s`（先 `c` 后 `k`）：`(n, h)` 与本机不同 → 随机延迟 0.5–3 s 后向 `P` 定向发送 `index(s)`；同一 `(P, s)` 30 s 内至多响应一次。相同则不回复。
-2. **收到 `P` 的 `index(s)`**（`s:"k"` 而本机未启用 `k` → 丢弃）：逐 `id` 比较版本，得到
+2. **收到 `P` 的 `index(s)`**（`s:"k"` 而本机未启用 `k` → 丢弃）：按 `(rev, by, ch)` 逐 `id` 比较版本，以两侧有效 floor 的较大值过滤所推送和请求的记录，得到
    - `push` = 本机该 scope 中 index 没有、或本机版本严格更新的记录；
    - `want` = index 中本机没有、或 index 版本严格更新的 `id`（**排除** `rev > now_ms + 600,000` 的项，以及 §18.9 隔离区中同版本的墓碑）。
 
-   两者都为空则不回复；否则向 `P` 定向发送一个 `delta` batch（`push` 放 `g` / `i`，`want` 放第一条消息）。
+   有 `push`、`want` 或本机 floor 高于对端的有效 floor 时，向 `P` 定向发送 `delta` batch（`push` 放 `g` / `i`，`want` 放第一条消息）。把本机对应 scope 的有效 floor 带入该 batch。只有经 `delta` 收到的 floor 才进入合并及 §18.9 闸门，`index.f` 用于比较版本及过滤记录。
 3. **收到 `P` 的 `delta`**：按 batch 应用（见下）。若 `want` 非空，向 `P` 定向回发本机持有的这些记录（`secret:true` 的记录仅当 `peer_k[P]` 为真）；**应答 `want` 的 `delta` 自身的 `want` MUST 为空**，因此一轮同步至多 4 跳：`digest → index → delta(+want) → delta`。
 
-**batch**：来自同一 `(sender_device_id, instance_id)` 的连续 `delta` 消息，直到（含）第一条 `more:false`；最后一条消息之后 30 s 仍未结束的 batch 视为结束。实现 MAY 逐条消息合并，但结果 MUST 等同于把整个 batch 的记录作为一个集合依次执行：§18.5 合并（含 §18.9 闸门）→ §18.6 归一化。所有消息都是幂等的：重复、乱序、丢失只影响效率，下一次 digest 会补齐。
+**batch**：来自同一 `(sender_device_id, instance_id)` 的连续 `delta` 消息，直到（含）第一条 `more:false`；最后一条消息之后 30 s 仍未结束的 batch 视为结束。实现 MAY 逐条消息合并，但结果 MUST 等同于把整个 batch 的记录作为一个集合依次执行：§18.5 合并（含 §18.9 闸门）→ §18.6 归一化。每批最多 `PIN_MAX_BATCH_MESSAGES = 64` 条消息。发送端达到 64 条时结束当前 batch，再开启下一批。
 
 #### 18.8.5 切分
 
@@ -1513,13 +1520,13 @@ PIN_SYSTEM_BY = "00000000000000000000000000000000"
 
 ```
 L = batch 应用前本机 live Item 的数量（两个 scope 合计，仅本机可见的）
-D = 其中会被该 batch 变成墓碑的数量（已通过 §18.5 第 1–5 步、确实胜出的墓碑）
+D = 其中会被该 batch 变成墓碑或因入站 floor 而被移除的 live Item 数量
 triggered = D > max(5, 25% × L)        // 整数实现：D > 5 且 100·D > 25·L
 ```
 
-- 只统计 Item 的 live → 墓碑转变；Group 墓碑（条目只是归入"常用"）、输掉 LWW 的墓碑、对本机不存在或已是墓碑的 `id` 的墓碑都不计入。
+- 只统计本机 live Item 的有效删除。对被入站 floor 移除的 Item，合成 `{id, rev: floor, by: PIN_SYSTEM_BY, del:true, secret}` 墓碑，其他载荷字段清空。Group 与未生效的墓碑不计入。
 - **未触发**：照常合并。
-- **触发**：这 `D` 条墓碑进入**隔离区**（不合并）；batch 中的其余记录（编辑、新建、Group）照常合并。本机给出非阻塞提示「“{设备名}”删除了 {D} 条常驻条目，是否在本机也删除？」［删除］［保留］：
+- **触发**：这 `D` 条墓碑进入**隔离区**。从入站 batch 排除这些 ID 的墓碑，任何造成 live Item 移除的入站 floor 回退至相应本机 floor，再重新合并并归一化。本机给出非阻塞提示「“{设备名}”删除了 {D} 条常驻条目，是否在本机也删除？」［删除］［保留］：
   - ［删除］：把隔离的墓碑按 §18.5 合并（此时可能已输给更新的本机编辑）。
   - ［保留］：对每条仍会胜出的隔离墓碑 `T`，把本机条目原样重写为 `rev = max(now_ms, T.rev + 1)`、`by = self` 并主动推送——该编辑复活墓碑，删除在全组被撤销。
   - 用户决定之前：隔离区持久保存；与隔离区中**同版本**的墓碑再次到达时不重复计数、不重复提示；该 scope 的 digest 会持续不一致，这是预期行为。
@@ -1536,20 +1543,21 @@ triggered = D > max(5, 25% × L)        // 整数实现：D > 5 且 100·D > 25�
 
 | 常量 | 值 | 语义 |
 |---|---|---|
-| `PIN_MAX_ITEMS` | 400 | 本机可见的 live Item 总数（两个 scope 合计）。达到上限时 MUST 拒绝**本机新建**（提示「常驻条目已达上限 400」） |
-| `PIN_MAX_GROUPS` | 12 | live 自定义分组数（不含内置分组）。达到上限时拒绝本机新建 |
+| `PIN_MAX_ITEMS` | 400 | 两个 scope 合计的 live Item 上限；`merge`、`applyBatch`、`import` 插入新 live 记录时按 ID 顺序拒绝超出的记录并产生 `limit_exceeded`，不得驱逐已有 live 记录 |
+| `PIN_MAX_GROUPS` | 12 | live 自定义分组上限；`merge`、`applyBatch`、`import` 插入新 live 分组时按 ID 顺序拒绝超出的记录并产生 `limit_exceeded`，不得驱逐已有 live 记录 |
 | `PIN_MAX_TOMBSTONES` | 500 | **每个 scope** 的墓碑数，N2 确定性裁剪 |
 | `PIN_MAX_ITEM_TEXT_BYTES` | 65,536 | `text` 的 UTF-8 字节数（64 KiB） |
 | `PIN_MAX_TITLE_BYTES` / `PIN_MAX_GROUP_NAME_BYTES` / `PIN_MAX_SRC_BYTES` | 256 / 64 / 128 | |
 | `PIN_MAX_MSG_BYTES` | 180,000 | 单条 PinSync 消息的 `raw_bytes` |
+| `PIN_MAX_BATCH_MESSAGES` | 64 | 单批次最多消息数 |
 | `PIN_TEXT_BUCKETS` | 256, 1024, 4096, 16384, 65536, 262144 | 内层填充桶 |
 | `PIN_FUTURE_SKEW_MS` | 600,000 | 未来时钟护栏 |
-| `PIN_SYSTEM_BY` | 32 个 `0` | N1 合成墓碑的 `by` |
+| `PIN_SYSTEM_BY` | 32 个 `0` | N1 合成墓碑、N2 live 提升及 §18.9 floor 删除隔离的 `by` |
 | `PIN_RATE_MAX_PER_MIN` / `PIN_429_BACKOFF_SECONDS` | 12 / 120 | §18.10 |
 | `PIN_GATE_MIN_DELETES` / `PIN_GATE_PERCENT` | 5 / 25 | §18.9 |
 | `PIN_TTL_SECONDS` | 60 | 外层 `ttl_seconds` |
 
-`PIN_MAX_ITEMS` / `PIN_MAX_GROUPS` 是**写入端**限制：合并 MUST NOT 因超限丢弃记录（否则无法收敛）；两台设备并发新建导致合并后超限时，状态照常保留，超限期间各端禁止新建。
+`PIN_MAX_ITEMS` / `PIN_MAX_GROUPS` 在 `merge`、`applyBatch`、`import` 中均强制执行。Pass 1 先应用墓碑与已有 live ID 的更新，Pass 2 按 ID 升序插入新 live 记录或 tombstone resurrection，超限记录产生 `limit_exceeded`，不得驱逐已有 live 记录。
 
 ### 18.12 被踢、离开与关闭时的本地处理
 
@@ -1579,7 +1587,7 @@ payload = AES-256-GCM(key, nonce(12 B), plaintext, AAD) = C ‖ tag16
 ```
 
 - `v = 1` 即固定了 PBKDF2-HMAC-SHA256 + AES-256-GCM + 上述 AAD（文件里没有单独的算法成员）。`salt` 与 `iterations` 通过密钥派生被认证：改动任何一个都会得到不同的密钥，解密失败。
-- 写入端 MUST 使用 `iterations = 600000`，`salt`（16 B）与 `nonce`（12 B）每次导出由 CSPRNG 新生成；口令 MUST NOT 落盘或进入日志。
+- 写入端 MUST 使用 `iterations = 600000`，`salt`（16 B）与 `nonce`（12 B）每次导出由 CSPRNG 新生成；导出 UI MUST 要求至少 8 个 Unicode 字符的口令并要求二次输入确认；口令 MUST NOT 落盘或进入日志。
 - **明文**（UTF-8 JSON）：
 
   ```json
@@ -1587,13 +1595,13 @@ payload = AES-256-GCM(key, nonce(12 B), plaintext, AAD) = C ‖ tag16
   ```
 
   记录格式同 §18.3（保留 `id` / `rev` / `by` / `cat`）。**只导出 live 记录**：墓碑与内置分组不导出。`sc` 是本文件覆盖的 scope：恒含 `"c"`；用户在导出时选择包含机密条目（SHOULD 要求本机身份验证）时才含 `"k"`。`sc` 不含 `"k"` 的文件 MUST NOT 含 `secret:true` 的条目。
-- **读取端（MUST，按序）**：文件 ≤ 96 MiB；是 JSON 对象且成员恰为上述 7 个（缺失 / 多余 → 拒绝）；`format == "pcvault"`、`v == 1`、`kdf == "PBKDF2-SHA256"`；`600000 ≤ iterations ≤ 10000000`（更低的迭代次数**在派生密钥之前**就拒绝）；`salt` / `nonce` / `payload` 是合法 b64u（§2），解码后分别为 16 / 12 / ≥ 16 字节；然后派生密钥并解密。GCM 认证失败统一提示「口令错误或文件已损坏」（不区分两者）。明文中不合法的记录、`del:true` 的记录、`sc` 未覆盖的 scope 的记录逐条跳过并计数。
+- **读取端（MUST，按序）**：文件 ≤ 64 MiB；是 JSON 对象且成员恰为上述 7 个（缺失 / 多余 → 拒绝）；`format == "pcvault"`、`v == 1`、`kdf == "PBKDF2-SHA256"`；`600000 ≤ iterations ≤ 2000000`（范围外的迭代次数**在派生密钥之前**就拒绝）；`salt` / `nonce` / `payload` 是合法 b64u（§2），解码后分别为 16 / 12 / ≥ 16 字节；然后派生密钥并解密。GCM 认证失败统一提示「口令错误或文件已损坏」（不区分两者）。明文中不合法的记录、`del:true` 的记录、`sc` 未覆盖的 scope 的记录逐条跳过并计数。
 - **导入 = 用文件替换本机常驻库**（恢复备份的语义）。为了在已加入同步组的设备上也安全，替换 MUST 表达为**普通的本机写入**（§18.3 的 `rev` / `by` 规则），而不是原地覆盖。对文件 `sc` 覆盖的每个 scope：
-  1. 文件中的每条记录 `R`：本机已有同 `id` 且 `(rev, by)` 相同的记录 → 不动；本机同 `id` 记录的 `secret` 与 `R` 不同 → 跳过 `R` 并计数（`secret` 不可变）；否则写入 `R` 的载荷，`rev = max(now_ms, R.rev + 1, 本机记录.rev + 1)`、`by = self`（本机是墓碑时即恢复）。
+  1. 文件中的每条记录 `R`：本机已有同 `id` 且 `(rev, by, ch)` 相同的记录 → 不动；本机同 `id` 记录的 `secret` 与 `R` 不同 → 跳过 `R` 并计数（`secret` 不可变）；否则写入 `R` 的载荷，`rev = max(now_ms, R.rev + 1, 本机记录.rev + 1)`、`by = self`（本机是墓碑时即恢复）。
   2. 本机该 scope 中 `id` 不在文件里的每条 live 记录 → 写为墓碑（`rev = max(now_ms, old.rev + 1)`、`by = self`）。
   3. 执行 §18.6 归一化；全部变更作为本机修改参与同步（§18.8.4）。
 
-  文件没有覆盖的 scope 保持原样（不含 `"k"` 的文件不会删除本机的机密条目）。文件中的 live Item 多于 `PIN_MAX_ITEMS` 或 Group 多于 `PIN_MAX_GROUPS` → MUST 整体拒绝，不做部分导入。导入前 UI MUST 显示将恢复与将删除的条数并要求确认；设备在同步组中时还要说明「删除会同步到其他设备」。导入不经过本机的 §18.9 闸门（那是用户确认过的本机操作），但其他设备收到这批删除时照常经过各自的闸门。未启用 `k` 的设备导入的机密条目只留在本机。
+  文件没有覆盖的 scope 保持原样（不含 `"k"` 的文件不会删除本机的机密条目）。导入先应用删除及已有 live ID 的更新，再分别按 ID 升序加入新 live Group 和 Item。Item 上限计算时包含文件未覆盖 scope 的本机 live 记录。超限的新增或复活记录按 `limit_exceeded` 跳过并计数。导入前 UI MUST 显示将恢复与将删除的条数并要求确认；设备在同步组中时还要说明「删除会同步到其他设备」。导入不经过本机的 §18.9 闸门（那是用户确认过的本机操作），但其他设备收到这批删除时照常经过各自的闸门。未启用 `k` 的设备导入的机密条目只留在本机。
 
 **跨平台原语**（补充 §13）：
 
@@ -1609,22 +1617,22 @@ PinSync 的规范向量在 **`spec/pin-sync-vectors.json`**（schema `polaclip-p
 
 | 文件成员 | 覆盖 | 逐字节一致的输出 |
 |---|---|---|
-| `digest`（D1–D6） | `c` / `k` 的空、非空、含墓碑 | `lines`、`canonical`、`n`、`h` |
-| `merge`（M1–M15） | `rev` 胜出；`rev` 相等时 `by` 胜出；同版本无操作；墓碑胜旧编辑；新编辑复活旧墓碑；Group LWW；未来时钟护栏（`+600000` 接受 / `+600001` 忽略）；`k` 关闭时丢弃；`secret` 不可变；逐条丢弃不合法记录 | `expect`、`drops` |
+| `digest`（D1–D7） | `c` / `k` 的空、非空、含墓碑、floor 及 UTF-8 内容哈希 | `lines`、`canonical`、`n`、`h` |
+| `merge`（M1–M18） | `rev` 胜出；`rev` 相等时 `by` 胜出；同版本无操作；墓碑胜旧编辑；新编辑复活旧墓碑；Group LWW；未来时钟护栏（`+600000` 接受 / `+600001` 忽略）；`k` 关闭时丢弃；`secret` 不可变；逐条丢弃不合法记录；content hash 决胜；floor 阻止复活；两遍合并的 live 上限 | `expect`、`drops` |
 | `orphan`（O1） | 分组墓碑 → 条目有效分组为 `common`（记录不改写）；分组复活后归位 | `effective`、`digests` |
 | `scope_move`（X1–X3） | `c → k`、`k → c` 换 `id` + 旧 `id` 墓碑；写入端时钟落后时 `rev = old.rev + 1` | 两条记录、移动前后两个 scope 的 digest |
 | `dedup`（U1–U3） | 同组同文去重：较大 `id` 成墓碑、`rev = max + 1`、`by = PIN_SYSTEM_BY`；三重重复；不同 `gid` / 文本字节 / scope 不算重复 | `expect`、`synthesized` |
-| `tombstone_gc`（T1–T3） | 每 scope 500 条：裁掉 `(rev, by, id)` 最小者；全同 `(rev, by)` 时按 `id`；恰好 500 不裁 | 被裁 `id`、裁剪前后 digest |
-| `bulk_gate` | 22 行 `(L, D) → triggered` 真值表；B1 触发（墓碑隔离、其余照常合并）、B2 低于阈值、B3 只计实际胜出的删除 | `triggered`、`quarantined`、`expect` |
+| `tombstone_gc`（T1–T4） | 每 scope 500 条；floor 同 revision 墓碑全部裁掉；较旧 live 记录提升 | 被裁 ID、裁剪前后 digest、floor、提升后的 live 记录 |
+| `bulk_gate` | 22 行 `(L, D) → triggered` 真值表；B1 触发（墓碑隔离、其余照常合并）、B2 低于阈值、B3 只计实际胜出的删除、B4 隔离 floor 引起的删除 | `triggered`、`quarantined`、`expect` |
 | `wire` | 三种消息体的参考编码、内层 header、桶大小；用 §14 K2 加密的两条完整信封（广播 / 定向） | `header_json`、`aad`、`ciphertext`、`inner_padded_len`（消息体成员顺序不作要求） |
-| `pcvault` | **精确 600,000 次迭代**的完整文件（含非 ASCII 口令与 NFD 输入）；`iterations = 1` / `4096` 的 PBKDF2 原语向量（仅用于快速单测，文件读取端仍 MUST 拒绝 `iterations < 600000`）；N1–N9 负向（错口令、未做 NFC、密文翻转、迭代数被改、迭代数过低、`v = 2`、多余成员、带 padding 的 b64、其他成员名） | `key_hex`、`aad`、`file`、解密出的 `plaintext` |
+| `pcvault` | **精确 600,000 次迭代**的完整文件（含非 ASCII 口令与 NFD 输入）；`iterations = 1` / `4096` 的 PBKDF2 原语向量（仅用于快速单测，文件读取端仍 MUST 拒绝 `iterations < 600000`）；N1–N10 负向（错口令、未做 NFC、密文翻转、迭代数被改、迭代数过低、`v = 2`、多余成员、带 padding 的 b64、其他成员名、迭代数过高） | `key_hex`、`aad`、`file`、解密出的 `plaintext` |
 
 relay 侧的行为由 `relay/cmd/polaclip-relay/pinsync_test.go` 固定：PinSync 形态的信封实时送达在线对端，且**从不**出现在 `/api/history`、`GET /api/clip`、`/api/history/{id}/raw` 与 catch-up 中；超过 history 容量的 PinSync 突发不会挤掉真实历史。
 
 ### 18.15 残余风险（并入 §17.1 R11–R13）
 
 - **元数据**：relay 可见 PinSync 流量的时间、定向关系与按桶取整的大小，看不到任何明文（§1.3）。
-- **墓碑裁剪后的复活**：某设备离线期间，组内对同一 scope 产生了超过 500 条更新的墓碑，它持有的旧 live 记录在上线后会把已删除的条目带回（对应墓碑已被 N2 裁掉）。用户可再次删除；v1 不为此保留无限墓碑。
+- **墓碑裁剪后的复活**：N2 推进的 floor 会阻止离线副本重新引入 floor 覆盖的旧版本（§17.1 R11）。
 - **被踢设备与机密条目**：scope `k` 的擦除依赖被踢设备在线且诚实；已同步出去的机密无法收回。
 - **组内信任**：任何当前成员都能以任意 `by` 写入记录（同 R3），并能让自己被标记为启用 `k`；PinSync 不提供成员间的访问控制，批量删除闸（§18.9）只防误操作级别的破坏。
 - **时钟**：`rev` 取自各设备校正后的时钟；时钟快于他人（≤ 10 分钟）的设备在并发编辑中更容易胜出，超过 10 分钟的写入在追上之前被其他设备忽略。

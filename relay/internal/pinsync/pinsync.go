@@ -26,21 +26,24 @@ import (
 const (
 	Version = 1
 
-	MaxItems          = 400   // live items visible on one device (writer-enforced)
-	MaxGroups         = 12    // live custom groups (built-ins not counted)
-	MaxTombstones     = 500   // per scope, deterministic trim (§18.6 N2)
-	MaxItemTextBytes  = 65536 // 64 KiB, UTF-8
-	MaxTitleBytes     = 256
-	MaxGroupNameBytes = 64
-	MaxSrcBytes       = 128
-	MaxMsgBytes       = 180000 // raw_bytes of one PinSync message
-	FutureSkewMs      = 600000 // 10 min
-	MaxRev            = 1<<53 - 1
+	MaxItems              = 400   // live items visible on one device across both scopes
+	MaxGroups             = 12    // live custom groups (built-ins not counted)
+	MaxTombstones         = 500   // per scope, deterministic trim (§18.6 N2)
+	MaxItemTextBytes      = 65536 // 64 KiB, UTF-8
+	MaxTitleBytes         = 256
+	MaxGroupNameBytes     = 64
+	MaxSrcBytes           = 128
+	MaxMsgBytes           = 180000 // raw_bytes of one PinSync message
+	MaxBatchMessages      = 64
+	FutureSkewMs          = 600000 // 10 min
+	MaxRev                = 1<<53 - 1
+	VaultMinPassphraseLen = 8
+	VaultMaxFileBytes     = 64 << 20
 
 	GroupCommon = "common"
 	GroupSecret = "secret"
-	// SystemBy is the `by` of tombstones synthesized by duplicate removal. No
-	// device can own it, and it loses every (rev, by) tie against a real writer.
+	// SystemBy is reserved for synthesized tombstones and floor promotion.
+	// It sorts below any real writer at the same revision.
 	SystemBy = "00000000000000000000000000000000"
 
 	ScopeCommon = "c"
@@ -90,6 +93,22 @@ type Item struct {
 type State struct {
 	Groups []Group `json:"g"`
 	Items  []Item  `json:"i"`
+	FloorC int64   `json:"fc,omitempty"`
+	FloorK int64   `json:"fk,omitempty"`
+}
+
+func (s State) Floor(scope string) int64 {
+	if scope == ScopeSecret {
+		return s.FloorK
+	}
+	return s.FloorC
+}
+func (s *State) SetFloor(scope string, v int64) {
+	if scope == ScopeSecret {
+		s.FloorK = v
+	} else {
+		s.FloorC = v
+	}
 }
 
 func textOK(s string, min, max int) bool {
@@ -129,6 +148,24 @@ func (it Item) Valid() bool {
 		textOK(it.Src, 0, MaxSrcBytes) && it.Cat >= 0 && it.Cat <= MaxRev && it.Ord >= 0 && it.Ord <= MaxRev
 }
 
+func ns(s string) string            { return strconv.Itoa(len(s)) + ":" + s }
+func hashContent(pre string) string { sum := sha256.Sum256([]byte(pre)); return B64u(sum[:]) }
+func (g Group) ContentHash() string {
+	return hashContent("g\n" + bit(g.Del) + "\n" + ns(g.Name) + "\n" + ns(g.Color) + "\n" + strconv.FormatInt(g.Ord, 10) + "\n")
+}
+func (it Item) ContentHash() string {
+	return hashContent("i\n" + bit(it.Del) + "\n" + bit(it.Secret) + "\n" + ns(it.Gid) + "\n" + ns(it.Title) + "\n" + ns(it.Text) + "\n" + ns(it.Src) + "\n" + strconv.FormatInt(it.Cat, 10) + "\n" + strconv.FormatInt(it.Ord, 10) + "\n")
+}
+func NewerVersion(revA int64, byA, chA string, revB int64, byB, chB string) bool {
+	if revA != revB {
+		return revA > revB
+	}
+	if byA != byB {
+		return byA > byB
+	}
+	return chA > chB
+}
+
 // Newer reports whether version (revA, byA) beats (revB, byB): higher rev,
 // then bytewise-larger by (§18.5).
 func Newer(revA int64, byA string, revB int64, byB string) bool {
@@ -151,7 +188,7 @@ func (s State) sorted() State {
 	i := append([]Item{}, s.Items...)
 	sort.Slice(g, func(a, b int) bool { return g[a].ID < g[b].ID })
 	sort.Slice(i, func(a, b int) bool { return i[a].ID < i[b].ID })
-	return State{g, i}
+	return State{Groups: g, Items: i, FloorC: s.FloorC, FloorK: s.FloorK}
 }
 
 // ---------------------------------------------------------------- digest
@@ -168,17 +205,20 @@ func bit(b bool) string {
 // secret=false; scope "k" = items with secret=true.
 func DigestLines(s State, scope string) []string {
 	var out []string
-	line := func(typ, id string, rev int64, by string, del bool) {
-		out = append(out, typ+"\t"+id+"\t"+strconv.FormatInt(rev, 10)+"\t"+by+"\t"+bit(del))
+	line := func(typ, id string, rev int64, by string, del bool, ch string) {
+		out = append(out, typ+"\t"+id+"\t"+strconv.FormatInt(rev, 10)+"\t"+by+"\t"+bit(del)+"\t"+ch)
+	}
+	if floor := s.Floor(scope); floor > 0 {
+		out = append(out, "f\t"+strconv.FormatInt(floor, 10))
 	}
 	if scope == ScopeCommon {
 		for _, g := range s.Groups {
-			line("g", g.ID, g.Rev, g.By, g.Del)
+			line("g", g.ID, g.Rev, g.By, g.Del, g.ContentHash())
 		}
 	}
 	for _, it := range s.Items {
 		if it.Secret == (scope == ScopeSecret) {
-			line("i", it.ID, it.Rev, it.By, it.Del)
+			line("i", it.ID, it.Rev, it.By, it.Del, it.ContentHash())
 		}
 	}
 	sort.Strings(out)
@@ -209,72 +249,187 @@ func Digest(s State, scope string) (int, string) {
 
 // Drop records why an incoming record was not merged.
 type Drop struct {
-	Type   string `json:"type"` // "g" | "i"
+	Type   string `json:"type"` // "g" | "i" | "f"
 	ID     string `json:"id"`
 	Reason string `json:"reason"`
 }
 
 // Drop reasons (§18.5).
 const (
-	DropInvalid  = "invalid"
-	DropScopeOff = "scope_disabled"
-	DropFuture   = "future_rev"
-	DropSecret   = "secret_changed"
+	DropInvalid    = "invalid"
+	DropScopeOff   = "scope_disabled"
+	DropFuture     = "future_rev"
+	DropSecret     = "secret_changed"
+	DropStaleFloor = "stale_floor"
+	DropLimit      = "limit_exceeded"
 )
 
-// Merge applies incoming records to local with the §18.5 rules, in order:
-// validate → scope → future-clock guard → secret immutability → LWW.
+// Merge reconciles floors, validates incoming records, applies LWW and
+// admits new live records up to the §18.5 caps.
 // It performs no normalization and no bulk-delete gating.
 func Merge(local, in State, nowMs int64, kEnabled bool) (State, []Drop) {
-	gm := map[string]Group{}
-	im := map[string]Item{}
-	for _, g := range local.Groups {
-		gm[g.ID] = g
-	}
-	for _, it := range local.Items {
-		im[it.ID] = it
-	}
 	drops := []Drop{}
+	fc, fk := local.FloorC, local.FloorK
+	if in.FloorC > nowMs+FutureSkewMs {
+		drops = append(drops, Drop{"f", ScopeCommon, DropFuture})
+	} else if in.FloorC > fc {
+		fc = in.FloorC
+	}
+	if in.FloorK > 0 {
+		if !kEnabled {
+			drops = append(drops, Drop{"f", ScopeSecret, DropScopeOff})
+		} else if in.FloorK > nowMs+FutureSkewMs {
+			drops = append(drops, Drop{"f", ScopeSecret, DropFuture})
+		} else if in.FloorK > fk {
+			fk = in.FloorK
+		}
+	}
+	groups := make(map[string]Group, len(in.Groups))
+	groupTombstones := map[string]Group{}
 	for _, g := range in.Groups {
 		switch {
 		case !g.Valid():
 			drops = append(drops, Drop{"g", g.ID, DropInvalid})
-			continue
 		case g.Rev > nowMs+FutureSkewMs:
 			drops = append(drops, Drop{"g", g.ID, DropFuture})
-			continue
-		}
-		if l, ok := gm[g.ID]; !ok || Newer(g.Rev, g.By, l.Rev, l.By) {
-			gm[g.ID] = g
+		case g.Rev <= fc:
+			drops = append(drops, Drop{"g", g.ID, DropStaleFloor})
+		default:
+			if prev, ok := groups[g.ID]; !ok || NewerVersion(g.Rev, g.By, g.ContentHash(), prev.Rev, prev.By, prev.ContentHash()) {
+				groups[g.ID] = g
+			}
+			if prev, ok := groupTombstones[g.ID]; g.Del && (!ok || NewerVersion(g.Rev, g.By, g.ContentHash(), prev.Rev, prev.By, prev.ContentHash())) {
+				groupTombstones[g.ID] = g
+			}
 		}
 	}
+	im := make(map[string]Item, len(local.Items))
+	for _, it := range local.Items {
+		im[it.ID] = it
+	}
+	items := make(map[string]Item, len(in.Items))
+	itemTombstones := map[string]Item{}
 	for _, it := range in.Items {
+		previous, known := im[it.ID]
+		candidate, seen := items[it.ID]
+		f := fc
+		if it.Secret {
+			f = fk
+		}
 		switch {
 		case !it.Valid():
 			drops = append(drops, Drop{"i", it.ID, DropInvalid})
-			continue
 		case it.Secret && !kEnabled:
 			drops = append(drops, Drop{"i", it.ID, DropScopeOff})
-			continue
 		case it.Rev > nowMs+FutureSkewMs:
 			drops = append(drops, Drop{"i", it.ID, DropFuture})
-			continue
-		}
-		l, ok := im[it.ID]
-		if ok && l.Secret != it.Secret {
+		case (known && previous.Secret != it.Secret) || (seen && candidate.Secret != it.Secret):
 			drops = append(drops, Drop{"i", it.ID, DropSecret})
-			continue
-		}
-		if !ok || Newer(it.Rev, it.By, l.Rev, l.By) {
-			im[it.ID] = it
+		case it.Rev <= f:
+			drops = append(drops, Drop{"i", it.ID, DropStaleFloor})
+		default:
+			if !seen || NewerVersion(it.Rev, it.By, it.ContentHash(), candidate.Rev, candidate.By, candidate.ContentHash()) {
+				items[it.ID] = it
+			}
+			if prev, ok := itemTombstones[it.ID]; it.Del && (!ok || NewerVersion(it.Rev, it.By, it.ContentHash(), prev.Rev, prev.By, prev.ContentHash())) {
+				itemTombstones[it.ID] = it
+			}
 		}
 	}
-	out := State{Groups: []Group{}, Items: []Item{}}
+	// Keep an existing live ID in its slot if an eligible incoming version
+	// can replace it above the floor.
+	gm := make(map[string]Group, len(local.Groups))
+	for _, g := range local.Groups {
+		if _, replacement := groups[g.ID]; g.Rev > fc || replacement {
+			gm[g.ID] = g
+		}
+	}
+	for id, it := range im {
+		floor := fc
+		if it.Secret {
+			floor = fk
+		}
+		if _, replacement := items[id]; it.Rev <= floor && !replacement {
+			delete(im, id)
+		}
+	}
+
+	// Pass 1 applies winning tombstones and updates to existing live IDs.
+	newGroups, newItems := []string{}, []string{}
+	for id, g := range groups {
+		current, exists := gm[id]
+		if exists && !NewerVersion(g.Rev, g.By, g.ContentHash(), current.Rev, current.By, current.ContentHash()) {
+			continue
+		}
+		if g.Del || (exists && !current.Del) {
+			gm[id] = g
+		} else {
+			// If the live version is refused at capacity, keep the winning tombstone.
+			if tomb, ok := groupTombstones[id]; ok && (!exists || NewerVersion(tomb.Rev, tomb.By, tomb.ContentHash(), current.Rev, current.By, current.ContentHash())) {
+				gm[id] = tomb
+			}
+			newGroups = append(newGroups, id)
+		}
+	}
+	for id, it := range items {
+		current, exists := im[id]
+		if exists && !NewerVersion(it.Rev, it.By, it.ContentHash(), current.Rev, current.By, current.ContentHash()) {
+			continue
+		}
+		if it.Del || (exists && !current.Del) {
+			im[id] = it
+		} else {
+			if tomb, ok := itemTombstones[id]; ok && (!exists || NewerVersion(tomb.Rev, tomb.By, tomb.ContentHash(), current.Rev, current.By, current.ContentHash())) {
+				im[id] = tomb
+			}
+			newItems = append(newItems, id)
+		}
+	}
+
+	// Pass 2 admits newly live IDs in ascending ID order.
+	liveGroups, liveItems := 0, 0
 	for _, g := range gm {
-		out.Groups = append(out.Groups, g)
+		if !g.Del {
+			liveGroups++
+		}
 	}
 	for _, it := range im {
-		out.Items = append(out.Items, it)
+		if !it.Del {
+			liveItems++
+		}
+	}
+	sort.Strings(newGroups)
+	for _, id := range newGroups {
+		if liveGroups >= MaxGroups {
+			drops = append(drops, Drop{"g", id, DropLimit})
+			continue
+		}
+		gm[id] = groups[id]
+		liveGroups++
+	}
+	sort.Strings(newItems)
+	for _, id := range newItems {
+		if liveItems >= MaxItems {
+			drops = append(drops, Drop{"i", id, DropLimit})
+			continue
+		}
+		im[id] = items[id]
+		liveItems++
+	}
+	out := State{FloorC: fc, FloorK: fk}
+	for _, g := range gm {
+		if g.Rev > fc {
+			out.Groups = append(out.Groups, g)
+		}
+	}
+	for _, it := range im {
+		f := fc
+		if it.Secret {
+			f = fk
+		}
+		if it.Rev > f {
+			out.Items = append(out.Items, it)
+		}
 	}
 	return out.sorted(), drops
 }
@@ -325,8 +480,9 @@ type tomb struct {
 	rev         int64
 }
 
-// TrimTombstones implements §18.6 N2: per scope keep only the MaxTombstones
-// tombstones with the largest (rev, by, id); the rest are removed outright.
+// TrimTombstones implements §18.6 N2: per scope advance the floor to the
+// largest revision outside the cap, remove all covered tombstones and promote
+// covered live records.
 // It returns the new state and the removed "type\tid" keys, sorted.
 func TrimTombstones(s State, max int) (State, []string) {
 	s = s.sorted()
@@ -345,27 +501,56 @@ func TrimTombstones(s State, max int) (State, []string) {
 				ts = append(ts, tomb{"i", it.ID, it.By, it.Rev})
 			}
 		}
-		if len(ts) <= max {
-			continue
+		floor := s.Floor(scope)
+		if len(ts) > max {
+			sort.Slice(ts, func(a, b int) bool {
+				x, y := ts[a], ts[b]
+				if x.rev != y.rev {
+					return x.rev > y.rev
+				}
+				if x.by != y.by {
+					return x.by > y.by
+				}
+				if x.id != y.id {
+					return x.id > y.id
+				}
+				return x.typ > y.typ
+			})
+			if ts[max].rev > floor {
+				floor = ts[max].rev
+			}
 		}
-		sort.Slice(ts, func(a, b int) bool { // newest first
-			x, y := ts[a], ts[b]
-			if x.rev != y.rev {
-				return x.rev > y.rev
+		if floor > 0 {
+			s.SetFloor(scope, floor)
+			for _, t := range ts {
+				if t.rev <= floor {
+					removed[t.typ+"\t"+t.id] = true
+				}
 			}
-			if x.by != y.by {
-				return x.by > y.by
+			if scope == ScopeCommon {
+				for i := range s.Groups {
+					if !s.Groups[i].Del && s.Groups[i].Rev <= floor && floor < MaxRev {
+						s.Groups[i].Rev = floor + 1
+						s.Groups[i].By = SystemBy
+					}
+				}
+				for i := range s.Items {
+					if !s.Items[i].Del && !s.Items[i].Secret && s.Items[i].Rev <= floor && floor < MaxRev {
+						s.Items[i].Rev = floor + 1
+						s.Items[i].By = SystemBy
+					}
+				}
+			} else {
+				for i := range s.Items {
+					if !s.Items[i].Del && s.Items[i].Secret && s.Items[i].Rev <= floor && floor < MaxRev {
+						s.Items[i].Rev = floor + 1
+						s.Items[i].By = SystemBy
+					}
+				}
 			}
-			if x.id != y.id {
-				return x.id > y.id
-			}
-			return x.typ > y.typ
-		})
-		for _, t := range ts[max:] {
-			removed[t.typ+"\t"+t.id] = true
 		}
 	}
-	out := State{Groups: []Group{}, Items: []Item{}}
+	out := State{Groups: []Group{}, Items: []Item{}, FloorC: s.FloorC, FloorK: s.FloorK}
 	for _, g := range s.Groups {
 		if !removed["g\t"+g.ID] {
 			out.Groups = append(out.Groups, g)
@@ -381,7 +566,7 @@ func TrimTombstones(s State, max int) (State, []string) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	return out, keys
+	return out.sorted(), keys
 }
 
 // Normalize runs N1 then N2.
@@ -428,7 +613,7 @@ type BatchResult struct {
 	State       State
 	Drops       []Drop
 	Live        int    // L: local live items before the batch
-	Deletions   int    // D: local live items the batch would tombstone
+	Deletions   int    // D: local live items the batch would tombstone or prune
 	Triggered   bool   // gate fired: those tombstones are quarantined
 	Quarantined []Item // held-back tombstones (sorted by id)
 }
@@ -443,28 +628,57 @@ func ApplyBatch(local, in State, nowMs int64, kEnabled bool) BatchResult {
 		after[it.ID] = it
 	}
 	var killed []Item
+	var floorKilledC, floorKilledK bool
 	for _, it := range local.Items {
 		if it.Del {
 			continue
 		}
 		res.Live++
-		if a := after[it.ID]; a.Del {
+		a, present := after[it.ID]
+		scope := ScopeCommon
+		if it.Secret {
+			scope = ScopeSecret
+		}
+		mergedFloor := merged.Floor(scope)
+		coveredByNewFloor := mergedFloor > local.Floor(scope) && it.Rev <= mergedFloor
+		switch {
+		case present && a.Del:
 			killed = append(killed, a)
+		case !present && coveredByNewFloor:
+			killed = append(killed, Tombstone(it, mergedFloor, SystemBy))
+		default:
+			continue
+		}
+		// A quarantined explicit tombstone can also have an incoming floor
+		// below it that would remove the same local item during the retry.
+		if coveredByNewFloor {
+			if it.Secret {
+				floorKilledK = true
+			} else {
+				floorKilledC = true
+			}
 		}
 	}
 	res.Deletions = len(killed)
 	res.Triggered = GateTriggered(res.Live, res.Deletions)
 	if res.Triggered {
-		// re-merge without the quarantined tombstones
+		// Re-merge without the quarantined tombstones or the floors that pruned live items.
 		hold := map[string]bool{}
 		for _, t := range killed {
 			hold[t.ID] = true
 		}
 		kept := State{Groups: in.Groups}
+		kept.FloorC, kept.FloorK = in.FloorC, in.FloorK
 		for _, it := range in.Items {
 			if !(it.Del && hold[it.ID]) {
 				kept.Items = append(kept.Items, it)
 			}
+		}
+		if floorKilledC {
+			kept.FloorC = local.FloorC
+		}
+		if floorKilledK {
+			kept.FloorK = local.FloorK
 		}
 		merged, _ = Merge(local, kept, nowMs, kEnabled)
 		sort.Slice(killed, func(a, b int) bool { return killed[a].ID < killed[b].ID })
@@ -504,19 +718,20 @@ func NewDigestMsg(s State, kEnabled bool) DigestMsg {
 	return m
 }
 
-// IndexMsg is `t:"index"`: one scope, tuples [id, rev, by, del(0|1)] sorted by id.
+// IndexMsg is `t:"index"`: one scope, floor and tuples [id, rev, by, del(0|1), ch] sorted by id.
 type IndexMsg struct {
 	V int     `json:"v"`
 	T string  `json:"t"`
 	S string  `json:"s"`
 	G [][]any `json:"g"`
 	I [][]any `json:"i"`
+	F int64   `json:"f"`
 }
 
 // NewIndexMsg builds the index of one scope.
 func NewIndexMsg(s State, scope string) IndexMsg {
 	s = s.sorted()
-	m := IndexMsg{V: Version, T: "index", S: scope, G: [][]any{}, I: [][]any{}}
+	m := IndexMsg{V: Version, T: "index", S: scope, G: [][]any{}, I: [][]any{}, F: s.Floor(scope)}
 	d := func(b bool) int {
 		if b {
 			return 1
@@ -525,12 +740,12 @@ func NewIndexMsg(s State, scope string) IndexMsg {
 	}
 	if scope == ScopeCommon {
 		for _, g := range s.Groups {
-			m.G = append(m.G, []any{g.ID, g.Rev, g.By, d(g.Del)})
+			m.G = append(m.G, []any{g.ID, g.Rev, g.By, d(g.Del), g.ContentHash()})
 		}
 	}
 	for _, it := range s.Items {
 		if it.Secret == (scope == ScopeSecret) {
-			m.I = append(m.I, []any{it.ID, it.Rev, it.By, d(it.Del)})
+			m.I = append(m.I, []any{it.ID, it.Rev, it.By, d(it.Del), it.ContentHash()})
 		}
 	}
 	return m
@@ -550,9 +765,20 @@ type DeltaMsg struct {
 	I    []Item  `json:"i"`
 	Want Want    `json:"want"`
 	More bool    `json:"more"`
+	Fc   int64   `json:"fc,omitempty"`
+	Fk   int64   `json:"fk,omitempty"`
 }
 
 // NewDeltaMsg builds a delta message (nil slices become []).
+func NewDeltaMsgWithFloor(g []Group, i []Item, want Want, more bool, fc, fk int64, kEnabled bool) DeltaMsg {
+	m := NewDeltaMsg(g, i, want, more)
+	m.Fc = fc
+	if kEnabled {
+		m.Fk = fk
+	}
+	return m
+}
+
 func NewDeltaMsg(g []Group, i []Item, want Want, more bool) DeltaMsg {
 	if g == nil {
 		g = []Group{}
@@ -601,7 +827,7 @@ const (
 	VaultKDF     = "PBKDF2-SHA256" // PBKDF2 with HMAC-SHA256 (RFC 8018)
 	VaultAAD     = "PCVAULT1"
 	VaultIter    = 600000
-	VaultMaxIter = 10000000
+	VaultMaxIter = 2000000
 )
 
 // PBKDF2SHA256 is RFC 8018 PBKDF2 with HMAC-SHA256 (hand-written: the relay
@@ -691,8 +917,11 @@ func decB64u(s string, n int) ([]byte, bool) {
 var vaultFields = []string{"format", "v", "kdf", "iterations", "salt", "nonce", "payload"}
 
 // OpenVault parses and decrypts a .pcvault file with the §18.13 reader rules
-// (exactly the seven members, v = 1, 600000 ≤ iterations ≤ 10000000).
+// (exactly the seven members, v = 1, 600000 ≤ iterations ≤ 2000000).
 func OpenVault(file, password []byte) ([]byte, error) {
+	if len(file) > VaultMaxFileBytes {
+		return nil, ErrVaultFormat
+	}
 	var top map[string]json.RawMessage
 	if json.Unmarshal(file, &top) != nil || len(top) != len(vaultFields) {
 		return nil, ErrVaultFormat

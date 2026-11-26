@@ -64,7 +64,7 @@ final class AuditRegressionTests: XCTestCase {
 
     func testRevokedVerdictMatrix() {
         XCTAssertEqual(CrossSync.revokedVerdict(isOwner: true, reason: "closed", deviceID: "aa", selfID: "bb"), .roomClosed)
-        XCTAssertEqual(CrossSync.revokedVerdict(isOwner: false, reason: "closed", deviceID: nil, selfID: "bb"), .roomClosed)
+        XCTAssertEqual(CrossSync.revokedVerdict(isOwner: false, reason: "closed", deviceID: nil, selfID: "bb"), .wipeSelf(reason: "closed"))
         // The owner is the authority: a relay-claimed kick/leave is ignored.
         XCTAssertEqual(CrossSync.revokedVerdict(isOwner: true, reason: "kicked", deviceID: "bb", selfID: "bb"), .ignore)
         XCTAssertEqual(CrossSync.revokedVerdict(isOwner: true, reason: "left", deviceID: nil, selfID: "bb"), .ignore)

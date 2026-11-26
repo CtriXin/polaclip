@@ -21,11 +21,11 @@ P=src/io/github/ctrixin/polaclip
 "$JAVAC" -encoding UTF-8 -d "$T/o" \
   $P/OtpExtractor.java $P/SecretDetector.java $P/ClipPrivacy.java $P/ImageCache.java \
   $P/MiniJson.java $P/ClipItem.java $P/ClipFormat.java $P/MarkdownStripper.java $P/PinboardStore.java \
-  $P/EchoGuard.java $P/SecretBox.java $P/VaultExport.java \
+  $P/EchoGuard.java $P/SecretBox.java $P/VaultExport.java $P/NotSecretOverrides.java $P/PinSyncAgent.java \
   $P/RelayConfig.java $P/ShareIntake.java $P/V3Crypto.java $P/V3Net.java $P/V3Pairing.java $P/PinSyncCore.java $P/V3Sync.java \
   tests/OtpExtractorTest.java tests/HardeningTest.java tests/MarkdownStripperTest.java tests/PinboardStoreTest.java \
   tests/SecurityHardeningTest.java tests/VaultV2Test.java tests/PinSyncVectorsTest.java tests/AuditHardeningTest.java \
-  tests/V3VectorsTest.java tests/V3PairWindowTest.java tests/V3RelayInteropTest.java
+  tests/V3VectorsTest.java tests/V3PairWindowTest.java tests/V3RelayInteropTest.java tests/AndroidRound2RegressionTest.java
 
 GO="$(command -v go || true)"
 [ -z "$GO" ] && [ -x /opt/homebrew/bin/go ] && GO=/opt/homebrew/bin/go
@@ -42,6 +42,7 @@ run() {
   if "$JAVA" -cp "$T/o" "$@"; then passed=$((passed + 1)); else rc=1; echo "!! $1 FAILED"; fi
 }
 for t in OtpExtractorTest HardeningTest MarkdownStripperTest PinboardStoreTest SecurityHardeningTest VaultV2Test AuditHardeningTest; do run "$t"; done
+run io.github.ctrixin.polaclip.AndroidRound2RegressionTest
 run PinSyncVectorsTest ../spec/pin-sync-vectors.json
 run V3VectorsTest ../spec/v3/vectors.json
 run V3PairWindowTest ../spec/v3/vectors.json

@@ -1030,7 +1030,7 @@ private struct PcvaultPassphraseSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     let mode: Mode
-    let action: (String) async -> String?
+    let action: (String, String) async -> String?
 
     @State private var passphrase = ""
     @State private var again = ""
@@ -1041,13 +1041,13 @@ private struct PcvaultPassphraseSheet: View {
         if passphrase.isEmpty { return nil }
         guard mode == .export else { return nil }
         if passphrase.count < PinboardBackup.minPassphraseLength { return "口令至少 \(PinboardBackup.minPassphraseLength) 个字符" }
-        if !again.isEmpty, again != passphrase { return "两次输入不一致" }
+        if !again.isEmpty, !again.utf8.elementsEqual(passphrase.utf8) { return "两次输入不一致" }
         return nil
     }
 
     private var ready: Bool {
         guard !busy, !passphrase.isEmpty else { return false }
-        return mode == .restore || (passphrase.count >= PinboardBackup.minPassphraseLength && passphrase == again)
+        return mode == .restore || ((try? PinboardBackup.validateExportPassphrase(passphrase, confirmation: again)) != nil)
     }
 
     var body: some View {
@@ -1057,15 +1057,15 @@ private struct PcvaultPassphraseSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(mode == .export
                          ? "备份会用这个口令加密（PBKDF2-HMAC-SHA256 60 万轮 + AES-256-GCM）。口令不会被保存，忘记后无法找回。"
-                         : "输入导出这份 .pcvault 时设置的口令。导入只会新增或更新条目，不会删除本机已有内容。")
+                         : "输入导出这份 .pcvault 时设置的口令。确认恢复时，备份会替换对应范围内的本机条目。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
-                    SecureField(mode == .export ? "设置备份口令（至少 \(PinboardBackup.minPassphraseLength) 位）" : "备份口令", text: $passphrase)
+                    SecureField(mode == .export ? "备份口令（至少 \(PinboardBackup.minPassphraseLength) 个字符）" : "备份口令", text: $passphrase)
                         .textContentType(mode == .export ? .newPassword : .password)
                         .pinField()
                     if mode == .export {
-                        SecureField("再输入一次", text: $again)
+                        SecureField("确认口令", text: $again)
                             .textContentType(.newPassword)
                             .pinField()
                     }
@@ -1110,9 +1110,9 @@ private struct PcvaultPassphraseSheet: View {
     private func run() {
         busy = true
         failure = nil
-        let secret = passphrase
+        let secret = passphrase, confirmation = again
         Task {
-            let error = await action(secret)
+            let error = await action(secret, confirmation)
             busy = false
             if let error { failure = error } else { dismiss() }
         }
@@ -1140,7 +1140,6 @@ struct PinboardVaultCard: View {
     @State private var pendingImport: PinboardSnapshot?
     @State private var includeSecrets = false
 
-    private static let maxImportBytes = 96 * 1024 * 1024
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1219,11 +1218,11 @@ struct PinboardVaultCard: View {
         .sheet(isPresented: $showExportPassphrase, onDismiss: { if exportDocument != nil { showExporter = true } }) {
             VStack {
                 Toggle("备份中包含密钥", isOn: $includeSecrets).padding()
-                PcvaultPassphraseSheet(mode: .export) { passphrase in await export(passphrase) }
+                PcvaultPassphraseSheet(mode: .export) { passphrase, confirmation in await export(passphrase, confirmation: confirmation) }
             }
         }
         .sheet(isPresented: $showImportPassphrase, onDismiss: { importData = nil }) {
-            PcvaultPassphraseSheet(mode: .restore) { passphrase in await restore(passphrase) }
+            PcvaultPassphraseSheet(mode: .restore) { passphrase, _ in await restore(passphrase) }
         }
         .fileExporter(isPresented: $showExporter, document: exportDocument, contentType: .pcvault,
                       defaultFilename: PinboardBackup.suggestedFileName()) { result in
@@ -1377,24 +1376,19 @@ struct PinboardVaultCard: View {
         statusIsError = error
     }
 
-    // The KDF (600,000 rounds) runs off the main actor; only the plain snapshot crosses.
-
-    private func export(_ passphrase: String) async -> String? {
+    @MainActor
+    private func export(_ passphrase: String, confirmation: String) async -> String? {
         if includeSecrets, await access.authorize(reason: "导出常驻库密钥", fresh: true) != .authorized { return "未通过身份验证" }
         guard var snapshot = store.exportSnapshot() else { return "常驻库已锁定，无法导出" }
         snapshot.backupScopes = includeSecrets ? ["c", "k"] : ["c"]
-        let export = snapshot
-        let sealed = await Task.detached(priority: .userInitiated) { () -> Result<Data, PinboardBackupError> in
-            do { return .success(try PinboardBackup.seal(export, passphrase: passphrase)) }
-            catch let error as PinboardBackupError { return .failure(error) }
-            catch { return .failure(.unsupported("seal")) }
-        }.value
-        switch sealed {
-        case .success(let data):
+        do {
+            let data = try await PinboardBackup.export(snapshot, passphrase: passphrase, confirmation: confirmation)
             exportDocument = PcvaultDocument(data: data)
             return nil
-        case .failure(let error):
+        } catch let error as PinboardBackupError {
             return error.message
+        } catch {
+            return "无法加密备份"
         }
     }
 
@@ -1405,30 +1399,28 @@ struct PinboardVaultCard: View {
         case .success(let url):
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, (1...Self.maxImportBytes).contains(bytes),
-                  let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty, data.count <= Self.maxImportBytes else {
-                show("无法读取这个文件，或文件过大", error: true)
+            do {
+                importData = try PinboardBackup.readFile(url)
+            } catch {
+                show((error as? PinboardBackupError)?.message ?? "无法读取这个文件", error: true)
                 return
             }
-            importData = data
             // Present after the document picker has finished dismissing.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showImportPassphrase = true }
         }
     }
 
+    @MainActor
     private func restore(_ passphrase: String) async -> String? {
         guard let data = importData else { return "没有选中的备份文件" }
-        let opened = await Task.detached(priority: .userInitiated) { () -> Result<PinboardSnapshot, PinboardBackupError> in
-            do { return .success(try PinboardBackup.open(data, passphrase: passphrase)) }
-            catch let error as PinboardBackupError { return .failure(error) }
-            catch { return .failure(.unreadableContents) }
-        }.value
-        switch opened {
-        case .failure(let error):
-            return error.message
-        case .success(let snapshot):
+        do {
+            let snapshot = try await PinboardBackup.restore(data, passphrase: passphrase)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { pendingImport = snapshot }
             return nil
+        } catch let error as PinboardBackupError {
+            return error.message
+        } catch {
+            return "备份内容无法解析"
         }
     }
 

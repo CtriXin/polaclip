@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"polaclip-relay/internal/v3proto"
@@ -60,7 +61,7 @@ func st(g []Group, i []Item) State {
 	if i == nil {
 		i = []Item{}
 	}
-	return State{g, i}
+	return State{Groups: g, Items: i}
 }
 
 func gs(g ...Group) []Group { return g }
@@ -169,6 +170,9 @@ type gcVec struct {
 	ExpectRemoved []string     `json:"expect_removed_ids"`
 	DigestsBefore scopeDigests `json:"digests_before"`
 	DigestsAfter  scopeDigests `json:"digests_after"`
+	Live          []Item       `json:"live,omitempty"`
+	ExpectLive    []Item       `json:"expect_live,omitempty"`
+	ExpectFloorC  int64        `json:"expect_fc,omitempty"`
 }
 
 type gateRow struct {
@@ -253,25 +257,28 @@ type vaultVec struct {
 }
 
 type constants struct {
-	MaxItems          int    `json:"PIN_MAX_ITEMS"`
-	MaxGroups         int    `json:"PIN_MAX_GROUPS"`
-	MaxTombstones     int    `json:"PIN_MAX_TOMBSTONES_PER_SCOPE"`
-	MaxItemTextBytes  int    `json:"PIN_MAX_ITEM_TEXT_BYTES"`
-	MaxTitleBytes     int    `json:"PIN_MAX_TITLE_BYTES"`
-	MaxGroupNameBytes int    `json:"PIN_MAX_GROUP_NAME_BYTES"`
-	MaxSrcBytes       int    `json:"PIN_MAX_SRC_BYTES"`
-	MaxMsgBytes       int    `json:"PIN_MAX_MSG_BYTES"`
-	FutureSkewMs      int    `json:"PIN_FUTURE_SKEW_MS"`
-	SystemBy          string `json:"PIN_SYSTEM_BY"`
-	TextBuckets       []int  `json:"PIN_TEXT_BUCKETS"`
-	RateMaxPerMin     int    `json:"PIN_RATE_MAX_PER_MIN"`
-	Backoff429Sec     int    `json:"PIN_429_BACKOFF_SECONDS"`
-	GateMinDeletes    int    `json:"PIN_GATE_MIN_DELETES"`
-	GatePercent       int    `json:"PIN_GATE_PERCENT"`
-	TTLSeconds        int    `json:"PIN_TTL_SECONDS"`
-	VaultIter         int    `json:"PCVAULT_ITERATIONS"`
-	VaultMaxIter      int    `json:"PCVAULT_MAX_ITERATIONS"`
-	VaultAAD          string `json:"PCVAULT_AAD"`
+	MaxItems              int    `json:"PIN_MAX_ITEMS"`
+	MaxGroups             int    `json:"PIN_MAX_GROUPS"`
+	MaxTombstones         int    `json:"PIN_MAX_TOMBSTONES_PER_SCOPE"`
+	MaxItemTextBytes      int    `json:"PIN_MAX_ITEM_TEXT_BYTES"`
+	MaxTitleBytes         int    `json:"PIN_MAX_TITLE_BYTES"`
+	MaxGroupNameBytes     int    `json:"PIN_MAX_GROUP_NAME_BYTES"`
+	MaxSrcBytes           int    `json:"PIN_MAX_SRC_BYTES"`
+	MaxMsgBytes           int    `json:"PIN_MAX_MSG_BYTES"`
+	MaxBatchMessages      int    `json:"PIN_MAX_BATCH_MESSAGES"`
+	FutureSkewMs          int    `json:"PIN_FUTURE_SKEW_MS"`
+	SystemBy              string `json:"PIN_SYSTEM_BY"`
+	TextBuckets           []int  `json:"PIN_TEXT_BUCKETS"`
+	RateMaxPerMin         int    `json:"PIN_RATE_MAX_PER_MIN"`
+	Backoff429Sec         int    `json:"PIN_429_BACKOFF_SECONDS"`
+	GateMinDeletes        int    `json:"PIN_GATE_MIN_DELETES"`
+	GatePercent           int    `json:"PIN_GATE_PERCENT"`
+	TTLSeconds            int    `json:"PIN_TTL_SECONDS"`
+	VaultIter             int    `json:"PCVAULT_ITERATIONS"`
+	VaultMaxIter          int    `json:"PCVAULT_MAX_ITERATIONS"`
+	VaultMinPassphraseLen int    `json:"PCVAULT_MIN_PASSPHRASE_LEN"`
+	VaultMaxFileBytes     int    `json:"PCVAULT_MAX_FILE_BYTES"`
+	VaultAAD              string `json:"PCVAULT_AAD"`
 }
 
 type doc struct {
@@ -357,6 +364,19 @@ func (b builder) digest() []digestVec {
 		if lines == nil {
 			lines = []string{}
 		}
+		hashes := map[string]string{}
+		for _, g := range s.Groups {
+			hashes["g\t"+g.ID] = g.ContentHash()
+		}
+		for _, it := range s.Items {
+			hashes["i\t"+it.ID] = it.ContentHash()
+		}
+		for i, row := range wantLines {
+			fields := strings.SplitN(row, "\t", 3)
+			if len(fields) == 3 {
+				wantLines[i] = row + "\t" + hashes[fields[0]+"\t"+fields[1]]
+			}
+		}
 		b.eq(id+" lines", lines, wantLines)
 		can := Canonical(lines)
 		sum := sha256.Sum256([]byte(can))
@@ -392,6 +412,16 @@ func (b builder) digest() []digestVec {
 			line("i", iid(6), t0+8000, devC, 1),
 		}),
 	}
+	floorState := st(gs(grp(1, 9, devA, "公", "#AABBCC")), is(item(1, 8, devA, GroupCommon, "", "é\n:")))
+	floorState.FloorC = 7
+	groupPreimage := "g\n0\n3:公\n7:#AABBCC\n1\n"
+	itemPreimage := "i\n0\n0\n6:common\n0:\n4:é\n:\n0:\n1764054001000\n1\n"
+	gHash, iHash := sha256.Sum256([]byte(groupPreimage)), sha256.Sum256([]byte(itemPreimage))
+	b.eq("D7 group hash", floorState.Groups[0].ContentHash(), B64u(gHash[:]))
+	b.eq("D7 item hash", floorState.Items[0].ContentHash(), B64u(iHash[:]))
+	out = append(out, mk("D7", "common floor and UTF-8 byte-length prefixed content with embedded newline", ScopeCommon, floorState, 3,
+		[]string{"f\t7", line("g", gid(1), 9, devA, 0), line("i", iid(1), 8, devA, 0)}))
+
 	// the empty digest is SHA-256("")
 	b.eq("D1 h", out[0].H, "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU")
 	b.eq("D2 h", out[1].H, out[0].H)
@@ -495,6 +525,47 @@ func (b builder) merge() []mergeVec {
 		[]Drop{{"g", GroupCommon, DropInvalid}, {"g", gid(4), DropInvalid}, {"g", gid(5), DropInvalid},
 			{"i", iid(10), DropInvalid}, {"i", badUpper.ID, DropInvalid}, {"i", iid(12), DropInvalid}, {"i", iid(13), DropInvalid},
 			{"i", iid(14), DropInvalid}, {"i", iid(15), DropInvalid}, {"i", iid(16), DropInvalid}, {"i", iid(17), DropInvalid}}))
+	sameA := item(1, 7, devA, GroupCommon, "a", "first")
+	sameB := sameA
+	sameB.Text = "second"
+	winner := sameA
+	if sameB.ContentHash() > sameA.ContentHash() {
+		winner = sameB
+	}
+	tieA, tieB, tieWant := st(nil, is(sameA)), st(nil, is(sameB)), st(nil, is(winner))
+	out = append(out, mk("M16", "same rev and by: the larger ASCII content hash wins in both directions", now, true, tieA, tieB, tieWant, nil))
+	mk("M16 reverse", "", now, true, tieB, tieA, tieWant, nil)
+
+	floored := st(nil, nil)
+	floored.FloorC = 9
+	stale := st(nil, is(item(2, 3, devA, GroupCommon, "", "old")))
+	out = append(out, mk("M17", "stale live item cannot resurrect after tombstone eviction; reverse merge prunes it", now, true, floored, stale, floored, []Drop{{"i", iid(2), DropStaleFloor}}))
+	mk("M17 reverse", "", now, true, stale, floored, floored, nil)
+	mk("M17 future floor", "", now, true, stale, State{FloorC: now + FutureSkewMs + 1}, stale, []Drop{{"f", ScopeCommon, DropFuture}})
+	mk("M17 disabled secret floor", "", now, false, stale, State{FloorK: now}, stale, []Drop{{"f", ScopeSecret, DropScopeOff}})
+
+	atCap := st(nil, nil)
+	for n := 10; n < 10+MaxGroups; n++ {
+		atCap.Groups = append(atCap.Groups, grp(n, 1, devA, "group", "#AABBCC"))
+	}
+	for n := 10; n < 10+MaxItems; n++ {
+		it := item(n, 1, devA, GroupCommon, "", fmt.Sprintf("text-%d", n))
+		it.Secret = n%2 == 0
+		atCap.Items = append(atCap.Items, it)
+	}
+	atCap.Groups = append(atCap.Groups, gtomb(3, 1, devA))
+	atCap.Items = append(atCap.Items, itomb(3, 1, devA, false))
+	gNew, gEdit := grp(1, 2, devB, "new", "#AABBCC"), grp(11, 2, devB, "edited", "#AABBCC")
+	iNew, iEdit := item(1, 2, devB, GroupCommon, "", "new"), item(11, 2, devB, GroupCommon, "", "edited")
+	gDel, iDel := gtomb(10, 2, devB), itomb(10, 2, devB, true)
+	capIncoming := st(
+		gs(grp(3, 2, devB, "resurrection", "#AABBCC"), grp(2, 2, devB, "excess", "#AABBCC"), gNew, gEdit, gDel),
+		is(item(3, 2, devB, GroupCommon, "", "resurrection"), item(2, 2, devB, GroupCommon, "", "excess"), iNew, iEdit, iDel, itomb(2, 1, devA, false)))
+	capWant := st(append(gs(gNew, atCap.Groups[MaxGroups], gDel, gEdit), atCap.Groups[2:MaxGroups]...),
+		append(is(iNew, itomb(2, 1, devA, false), atCap.Items[MaxItems], iDel, iEdit), atCap.Items[2:MaxItems]...))
+	out = append(out, mk("M18", "both caps: tombstones free slots; updates and existing live IDs survive; lower new ID wins over excess and resurrection", now, true,
+		atCap.sorted(), capIncoming, capWant, []Drop{{"g", gid(2), DropLimit}, {"g", gid(3), DropLimit}, {"i", iid(2), DropLimit}, {"i", iid(3), DropLimit}}))
+
 	return out
 }
 
@@ -641,25 +712,45 @@ func (b builder) tombstoneGC() []gcVec {
 		}
 		b.eq(id+" removed", ids, wantRemoved)
 		b.eq(id+" normalize", Normalize(s), got)
-		return gcVec{id, name, MaxTombstones, gens, ids, digests(s), digests(got)}
+		return gcVec{ID: id, Name: name, Max: MaxTombstones, Generate: gens, ExpectRemoved: ids, DigestsBefore: digests(s), DigestsAfter: digests(got)}
 	}
 	const f = "74%06x-0000-4000-8000-000000000000"
 	const fk = "6b%06x-0000-4000-8000-000000000000"
 	note := "record i = 1..count: item tombstone {id: sprintf(id_format, i) (i as 6 lowercase hex digits), rev: rev_base + i × rev_step, by, del: true, secret}"
-	return []gcVec{
+	tiedIDs := make([]string, 501)
+	for i := range tiedIDs {
+		tiedIDs[i] = fmt.Sprintf(f, i+1)
+	}
+	vectors := []gcVec{
 		mk("T1", "502 tombstones in scope c: the 2 with the smallest (rev, by, id) are removed; the 3 in scope k are untouched (limit is per scope)",
 			[]gcGen{{502, f, t0, 1, devA, false, note}, {3, fk, t0, 1, devA, true, note}},
 			[]string{fmt.Sprintf(f, 1), fmt.Sprintf(f, 2)}),
-		mk("T2", "all 501 share (rev, by): the tie is broken by id, the smallest id is removed",
+		mk("T2", "all 501 share rev: the floor removes every tombstone at that revision",
 			[]gcGen{{501, f, t0 + 7, 0, devB, false, note}},
-			[]string{fmt.Sprintf(f, 1)}),
+			tiedIDs),
 		mk("T3", "exactly 500: nothing is removed",
 			[]gcGen{{500, f, t0, 1, devA, false, note}}, []string{}),
 	}
+	live := item(1, t0, devA, GroupCommon, "", "older live item")
+	promoted := live
+	promoted.Rev, promoted.By = t0+2, SystemBy
+	gens := []gcGen{{501, f, t0, 1, devA, false, note}}
+	s := gcState(gens)
+	s.Items = append(s.Items, live)
+	want := gcState(gens)
+	want.Items = append(want.Items[1:], promoted)
+	want.FloorC = t0 + 1
+	got, removed := TrimTombstones(s, MaxTombstones)
+	b.eq("T4 state", got, want.sorted())
+	b.eq("T4 removed", removed, []string{"i\t" + fmt.Sprintf(f, 1)})
+	return append(vectors, gcVec{ID: "T4", Name: "floor advances past an older live item and promotes it with the system writer",
+		Max: MaxTombstones, Generate: gens, ExpectRemoved: []string{fmt.Sprintf(f, 1)}, DigestsBefore: digests(s), DigestsAfter: digests(want),
+		Live: is(live), ExpectLive: is(promoted), ExpectFloorC: want.FloorC})
+
 }
 
 func (b builder) gate(d *doc) {
-	d.BulkGate.Formula = "L = local live items before the batch; D = local live items the batch would turn into tombstones (after validation, scope, future guard and LWW). triggered = D > 5 AND 100·D > 25·L  (i.e. D > max(5, 25% of L))"
+	d.BulkGate.Formula = "L = local live items before the batch; D = local live items the batch would tombstone or prune via an incoming floor. triggered = D > 5 AND 100·D > 25·L  (i.e. D > max(5, 25% of L))"
 	for _, r := range []gateRow{
 		{0, 0, false}, {4, 4, false}, {5, 5, false}, {6, 6, true}, {8, 5, false}, {8, 6, true},
 		{20, 5, false}, {20, 6, true}, {23, 6, true}, {24, 6, false}, {24, 7, true},
@@ -711,6 +802,24 @@ func (b builder) gate(d *doc) {
 		"7 tombstones arrive but 2 lose LWW: only effective deletions count, D=5 → not triggered",
 		append(append([]Item{}, five...), stale...), 8, 5, false, nil,
 		[]Item{five[0], five[1], five[2], five[3], five[4], local[5], local[6], local[7]}))
+	floorLocal := st(nil, append([]Item{}, local...))
+	floorLocal.Items = append(floorLocal.Items, secret(10, t0+1000, devA, GroupSecret, "", "private"))
+	floors := st(nil, is(edit, fresh))
+	floors.FloorC, floors.FloorK = t0+4000, t0+4000
+	quarantined := []Item{}
+	for _, it := range floorLocal.Items {
+		if it.ID != edit.ID {
+			quarantined = append(quarantined, Tombstone(it, t0+4000, SystemBy))
+		}
+	}
+	want := floorLocal.sorted()
+	want.Items[6] = edit
+	want.Items = append(want.Items, fresh)
+	res := ApplyBatch(floorLocal, floors, now, true)
+	b.eq("B4 L/D/triggered", []any{res.Live, res.Deletions, res.Triggered}, []any{9, 8, true})
+	b.eq("B4 quarantined", res.Quarantined, quarantined)
+	b.eq("B4 state", res.State, want.sorted())
+	d.BulkGate.Scenarios = append(d.BulkGate.Scenarios, gateScenario{"B4", "common and secret floors cause 8 deletions; roll back both floors and quarantine synthetic tombstones", now, true, floorLocal, floors, 9, 8, true, quarantined, want.sorted()})
 }
 
 func (b builder) wire(d *doc) {
@@ -728,11 +837,18 @@ func (b builder) wire(d *doc) {
 	}
 	w1, digestBody := msg("W1", "digest of fixture D5/D6 with scope k enabled", "digest", NewDigestMsg(s, true))
 	w2, _ := msg("W2", "digest of the same replica with scope k not enabled: `sc` has no `k` member", "digest", NewDigestMsg(s, false))
-	w3, _ := msg("W3", "index of scope c (tuples [id, rev, by, del 0|1], sorted by id)", "index", NewIndexMsg(s, ScopeCommon))
+	w3, _ := msg("W3", "index of scope c (floor and tuples [id, rev, by, del 0|1, ch], sorted by id)", "index", NewIndexMsg(s, ScopeCommon))
 	w4, _ := msg("W4", "index of scope k: `g` is always empty", "index", NewIndexMsg(s, ScopeSecret))
 	w5, _ := msg("W5", "delta: one group, one live item, one tombstone, plus `want`", "delta",
 		NewDeltaMsg(gs(s.Groups[0]), is(s.Items[0], s.Items[4]), Want{G: []string{gid(2)}, I: []string{iid(2)}}, false))
-	d.Wire.Messages = []wireMsg{w1, w2, w3, w4, w5}
+	floorState := st(nil, nil)
+	floorState.FloorC, floorState.FloorK = t0, t0+1
+	w6, _ := msg("W6", "common index advertises a nonzero floor with no records", "index", NewIndexMsg(floorState, ScopeCommon))
+	w7, _ := msg("W7", "directed delta carrying common and secret floors", "delta", NewDeltaMsgWithFloor(nil, nil, Want{}, false, floorState.FloorC, floorState.FloorK, true))
+	b.eq("W6 floor", w6.Body, fmt.Sprintf(`{"v":1,"t":"index","s":"c","g":[],"i":[],"f":%d}`, t0))
+	b.eq("W7 floors", w7.Body, fmt.Sprintf(`{"v":1,"t":"delta","g":[],"i":[],"want":{"g":[],"i":[]},"more":false,"fc":%d,"fk":%d}`, t0, t0+1))
+	b.eq("W7 secret floor disabled", NewDeltaMsgWithFloor(nil, nil, Want{}, false, t0, t0+1, false).Fk, int64(0))
+	d.Wire.Messages = []wireMsg{w1, w2, w3, w4, w5, w6, w7}
 	b.eq("W1 bucket", w1.Bucket, 256)
 	b.eq("W3 bucket", w3.Bucket, 1024)
 
@@ -838,6 +954,7 @@ func (b builder) pcvault(d *doc) {
 	neg("N8", "salt with base64 padding", password, mut(func(c *VaultFile) { c.Salt += "==" }), "format_reject", ErrVaultFormat)
 	legacy := map[string]any{"format": f.Format, "v": 1, "kdf": "PBKDF2-HMAC-SHA256", "iter": f.Iterations, "salt": f.Salt, "nonce": f.Nonce, "ciphertext": f.Payload}
 	neg("N9", "other member names (iter / ciphertext) and kdf label: not a v1 file", password, Encode(legacy), "format_reject", ErrVaultFormat)
+	neg("N10", "iterations raised to 2000001: rejected before key derivation", password, mut(func(c *VaultFile) { c.Iterations = VaultMaxIter + 1 }), "format_reject", ErrVaultFormat)
 	v.NegativeNotes = "auth_fail = AES-256-GCM authentication fails (indistinguishable from a wrong passphrase); format_reject = refused by the §18.13 reader rules before decryption. N2 holds because the reader must NFC-normalize: feeding password_nfd_input through NFC yields password, which opens the file."
 	d.PCVault = v
 }
@@ -851,13 +968,13 @@ func build(t *testing.T) []byte {
 	d.Notes = []string{
 		"Byte-exact across platforms: digest lines / canonical / h, every expect state, drops, quarantined, effective_gid, pcvault key / aad / file, wire envelopes (aad, ciphertext).",
 		"NOT byte-exact: the member order and whitespace of PinSync message bodies and of record objects. wire.messages[].body is the reference encoder's output; receivers parse JSON, they never compare bodies.",
-		"State = {g: [Group], i: [Item]}; arrays are sorted by id in this file for readability only.",
-		"drops[] lists records that were not merged, with the reason; order is groups first, then items, each in incoming order (order is informative).",
+		"State = {g: [Group], i: [Item], fc?: integer, fk?: integer}; arrays are sorted by id; omitted floors are zero.",
+		"drops[] contains diagnostics {type, id, reason}; a floor diagnostic has type f and its scope as id. Limit drops are in ascending ID order within each record type.",
 		"rev, cat, exported_at and now_ms are Unix milliseconds. ids: 67…… = groups ('g'), 69…… = items ('i').",
-		"All crypto values were cross-checked against an independent implementation (Python hashlib PBKDF2 / SHA-256, Apple CryptoKit AES-GCM) when this file was generated.",
+		"Crypto outputs use the Go reference implementation. The v3 K2 content key is checked against the protocol vector.",
 	}
 	d.Constants = constants{MaxItems, MaxGroups, MaxTombstones, MaxItemTextBytes, MaxTitleBytes, MaxGroupNameBytes, MaxSrcBytes,
-		MaxMsgBytes, FutureSkewMs, SystemBy, TextBuckets, 12, 120, GateMinDeletes, GatePercent, 60, VaultIter, VaultMaxIter, VaultAAD}
+		MaxMsgBytes, MaxBatchMessages, FutureSkewMs, SystemBy, TextBuckets, 12, 120, GateMinDeletes, GatePercent, 60, VaultIter, VaultMaxIter, VaultMinPassphraseLen, VaultMaxFileBytes, VaultAAD}
 	d.Devices.A, d.Devices.B, d.Devices.C, d.Devices.System = devA, devB, devC, SystemBy
 	d.Devices.Note = "bytewise order: system < A < B < C"
 	d.Digest = b.digest()
@@ -917,6 +1034,10 @@ func TestVectorsFile(t *testing.T) {
 	for _, v := range d.Digest {
 		sum := sha256.Sum256([]byte(v.Canonical))
 		b.eq(v.ID+" canonical hash", B64u(sum[:]), v.H)
+		b.eq(v.ID+" SHA256 hex", hex.EncodeToString(sum[:]), v.SHA256Hex)
+		lines := append([]string{}, DigestLines(v.State, v.Scope)...)
+		b.eq(v.ID+" lines", lines, v.Lines)
+		b.eq(v.ID+" canonical", Canonical(lines), v.Canonical)
 		gn, gh := Digest(v.State, v.Scope)
 		b.eq(v.ID, []any{gn, gh}, []any{v.N, v.H})
 		n++
@@ -925,6 +1046,10 @@ func TestVectorsFile(t *testing.T) {
 		got, drops := Merge(v.Local, v.Incoming, v.NowMs, v.KEnabled)
 		b.eq(v.ID, got, v.Expect)
 		b.eq(v.ID+" drops", drops, v.Drops)
+		if v.ID == "M16" || v.ID == "M17" {
+			reverse, _ := Merge(v.Incoming, v.Local, v.NowMs, v.KEnabled)
+			b.eq(v.ID+" reverse", reverse, v.Expect)
+		}
 		n++
 	}
 	for _, v := range d.Orphan {
@@ -960,8 +1085,25 @@ func TestVectorsFile(t *testing.T) {
 	}
 	for _, v := range d.TombstoneGC {
 		s := gcState(v.Generate)
+		s.Items = append(s.Items, v.Live...)
 		b.eq(v.ID+" before", digests(s), v.DigestsBefore)
-		b.eq(v.ID+" after", digests(Normalize(s)), v.DigestsAfter)
+		after, removed := TrimTombstones(s, v.Max)
+		ids := []string{}
+		for _, key := range removed {
+			ids = append(ids, key[2:])
+		}
+		b.eq(v.ID+" removed", ids, v.ExpectRemoved)
+		b.eq(v.ID+" after", digests(after), v.DigestsAfter)
+		if len(v.ExpectLive) > 0 {
+			live := []Item{}
+			for _, it := range after.Items {
+				if !it.Del {
+					live = append(live, it)
+				}
+			}
+			b.eq(v.ID+" live", live, v.ExpectLive)
+			b.eq(v.ID+" floor", after.FloorC, v.ExpectFloorC)
+		}
 		n++
 	}
 	for _, r := range d.BulkGate.Table {
@@ -971,6 +1113,7 @@ func TestVectorsFile(t *testing.T) {
 	for _, v := range d.BulkGate.Scenarios {
 		res := ApplyBatch(v.Local, v.Incoming, v.NowMs, v.KEnabled)
 		b.eq(v.ID, res.State, v.Expect)
+		b.eq(v.ID+" L/D", []int{res.Live, res.Deletions}, []int{v.Live, v.Deletions})
 		b.eq(v.ID+" quarantined", res.Quarantined, v.Quarantined)
 		b.eq(v.ID+" triggered", res.Triggered, v.Triggered)
 		n++
@@ -1012,5 +1155,53 @@ func TestVectorsFile(t *testing.T) {
 	}
 	b.eq("pcvault plaintext", string(pt), d.PCVault.Plaintext)
 	n++
+	for _, v := range d.PCVault.Negative {
+		want := ErrVaultFormat
+		if v.Expect == "auth_fail" {
+			want = ErrVaultAuth
+		}
+		_, err := OpenVault([]byte(v.File), []byte(v.Password))
+		b.eq(v.ID, err, want)
+		n++
+	}
 	t.Logf("spec/pin-sync-vectors.json: %d cases replayed", n)
+}
+
+func TestApplyBatchQuarantinesFloorDeletes(t *testing.T) {
+	local := st(nil, nil)
+	local.FloorC = t0 - 1
+	for n := 1; n <= 6; n++ {
+		local.Items = append(local.Items, item(n, t0, devA, GroupCommon, "", fmt.Sprintf("common-%d", n)))
+	}
+	private := secret(7, t0+3, devA, GroupSecret, "", "private")
+	local.Items = append(local.Items, private)
+	in := st(nil, nil)
+	in.FloorC, in.FloorK = t0+1, t0+2
+	result := ApplyBatch(local, in, t0+10, true)
+	b := builder{t}
+	b.eq("triggered", result.Triggered, true)
+	b.eq("counts", []int{result.Live, result.Deletions}, []int{7, 6})
+	quarantined := []Item{}
+	for _, it := range local.Items[:6] {
+		quarantined = append(quarantined, Tombstone(it, in.FloorC, SystemBy))
+	}
+	b.eq("quarantined", result.Quarantined, quarantined)
+	want := local
+	want.FloorK = in.FloorK
+	b.eq("state with only destructive floor rolled back", result.State, want)
+
+	explicit := in
+	for _, it := range local.Items[:6] {
+		explicit.Items = append(explicit.Items, Tombstone(it, in.FloorC+1, devB))
+	}
+	result = ApplyBatch(local, explicit, t0+10, true)
+	b.eq("explicit tombstones and overlapping floor trigger", result.Triggered, true)
+	b.eq("explicit tombstones quarantined once", result.Quarantined, explicit.Items)
+	b.eq("overlapping floor rolled back", result.State, want)
+
+	local.Items = local.Items[5:]
+	result = ApplyBatch(local, in, t0+10, true)
+	b.eq("single deletion does not trigger", result.Triggered, false)
+	b.eq("single deletion count", result.Deletions, 1)
+	b.eq("floor accepted", result.State, State{Groups: []Group{}, Items: is(private), FloorC: in.FloorC, FloorK: in.FloorK})
 }

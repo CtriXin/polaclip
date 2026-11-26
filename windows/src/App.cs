@@ -74,6 +74,18 @@ namespace PolaClip
             drawer.PinnedChanged = on => { if (pinItem != null) pinItem.Checked = on; };
             pinboard.Changed += delegate { Dispatch(drawer.Refresh); };
             ApplyPinboardRetention();
+            sync.LoadPinReplica(pinboard.SyncSnapshot());
+            pinboard.ReplicaReset += () => sync.LoadPinReplica(pinboard.SyncSnapshot());
+            pinboard.Changed += () =>
+            {
+                if (!pinboard.IsLocked) sync.PinStoreChanged(pinboard.SyncSnapshot());
+            };
+            sync.OnPinState = snapshot =>
+            {
+                string error;
+                if (!pinboard.ReplaceWithReplica(snapshot, false, out error))
+                    Trace.Write("pinsync vault: " + error);
+            };
 
             watcher = new ClipboardWatcher(ToggleDrawer);
             watcher.OnText = text => Dispatch(() => HandleLocalText(text));
@@ -586,8 +598,7 @@ namespace PolaClip
                 string lastVersion = Settings.GetString("pinboard.appVersion") ?? "";
                 if (PinboardRetention.ShouldClear(policy, lastVersion, AppVersionInfo.Version))
                 {
-                    pinboard.WipeContents();
-                    Dispatch(() => capsule.Present(PreferredZone(), "已按保留策略清空本机常驻库", 2600));
+                    if (pinboard.WipeContents()) Dispatch(() => capsule.Present(PreferredZone(), "已按保留策略清空本机常驻库", 2600));
                 }
                 Settings.SetString("pinboard.appVersion", AppVersionInfo.Version);
             }

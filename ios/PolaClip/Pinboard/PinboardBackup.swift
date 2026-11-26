@@ -18,6 +18,8 @@ import Foundation
 
 enum PinboardBackupError: Error, Equatable {
     case weakPassphrase
+    case confirmationMismatch
+    case fileTooLarge
     case notABackup
     case unsupported(String)
     /// Wrong passphrase, or the file was altered.
@@ -26,6 +28,8 @@ enum PinboardBackupError: Error, Equatable {
 
     var message: String {
         switch self {
+        case .confirmationMismatch: return "两次输入不一致"
+        case .fileTooLarge: return "备份文件超过 64 MiB"
         case .weakPassphrase: return "口令至少 \(PinboardBackup.minPassphraseLength) 个字符"
         case .notABackup: return "这不是 PolaClip 的 .pcvault 加密备份"
         case .unsupported(let what): return "不支持的备份格式（\(what)）"
@@ -45,7 +49,41 @@ enum PinboardBackup {
     static let minPassphraseLength = 8
     static let aad = Data("PCVAULT1".utf8)
     /// Bounds accepted on import, so a hostile file can neither weaken the KDF to nothing nor stall the app.
-    static let acceptedIterations = 600_000...10_000_000
+    static let maxIterations = 2_000_000
+    static let maxFileBytes = 64 * 1024 * 1024
+    static let acceptedIterations = iterations...maxIterations
+    typealias DeriveKey = @Sendable (String, Data, Int, Int) -> Data?
+
+    static func validateExportPassphrase(_ passphrase: String, confirmation: String) throws {
+        guard passphrase.count >= minPassphraseLength else { throw PinboardBackupError.weakPassphrase }
+        guard passphrase.utf8.elementsEqual(confirmation.utf8) else { throw PinboardBackupError.confirmationMismatch }
+    }
+
+    static func readFile(_ url: URL) throws -> Data {
+        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values.isRegularFile == true, let size = values.fileSize, size > 0 else { throw PinboardBackupError.notABackup }
+        guard size <= maxFileBytes else { throw PinboardBackupError.fileTooLarge }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        guard let data = try file.read(upToCount: maxFileBytes + 1), !data.isEmpty else { throw PinboardBackupError.notABackup }
+        guard data.count <= maxFileBytes else { throw PinboardBackupError.fileTooLarge }
+        return data
+    }
+
+    static func export(_ snapshot: PinboardSnapshot, passphrase: String, confirmation: String,
+                       deriveKey: @escaping DeriveKey = { pbkdf2(passphrase: $0, salt: $1, iterations: $2, length: $3) }) async throws -> Data {
+        try validateExportPassphrase(passphrase, confirmation: confirmation)
+        return try await Task.detached(priority: .userInitiated) {
+            try seal(snapshot, passphrase: passphrase, deriveKey: deriveKey)
+        }.value
+    }
+
+    static func restore(_ data: Data, passphrase: String,
+                        deriveKey: @escaping DeriveKey = { pbkdf2(passphrase: $0, salt: $1, iterations: $2, length: $3) }) async throws -> PinboardSnapshot {
+        try await Task.detached(priority: .userInitiated) {
+            try open(data, passphrase: passphrase, deriveKey: deriveKey)
+        }.value
+    }
 
     struct Container: Codable, Equatable {
         var format: String
@@ -76,11 +114,12 @@ enum PinboardBackup {
     /// `salt` / `nonce` are random unless a test pins them to produce a known-answer vector.
     static func seal(_ snapshot: PinboardSnapshot, passphrase: String, now: Date = Date(),
                      iterations: Int = PinboardBackup.iterations,
-                     salt fixedSalt: Data? = nil, nonce fixedNonce: Data? = nil) throws -> Data {
+                     salt fixedSalt: Data? = nil, nonce fixedNonce: Data? = nil,
+                     deriveKey: DeriveKey = { pbkdf2(passphrase: $0, salt: $1, iterations: $2, length: $3) }) throws -> Data {
         guard passphrase.count >= minPassphraseLength else { throw PinboardBackupError.weakPassphrase }
         guard iterations == Self.iterations else { throw PinboardBackupError.unsupported("iterations") }
         let salt = fixedSalt ?? SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
-        guard salt.count == saltLength, let keyData = pbkdf2(passphrase: passphrase, salt: salt, iterations: iterations) else {
+        guard salt.count == saltLength, let keyData = deriveKey(passphrase, salt, iterations, 32) else {
             throw PinboardBackupError.unsupported("kdf")
         }
         let nonce = try fixedNonce.map { try AES.GCM.Nonce(data: $0) } ?? AES.GCM.Nonce()
@@ -101,11 +140,15 @@ enum PinboardBackup {
         let scopes = hasSecrets ? "\"c\",\"k\"" : "\"c\""
         let plain = Data("{\"v\":1,\"exported_at\":\(at),\"sc\":[\(scopes)],\"g\":[\(g)],\"i\":[\(i)]}".utf8)
         let box = try AES.GCM.seal(plain, using: SymmetricKey(data: keyData), nonce: nonce, authenticating: aad)
-        return Data("{\"format\":\"pcvault\",\"v\":1,\"kdf\":\"PBKDF2-SHA256\",\"iterations\":\(iterations),\"salt\":\"\(PinCodec.b64u(salt))\",\"nonce\":\"\(PinCodec.b64u(Data(nonce)))\",\"payload\":\"\(PinCodec.b64u(box.ciphertext + box.tag))\"}".utf8)
+        let file = Data("{\"format\":\"pcvault\",\"v\":1,\"kdf\":\"PBKDF2-SHA256\",\"iterations\":\(iterations),\"salt\":\"\(PinCodec.b64u(salt))\",\"nonce\":\"\(PinCodec.b64u(Data(nonce)))\",\"payload\":\"\(PinCodec.b64u(box.ciphertext + box.tag))\"}".utf8)
+        guard file.count <= maxFileBytes else { throw PinboardBackupError.fileTooLarge }
+        return file
     }
 
-    static func open(_ data: Data, passphrase: String) throws -> PinboardSnapshot {
-        guard data.count <= 96 * 1024 * 1024, data.first != 0xef, !data.contains(0),
+    static func open(_ data: Data, passphrase: String,
+                     deriveKey: DeriveKey = { pbkdf2(passphrase: $0, salt: $1, iterations: $2, length: $3) }) throws -> PinboardSnapshot {
+        guard data.count <= maxFileBytes else { throw PinboardBackupError.fileTooLarge }
+        guard data.first != 0xef, !data.contains(0),
               String(data: data, encoding: .utf8) != nil,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               Set(object.keys) == Set(["format", "v", "kdf", "iterations", "salt", "nonce", "payload"]),
@@ -122,7 +165,7 @@ enum PinboardBackup {
             throw PinboardBackupError.notABackup
         }
         guard !passphrase.isEmpty else { throw PinboardBackupError.wrongPassphraseOrDamaged }
-        guard let keyData = pbkdf2(passphrase: passphrase, salt: salt, iterations: c.iterations) else {
+        guard let keyData = deriveKey(passphrase, salt, c.iterations, 32) else {
             throw PinboardBackupError.unsupported("kdf")
         }
         let json: Data
@@ -140,7 +183,6 @@ enum PinboardBackup {
         }
         let groups = g.compactMap(PinSyncCore.group).filter { !$0.del && PinSyncCore.valid($0) }
         let items = i.compactMap(PinSyncCore.item).filter { !$0.del && PinSyncCore.valid($0) && (!$0.secret || scopes.contains("k")) }
-        guard groups.count <= 12, items.count <= 400 else { throw PinboardBackupError.unreadableContents }
         var snapshot = PinboardSnapshot(groups: groups, items: items)
         snapshot.backupScopes = scopes
         snapshot.skippedBackupRecords = g.count + i.count - groups.count - items.count

@@ -137,6 +137,8 @@ public final class SettingsActivity extends Activity {
     private TextView vaultStatus;
     private LinearLayout vaultGroupsBox;
     private TextView retentionValue;
+    private static final java.util.concurrent.ExecutorService VAULT_IO =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
     private byte[] pendingVaultExport;
 
     private static final int REQ_VAULT_EXPORT = 401;
@@ -218,20 +220,8 @@ public final class SettingsActivity extends Activity {
             return;
         }
         if (requestCode == REQ_VAULT_IMPORT && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
-                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                byte[] buf = new byte[16 * 1024];
-                int n;
-                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-                byte[] blob = bos.toByteArray();
-                if (!VaultExport.isVault(blob)) {
-                    Toast.makeText(this, "不是有效的 .pcvault 备份文件", Toast.LENGTH_LONG).show();
-                } else {
-                    importVaultPassword(blob);
-                }
-            } catch (Exception e) {
-                Toast.makeText(this, "读取备份失败", Toast.LENGTH_SHORT).show();
-            }
+            Uri uri = data.getData();
+            VAULT_IO.execute(() -> readVaultForImport(uri));
         }
     }
 
@@ -774,6 +764,7 @@ public final class SettingsActivity extends Activity {
         outboundSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (updatingUi) return;
             SyncPrefs.setOutboundSyncEnabled(this, checked);
+            SyncEngine.get().onOutboundSyncChanged();
         });
         sendCard.addView(outboundSwitch);
 
@@ -1269,59 +1260,122 @@ public final class SettingsActivity extends Activity {
 
     // ------------------------------------------------------------------ .pcvault export / import
 
+    private void readVaultForImport(Uri uri) {
+        long knownSize = -1;
+        try (android.database.Cursor cursor = getContentResolver().query(uri,
+                new String[]{android.provider.OpenableColumns.SIZE}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) knownSize = cursor.getLong(0);
+        } catch (RuntimeException ignored) {
+            // Providers that cannot report a size are still subject to the stream limit.
+        }
+        try {
+            if (knownSize > VaultExport.VAULT_MAX_FILE_BYTES) throw new VaultExport.SizeException();
+            byte[] blob;
+            try (android.content.res.AssetFileDescriptor fd = getContentResolver().openAssetFileDescriptor(uri, "r")) {
+                if (fd == null) throw new java.io.IOException("missing vault");
+                long size = Math.max(knownSize, fd.getLength());
+                try (java.io.InputStream in = fd.createInputStream()) {
+                    blob = VaultExport.readBounded(in, size);
+                }
+            }
+            boolean valid = VaultExport.isVault(blob);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (valid) importVaultPassword(blob);
+                else Toast.makeText(this, "不是有效的 .pcvault 备份文件", Toast.LENGTH_LONG).show();
+            });
+        } catch (VaultExport.SizeException e) {
+            showVaultToast("备份文件不能超过 64 MiB");
+        } catch (Exception e) {
+            showVaultToast("读取备份失败");
+        }
+    }
+
+    private void showVaultToast(String message) {
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        });
+    }
+
     private void exportVaultDialog() {
-        final EditText pw = styledInput("备份密码（至少 6 位）",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        int passwordType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        EditText password = styledInput("备份口令（至少 8 个字符）", passwordType);
+        EditText confirm = styledInput("确认口令", passwordType);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(ui.dp(22), ui.dp(4), ui.dp(22), 0);
-        box.addView(pw);
-        new AlertDialog.Builder(this)
+        box.addView(password);
+        box.addView(confirm);
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("导出 .pcvault 加密备份")
-                .setMessage("用密码加密整个常驻分组库（PBKDF2-HMAC-SHA256 600,000 轮 + AES-256-GCM），可在其他设备导入。")
+                .setMessage("备份将加密整个常驻分组库。请妥善保存口令，导入时需要输入。")
                 .setView(box)
-                .setPositiveButton("导出", (d, w) -> {
-                    String s = pw.getText().toString();
-                    if (s.length() < 6) {
-                        Toast.makeText(this, "密码至少 6 位", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    try {
-                        pendingVaultExport = SyncEngine.get().store().exportVault(s.toCharArray());
+                .setPositiveButton("导出", null)
+                .setNegativeButton("取消", null)
+                .show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String value = password.getText().toString();
+            if (!VaultExport.validExportPassphrase(value)) {
+                password.setError("口令至少需要 8 个字符");
+                return;
+            }
+            if (!value.contentEquals(confirm.getText())) {
+                confirm.setError("两次输入的口令不一致");
+                return;
+            }
+            char[] secret = value.toCharArray();
+            password.getText().clear();
+            confirm.getText().clear();
+            dialog.dismiss();
+            VAULT_IO.execute(() -> {
+                try {
+                    byte[] blob = SyncEngine.get().store().exportVault(secret);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        pendingVaultExport = blob;
                         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                                 .addCategory(Intent.CATEGORY_OPENABLE)
                                 .setType("application/octet-stream")
                                 .putExtra(Intent.EXTRA_TITLE, "pinboard2.pcvault");
                         startActivityForResult(i, REQ_VAULT_EXPORT);
-                    } catch (Exception e) {
-                        pendingVaultExport = null;
-                        Toast.makeText(this, "导出失败", Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                    });
+                } catch (Exception e) {
+                    showVaultToast("导出备份失败");
+                } finally {
+                    java.util.Arrays.fill(secret, '\0');
+                }
+            });
+        });
     }
 
-    private void importVaultPassword(final byte[] blob) {
-        final EditText pw = styledInput("备份密码",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    private void importVaultPassword(byte[] blob) {
+        EditText password = styledInput("备份口令", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(ui.dp(22), ui.dp(4), ui.dp(22), 0);
-        box.addView(pw);
+        box.addView(password);
         new AlertDialog.Builder(this)
                 .setTitle("导入 .pcvault 备份")
                 .setMessage("导入会替换当前常驻分组与收藏（最近历史不受影响）。")
                 .setView(box)
                 .setPositiveButton("导入", (d, w) -> {
-                    boolean ok = SyncEngine.get().store().importVault(blob, pw.getText().toString().toCharArray());
-                    if (ok) {
-                        SyncEngine.get().scheduleSave();
-                        Toast.makeText(this, "已导入常驻库", Toast.LENGTH_SHORT).show();
-                        refreshUi();
-                    } else {
-                        Toast.makeText(this, "密码错误或文件已损坏", Toast.LENGTH_LONG).show();
-                    }
+                    char[] secret = password.getText().toString().toCharArray();
+                    password.getText().clear();
+                    VAULT_IO.execute(() -> {
+                        boolean ok;
+                        try {
+                            ok = SyncEngine.get().store().importVault(blob, secret);
+                        } finally {
+                            java.util.Arrays.fill(secret, '\0');
+                        }
+                        if (ok) SyncEngine.get().scheduleSave();
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            Toast.makeText(this, ok ? "已导入常驻库" : "口令错误或备份文件已损坏",
+                                    Toast.LENGTH_LONG).show();
+                            if (ok) refreshUi();
+                        });
+                    });
                 })
                 .setNegativeButton("取消", null)
                 .show();

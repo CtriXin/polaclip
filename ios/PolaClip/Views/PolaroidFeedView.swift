@@ -75,6 +75,7 @@ struct PolaroidFeedView: View {
     @State private var copied: Int64?
     @State private var revealed: Set<Int64> = []
     /// Session-only allow-list for feed cards the user explicitly marked as "not a password".
+    @State private var notSecretKey: Data?
     @State private var notSecretKeys: Set<String> = []
     /// Image clip IDs currently fading out after expiring past temporary retention.
     @State private var expiredClipIDs: Set<Int64> = []
@@ -113,7 +114,7 @@ struct PolaroidFeedView: View {
         ("iPhone", "iphone", ["ios"]),
     ]
 
-    /// Identity of a feed card for local dismiss / session unmask lists (content hash, else its id).
+    /// Identity of a feed card for local dismiss (content hash, else its id).
     private static func clipKey(_ clip: PolaClipSyncClient.Clip) -> String {
         if let h = clip.hash, !h.isEmpty { return "h:\(h)" }
         return "id:\(clip.id)"
@@ -121,7 +122,12 @@ struct PolaroidFeedView: View {
 
     /// True if this feed card should currently be treated as a masked secret.
     private func isClipSecret(_ clip: PolaClipSyncClient.Clip) -> Bool {
-        Self.looksSecret(clip.text) && !notSecretKeys.contains(Self.clipKey(clip))
+        Self.looksSecret(clip.text) && !isMarkedNotSecret(clip)
+    }
+
+    private func isMarkedNotSecret(_ clip: PolaClipSyncClient.Clip) -> Bool {
+        guard let text = clip.text, let key = notSecretKey else { return false }
+        return notSecretKeys.contains(NotSecretOverrides.tag(text, key: key))
     }
 
     private var activeBottomTab: BottomTab {
@@ -1628,7 +1634,7 @@ struct PolaroidFeedView: View {
             return
         }
         // 一键复制 never echoes back into sync: while the copied secret is still on the pasteboard it is not sent.
-        if pinAccess.isConcealedEcho(UIPasteboard.general.string) {
+        if PolaClipSyncClient.isConcealed(.general) || pinAccess.isConcealedEcho(UIPasteboard.general.string) {
             showToast("这是刚从密钥卡一键复制的内容，不会发往其他设备", isError: true)
             return
         }
@@ -1688,9 +1694,14 @@ struct PolaroidFeedView: View {
     }
 
     private func markNotSecret(_ clip: PolaClipSyncClient.Clip) {
-        let key = Self.clipKey(clip)
+        guard let text = clip.text, let key = notSecretKey ?? NotSecretOverrides.loadKey() else {
+            showToast("暂时无法显示原文，请解锁设备后重试", isError: true)
+            return
+        }
+        notSecretKey = key
+        let tag = NotSecretOverrides.tag(text, key: key)
         withAnimation(.snappy(duration: 0.22)) {
-            _ = notSecretKeys.insert(key)
+            _ = notSecretKeys.insert(tag)
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         showToast("已显示原文（仅本次会话生效）", isError: false)
@@ -1711,7 +1722,7 @@ struct PolaroidFeedView: View {
     }
 
     private func copy(_ clip: PolaClipSyncClient.Clip, raw: Bool = false) {
-        let unmasked = notSecretKeys.contains(Self.clipKey(clip))
+        let unmasked = isMarkedNotSecret(clip)
         Task {
             await sync.copyToPasteboard(clip, raw: raw, unmasked: unmasked)
             if let text = clip.text, !unmasked, Self.looksSecret(text) { pinAccess.noteConcealedCopy(text) }

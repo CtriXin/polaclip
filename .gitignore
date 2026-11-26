@@ -9,3 +9,4 @@ ios/Local.xcconfig
 ios/ExportOptions.local.plist
 
 .agent.local/
+notes/

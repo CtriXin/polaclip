@@ -183,24 +183,34 @@ public final class SyncPrefs {
 
     public static void setAutoSyncScreenshots(Context ctx, boolean v) { prefs(ctx).edit().putBoolean("auto_sync_screenshots", v).apply(); }
 
-    /** Content hashes explicitly marked by the user as "not a password" so they render in plaintext. */
-    public static boolean isUnhiddenSecret(Context ctx, String hash) {
-        if (ctx == null || hash == null || hash.isEmpty()) return false;
-        java.util.Set<String> set = prefs(ctx).getStringSet("not_secret_hashes", null);
-        return set != null && set.contains(hash);
+    static synchronized void migrateNotSecretOverrides(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        if (p.contains(NotSecretOverrides.LEGACY_KEY)) {
+            NotSecretOverrides.removeLegacy(key -> p.edit().remove(key).commit());
+        }
     }
 
-    public static void markNotSecret(Context ctx, String hash) {
-        if (ctx == null || hash == null || hash.isEmpty()) return;
-        java.util.Set<String> old = prefs(ctx).getStringSet("not_secret_hashes", null);
-        java.util.Set<String> next = new java.util.LinkedHashSet<>();
-        if (old != null) next.addAll(old);
-        next.add(hash);
-        while (next.size() > 200) {
-            java.util.Iterator<String> it = next.iterator();
-            if (it.hasNext()) { it.next(); it.remove(); } else break;
-        }
-        prefs(ctx).edit().putStringSet("not_secret_hashes", next).apply();
+    /** Explicit “not a password” overrides are indexed by a device-local HMAC of the text. */
+    public static boolean isUnhiddenSecret(Context ctx, String text) {
+        if (ctx == null || text == null || text.trim().isEmpty()) return false;
+        java.util.Set<String> set = prefs(ctx).getStringSet(NotSecretOverrides.STORE_KEY, null);
+        if (set == null || set.isEmpty()) return false;
+        try {
+            return set.contains(NotSecretOverrides.tag(text, KeystoreKeys::notSecretKey));
+        } catch (Exception e) { return false; }
+    }
+
+    public static synchronized boolean markNotSecret(Context ctx, String text) {
+        if (ctx == null || text == null || text.trim().isEmpty()) return false;
+        try {
+            SharedPreferences p = prefs(ctx);
+            java.util.Set<String> next = new java.util.LinkedHashSet<>(
+                    p.getStringSet(NotSecretOverrides.STORE_KEY, java.util.Collections.emptySet()));
+            next.add(NotSecretOverrides.tag(text, KeystoreKeys::notSecretKey));
+            while (next.size() > 200) next.remove(next.iterator().next());
+            p.edit().putStringSet(NotSecretOverrides.STORE_KEY, next).apply();
+            return true;
+        } catch (Exception e) { return false; }
     }
 
     // ------------------------------------------------------------------ secret copy verification & retention

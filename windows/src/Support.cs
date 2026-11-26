@@ -48,6 +48,8 @@ namespace PolaClip
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PolaClip");
         static readonly SettingsFileStore store = new SettingsFileStore(Path.Combine(Dir, "settings.ini"));
 
+        static Settings() { store.ClearLegacySecretHashes(); }
+
         public static bool Get(string key)
         {
             return store.GetString(key) == "1";
@@ -131,12 +133,12 @@ namespace PolaClip
 
         public static bool IsNotSecret(string text)
         {
-            return SecretOverrides.Contains(Settings.GetString("NotSecretHashes"), text);
+            return SecretOverrides.Contains(Settings.GetString(SecretOverrides.SettingsKey), text);
         }
 
         public static void MarkNotSecret(string text)
         {
-            Settings.SetString("NotSecretHashes", SecretOverrides.Add(Settings.GetString("NotSecretHashes"), text));
+            Settings.SetString(SecretOverrides.SettingsKey, SecretOverrides.Add(Settings.GetString(SecretOverrides.SettingsKey), text));
         }
         public static SyncFeedbackMode Mode
         {

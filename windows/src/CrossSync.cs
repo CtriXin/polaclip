@@ -183,7 +183,7 @@ namespace PolaClip
         public bool OutboundSyncEnabled
         {
             get { return kv.GetString("sync.outboundEnabled") != "0"; }
-            set { kv.SetString("sync.outboundEnabled", value ? "1" : "0"); Notify(); }
+            set { kv.SetString("sync.outboundEnabled", value ? "1" : "0"); if (value) pinSync.ScheduleDigest(0); Notify(); }
         }
 
         public bool Enabled
@@ -781,15 +781,11 @@ namespace PolaClip
                         var e = V3.ParseEnvelope(body);
                         if (e != null && e.KeyEpoch > g.Epoch) FetchMailbox(ep);
                         Receive(body, viaRelay ? SyncTransportMode.CloudRelay : SyncTransportMode.LocalHost);
-                        var h = hub;
-                        if (g.IsOwner && viaRelay && e != null && h != null) h.Publish(e, e.SenderDeviceId);
                         break;
                     }
                 case "devices":
                     {
                         UpdateDevices(V3.Get(o, "devices"), viaRelay);
-                        string left = V3.StrOf(o, "left");
-                        if (g.IsOwner && left != null) ThreadPool.QueueUserWorkItem(_ => MemberLeft(left));
                         break;
                     }
                 case "mailbox":
@@ -979,7 +975,9 @@ namespace PolaClip
             if (e.SenderDeviceId == g.DeviceId) return;                           // §4.6-6
             var sender = g.Entry(e.SenderDeviceId);
             if (sender == null) return;                                           // §4.6-3
-            if (e.TargetDeviceId.Length != 0 && e.TargetDeviceId != g.DeviceId) return;
+            bool forward = g.IsOwner && via == SyncTransportMode.CloudRelay;
+            bool forSelf = e.TargetDeviceId.Length == 0 || e.TargetDeviceId == g.DeviceId;
+            if (!forSelf && (!forward || g.Entry(e.TargetDeviceId) == null)) return;
             long now = clock.Now();
             bool live = via != SyncTransportMode.None;
             byte[] raw;
@@ -992,6 +990,17 @@ namespace PolaClip
             if (live && Math.Abs(e.Ts - now) > 300) { NoteFreshnessFailure(e.SenderDeviceId, e.Ts - now); return; }
             if (!replay.Accept(e.SenderDeviceId, e.InstanceId, e.Seq)) return;   // §4.6-4 (LAN + relay double delivery)
             if (BlockedDeviceIds().Contains(e.SenderDeviceId)) return;
+            if (h.Kind == "pin" && PinSyncCore.ParseBody(raw) == null) return;
+            if (forward)
+            {
+                lock (gate)
+                {
+                    if (group == null || group.RoomId != e.RoomId || group.Epoch != e.KeyEpoch ||
+                        group.RosterRev != g.RosterRev) return;
+                    if (hub != null) hub.Publish(e, e.SenderDeviceId);
+                }
+            }
+            if (!forSelf) return;
             if (h.Kind == "pin")
             {
                 // §18.2 PinSync control traffic: never clipboard, history, dedup
@@ -1336,10 +1345,12 @@ namespace PolaClip
         /// App wiring: the pinboard store mirror (engine → store direction).
         public Action<PinSyncCore.State> OnPinState = delegate { };
 
+        public void LoadPinReplica(PinSyncCore.State state) { pinSync.LoadReplica(state); }
+
         /// App wiring: PinboardStore.Changed → adopt local edits as §18.3 writes.
         public void PinStoreChanged(PinSyncCore.State storeState)
         {
-            if (!IsPaired || storeState == null) return;
+            if (storeState == null) return;
             pinSync.PullFromStore(storeState);
         }
 
@@ -1347,6 +1358,7 @@ namespace PolaClip
         {
             pinSync.SelfBy = () => DeviceId;
             pinSync.KEnabled = () => PinSyncSecretEnabled;
+            pinSync.OutboundEnabled = () => OutboundSyncEnabled;
             pinSync.OnlinePeerIds = () => new HashSet<string>(OnlineDevices.Select(d => d.Id).Where(id => id != DeviceId));
             pinSync.PeerName = id => { var g = Group; return (g == null ? null : g.NameOf(id)) ?? "设备"; };
             pinSync.SendRaw = (body, target, lanOnly) => SendControl(body, target, lanOnly);
@@ -1379,7 +1391,7 @@ namespace PolaClip
         {
             var failed = new PinSendOutcome { Code = PinSendOutcome.Kind.Failed };
             var g = Group;
-            if (g == null || body == null || body.Length == 0 || body.Length > PinSyncCore.MaxMsgBytes) return failed;
+            if (!OutboundSyncEnabled || g == null || body == null || body.Length == 0 || body.Length > PinSyncCore.MaxMsgBytes) return failed;
             var k = g.GroupKeys();
             ulong s;
             lock (gate) s = ++seq;
@@ -1669,6 +1681,7 @@ namespace PolaClip
                 if (pairTimer != null) { pairTimer.Dispose(); pairTimer = null; }
             }
             bool wasOpen = PairingWindow.Open;
+            PendingSasConfirm = null;
             PairingWindow.Open = false;
             PairingWindow.InviteUri = "";
             Notify();
@@ -1747,9 +1760,9 @@ namespace PolaClip
         /// background thread once the enroll finished (or immediately on deny).
         public void ConfirmSas(bool allow, Action<bool> done)
         {
-            var p = PendingSasConfirm;
+            SasConfirmation p;
+            lock (gate) { p = PendingSasConfirm; PendingSasConfirm = null; }
             if (p == null) { if (done != null) done(false); return; }
-            PendingSasConfirm = null;
             if (!allow)
             {
                 pairBox.With(w => { if (w != null) w.ConfirmSas(p.SessionId, false); return 0; });
@@ -1758,6 +1771,7 @@ namespace PolaClip
                 if (done != null) done(false);
                 return;
             }
+            Notify();
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 bool ok = pairBox.With(w => w != null && w.ConfirmSas(p.SessionId, true));
@@ -2457,7 +2471,11 @@ namespace PolaClip
 
         /// owner: an envelope this PC sent (or received from the relay) to the hub's
         /// LAN subscribers, plus history when shared.
-        public void Publish(V3.Envelope e, string sender) { lock (gate) StoreLocked(e, sender, null); }
+        public void Publish(V3.Envelope e, string sender)
+        {
+            lock (gate) StoreLocked(e, sender, null);
+            Trace("publish");
+        }
 
         /// owner: tells subscribed members to fetch /api/mailbox.
         public void NotifyMailbox(List<string> deviceIds, uint epoch, ulong rosterRev)
@@ -2570,6 +2588,8 @@ namespace PolaClip
                 int c = lines[i].IndexOf(':');
                 if (c > 0) req.Headers[lines[i].Substring(0, c).Trim()] = lines[i].Substring(c + 1).Trim();
             }
+            int bodyLimit = req.Path == "/api/clip" && req.Method == "POST" ? V3.MaxBody :
+                req.Path == "/api/health" || req.Path == "/api/lan/hello" || req.Path == "/" ? 0 : 8 * 1024;
             int cl = 0;
             string rawCl = req.H("Content-Length");
             if (rawCl != null)
@@ -2578,7 +2598,7 @@ namespace PolaClip
                 string t = rawCl.Trim();
                 if (t.Length == 0 || t.Length > 19 || !t.All(ch => ch >= '0' && ch <= '9') || !long.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out n))
                 { WriteResp(stream, 400, V3.Utf8("{\"error\":\"bad_request\"}"), null); return null; }
-                if (n > V3.MaxBody) { WriteResp(stream, 413, V3.Utf8("{\"error\":\"too_large\"}"), null); return null; }
+                if (n > bodyLimit) { WriteResp(stream, 413, V3.Utf8("{\"error\":\"too_large\"}"), null); return null; }
                 cl = (int)n;
             }
             string early = Preflight(req);
@@ -2708,13 +2728,10 @@ namespace PolaClip
                 return false;
             }
             bool grp = r.H("X-Pola-Auth") == "grp";
-            Context c;
-            lock (gate) c = ctx;
-            if (c == null) { Json(stream, 401, "{\"error\":\"auth\"}"); return false; }
-            if (c.Revoked.Contains(dev)) { Json(stream, 403, "{\"error\":\"revoked\"}"); return false; }
-            byte[] key = null;
-            if (grp) { if (r.Path == "/api/clip" && c.RosterIds.Contains(dev)) key = c.GroupMac; }
-            else if (HubMode == Mode.OwnerHub) c.LanKeys.TryGetValue(dev, out key);
+            byte[] key;
+            bool revoked;
+            lock (gate) key = AuthKeyLocked(dev, grp, r.Path == "/api/clip", out revoked);
+            if (revoked) { Json(stream, 403, "{\"error\":\"revoked\"}"); return false; }
             if (key == null) { Json(stream, 401, "{\"error\":\"auth\"}"); return false; }
             string scope = (grp ? "g:" : "d:") + dev;
             DateTime nowD = DateTime.UtcNow;
@@ -2826,6 +2843,15 @@ namespace PolaClip
             Json(s, 404, "{\"error\":\"not_found\"}");
         }
 
+        byte[] AuthKeyLocked(string dev, bool grp, bool allowGrp, out bool revoked)
+        {
+            revoked = ctx != null && ctx.Revoked.Contains(dev);
+            if (ctx == null || revoked) return null;
+            if (grp) return allowGrp && ctx.RosterIds.Contains(dev) ? ctx.GroupMac : null;
+            byte[] key;
+            return HubMode == Mode.OwnerHub && ctx.LanKeys.TryGetValue(dev, out key) ? key : null;
+        }
+
         /// §5.2 verification. Returns the device id or writes the error.
         string Auth(Stream s, Request r, bool owner, bool allowGrp)
         {
@@ -2844,22 +2870,12 @@ namespace PolaClip
             }
             bool grp = r.H("X-Pola-Auth") == "grp";
             Context c;
-            lock (gate) c = ctx;
-            if (c.Revoked.Contains(dev)) { Json(s, 403, "{\"error\":\"revoked\"}"); return null; }
-            byte[] key = null;
-            if (grp) { if (allowGrp && c.RosterIds.Contains(dev)) key = c.GroupMac; }
-            else if (HubMode == Mode.OwnerHub) c.LanKeys.TryGetValue(dev, out key);
+            byte[] key;
+            bool revoked;
+            lock (gate) { c = ctx; key = AuthKeyLocked(dev, grp, allowGrp, out revoked); }
+            if (revoked) { Json(s, 403, "{\"error\":\"revoked\"}"); return null; }
             if (key == null) { Json(s, 401, "{\"error\":\"auth\"}"); return null; }
             string scope = (grp ? "g:" : "d:") + dev;
-            DateTime nowD = DateTime.UtcNow;
-            lock (gate)
-            {
-                Dictionary<string, DateTime> seen;
-                if (!nonces.TryGetValue(scope, out seen)) { seen = new Dictionary<string, DateTime>(); nonces[scope] = seen; }
-                foreach (var k in seen.Where(x => x.Value <= nowD).Select(x => x.Key).ToList()) seen.Remove(k);
-                if (seen.ContainsKey(nonce)) { Json(s, 401, "{\"error\":\"auth\"}"); return null; }
-                if (seen.Count >= 4096) { Json(s, 429, "{\"error\":\"rate_limited\"}"); return null; }
-            }
             byte[] canon = V3.Canonical(V3.LabelReq, r.Method, r.Path, r.RawQuery, dev, ts, nonce, r.Body);
             if (!V3.Equal(V3.Hmac(key, canon), sig)) { Json(s, 401, "{\"error\":\"auth\"}"); return null; }
             if (owner)
@@ -2869,8 +2885,28 @@ namespace PolaClip
                     !V3.Equal(V3.Hmac(c.OwnerAuthLan, V3.Canonical(V3.LabelOwner, r.Method, r.Path, r.RawQuery, dev, ts, nonce, r.Body)), os))
                 { Json(s, 403, "{\"error\":\"owner_required\"}"); return null; }
             }
-            lock (gate) nonces[scope][nonce] = nowD.AddSeconds(120);
-            return dev;
+            int status = 0;
+            lock (gate)
+            {
+                var currentKey = AuthKeyLocked(dev, grp, allowGrp, out revoked);
+                if (revoked) status = 403;
+                else if (ctx != c || currentKey != key) status = 401;
+                else
+                {
+                    DateTime nowD = DateTime.UtcNow;
+                    Dictionary<string, DateTime> seen;
+                    if (!nonces.TryGetValue(scope, out seen))
+                        nonces[scope] = seen = new Dictionary<string, DateTime>();
+                    foreach (var expired in seen.Where(x => x.Value <= nowD).Select(x => x.Key).ToList()) seen.Remove(expired);
+                    if (seen.ContainsKey(nonce)) status = 401;
+                    else if (seen.Count >= 4096) status = 429;
+                    else seen.Add(nonce, nowD.AddSeconds(120));
+                }
+            }
+            if (status == 403) Json(s, 403, "{\"error\":\"revoked\"}");
+            else if (status == 429) Json(s, 429, "{\"error\":\"rate_limited\"}");
+            else if (status == 401) Json(s, 401, "{\"error\":\"auth\"}");
+            return status == 0 ? dev : null;
         }
 
         // —— clips (§4.5, §9.5) ——

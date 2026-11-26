@@ -1,24 +1,66 @@
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace PolaClip
 {
     static class SecretOverrides
     {
+        public const string SettingsKey = "NotSecretHmacs";
+        static readonly object gate = new object();
+        static byte[] localKey;
+#if NET8_0_OR_GREATER
+        public static void SetTestKey(byte[] key) { lock (gate) localKey = key == null ? null : (byte[])key.Clone(); }
+#endif
+
+        static byte[] Key()
+        {
+            lock (gate)
+            {
+                if (localKey != null) return localKey;
+#if NET8_0_OR_GREATER
+                return null;
+#else
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PolaClip");
+                string path = Path.Combine(dir, "notsecret.key");
+                string tmp = path + "." + Guid.NewGuid().ToString("N");
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                    if (!File.Exists(path))
+                    {
+                        byte[] fresh = V3.Random(32);
+                        File.WriteAllBytes(tmp, ProtectedData.Protect(fresh, null, DataProtectionScope.CurrentUser));
+                        try { File.Move(tmp, path); }
+                        catch (IOException) { if (!File.Exists(path)) throw; }
+                    }
+                    byte[] key = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
+                    return localKey = key.Length == 32 ? key : null;
+                }
+                catch (Exception) { return null; }
+                finally { try { File.Delete(tmp); } catch (Exception) { } }
+#endif
+            }
+        }
         public static string Hash(string text)
         {
-            using (var sha = System.Security.Cryptography.SHA256.Create())
-                return Convert.ToBase64String(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(text ?? "")));
+            byte[] key = Key();
+            if (key == null) return null;
+            using (var h = new HMACSHA256(key))
+                return Convert.ToBase64String(h.ComputeHash(Encoding.UTF8.GetBytes("POLACLIP-NOT-SECRET\n" + (text ?? "").Trim())));
         }
         public static bool Contains(string stored, string text)
         {
-            return Array.IndexOf((stored ?? "").Split(','), Hash(text)) >= 0;
+            return !string.IsNullOrEmpty(stored) && Array.IndexOf(stored.Split(','), Hash(text)) >= 0;
         }
         public static string Add(string stored, string text)
         {
             var hashes = new List<string>((stored ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
             string hash = Hash(text);
+            if (hash == null) return stored;
             hashes.Remove(hash);
             hashes.Add(hash);
             while (hashes.Count > 200) hashes.RemoveAt(0);

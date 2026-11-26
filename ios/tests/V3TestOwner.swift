@@ -235,11 +235,12 @@ final class V3TestOwner {
 
     // MARK: Send
 
-    func envelope(kind: String, mime: String? = nil, raw: Data, target: String = "", epochOverride: (UInt32, Data)? = nil) throws -> V3.Envelope {
+    func envelope(kind: String, mime: String? = nil, raw: Data, target: String = "", epochOverride: (UInt32, Data)? = nil,
+                  timestamp: Int64? = nil) throws -> V3.Envelope {
         seq += 1
-        let ephemeral = kind == "otp"
+        let ephemeral = kind == "otp" || kind == "pin"
         let (ep, key) = epochOverride ?? (epoch, groupKeys.content)
-        var e = V3.Envelope(roomID: roomID, keyEpoch: ep, senderDeviceID: deviceID, instanceID: instanceID, seq: seq, ts: clock.now(),
+        var e = V3.Envelope(roomID: roomID, keyEpoch: ep, senderDeviceID: deviceID, instanceID: instanceID, seq: seq, ts: timestamp ?? clock.now(),
                             metaKind: kind == "image" ? "image" : "text", ephemeral: ephemeral, ttlSeconds: ephemeral ? 60 : 0, targetDeviceID: target)
         try e.seal(contentKey: key, nonce: V3.random(12), inner: V3.buildInner(kind: kind, mime: mime, raw: raw))
         return e

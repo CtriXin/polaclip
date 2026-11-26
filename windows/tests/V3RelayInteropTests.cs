@@ -173,7 +173,7 @@ static class V3RelayInteropTests
                 Check(V3TestKit.WaitUntil(() => B.E.State == SyncState.Connected && A.E.OnlineDevices.Any(d => d.Id == B.E.DeviceId), 10000), "member SSE connected; owner sees member online (names from roster only)");
 
                 A.E.PushText("hello from Windows owner 拍立贴");
-                Check(V3TestKit.WaitUntil(() => B.Has(c => c.Kind == "text" && c.Text == "hello from Windows owner 拍立贴" && c.Device == "Owner PC"), 8000), "E2EE text owner → member via relay");
+                Check(V3TestKit.WaitUntil(() => B.Has(c => c.Kind == "text" && c.Text == "hello from Windows owner 拍立贴" && c.Device == "Owner PC"), 8000), "verified E2EE text owner → member via relay");
                 byte[] png = new byte[70000];
                 new System.Random(7).NextBytes(png);
                 png[0] = 0x89; png[1] = 0x50; png[2] = 0x4e; png[3] = 0x47;
@@ -232,11 +232,19 @@ static class V3RelayInteropTests
                 A.E.PushText("catch-up epoch 3");
                 Check(V3TestKit.WaitUntil(() => B.Has(c => c.Text == "catch-up epoch 3"), 8000), "survivor receives epoch-3 content after catch-up");
 
-                // member leave → relay revokes; owner rotates (§6.6)
+                // member leave wipes the member locally. `devices.left` is an
+                // unauthenticated presence hint and must not rotate the owner.
                 uint before = A.E.Group.Epoch;
+                string departedId = B.E.DeviceId;
+                Check(V3TestKit.WaitUntil(() => A.E.OnlineDevices.Any(d => d.Id == departedId), 8000),
+                    "member leave: owner sees member online before departure");
                 B.E.LeaveGroup();
                 Check(!B.E.IsPaired, "member leave: local secrets wiped");
-                Check(V3TestKit.WaitUntil(() => A.E.Group.Epoch == before + 1, 10000), "owner auto-rotates the epoch after devices{left} (§6.6)");
+                Check(V3TestKit.WaitUntil(() => A.E.OnlineDevices.All(d => d.Id != departedId), 8000),
+                    "member leave: owner received relay presence update");
+                var after = A.E.Group;
+                Check(after.Epoch == before && after.Entry(departedId) != null,
+                    "member leave: unauthenticated devices{left} does not rotate or evict member");
             }
             finally { Dispose(A, B, C, D); }
         }

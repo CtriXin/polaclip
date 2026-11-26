@@ -14,5 +14,12 @@ public final class ShareIntake {
         return size > 0 && size <= V3Crypto.MAX_RAW_BYTES;
     }
 
+    static boolean confirmText(String text, java.util.function.Consumer<Runnable> confirm,
+                               java.util.function.Consumer<String> send) {
+        if (text == null || text.trim().isEmpty()) return false;
+        confirm.accept(() -> send.accept(text));
+        return true;
+    }
+
     private ShareIntake() {}
 }

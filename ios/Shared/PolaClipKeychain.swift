@@ -40,14 +40,34 @@ enum PolaClipKeychain {
     }
 
     @discardableResult
-    static func writeData(_ value: Data, account: String) -> Bool {
-        delete(account: account)
-        guard !value.isEmpty else { return true }
-        var q = baseQuery(account: account)
-        q[kSecValueData as String] = value
-        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        q[kSecAttrSynchronizable as String] = false
-        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    static func writeData(_ value: Data, account: String,
+                          update: (CFDictionary, CFDictionary) -> OSStatus = SecItemUpdate,
+                          add: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemAdd) -> Bool {
+        guard !value.isEmpty else { return false }
+        var query = baseQuery(account: account)
+        query[kSecAttrSynchronizable as String] = false
+        let attributes: [String: Any] = [
+            kSecValueData as String: value,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let status = update(query as CFDictionary, attributes as CFDictionary)
+        guard status == errSecItemNotFound else { return status == errSecSuccess }
+        let insert = add(query.merging(attributes) { _, new in new } as CFDictionary, nil)
+        if insert == errSecDuplicateItem { return update(query as CFDictionary, attributes as CFDictionary) == errSecSuccess }
+        return insert == errSecSuccess
+    }
+
+    /// Creates a device-local key once, adopting the existing winner of a concurrent creation.
+    static func createDataIfAbsent(_ value: Data, account: String) -> Data? {
+        var query = baseQuery(account: account)
+        query[kSecAttrSynchronizable as String] = false
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        query[kSecValueData as String] = value
+        switch SecItemAdd(query as CFDictionary, nil) {
+        case errSecSuccess: return value
+        case errSecDuplicateItem: return readData(account: account)
+        default: return nil
+        }
     }
 
     static func delete(account: String) {

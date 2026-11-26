@@ -160,22 +160,30 @@ struct PinboardSnapshot: Codable, Equatable {
     var v: Int
     var groups: [PinGroup]
     var items: [PinItem]
+    var fc: Int64
+    var fk: Int64
     var backupScopes: [String]? = nil
     var skippedBackupRecords = 0
     var quarantine: [PinDeleteBatch] = []
     var canonicalRecords = true
 
-    init(v: Int = PinboardSnapshot.currentVersion, groups: [PinGroup] = [], items: [PinItem] = []) {
-        self.v = v; self.groups = groups; self.items = items
+    init(v: Int = PinboardSnapshot.currentVersion, groups: [PinGroup] = [], items: [PinItem] = [],
+         fc: Int64 = 0, fk: Int64 = 0) {
+        self.v = v; self.groups = groups; self.items = items; self.fc = fc; self.fk = fk
     }
 
-    private enum Keys: String, CodingKey { case v, groups, items, quarantine, canonicalRecords }
+    private enum Keys: String, CodingKey { case v, groups, items, fc, fk, quarantine, canonicalRecords }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         v = try c.decodeIfPresent(Int.self, forKey: .v) ?? PinboardSnapshot.currentVersion
         groups = try c.decodeIfPresent([PinGroup].self, forKey: .groups) ?? []
         items = try c.decodeIfPresent([PinItem].self, forKey: .items) ?? []
+        fc = try c.decodeIfPresent(Int64.self, forKey: .fc) ?? 0
+        fk = try c.decodeIfPresent(Int64.self, forKey: .fk) ?? 0
+        guard (0...PinSyncCore.maxInteger).contains(fc), (0...PinSyncCore.maxInteger).contains(fk) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid PinSync floor"))
+        }
         quarantine = try c.decodeIfPresent([PinDeleteBatch].self, forKey: .quarantine) ?? []
         canonicalRecords = try c.decodeIfPresent(Bool.self, forKey: .canonicalRecords) ?? false
     }
@@ -184,8 +192,12 @@ struct PinboardSnapshot: Codable, Equatable {
         var c = encoder.container(keyedBy: Keys.self)
         try c.encode(v, forKey: .v); try c.encode(groups, forKey: .groups); try c.encode(items, forKey: .items)
         try c.encode(canonicalRecords, forKey: .canonicalRecords)
+        if fc > 0 { try c.encode(fc, forKey: .fc) }
+        if fk > 0 { try c.encode(fk, forKey: .fk) }
         if !quarantine.isEmpty { try c.encode(quarantine, forKey: .quarantine) }
     }
+
+    func floor(_ scope: String) -> Int64 { scope == "k" ? fk : fc }
 
     var liveGroups: [PinGroup] { groups.filter { !$0.del } }
     var liveItems: [PinItem] { items.filter { !$0.del } }

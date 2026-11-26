@@ -129,7 +129,7 @@ struct PolaroidCardView: View {
     private var innerWidth: CGFloat { width - Self.border * 2 }
 
     var body: some View {
-        let _ = settings.notSecretHashes.count
+        let _ = settings.notSecretTags.count
         ZStack {
             if effectiveSecret {
                 // Face down until ⌥ flips it; flips back by itself after 3 s.
@@ -308,11 +308,12 @@ struct PolaroidCardView: View {
         .frame(width: innerWidth, height: contentHeight)
         .clipped()
         .overlay(alignment: .bottomLeading) {
-            if hovering {
+            let recognizing = model.recognizingIDs.contains(item.id)
+            if hovering || recognizing {
                 Button {
                     model.recognizeText(item)
                 } label: {
-                    Label("识别文字", systemImage: "text.viewfinder")
+                    Label(recognizing ? "识别中…" : "识别文字", systemImage: "text.viewfinder")
                         .font(.system(size: 9.5, weight: .semibold))
                         .padding(.horizontal, 7).padding(.vertical, 3.5)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -320,6 +321,7 @@ struct PolaroidCardView: View {
                         .foregroundStyle(.primary)
                 }
                 .buttonStyle(.plain)
+                .disabled(recognizing)
                 .padding(6)
                 .help("离线识别图片中的文字并复制到剪贴板")
                 .transition(.opacity)

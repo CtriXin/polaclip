@@ -50,6 +50,12 @@ public class PinSyncVectorsTest {
 
     static boolean b(Map<String, Object> m, String k) { return Boolean.TRUE.equals(m.get(k)); }
 
+    static List<String> strings(Object value) {
+        List<String> out = new ArrayList<>();
+        for (Object entry : a(value)) out.add((String) entry);
+        return out;
+    }
+
     static byte[] u(String s) { return s.getBytes(StandardCharsets.UTF_8); }
 
     static byte[] h(String hex) { return V3Crypto.hexDecode(hex); }
@@ -77,7 +83,8 @@ public class PinSyncVectorsTest {
 
     static boolean eqState(Map<String, Object> got, Map<String, Object> expect) {
         Map<String, Object> g = PinSyncCore.sorted(got);
-        return eq(g.get("g"), expect.get("g")) && eq(g.get("i"), expect.get("i"));
+        return eq(g.get("g"), expect.get("g")) && eq(g.get("i"), expect.get("i"))
+                && l(g, "fc") == l(expect, "fc") && l(g, "fk") == l(expect, "fk");
     }
 
     static Map<String, Object> digestOf(Map<String, Object> m, String scope) {
@@ -98,6 +105,11 @@ public class PinSyncVectorsTest {
                 && l(c, "PIN_MAX_GROUP_NAME_BYTES") == PinSyncCore.PIN_MAX_GROUP_NAME_BYTES
                 && l(c, "PIN_MAX_SRC_BYTES") == PinSyncCore.PIN_MAX_SRC_BYTES
                 && l(c, "PIN_MAX_MSG_BYTES") == PinSyncCore.PIN_MAX_MSG_BYTES
+                && l(c, "PIN_MAX_BATCH_MESSAGES") == PinSyncCore.MAX_BATCH_MESSAGES
+                && l(c, "PCVAULT_ITERATIONS") == VaultExport.VAULT_ITER
+                && l(c, "PCVAULT_MAX_ITERATIONS") == VaultExport.VAULT_MAX_ITER
+                && l(c, "PCVAULT_MIN_PASSPHRASE_LEN") == VaultExport.VAULT_MIN_PASSPHRASE_LEN
+                && l(c, "PCVAULT_MAX_FILE_BYTES") == VaultExport.VAULT_MAX_FILE_BYTES
                 && l(c, "PIN_FUTURE_SKEW_MS") == PinSyncCore.PIN_FUTURE_SKEW_MS
                 && l(c, "PIN_RATE_MAX_PER_MIN") == PinSyncCore.PIN_RATE_MAX_PER_MIN
                 && s(c, "PIN_SYSTEM_BY").equals(PinSyncCore.PIN_SYSTEM_BY), "constants match the spec file");
@@ -125,6 +137,11 @@ public class PinSyncVectorsTest {
             String id = s(m, "id");
             check(eqState(o(r.get("state")), o(m.get("expect"))), "merge " + id + " state — " + s(m, "name"));
             check(eq(r.get("drops"), m.get("drops")), "merge " + id + " drops");
+            if ("M16".equals(id) || "M17".equals(id)) {
+                Map<String, Object> reverse = PinSyncCore.merge(o(m.get("incoming")), o(m.get("local")),
+                        l(m, "now_ms"), b(m, "k_enabled"));
+                check(eqState(o(reverse.get("state")), o(m.get("expect"))), "merge " + id + " reverse");
+            }
         }
 
         // ---------------------------------------------------------------- orphan / group tombstone view (§18.6 N3)
@@ -171,7 +188,12 @@ public class PinSyncVectorsTest {
             PinSyncCore.list(batch, "i").add(o(mv.get("tombstone")));
             PinSyncCore.list(batch, "i").add(o(mv.get("created")));
             Map<String, Object> r = PinSyncCore.merge(before, batch, l(t, "now_ms"), true);
-            check(eqState(o(r.get("state")), o(t.get("after"))), "scope_move " + s(t, "id") + " after");
+            Map<String, Object> after = o(r.get("state"));
+            check(eqState(after, o(t.get("after"))), "scope_move " + s(t, "id") + " after");
+            Map<String, Object> ds = o(t.get("digests_after"));
+            check(eq(digestOf(after, "c"), ds.get("c")) && eq(digestOf(after, "k"), ds.get("k")),
+                    "scope_move " + s(t, "id") + " digests");
+
         }
 
         // ---------------------------------------------------------------- dedup (§18.6 N1)
@@ -207,6 +229,7 @@ public class PinSyncVectorsTest {
                     PinSyncCore.list(st, "i").add(it);
                 }
             }
+            for (Object live : a(t.get("live"))) PinSyncCore.list(st, "i").add(o(live));
             Map<String, Object> db = o(t.get("digests_before"));
             check(eq(digestOf(st, "c"), db.get("c")) && eq(digestOf(st, "k"), db.get("k")),
                     "tombstone_gc " + s(t, "id") + " digests before");
@@ -219,6 +242,14 @@ public class PinSyncVectorsTest {
             Map<String, Object> trimmed = o(r.get("state"));
             check(eq(digestOf(trimmed, "c"), da.get("c")) && eq(digestOf(trimmed, "k"), da.get("k")),
                     "tombstone_gc " + s(t, "id") + " digests after");
+            if (t.containsKey("expect_live")) {
+                List<Map<String, Object>> live = new ArrayList<>();
+                for (Map<String, Object> item : PinSyncCore.list(trimmed, "i")) {
+                    if (!b(item, "del")) live.add(item);
+                }
+                check(eq(live, t.get("expect_live")) && l(trimmed, "fc") == l(t, "expect_fc"),
+                        "tombstone_gc " + s(t, "id") + " floor and promoted records");
+            }
             check(eqState(PinSyncCore.normalize(st), trimmed), "tombstone_gc " + s(t, "id") + " normalize == trim");
         }
 
@@ -243,12 +274,29 @@ public class PinSyncVectorsTest {
         // ---------------------------------------------------------------- wire framing (§18.2/§18.8)
         Map<String, Object> wire = o(v.get("wire"));
         Map<String, String> bodies = new LinkedHashMap<>();
+        Map<String, Object> digestFixture = a(v.get("digest")).stream().map(PinSyncVectorsTest::o)
+                .filter(row -> "D5".equals(s(row, "id"))).findFirst().orElseThrow();
+        Map<String, Object> wireState = o(digestFixture.get("state"));
         for (Object w0 : a(wire.get("messages"))) {
             Map<String, Object> w = o(w0);
             String id = s(w, "id");
             byte[] body = u(s(w, "body"));
             bodies.put(id, s(w, "body"));
             Map<String, Object> parsed = MiniJson.asObject(MiniJson.parse(s(w, "body")));
+            Map<String, Object> encoded;
+            if ("digest".equals(s(w, "t"))) {
+                encoded = PinSyncCore.newDigestMsg(wireState, "W1".equals(id));
+            } else if ("index".equals(s(w, "t"))) {
+                Map<String, Object> st = "W6".equals(id) ? PinSyncCore.state() : wireState;
+                if ("W6".equals(id)) PinSyncCore.setFloor(st, "c", l(parsed, "f"));
+                encoded = PinSyncCore.newIndexMsg(st, s(parsed, "s"));
+            } else {
+                Map<String, Object> want = o(parsed.get("want"));
+                encoded = PinSyncCore.newDeltaMsg(PinSyncCore.list(parsed, "g"), PinSyncCore.list(parsed, "i"),
+                        strings(want.get("g")), strings(want.get("i")), b(parsed, "more"),
+                        l(parsed, "fc"), l(parsed, "fk"));
+            }
+            check(eq(encoded, parsed), "wire " + id + " production message");
             check(parsed != null && s(w, "t").equals(s(parsed, "t")), "wire " + id + " body parses with t=" + s(w, "t"));
             check(body.length == l(w, "body_len"), "wire " + id + " body_len");
             String header = V3Crypto.innerHeaderJson("pin", null, body);
@@ -368,6 +416,11 @@ public class PinSyncVectorsTest {
                     + " (" + outcome + ")");
         }
 
+        int vectorCases = 1 + a(pv.get("negative")).size() + a(wire.get("envelopes")).size()
+                + a(bg.get("table")).size() + a(bg.get("scenarios")).size();
+        for (String section : Arrays.asList("digest", "merge", "orphan", "scope_move", "dedup", "tombstone_gc"))
+            vectorCases += a(v.get(section)).size();
+        System.out.println("PinSync fixture cases replayed: " + vectorCases);
         System.out.println("PINSYNC " + pass + "/" + (pass + fail) + " checks passed");
         System.exit(fail == 0 ? 0 : 1);
     }

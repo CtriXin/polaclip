@@ -128,12 +128,12 @@ final class ClipItem: ObservableObject, Identifiable {
     var isEffectiveSecret: Bool {
         guard kind == .secret else { return false }
         if pinGroup == Pinboard.secretGroupName { return true }
-        return !PolaSettings.shared.isNotSecret(contentHash)
+        return !PolaSettings.shared.isNotSecret(text ?? "")
     }
 
     /// True when an auto-detected secret card can be permanently unhidden by the user.
     var canMarkNotSecret: Bool {
-        kind == .secret && pinGroup != Pinboard.secretGroupName && !PolaSettings.shared.isNotSecret(contentHash)
+        kind == .secret && pinGroup != Pinboard.secretGroupName && text?.isEmpty == false && isEffectiveSecret
     }
 
     /// Text shown on the card and in previews: secrets masked unless revealed or marked not-secret.
