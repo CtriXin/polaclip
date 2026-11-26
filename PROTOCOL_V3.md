@@ -6,6 +6,7 @@
 - 规范用语：**MUST / MUST NOT / SHOULD / MAY** 按 RFC 2119。
 - 范围：macOS、Windows（C# 5 / .NET Framework 4.8）、Android（API 26+）、iOS（17+）、`polaclip-relay`（Go 1.22，零第三方依赖）。
 - 参考实现：§14 全部向量由 `relay/cmd/v3vec/main.go`（Go stdlib）按本文生成并自检，`go run ./cmd/v3vec -check ../PROTOCOL_V3.md` 逐项比对本文。
+- 增补（2026-11-26）：**PinSync v1**（§18，常驻条目 / Pinboard 同步）。纯加密内层扩展：不升 `v`，不改外层信封、AAD 与任何 relay / hub 行为；规范向量 `spec/pin-sync-vectors.json`，Go 参考实现 `relay/internal/pinsync`。
 
 > 一句话：**v3 = 每个组一个 32 字节 `group_secret`（按 epoch 轮换）+ HKDF 派生全部密钥；所有 clip 一律 `e2ee` 信封（AES-256-GCM + 绑定路由元数据的 AAD，内层二进制分帧）；每台设备独立、可撤销的 `device_secret`，请求用 HMAC 签名头鉴权；**每组恰好一个 owner（v3.0 单 owner）**；kick = 撤销凭据 + 强制 epoch 轮换，接收端只认当前 epoch；名册只经 owner 的每设备加密邮箱下发；配对 = 用户开窗 2 分钟、P-256 ECDH + commit/reveal（`lan` / `invite` 两种模式各自每窗口 ≤ 3 次 commit，`invite` 在 relay 与 LAN hub 上都要求 slot token）+ 主机端输入新设备上显示的 6 位 SAS（无 PIN，最多 3 次输入）；relay 分 `private`（默认）/ `public` 两档配额。明文 v1/v2 在公开发布前一次性下线。**
 
@@ -65,6 +66,7 @@
 15. 迁移与上线（clean slate）
 16. 与当前代码的落点对照
 17. 已知残余风险与已拍板的决策
+18. PinSync v1：常驻条目（Pinboard）同步
 
 ---
 
@@ -93,6 +95,7 @@
 
 - 不防**当前**组成员之间伪造 `sender_device_id`（组内信任；见 §17 R3）。
 - 不隐藏流量模式：relay 能看到谁在线、何时发、密文大小区间、`meta_kind`（`text`/`image`）、`ephemeral`。
+- **PinSync（§18）的控制流量同样暴露上述元数据**：它以 `meta_kind:"text"` + `ephemeral:true` 的普通信封传输，relay 能观察到它的**时间**（上线后的 digest、周期性 digest、编辑后的 delta）、**是否定向及定向给谁**、以及按桶（256 B … 256 KiB）取整后的**大小**，并可据这些模式推断"这是常驻条目同步而非用户复制的内容"以及变更的大致频率与体量。relay 看到的仍是**零明文**：条目正文、标题、分组名、条目数量、digest 值、哪些条目是机密、设备是否启用 scope `k`，全部在密文内。
 - 不防已入组设备在被踢前已经看到/保存的内容。
 - 不防本机被完全控制（键盘记录、同用户进程读内存）。
 - **没有前向保密**：在某个 epoch 内、kick/rekey 之前已被录下的密文，如果日后该 epoch 的 `group_secret` 泄露（例如某台设备被攻破），可以被解密。epoch 轮换只保护轮换**之后**的内容。（S10-a）
@@ -207,7 +210,7 @@ wrap_key_d       = HKDF-Expand(PRK_d, "polaclip/v3/device/wrap",       32) // �
 | `seq` | 1 … 2⁵³−1 | 同一 `(sender_device_id, instance_id)` 严格递增 |
 | `ts` | Unix 秒 | 发送端**校正后**时钟（§5.3） |
 | `meta_kind` | `"text"` \| `"image"`（D5，**仅此两值**） | 明文路由与大小提示；**被 AAD 绑定**。OTP 不单独暴露：OTP 发为 `meta_kind:"text"` + `ephemeral:true`，内层 `kind:"otp"` |
-| `ephemeral` | bool | `true` = 只实时转发、不落 history（OTP、"敏感文本"） |
+| `ephemeral` | bool | `true` = 只实时转发、不落 history（OTP、"敏感文本"、PinSync 消息 §18） |
 | `ttl_seconds` | 整数 0…3600 | `ephemeral=false` 时 MUST 为 0；`ephemeral=true` 时 1…3600，默认 60；接收端用它决定剪贴板自动清除时间 |
 | `target_device_id` | `""` 或 32 hex | 定向发送 |
 | `nonce` | b64u 12 B | CSPRNG，每条新生成 |
@@ -243,15 +246,15 @@ inner = u32be(len(header_json)) ‖ header_json ‖ raw_bytes ‖ pad
 
 - `header_json`：UTF-8 JSON 对象，长度 2 … **4096** 字节。
 - `raw_bytes`：内容原始字节，长度 = `header.len`。**不再有内层 base64**（rc1 的 `data_base64` 删除），图片只承受外层一次 b64u 的 4/3 膨胀。
-- `pad`：可选的 `0x00` 字节，长度 = `len(inner) − 4 − len(header_json) − header.len`。接收端 MUST 拒绝非零填充字节。`text` / `otp` 发送端 SHOULD 把 `inner` 填充到 256 / 1 KiB / 4 KiB / 16 KiB / 64 KiB … 的下一个桶以降低长度泄露；`image` 不填充。
+- `pad`：可选的 `0x00` 字节，长度 = `len(inner) − 4 − len(header_json) − header.len`。接收端 MUST 拒绝非零填充字节。`text` / `otp` 发送端 SHOULD 把 `inner` 填充到 256 / 1 KiB / 4 KiB / 16 KiB / 64 KiB … 的下一个桶以降低长度泄露；`pin` 的填充是 MUST（桶表见 §18.2）；`image` 不填充。
 
 header 字段：
 
 | 字段 | 必须 | 说明 |
 |---|---|---|
 | `v` | ✓ | `3` |
-| `kind` | ✓ | `"text"` \| `"otp"` \| `"image"` |
-| `mime` | `image` 必需 | `image/png` \| `image/jpeg` \| `image/gif` \| `image/webp` \| `image/heic` \| `image/tiff`；`text`/`otp` MUST 省略（隐含 `text/plain; charset=utf-8`） |
+| `kind` | ✓ | `"text"` \| `"otp"` \| `"image"` \| `"pin"`（PinSync 消息，§18；其 `raw_bytes` 不是剪贴板内容） |
+| `mime` | `image` 必需 | `image/png` \| `image/jpeg` \| `image/gif` \| `image/webp` \| `image/heic` \| `image/tiff`；`text`/`otp`/`pin` MUST 省略（`text`/`otp` 隐含 `text/plain; charset=utf-8`；`pin` 为 UTF-8 JSON） |
 | `len` | ✓ | `raw_bytes` 长度，0 … `MAX_RAW_BYTES` |
 | `sha256` | ✓ | `b64u(SHA-256(raw_bytes))`：接收端完整性复核 + 去重键（§4.4） |
 | 其他 | — | 扩展点（S11）：接收端忽略未知字段 |
@@ -271,6 +274,8 @@ image: u32be(105) ‖ {"v":3,"kind":"image","mime":"image/png","len":16,"sha256"
 | `text` | `meta_kind = "text"`（`ephemeral` 任意） |
 | `otp` | `meta_kind = "text"` **且** `ephemeral = true` |
 | `image` | `meta_kind = "image"` 且 header 有合法 `mime` |
+| `pin` | `meta_kind = "text"` **且** `ephemeral = true`（§18.2；发送端固定 `ttl_seconds = 60`） |
+| 其他任何值 | 丢弃（未实现 PinSync 的客户端对 `pin` 亦同） |
 
 设备名、平台不在 clip 中出现，只在邮箱下发的名册里（§6.5）。
 
@@ -303,6 +308,7 @@ image: u32be(105) ‖ {"v":3,"kind":"image","mime":"image/png","len":16,"sha256"
 6. 自己发出的（`sender_device_id == self`）忽略。
 7. 解析内层（§4.3）：长度、`sha256`、填充、内外一致性任一不符 → 丢弃。
 8. `otp` 与 `ephemeral=true` 的 `text`：按外层 `ttl_seconds` 清除剪贴板，写剪贴板带平台隐私标记（审计 L7）。
+9. `pin`：MUST NOT 写入剪贴板、历史或抽屉，不参与 §4.4 去重与第 8 条的定时清除；通过第 1–7 条后交给 §18 处理。未实现或已关闭 PinSync 的客户端静默丢弃（只计数）。
 
 ### 4.7 内容大小上限与发送前预检（S5）
 
@@ -921,6 +927,7 @@ relay 以 `-profile=public|private` 启动（默认 `private`）。`public` 面�
 - `group_secret`（仅当前 epoch）、`device_secret`、`owner_device_id`、名册与 `roster_rev`；owner 设备另存 `owner_secret` 与含全部成员 `device_secret` 的完整名册（§6.1，永不上传、不同步、不备份）：macOS/iOS **Keychain**（`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`，不同步 iCloud，不进备份）；Windows **DPAPI CurrentUser**；Android **AndroidKeyStore** 中的 AES 包装密钥加密后存私有文件，并在 `dataExtractionRules` / `fullBackupContent` 中排除。若某端因签名/权限限制暂用 0600 文件，README MUST 如实写明。
 - 旧 epoch 的组密钥在应用 rekey 后 MUST 立即删除（§3.3）。
 - 时钟 `offset`、重放窗口、去重键不是秘密，可存普通偏好 / 内存。
+- PinSync（§18）的记录（含墓碑、`rev` / `by`、隔离区）与常驻条目本体存放在同一处，保护级别 MUST 不低于各端现有的 Pinboard 加密库；`secret:true` 的记录 MUST NOT 进入明文偏好、日志、系统备份或搜索索引的明文部分。`peer_k`、digest 缓存、发送预算只在内存。`.pcvault` 的口令永不落盘（§18.13）。
 - iOS App Group / 键盘扩展 MUST NOT 获得任何密钥。
 - 退出组 / 被踢：上述条目全部删除。
 
@@ -1137,6 +1144,10 @@ LAN 模式（`mode="lan"`，`S = ""`）：
 4. 配对：窗口关闭 404；每模式第 4 个 commit 429；放弃的 commit 计入配额；`lan` 配额耗尽后扫码仍可配对；LAN hub 上 `invite` 缺 slot token 404；SAS 输错 1–2 次窗口保持、第 3 次关窗；两个并发会话时输入其中一个的 SAS 只放行该会话；invite 模式错 token 的 `proof_J` 被拒；同一窗口第二次成功不可能；grant 中含 `owner_secret` / `role` 被拒。
 5. 客户端档位 UX：`public` relay 下 6 MB 图片在发送前被拦截且无网络请求、提示含「请在同一 Wi-Fi 下发送或自建中继」；`429 quota` 不自动重发；默认 relay 常量为空时显示「需要填写中继地址」；relay 不可达时 LAN 同步继续并显示「跨网络暂不可用」。
 
+### 14.8 PinSync 向量（单独的文件）
+
+PinSync v1（§18）的向量不在本节的表格里，而在独立文件 **`spec/pin-sync-vectors.json`**（digest、LWW 合并、未来时钟护栏、孤儿归属、跨 scope 移动、去重、墓碑裁剪、批量删除闸、线上承载、`.pcvault`），由 `relay/internal/pinsync` 生成并校验，清单与一致性要求见 §18.14。`cmd/v3vec` 与 `spec/v3/vectors.json`（87 项）不受影响。四端 MUST 同时通过两份向量。
+
 ---
 
 ## 15. 迁移与上线（clean slate）
@@ -1217,13 +1228,16 @@ rc1 的 R1（PIN 非 PAKE，可离线穷举）已随 PIN 删除而消失（S2）
 
 - **R2 relay 持有对称验证器**：relay 注册表泄露 → 攻击者可冒充设备访问该 relay（只得密文、可 DoS），不影响 LAN hub 与内容机密性。替代方案是 P-256 ECDSA 设备签名（relay 只存公钥），留给 v3.1（D3）。
 - **R3 组内发送者不可认证**：任何当前成员都能伪造 `sender_device_id` 发给别的成员（relay 会挡住冒用签名，LAN 直连只能做到组级）。若需要，v3.1 增加每设备 ECDSA 签名。kick 后被踢设备不再是"当前成员"，其伪造在已轮换的成员处无效（§6.4）。
-- **R4 元数据**：relay 可见在线状态、时间、密文大小桶、`meta_kind`（`text`/`image`）、`ephemeral`、定向关系；看不到内容是否重复（S8）。
+- **R4 元数据**：relay 可见在线状态、时间、密文大小桶、`meta_kind`（`text`/`image`）、`ephemeral`、定向关系；看不到内容是否重复（S8）。PinSync（§18）的控制流量以同样的形态暴露时间、定向关系与分桶大小，可被推断为常驻条目同步，但不泄露任何明文（§1.3）。
 - **R5 owner 设备丢失**：v3.0 每组只有一个 owner（N1），它丢失 / 损坏 / 被重置后组无法再管理（不能入组、kick、轮换），成员只能「离开并新建组」并重新配对，不提供恢复后门。leave 后 owner 离线期间离开者仍持有当前组密钥，直到 owner 上线自动轮换。多 owner 见 §17.3。
 - **R6 时钟**：设备时钟偏差 > 300 s 时实时推送会被拒；已由 §5.3 服务器校时缓解，残余情况（纯直连、无 hub 可校时）有用户可见提示，不静默（S9）。
 - **R7 未取到 rekey 的离线设备**：kick 时离线、且尚未取邮箱的设备仍停留在旧 epoch。若 relay 恶意并与被踢设备串通（例如在 `ready` 中谎报旧 epoch、扣住邮箱），该设备仍可能接受被踢设备伪造的旧 epoch 信封，直到它从任一诚实路径（另一 relay 连接、owner LAN hub、LAN 直连收到新 epoch 信封触发取邮箱）得知新 epoch。诚实 relay 下 §4.6-2 的"先取邮箱"顺序完全消除该窗口。
 - **R8 无前向保密**：同 §1.3（S10-a）。
 - **R9 公共 relay 配额是尽力限制**：§10.5 的计数器只在内存、重启清零，按 IP / 房间计量，可被多 IP 或多房间绕过；它们用于控制滥用与成本，不是安全边界（安全性只来自 §3–§7 的密码学）。公共 relay 可见的元数据同 R4；运营者可随时关房（§10.5.3），客户端降级到 LAN（§11.1）。
 - **R10 配对 slot token 可被嗅探**：`invite` 模式下 `slot_token` 经 LAN 明文 HTTP 或 relay 传输，嗅探者 / relay 可用它消耗剩余的 `invite` commit 配额（≤ 3，可用性），但没有 `invite_token` 无法通过 `proof_J`，不影响 §7.1 的 9 × 10⁻⁶ 界。
+- **R11 PinSync 墓碑裁剪后的复活**：每个 scope 只保留 500 条墓碑（§18.6 N2）。长期离线的设备若仍持有某条目的旧 live 版本，而该条目的墓碑已被更新的 500 条墓碑挤出，则它上线后会把该条目带回全组。可再次删除；v1 接受该行为以换取有界存储与确定性裁剪。
+- **R12 被踢设备上的机密常驻条目**：kick 之后 scope `k` 的本地擦除（§18.12）依赖被踢设备在线且运行诚实客户端；已经同步到该设备的机密条目应视为泄露（同 §1.3「不防已入组设备在被踢前已经看到的内容」）。
+- **R13 PinSync 组内信任与时钟**：任何当前成员都能写入任意 `by` 的记录、删除或覆盖任意条目（R3 的推论）；批量删除闸（§18.9）与未来时钟护栏（§18.5）只限制误操作与时钟错误的破坏面，不是访问控制。`rev` 依赖各设备校正后的时钟，时钟偏快（≤ 10 分钟）的设备在并发编辑中占优。
 
 ### 17.2 已拍板的决策（Falbe 评审，2026-11-25）
 
@@ -1247,3 +1261,370 @@ rc1 的 R1（PIN 非 PAKE，可离线穷举）已随 PIN 删除而消失（S2）
 2. **ECDSA 设备请求签名**：relay 只存设备公钥，注册表泄露不再能冒充设备（R2，D3）。
 3. **组内发送者认证**：clip 增加每设备签名，防当前成员伪造 `sender_device_id`（R3）。
 4. **Web 端**：`fetch` 流 + WebCrypto 的独立规范（D7）。
+
+---
+
+## 18. PinSync v1：常驻条目（Pinboard）同步
+
+> 一句话：**常驻条目与分组是一组带 `(rev, by)` 版本的 LWW 记录；设备之间用 `digest → index → delta` 做反熵同步，消息装在普通 v3 信封里（`meta_kind:"text"` + `ephemeral:true` + `ttl_seconds:60`，内层 `kind:"pin"`），relay 零改动、零落盘；非机密条目（scope `c`）默认同步，机密条目（scope `k`）按设备 opt-in 且只定向发送。**
+
+PinSync 是 v3.0 之上的增量：不升 `v`、不改外层信封、不改 AAD、不改任何 relay / hub 路由（S11：扩展一律放加密内层）。本节的 MUST 只约束**启用了 PinSync** 的客户端；未实现或关闭 PinSync 的客户端只需满足 §18.2 的"静默丢弃"。
+
+### 18.1 术语
+
+| 术语 | 含义 |
+|---|---|
+| 记录（record） | 一条 `Group` 或 `Item`（§18.3），含墓碑 |
+| live / 墓碑（tombstone） | `del:false` / `del:true` 的记录 |
+| 版本 | 二元组 `(rev, by)` |
+| scope | `"c"`（common）或 `"k"`（secret keys），§18.4 |
+| `now_ms` | 校正后时钟（§5.3）的 Unix **毫秒** |
+| 本机 | 执行规则的设备；`self` = 本机 `device_id` |
+
+### 18.2 线上承载（wire carriage）
+
+**外层**：§4.1 信封，不新增、不修改任何字段，取值固定为：
+
+| 字段 | PinSync 取值 |
+|---|---|
+| `meta_kind` | `"text"` |
+| `ephemeral` | `true` |
+| `ttl_seconds` | `60` |
+| `target_device_id` | `""`（广播）或某个对端的 `device_id`（定向），按 §18.8 |
+| 其余字段 | 与普通 clip 完全相同（`seq`、`instance_id`、`ts`、`nonce`、`key_epoch`…），AAD 仍是 §4.2 的 11 行 |
+
+**内层**（§4.3 分帧）：
+
+```
+inner       = u32be(len(header_json)) ‖ header_json ‖ raw_bytes ‖ pad
+header_json = {"v":3,"kind":"pin","len":<len(raw_bytes)>,"sha256":"<b64u(SHA-256(raw_bytes))>"}
+raw_bytes   = 一条 PinSync 消息（§18.8），UTF-8 JSON 对象，长度 ≤ PIN_MAX_MSG_BYTES
+```
+
+- `mime` MUST 省略。
+- **填充（MUST）**：`inner` 用 `0x00` 填充到 `PIN_TEXT_BUCKETS = {256, 1024, 4096, 16384, 65536, 262144}` 中不小于未填充长度的最小值。经 relay 发送时仍受 §4.7 封顶：`len(inner) + 16 ≤ max_text_bytes + 4116`；桶超过封顶值时填充到封顶值。未填充长度本身超过封顶值的消息不得发送（发送端按 `min(PIN_MAX_MSG_BYTES, effective_max(text))` 切分，§18.8.5）。
+- 最大消息（180,000 字节）落在 262,144 桶：密文 262,160 字节 ≤ `public` 档位 `max_text_bytes + ENVELOPE_OVERHEAD` = 266,260（§14 L6）。
+
+**内外一致性**（并入 §4.3 的表）：内层 `kind:"pin"` 要求外层 `meta_kind = "text"` **且** `ephemeral = true`，且 header 无 `mime`；否则丢弃。发送端 MUST 使用 `ttl_seconds = 60`；接收端不依据 `ttl_seconds` 做任何事。
+
+**relay / LAN hub / 直连 inbox：零改动。** 对它们而言这是一条普通的 ephemeral 文本信封：按 §4.5-6 只实时转发，MUST NOT 进入 history、`GET /clip`、`/history/{id}/raw`、catch-up；计入 `max_clips_per_min` 与 `max_bytes_per_day`（§10.5.2）。服务端不知道、也无法知道它是 PinSync。`/api/health` 的 `features` 不新增条目。路由沿用 §9.4（LAN 直连 + relay 双发；定向消息 LAN 直连成功即可不走 relay）。
+
+**接收端**：先执行 §4.6 的 1–7（schema、epoch、名册、抗重放、实时新鲜度 `|ts − now_corr| ≤ 300 s`、忽略自己发出的、内层长度 / `sha256` / 填充校验），然后：
+
+- `kind:"pin"` 的内容 MUST NOT 写入系统剪贴板，MUST NOT 进入剪贴板历史、抽屉、通知，MUST NOT 参与 §4.4 的内容去重，MUST NOT 触发 §4.6-8 的定时清除。
+- 按 §18.8 处理消息体；消息体不是合法 JSON 对象、`v ≠ 1`、`t` 未知、或 `len(raw_bytes) > PIN_MAX_MSG_BYTES` → 丢弃整条消息（只计数）。消息体与记录中的未知成员 MUST 忽略（不保留、不转发）。
+- **兼容性**：未实现 PinSync、或用户关闭了 PinSync 的客户端，收到内层 `kind:"pin"` MUST 静默丢弃（只计数，不提示）——这与 §4.6-7 对未知内层 `kind` 的既有处理一致，因此新旧客户端可以同组共存，无需能力协商。
+
+### 18.3 数据模型
+
+记录在线上与 `.pcvault` 中都是 JSON 对象，**全部成员必须出现**（包括墓碑中的空值）；成员顺序不作要求。
+
+**Group**（自定义分组）：
+
+| 成员 | 类型 / 约束 | 说明 |
+|---|---|---|
+| `id` | 小写 UUID 文本，正则 `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$` | 创建时 CSPRNG 生成（UUID v4），终身不变 |
+| `rev` | 整数 1 … 2⁵³−1 | 版本时间戳（毫秒），见下 |
+| `by` | 32 位小写 hex | 写入该版本的设备 `device_id` |
+| `del` | bool | `true` = 墓碑 |
+| `name` | UTF-8，1 … 64 字节 | 显示名 |
+| `color` | `^#[0-9A-F]{6}$`（大写） | 显示颜色 |
+| `ord` | 整数 0 … 2⁵³−1 | 排序键：升序，相同时按 `id` 字节序 |
+
+**Item**（常驻条目）：
+
+| 成员 | 类型 / 约束 | 说明 |
+|---|---|---|
+| `id` / `rev` / `by` / `del` | 同 Group | |
+| `gid` | `"common"` \| `"secret"` \| 某个 Group 的 `id` | 所属分组（存储值；显示用 §18.6 N3 的有效分组） |
+| `title` | UTF-8，0 … 256 字节 | 标题，可为空 |
+| `text` | UTF-8，**1 … 65,536 字节（64 KiB）** | 条目正文。协议不做任何 Unicode 规范化、裁剪或换行转换，按字节比较 |
+| `secret` | bool | `true` = 机密条目（scope `k`）。**同一 `id` 的 `secret` 终身不变**（§18.4） |
+| `src` | UTF-8，0 … 128 字节 | 来源标签（来源应用 / 设备的显示名），协议不解释 |
+| `cat` | 整数 0 … 2⁵³−1 | **created-at**：条目创建时间，Unix **毫秒**（与 `rev` 同单位）。由创建它的设备写入一次，之后的每个版本原样携带（编辑、移动、跨 scope 移动都不改）；`0` = 未知 |
+| `ord` | 整数 0 … 2⁵³−1 | 分组内排序键：升序，相同时按 `id` 字节序 |
+
+约束：`gid == "secret"` ⇒ `secret == true`（内置机密分组里的条目一定是机密条目；反之机密条目可以在任何分组）。
+
+**内置分组**：`"common"`（常用）与 `"secret"`（密钥）是**隐式**的——恒存在、不可删除，**没有 Group 记录**，从不出现在线上、digest、index 或 `.pcvault` 中，也不计入分组上限；名称与颜色由各端本地决定。`id` 为 `"common"` / `"secret"` 的 Group 记录不合法（丢弃）。显示顺序：`common`、`secret`，然后是自定义分组按 `(ord, id)`。
+
+**墓碑**：`del:true`，且除版本外的载荷 MUST 清空——Group：`name:""`、`color:""`、`ord:0`；Item：`gid:""`、`title:""`、`text:""`、`src:""`、`cat:0`、`ord:0`，**`secret` 保留原值**（它决定墓碑属于哪个 scope）。带载荷的墓碑不合法。
+
+**`rev` 与 `by`（写入规则，MUST）**：本机每次创建 / 修改 / 删除一条记录，都写出完整的新版本：
+
+```
+rev = max(now_ms, old.rev + 1)      // 新建记录：rev = now_ms
+by  = self
+```
+
+因此同一 `id` 的 `rev` 在任一设备上严格递增，且任何设备都不会对同一 `id` 产生两个 `(rev, by)` 相同而内容不同的版本。
+
+- PinSync 中的时间一律是 Unix **毫秒**：`rev`、`cat`、`now_ms`、`.pcvault` 的 `exported_at`。（外层信封的 `ts` 仍是秒，§4.1。）
+- `by` 只是 LWW 的决胜值：接收端只校验它是 32 位小写 hex，**不要求**它在当前名册中（被踢 / 已离开的设备写下的版本继续有效）。尚未加入任何同步组的设备没有 `device_id`，其本机写入使用一个本机生成并持久保存的随机 16 字节 hex 作为 `by`；入组后已有记录保持原 `by`，新的写入改用分配到的 `device_id`。各端本地库若使用其他形式的版本号 / 作者标记，MUST 在进入线上与 `.pcvault` 之前转换成本节的 `rev` / `by`。
+
+**合法性**：不满足上表任一约束的记录不合法；接收端逐条丢弃不合法记录（同一消息中的其他记录照常处理）。
+
+### 18.4 Scope 与跨 scope 移动
+
+| scope | 包含 | 默认 |
+|---|---|---|
+| `c` | **全部 Group 记录** + `secret:false` 的 Item（含各自的墓碑） | 启用（加入同步组且未关闭 PinSync 即启用） |
+| `k` | `secret:true` 的 Item（含墓碑）；不含任何 Group | **关闭**；每台设备单独 opt-in（设置页开关，开启前 SHOULD 要求本机身份验证） |
+
+未启用 `k` 的设备 MUST：不发送任何 `secret:true` 记录；`digest` 中不带 `k`；不发送 `s:"k"` 的 `index`；收到的 `secret:true` 记录一律丢弃（`scope_disabled`）且不落盘。它本机已有的机密条目只留在本机（不同步）。
+
+`k` 记录的发送约束（MUST）：`secret:true` 的记录只能放在**定向**（`target_device_id ≠ ""`）的 `delta` 中，且只能发给**已知启用 `k` 的对端**。"已知"是内存状态 `peer_k[device_id]`：收到该设备带 `sc.k` 的 `digest` 或 `s:"k"` 的 `index` 时置真；收到它不带 `sc.k` 的 `digest`、它离开名册、`key_epoch` 变化或本机 App 重启时清除。MUST NOT 广播含 `secret:true` 记录的 `delta`。（组内所有成员都持有 `content_key`，定向并不是密码学隔离；它保证的是机密条目不会落到没有 opt-in 的诚实设备上。）
+
+**`secret` 不可变**：收到的记录若与本机同 `id` 记录的 `secret` 不同 → 丢弃该记录（`secret_changed`）。
+
+**跨 scope 移动**（把条目标为机密 / 取消机密 / 移入内置 `secret` 分组——凡是改变 `secret` 的操作）MUST 换 `id`：
+
+```
+r         = max(now_ms, old.rev + 1)
+tombstone = { id: old.id, rev: r, by: self, del: true, secret: old.secret, 其余清空 }   // 留在旧 scope
+created   = old 的副本，改写 { id: <新 UUID>, rev: r, by: self, gid: <目标分组>, secret: <新值> }  // 进入新 scope
+```
+
+`title` / `text` / `src` / `cat` / `ord` 原样复制（`cat` 仍是最初的创建时间）。移入内置 `secret` 分组时 `gid:"secret"`、`secret:true`；取消机密时 `gid` 为用户选择的目标分组（原 `gid` 为 `"secret"` 时默认 `"common"`）。这样每个 scope 的记录集自洽：没有启用 `k` 的设备看到的是"条目被删除"，而不是一条 `secret` 翻转的记录。只改 `gid` 而不改 `secret` 的移动是普通修改，不换 `id`。
+
+### 18.5 合并（LWW，normative）
+
+对收到的每条记录 `R`，按以下顺序处理，命中即停止：
+
+1. **合法性**：`R` 不合法（§18.3）→ 丢弃（`invalid`）。
+2. **scope**：`R` 是 `secret:true` 的 Item 且本机未启用 `k` → 丢弃（`scope_disabled`）。
+3. **未来时钟护栏**：`R.rev > now_ms + 600,000`（10 分钟）→ **忽略**（`future_rev`）：不合并、不落盘、不转发；之后它的 `rev` 进入窗口时再经 digest 流程取得。`R.rev = now_ms + 600,000` 被接受。
+4. **`secret` 不可变**：本机已有同 `id` 的 Item 且 `secret` 不同 → 丢弃（`secret_changed`）。
+5. **LWW**：本机没有该 `id` → 采用 `R`。否则比较版本，**字典序 `(rev, by)`**：`rev` 大者胜；`rev` 相等时 `by` 按 ASCII 字节序大者胜。`R` 胜 → 整条替换本机记录；否则保留本机记录。`(rev, by)` 完全相等视为同一版本，不做任何事。
+
+- 墓碑与 live 记录用同一规则比较：较新的墓碑删除较旧的编辑；较新的编辑**复活**较旧的墓碑。
+- Group 记录只走第 1、3、5 步。
+- 丢弃 / 忽略都是静默的（只进诊断计数），不提示用户、不回复发送方。
+- 合并是幂等、可交换、可结合的：同一批记录以任意顺序、任意次数应用，结果相同。
+
+### 18.6 归一化（normalization）
+
+归一化在**每次本机修改之后**与**每个收到的 batch 结束时**（§18.8.4）执行，顺序固定为 N1 → N2。N3 是读取时的视图函数。
+
+**N1 同组重复去重。** 在全部 live Item 中，`(secret, gid, text)` 三者都相同的条目互为重复（`gid` 取存储值，`text` 按 UTF-8 字节比较）。每组重复中 **`id` 字节序最小者保留**，其余每条 `L` 改写为墓碑：
+
+```
+{ id: L.id, rev: max(winner.rev, L.rev) + 1, by: PIN_SYSTEM_BY, del: true, secret: L.secret, 其余清空 }
+PIN_SYSTEM_BY = "00000000000000000000000000000000"
+```
+
+- 保留者只按 `id` 决定，与 `rev` 无关。`PIN_SYSTEM_BY` 不属于任何设备，且在 `rev` 相等时输给任何真实设备的写入。
+- 该墓碑是确定性的：看到同一对重复的所有设备算出**完全相同**的记录，因此不需要、也 MUST NOT 为它主动推送 `delta`；它和其他记录一样参与 digest / index / delta。
+- 不同 `gid`、不同 `secret`、或 `text` 字节不同（包括仅大小写或空白不同）的条目不是重复。墓碑不参与。
+- 本机创建条目前 SHOULD 先在 UI 上阻止同组重复；若仍产生重复，同样按 N1 处理。
+
+**N2 墓碑裁剪。** **每个 scope** 至多保留 `PIN_MAX_TOMBSTONES = 500` 条墓碑（scope `c` = Group 墓碑 + `secret:false` 的 Item 墓碑；scope `k` = `secret:true` 的 Item 墓碑）。超出时按 `(rev, by, id)` 字典序保留**最大**的 500 条，其余**直接删除记录**（不再出现在 digest / index 中）。裁剪只依赖记录集合本身，因此记录集相同的设备裁剪结果相同。MUST NOT 按本机时间或"墓碑年龄"裁剪。
+
+**N3 孤儿归属（有效分组）。** live Item 的**有效分组** `effective_gid`：`gid` 为 `"common"` / `"secret"` 时即 `gid`；否则若本机存在该 `id` 的 **live** Group 记录则为 `gid`；否则为 `"common"`。
+
+- 因此**分组墓碑把该组的条目归入"常用"**（不论条目是否机密），分组记录尚未到达的条目也先显示在"常用"。
+- N3 **不改写任何记录**：条目的 `rev` / `by` / `gid` 保持不变，digest 不变，不产生任何同步流量。若分组之后被更新的编辑复活，条目回到该分组。
+- 删除分组的设备只写分组墓碑，MUST NOT 为此改写组内条目。
+- 本机之后编辑某个孤儿条目时，MUST 把当时的有效分组写入 `gid`。
+- UI 一律按 `effective_gid` 展示与筛选。
+
+**收敛性**：§18.5 是标准的 LWW 寄存器集合；N1 产生的是普通 LWW 记录、N2 是记录集合的确定函数、N3 不改状态，因此任意两台 scope 配置相同的设备在交换完全部记录后状态逐字节一致（digest 相等）。
+
+### 18.7 Digest
+
+对一个 scope，取该 scope 的全部记录（live + 墓碑），每条生成一行：
+
+```
+<type> "\t" <id> "\t" <rev> "\t" <by> "\t" <del> "\n"
+```
+
+- `type`：Group 为 `g`，Item 为 `i`；`rev`：十进制、无前导零；`del`：`1` / `0`；分隔符是 TAB（0x09），**每行（含最后一行）以 `\n`（0x0A）结尾**。
+- 行按**字节序升序**排序后直接拼接。（`type` 与定长的 `id` 构成唯一前缀，因此等价于按 `(type, id)` 排序：全部 `g` 行在前。）
+- `h = b64u(SHA-256(拼接结果))`（43 字符，无 padding）；`n` = 行数。
+- 空 scope：`n = 0`，`h = b64u(SHA-256(""))` = `47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU`。
+- scope `c` 的行 = 全部 Group + `secret:false` 的 Item；scope `k` 的行 = `secret:true` 的 Item（没有 `g` 行）。内置分组没有记录，不产生行。
+- digest 只覆盖 `(type, id, rev, by, del)`；载荷由 `(rev, by)` 唯一确定（§18.3 写入规则）。两台设备某 scope 的 `(n, h)` 相等 ⇔ 该 scope 已一致。
+
+### 18.8 消息与同步流程
+
+每条 PinSync 消息是一个 JSON 对象，公共成员：`"v": 1`（PinSync 版本）、`"t"`（消息类型）。
+
+#### 18.8.1 `digest`
+
+```json
+{"v":1,"t":"digest","sc":{"c":{"n":5,"h":"rMcHwx4dZPrIrjzn68g9cxZ1VvKzvqTkpSkn8ffNNA4"},"k":{"n":3,"h":"MkoIRMw_nY-X-xubfVpOFRYHTXZaue5XvXBhm4BGSSw"}}}
+```
+
+`sc` MUST 含 `c`；**当且仅当**发送方启用了 `k` 时含 `k`。`digest` 恒为广播（`target_device_id:""`）。
+
+#### 18.8.2 `index`
+
+```json
+{"v":1,"t":"index","s":"c","g":[["<id>",<rev>,"<by>",0],…],"i":[["<id>",<rev>,"<by>",1],…]}
+```
+
+一个 scope 的全部记录的版本列表：每项是四元组 `[id, rev, by, del]`，`del` 为 `0` / `1`，SHOULD 按 `id` 排序。`s:"k"` 时 `g` MUST 为 `[]`。`index` 恒为定向，且**不切分**（上限内的单 scope index 恒小于 `PIN_MAX_MSG_BYTES`）。
+
+#### 18.8.3 `delta`
+
+```json
+{"v":1,"t":"delta","g":[<Group>…],"i":[<Item>…],"want":{"g":["<id>"…],"i":["<id>"…]},"more":false}
+```
+
+| 成员 | 说明 |
+|---|---|
+| `g` / `i` | 推送的完整记录（§18.3），可为空数组 |
+| `want` | 请求对方回发的记录 `id`；两个数组都 MUST 出现，可为空 |
+| `more` | `true` = 同一 batch 还有后续消息；batch 的最后一条为 `false` |
+
+#### 18.8.4 流程（normative）
+
+**触发广播 `digest`：**
+
+| # | 时机 |
+|---|---|
+| T1 | 连接建立：处理完 SSE `ready` 且已应用邮箱（§4.6-2）之后，随机延迟 0–5 s |
+| T2 | 保持连接期间每 30 分钟一次（±5 分钟抖动） |
+| T3 | 开启 / 关闭 PinSync 或 scope `k` 之后；应用 rekey（epoch 变化）之后 |
+| T4 | §18.10 的 429 退避结束时 |
+| T5 | 一个**定向** batch 改变了本机状态之后，防抖 5 s（让第三台设备得以拉取） |
+
+**本机修改的主动推送**：本机修改后防抖 1 s（连续修改最多合并 5 s），把变更的记录作为 `delta` 发出——scope `c` 的记录广播；scope `k` 的记录对每个 `peer_k` 为真且在线的对端各发一条定向 `delta`（没有这样的对端则不发，等待对方的 digest）。N1 合成的墓碑不主动推送（§18.6）。
+
+**响应：**
+
+1. **收到 `P` 的 `digest`**：更新 `peer_k[P]`。对双方都启用的每个 scope `s`（先 `c` 后 `k`）：`(n, h)` 与本机不同 → 随机延迟 0.5–3 s 后向 `P` 定向发送 `index(s)`；同一 `(P, s)` 30 s 内至多响应一次。相同则不回复。
+2. **收到 `P` 的 `index(s)`**（`s:"k"` 而本机未启用 `k` → 丢弃）：逐 `id` 比较版本，得到
+   - `push` = 本机该 scope 中 index 没有、或本机版本严格更新的记录；
+   - `want` = index 中本机没有、或 index 版本严格更新的 `id`（**排除** `rev > now_ms + 600,000` 的项，以及 §18.9 隔离区中同版本的墓碑）。
+
+   两者都为空则不回复；否则向 `P` 定向发送一个 `delta` batch（`push` 放 `g` / `i`，`want` 放第一条消息）。
+3. **收到 `P` 的 `delta`**：按 batch 应用（见下）。若 `want` 非空，向 `P` 定向回发本机持有的这些记录（`secret:true` 的记录仅当 `peer_k[P]` 为真）；**应答 `want` 的 `delta` 自身的 `want` MUST 为空**，因此一轮同步至多 4 跳：`digest → index → delta(+want) → delta`。
+
+**batch**：来自同一 `(sender_device_id, instance_id)` 的连续 `delta` 消息，直到（含）第一条 `more:false`；最后一条消息之后 30 s 仍未结束的 batch 视为结束。实现 MAY 逐条消息合并，但结果 MUST 等同于把整个 batch 的记录作为一个集合依次执行：§18.5 合并（含 §18.9 闸门）→ §18.6 归一化。所有消息都是幂等的：重复、乱序、丢失只影响效率，下一次 digest 会补齐。
+
+#### 18.8.5 切分
+
+单条消息的 `raw_bytes` MUST ≤ `PIN_MAX_MSG_BYTES`（**180,000 字节**；经 relay 时为 `min(180000, effective_max(text))`，§4.7）。超出的 `delta` 按"先 Group 后 Item"贪心切成多条消息，每条都是完整 JSON、可独立合并，除最后一条外 `more:true`，`want` 只出现在第一条。单条记录独自编码后就超过上限的（极端转义膨胀），该记录不同步，UI 标注「过大，未同步」。
+
+### 18.9 批量删除安全闸
+
+防止一台设备上的误操作、故障或恶意批量删除被静默复制到全组。对每个收到的 batch：
+
+```
+L = batch 应用前本机 live Item 的数量（两个 scope 合计，仅本机可见的）
+D = 其中会被该 batch 变成墓碑的数量（已通过 §18.5 第 1–5 步、确实胜出的墓碑）
+triggered = D > max(5, 25% × L)        // 整数实现：D > 5 且 100·D > 25·L
+```
+
+- 只统计 Item 的 live → 墓碑转变；Group 墓碑（条目只是归入"常用"）、输掉 LWW 的墓碑、对本机不存在或已是墓碑的 `id` 的墓碑都不计入。
+- **未触发**：照常合并。
+- **触发**：这 `D` 条墓碑进入**隔离区**（不合并）；batch 中的其余记录（编辑、新建、Group）照常合并。本机给出非阻塞提示「“{设备名}”删除了 {D} 条常驻条目，是否在本机也删除？」［删除］［保留］：
+  - ［删除］：把隔离的墓碑按 §18.5 合并（此时可能已输给更新的本机编辑）。
+  - ［保留］：对每条仍会胜出的隔离墓碑 `T`，把本机条目原样重写为 `rev = max(now_ms, T.rev + 1)`、`by = self` 并主动推送——该编辑复活墓碑，删除在全组被撤销。
+  - 用户决定之前：隔离区持久保存；与隔离区中**同版本**的墓碑再次到达时不重复计数、不重复提示；该 scope 的 digest 会持续不一致，这是预期行为。
+- 本机用户自己发起的批量删除不经过此闸（由本机 UI 自行确认）。
+
+### 18.10 速率限制与 429 退避
+
+- **发送上限**：每台设备每滚动 60 s 至多发送 **12** 条 PinSync 消息（三种类型合计；同一信封经 LAN 与 relay 双发计 1 条）。超出预算的 `digest` / `index` 直接丢弃（不排队）；`delta` 的后续切片 MAY 排队并在预算内匀速发出，断线或 epoch 变化时清空队列。
+- **429 退避**：经 relay 发送 PinSync 消息得到任何 `429`（含 `quota` 的任一 `limit`）→ MUST NOT 重发该信封；MUST 暂停**经 relay** 的全部 PinSync 发送至少 `max(120, Retry-After)` 秒；LAN 直连路径不受影响。退避结束后发送一次 `digest`（T4）。
+- PinSync 是后台流量：它的 `429` MUST NOT 触发 §11.1 的用户文案，也 MUST NOT 影响普通 clip 的发送；只在诊断区计数。其余错误码按 §11 处理（`409 stale_epoch` → 取邮箱后以新 epoch 发送一次 `digest`，不重发原消息）。
+- relay 的 `max_clips_per_min` / `max_bytes_per_day` 把 PinSync 与普通 clip 合并计量（relay 无法区分），上述上限与退避即为此而设。
+
+### 18.11 上限与常量
+
+| 常量 | 值 | 语义 |
+|---|---|---|
+| `PIN_MAX_ITEMS` | 400 | 本机可见的 live Item 总数（两个 scope 合计）。达到上限时 MUST 拒绝**本机新建**（提示「常驻条目已达上限 400」） |
+| `PIN_MAX_GROUPS` | 12 | live 自定义分组数（不含内置分组）。达到上限时拒绝本机新建 |
+| `PIN_MAX_TOMBSTONES` | 500 | **每个 scope** 的墓碑数，N2 确定性裁剪 |
+| `PIN_MAX_ITEM_TEXT_BYTES` | 65,536 | `text` 的 UTF-8 字节数（64 KiB） |
+| `PIN_MAX_TITLE_BYTES` / `PIN_MAX_GROUP_NAME_BYTES` / `PIN_MAX_SRC_BYTES` | 256 / 64 / 128 | |
+| `PIN_MAX_MSG_BYTES` | 180,000 | 单条 PinSync 消息的 `raw_bytes` |
+| `PIN_TEXT_BUCKETS` | 256, 1024, 4096, 16384, 65536, 262144 | 内层填充桶 |
+| `PIN_FUTURE_SKEW_MS` | 600,000 | 未来时钟护栏 |
+| `PIN_SYSTEM_BY` | 32 个 `0` | N1 合成墓碑的 `by` |
+| `PIN_RATE_MAX_PER_MIN` / `PIN_429_BACKOFF_SECONDS` | 12 / 120 | §18.10 |
+| `PIN_GATE_MIN_DELETES` / `PIN_GATE_PERCENT` | 5 / 25 | §18.9 |
+| `PIN_TTL_SECONDS` | 60 | 外层 `ttl_seconds` |
+
+`PIN_MAX_ITEMS` / `PIN_MAX_GROUPS` 是**写入端**限制：合并 MUST NOT 因超限丢弃记录（否则无法收敛）；两台设备并发新建导致合并后超限时，状态照常保留，超限期间各端禁止新建。
+
+### 18.12 被踢、离开与关闭时的本地处理
+
+- **被踢**（SSE `revoked` `{"reason":"kicked"}` 或任何请求返回 403 `revoked`）：在 §6.4 的清除之外，若本机启用了 scope `k`，MUST **删除本机全部 `secret:true` 的记录**（live 与墓碑，含其搜索索引、缩略 / 标题缓存与本地加密库中的副本），并把 `k` 的 opt-in 重置为关闭；清空隔离区与 `peer_k`。scope `c` 的记录保留为本机的常驻条目（保留 `rev` / `by`，重新配对后按 LWW 合并）。未启用 `k` 的设备上只存在于本机的机密条目不受影响。
+- 这是诚实客户端的尽力擦除，不是密码学保证（§17.1 R12）。owner 踢出设备时，UI SHOULD 提示「已同步到该设备的密钥条目应视为泄露，请尽快更换」。
+- **自行离开**（`left`）与**管理员关房**（`closed`）：不删除任何常驻条目；离开时 `k` 的 opt-in 重置为关闭。
+- **关闭 PinSync / 关闭 `k`**：停止相应 scope 的收发；本机记录原样保留；重新开启后发送 `digest`（T3），按 LWW 合并。
+- **epoch 变化**：清空 `peer_k` 与 `delta` 队列，应用 rekey 后发送 `digest`（T3）。旧 epoch 的 PinSync 信封按 §4.6-2 丢弃。
+
+### 18.13 `.pcvault` v1：加密导出 / 导入
+
+用口令加密的常驻条目备份文件，与同步组无关（可在未配对的设备间搬运）。**四端只允许这一种 `.pcvault` 格式**；其他容器（二进制头、不同的成员名）不是 `.pcvault` v1，MUST NOT 以该扩展名写出。
+
+**文件**：扩展名 `.pcvault`；内容是一个 UTF-8 JSON 对象（无 BOM），**恰好**以下 7 个成员：
+
+```json
+{"format":"pcvault","v":1,"kdf":"PBKDF2-SHA256","iterations":600000,"salt":"<b64u 16 B>","nonce":"<b64u 12 B>","payload":"<b64u>"}
+```
+
+**密钥与加密（normative）**：
+
+```
+P       = UTF-8( NFC(口令) )                    // Unicode NFC 规范化；不裁剪、不改大小写
+key     = PBKDF2-HMAC-SHA256(P, salt(16 B 原始字节), c = iterations, dkLen = 32)     // RFC 8018；kdf 标识符 "PBKDF2-SHA256"
+AAD     = ASCII "PCVAULT1"                      // 8 字节常量
+payload = AES-256-GCM(key, nonce(12 B), plaintext, AAD) = C ‖ tag16
+```
+
+- `v = 1` 即固定了 PBKDF2-HMAC-SHA256 + AES-256-GCM + 上述 AAD（文件里没有单独的算法成员）。`salt` 与 `iterations` 通过密钥派生被认证：改动任何一个都会得到不同的密钥，解密失败。
+- 写入端 MUST 使用 `iterations = 600000`，`salt`（16 B）与 `nonce`（12 B）每次导出由 CSPRNG 新生成；口令 MUST NOT 落盘或进入日志。
+- **明文**（UTF-8 JSON）：
+
+  ```json
+  {"v":1,"exported_at":<Unix 毫秒>,"sc":["c","k"],"g":[<Group>…],"i":[<Item>…]}
+  ```
+
+  记录格式同 §18.3（保留 `id` / `rev` / `by` / `cat`）。**只导出 live 记录**：墓碑与内置分组不导出。`sc` 是本文件覆盖的 scope：恒含 `"c"`；用户在导出时选择包含机密条目（SHOULD 要求本机身份验证）时才含 `"k"`。`sc` 不含 `"k"` 的文件 MUST NOT 含 `secret:true` 的条目。
+- **读取端（MUST，按序）**：文件 ≤ 96 MiB；是 JSON 对象且成员恰为上述 7 个（缺失 / 多余 → 拒绝）；`format == "pcvault"`、`v == 1`、`kdf == "PBKDF2-SHA256"`；`600000 ≤ iterations ≤ 10000000`（更低的迭代次数**在派生密钥之前**就拒绝）；`salt` / `nonce` / `payload` 是合法 b64u（§2），解码后分别为 16 / 12 / ≥ 16 字节；然后派生密钥并解密。GCM 认证失败统一提示「口令错误或文件已损坏」（不区分两者）。明文中不合法的记录、`del:true` 的记录、`sc` 未覆盖的 scope 的记录逐条跳过并计数。
+- **导入 = 用文件替换本机常驻库**（恢复备份的语义）。为了在已加入同步组的设备上也安全，替换 MUST 表达为**普通的本机写入**（§18.3 的 `rev` / `by` 规则），而不是原地覆盖。对文件 `sc` 覆盖的每个 scope：
+  1. 文件中的每条记录 `R`：本机已有同 `id` 且 `(rev, by)` 相同的记录 → 不动；本机同 `id` 记录的 `secret` 与 `R` 不同 → 跳过 `R` 并计数（`secret` 不可变）；否则写入 `R` 的载荷，`rev = max(now_ms, R.rev + 1, 本机记录.rev + 1)`、`by = self`（本机是墓碑时即恢复）。
+  2. 本机该 scope 中 `id` 不在文件里的每条 live 记录 → 写为墓碑（`rev = max(now_ms, old.rev + 1)`、`by = self`）。
+  3. 执行 §18.6 归一化；全部变更作为本机修改参与同步（§18.8.4）。
+
+  文件没有覆盖的 scope 保持原样（不含 `"k"` 的文件不会删除本机的机密条目）。文件中的 live Item 多于 `PIN_MAX_ITEMS` 或 Group 多于 `PIN_MAX_GROUPS` → MUST 整体拒绝，不做部分导入。导入前 UI MUST 显示将恢复与将删除的条数并要求确认；设备在同步组中时还要说明「删除会同步到其他设备」。导入不经过本机的 §18.9 闸门（那是用户确认过的本机操作），但其他设备收到这批删除时照常经过各自的闸门。未启用 `k` 的设备导入的机密条目只留在本机。
+
+**跨平台原语**（补充 §13）：
+
+| 原语 | Swift（macOS / iOS） | C# / .NET Framework 4.8 | Android API 26 | Go 1.22 |
+|---|---|---|---|---|
+| PBKDF2-HMAC-SHA256 | CommonCrypto `CCKeyDerivationPBKDF`（`kCCPBKDF2` + `kCCPRFHmacAlgSHA256`；CryptoKit 无 PBKDF2） | `new Rfc2898DeriveBytes(pwBytes, salt, 600000, HashAlgorithmName.SHA256)`（4.7.2+；先 NFC 再取 UTF-8 `byte[]`） | `SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")` + `PBEKeySpec(char[], salt, 600000, 256)`（先 NFC；该实现按 UTF-8 编码 `char[]`，以向量 V3 验证） | 手写（`crypto/pbkdf2` 需 Go 1.24；参考实现见 `relay/internal/pinsync`） |
+| NFC | `precomposedStringWithCanonicalMapping` | `string.Normalize(NormalizationForm.FormC)` | `java.text.Normalizer.normalize(s, Form.NFC)` | —（参考实现接收已规范化的字节） |
+| AES-256-GCM + AAD | 同 §13 | 同 §13 | 同 §13 | 同 §13 |
+
+### 18.14 测试向量（`spec/pin-sync-vectors.json`）
+
+PinSync 的规范向量在 **`spec/pin-sync-vectors.json`**（schema `polaclip-pinsync-vectors/1`），由 Go 参考实现 `relay/internal/pinsync` 生成并校验（`go test ./internal/pinsync`；`-run TestVectors -update` 重新生成）。**四端 MUST 在单元测试中读取该文件并逐项比对**，不得各自抄写期望值。
+
+| 文件成员 | 覆盖 | 逐字节一致的输出 |
+|---|---|---|
+| `digest`（D1–D6） | `c` / `k` 的空、非空、含墓碑 | `lines`、`canonical`、`n`、`h` |
+| `merge`（M1–M15） | `rev` 胜出；`rev` 相等时 `by` 胜出；同版本无操作；墓碑胜旧编辑；新编辑复活旧墓碑；Group LWW；未来时钟护栏（`+600000` 接受 / `+600001` 忽略）；`k` 关闭时丢弃；`secret` 不可变；逐条丢弃不合法记录 | `expect`、`drops` |
+| `orphan`（O1） | 分组墓碑 → 条目有效分组为 `common`（记录不改写）；分组复活后归位 | `effective`、`digests` |
+| `scope_move`（X1–X3） | `c → k`、`k → c` 换 `id` + 旧 `id` 墓碑；写入端时钟落后时 `rev = old.rev + 1` | 两条记录、移动前后两个 scope 的 digest |
+| `dedup`（U1–U3） | 同组同文去重：较大 `id` 成墓碑、`rev = max + 1`、`by = PIN_SYSTEM_BY`；三重重复；不同 `gid` / 文本字节 / scope 不算重复 | `expect`、`synthesized` |
+| `tombstone_gc`（T1–T3） | 每 scope 500 条：裁掉 `(rev, by, id)` 最小者；全同 `(rev, by)` 时按 `id`；恰好 500 不裁 | 被裁 `id`、裁剪前后 digest |
+| `bulk_gate` | 22 行 `(L, D) → triggered` 真值表；B1 触发（墓碑隔离、其余照常合并）、B2 低于阈值、B3 只计实际胜出的删除 | `triggered`、`quarantined`、`expect` |
+| `wire` | 三种消息体的参考编码、内层 header、桶大小；用 §14 K2 加密的两条完整信封（广播 / 定向） | `header_json`、`aad`、`ciphertext`、`inner_padded_len`（消息体成员顺序不作要求） |
+| `pcvault` | **精确 600,000 次迭代**的完整文件（含非 ASCII 口令与 NFD 输入）；`iterations = 1` / `4096` 的 PBKDF2 原语向量（仅用于快速单测，文件读取端仍 MUST 拒绝 `iterations < 600000`）；N1–N9 负向（错口令、未做 NFC、密文翻转、迭代数被改、迭代数过低、`v = 2`、多余成员、带 padding 的 b64、其他成员名） | `key_hex`、`aad`、`file`、解密出的 `plaintext` |
+
+relay 侧的行为由 `relay/cmd/polaclip-relay/pinsync_test.go` 固定：PinSync 形态的信封实时送达在线对端，且**从不**出现在 `/api/history`、`GET /api/clip`、`/api/history/{id}/raw` 与 catch-up 中；超过 history 容量的 PinSync 突发不会挤掉真实历史。
+
+### 18.15 残余风险（并入 §17.1 R11–R13）
+
+- **元数据**：relay 可见 PinSync 流量的时间、定向关系与按桶取整的大小，看不到任何明文（§1.3）。
+- **墓碑裁剪后的复活**：某设备离线期间，组内对同一 scope 产生了超过 500 条更新的墓碑，它持有的旧 live 记录在上线后会把已删除的条目带回（对应墓碑已被 N2 裁掉）。用户可再次删除；v1 不为此保留无限墓碑。
+- **被踢设备与机密条目**：scope `k` 的擦除依赖被踢设备在线且诚实；已同步出去的机密无法收回。
+- **组内信任**：任何当前成员都能以任意 `by` 写入记录（同 R3），并能让自己被标记为启用 `k`；PinSync 不提供成员间的访问控制，批量删除闸（§18.9）只防误操作级别的破坏。
+- **时钟**：`rev` 取自各设备校正后的时钟；时钟快于他人（≤ 10 分钟）的设备在并发编辑中更容易胜出，超过 10 分钟的写入在追上之前被其他设备忽略。

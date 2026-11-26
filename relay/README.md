@@ -150,3 +150,22 @@ the spec text and is the shared conformance file for every client:
 `internal/v3proto` asserts all 87 §14 vectors plus the tamper / negative cases,
 and the relay tests replay R10–R13 and E8/R3 over HTTP (with and without
 `-base-path`).
+
+### PinSync v1 (PROTOCOL_V3.md §18)
+
+PinSync (pinboard sync) needs **no relay code**: its messages are ordinary v3
+envelopes (`meta_kind:"text"`, `ephemeral:true`, `ttl_seconds:60`, inner
+`kind:"pin"`), so the relay forwards them live and never stores them.
+
+- `cmd/polaclip-relay/pinsync_test.go` locks that in: a PinSync-shaped clip
+  reaches online peers over SSE and never shows up in `/api/history`,
+  `GET /api/clip`, `/api/history/{id}/raw` or catch-up, in both profiles.
+- `internal/pinsync` is the Go reference implementation of the client-side
+  rules (digest, LWW merge, normalization, bulk-delete gate, `.pcvault`). It is
+  not linked into the relay binary; it generates and verifies
+  `../spec/pin-sync-vectors.json`, the conformance file for the four clients:
+
+```sh
+go test ./internal/pinsync                              # verify the committed vectors
+go test ./internal/pinsync -run 'TestVectors$' -update  # regenerate after a spec change
+```
