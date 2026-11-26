@@ -33,23 +33,35 @@ struct PinSyncSettings: View {
     @ObservedObject var access: PinboardAccess
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Toggle("同步常驻库密钥", isOn: Binding(get: { sync.syncSecrets }, set: { enabled in
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: Binding(get: { sync.syncSecrets }, set: { enabled in
                 if !enabled { sync.setSecrets(false); return }
                 Task {
                     if await access.authorize(reason: "在此设备上开启常驻库密钥同步", fresh: true) == .authorized {
                         sync.setSecrets(true)
                     }
                 }
-            }))
-            Text("仅发送给同组中也开启此选项的设备。开启后，若本机被移出同步组，将清除本机常驻库中的密钥。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("同步常驻库密钥")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(PolaTheme.ink)
+                    Text("被移出同步组时将清除本机常驻库密钥。")
+                        .font(.caption2)
+                        .foregroundStyle(PolaTheme.ochre)
+                }
+            }
+            .tint(PolaTheme.coral)
+
             if !sync.oversized.isEmpty {
-                Text("\(sync.oversized.count) 条记录过大，未同步。").font(.caption)
+                Text("\(sync.oversized.count) 条记录过大，未同步。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
-        .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
     }
 }

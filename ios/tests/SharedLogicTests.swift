@@ -9,11 +9,33 @@ struct SharedLogicTests {
     func run() -> Suite {
         // ---- secrets + fixed masking
         let secrets = ["sk-abcdEFGH1234567890abcd", "password: hunter2!x", "ghp_" + String(repeating: "a1", count: 18),
-                       "AKIAABCDEFGHIJKLMNOP", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijkl", "Zx9Kq2Lm8Np4Rt6Vw1Yb3"]
+                       "AKIAABCDEFGHIJKLMNOP", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijkl", "Zx9Kq2Lm8Np4Rt6Vw1Yb3",
+                       "Ab1!cd2@", "P@ssw0rd99", "Xk9#mP2$vL4&nQ8!", "M7_kQ2!zP9#wR4@x"]
         for sec in secrets { s.check(PolaClipSecurity.looksSecret(sec) && PolaClipSecurity.displayText(sec) == PolaClipSecurity.fullMask, "secret masked: \(sec.prefix(6))…") }
         s.eq(PolaClipSecurity.fullMask, "CONFIDENTIAL · ••••••••", "mask text")
-        s.check(!PolaClipSecurity.looksSecret("hello world this is text") && !PolaClipSecurity.looksSecret("https://example.com/a1b2c3d4e5f6g7h8i9"),
-                "plain text / links are not secrets")
+        let nonSecrets = [
+            "hello world this is text",
+            "https://example.com/a1b2c3d4e5f6g7h8i9",
+            "https://example.com/Ab1!cd2@",
+            "www.Example1-Test.com/Ab1!",
+            "/Users/xin/Foo1!bar",
+            "C:\\Users\\Admin\\Pass1!word",
+            "src/App_v1!Test.swift",
+            "AppIcon_v2-1024.png",
+            "PolaClip_v1-RC2.swift",
+            "Release_2026-11.json",
+            "v1.2.3-RC1",
+            "V2.0.1+build.6",
+            "1.0.0-Beta.1",
+            "Ab1!c2", // 6 chars (< 8)
+            "Abcd1234", // missing symbol
+            "abcd1234!", // missing uppercase
+            "ABCD1234!", // missing lowercase
+            "Abcd!@#$", // missing digit
+        ]
+        for plain in nonSecrets {
+            s.check(!PolaClipSecurity.looksSecret(plain), "non-secret not falsely masked: \(plain)")
+        }
 
         // ---- MarkdownStripper (parity with Android MarkdownStripper.java)
         s.eq(PolaClipMarkdownStripper.strip("### 标题\n**加粗** 与 `code_var` 和 [链接](https://example.com)"), "标题\n加粗 与 code_var 和 链接", "strip markdown")

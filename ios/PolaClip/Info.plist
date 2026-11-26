@@ -48,6 +48,8 @@
 	<string>PolaClip uses Face ID to copy or reveal confidential cards.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>PolaClip finds and connects to your own PolaClip hosts on the local network (end-to-end encrypted).</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>PolaClip reads your latest screenshot only when you turn on automatic screenshot collection or run the screenshot shortcut.</string>
 	<key>PolaClipAppIdentifierPrefix</key>
 	<string>$(AppIdentifierPrefix)</string>
 	<key>UIApplicationSceneManifest</key>

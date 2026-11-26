@@ -36,23 +36,46 @@ final class PolaClipSyncClient: ObservableObject {
         let kind: String
         let text: String?
         let mime: String?
-        /// Decrypted image bytes (memory only, never written to the App Group).
+        /// Decrypted image bytes (memory or app-private Caches LRU, never written to the App Group).
         let imageData: Data?
         /// `b64u(SHA-256(raw))` from the encrypted inner header (§4.3).
         let hash: String?
         let device: String
         let device_id: String?
         let platform: String?
+        let receivedAt: Date
+        let remoteURL: URL?
+
+        init(id: Int64, kind: String, text: String?, mime: String?, imageData: Data?, hash: String?,
+             device: String, device_id: String?, platform: String?, receivedAt: Date = Date(), remoteURL: URL? = nil) {
+            self.id = id
+            self.kind = kind
+            self.text = text
+            self.mime = mime
+            self.imageData = imageData
+            self.hash = hash
+            self.device = device
+            self.device_id = device_id
+            self.platform = platform
+            self.receivedAt = receivedAt
+            self.remoteURL = remoteURL
+        }
 
         var isOneTime: Bool { kind.lowercased() == "otp" }
         var isImage: Bool { kind == "image" }
     }
 
+    enum ImageLoadResult: Equatable {
+        case ready(Data)
+        case expired
+    }
+
     enum SyncError: LocalizedError, Equatable {
-        case secretBlocked, notPaired, rejected(String)
+        case secretBlocked, outboundPaused, notPaired, rejected(String)
         var errorDescription: String? {
             switch self {
             case .secretBlocked: return "密钥类内容默认不同步（可在设置「剪贴与隐私」开启）"
+            case .outboundPaused: return "已暂停将本机复制同步到其他设备（可在设置「剪贴与隐私」开启）"
             case .notPaired: return "尚未加入同步组，请在电脑上打开「添加设备」后扫码配对"
             case .rejected(let m): return m
             }
@@ -61,7 +84,11 @@ final class PolaClipSyncClient: ObservableObject {
 
     static let deviceName = "iPhone"
     static let otpDefaultTTL: TimeInterval = 60
+    /// Temporary relay image retention window (10 minutes).
+    static let temporaryImageTTL: TimeInterval = 10 * 60
+    static let expiredImageNotice = "这张临时图片已过期，已自动移出列表"
     static let syncSecretsKey = "syncSecrets"
+    static let outboundSyncEnabledKey = "outboundSyncEnabled"
     static let stripMarkdownKey = "stripMarkdown"
     static let deviceNameKey = "customDeviceName"
     static let userRelayKey = "v3.defaultRelayURL"
@@ -80,6 +107,7 @@ final class PolaClipSyncClient: ObservableObject {
     @Published var joinResult: String?
 
     private let defaults: UserDefaults
+    private let imageCache = PrivateImageLRUCache()
     private var otpBurnTask: Task<Void, Never>?
     private var nextClipID: Int64 = 1
     private var bag: Set<AnyCancellable> = []
@@ -92,6 +120,7 @@ final class PolaClipSyncClient: ObservableObject {
                               legacyKeychainWipe: { PolaClipKeychain.wipeLegacyV2() })
         authProblem = engine.stopReason
         wire()
+        restoreCachedImagesOnLaunch()
     }
 
     private func wire() {
@@ -171,6 +200,15 @@ final class PolaClipSyncClient: ObservableObject {
         set { defaults.set(newValue, forKey: Self.syncSecretsKey); objectWillChange.send() }
     }
 
+    /// Pause outbound pushes from this iPhone without leaving the sync group or deleting keys (default on).
+    var outboundSyncEnabled: Bool {
+        get {
+            if defaults.object(forKey: Self.outboundSyncEnabledKey) == nil { return true }
+            return defaults.bool(forKey: Self.outboundSyncEnabledKey)
+        }
+        set { defaults.set(newValue, forKey: Self.outboundSyncEnabledKey); objectWillChange.send() }
+    }
+
     /// Strip Markdown formatting by default on copy (1:1 parity with Android `22a366b`).
     var stripMarkdown: Bool {
         get {
@@ -183,6 +221,7 @@ final class PolaClipSyncClient: ObservableObject {
     // MARK: - Lifecycle
 
     func start() {
+        _ = pruneExpiredImages()
         engine.start()
         guard pathMonitor == nil else { return }
         let m = NWPathMonitor()
@@ -200,7 +239,11 @@ final class PolaClipSyncClient: ObservableObject {
     func join(_ target: V3SyncEngine.JoinTarget) {
         engine.deviceName = displayDeviceName
         engine.join(target) { [weak self] ok, msg in
-            if ok { self?.clips.removeAll(); self?.start() }
+            if ok {
+                self?.clips.removeAll()
+                self?.imageCache.clearAll()
+                self?.start()
+            }
             self?.joinResult = msg
         }
     }
@@ -211,19 +254,57 @@ final class PolaClipSyncClient: ObservableObject {
     func unpair() {
         Task { await engine.leave() }
         clips.removeAll()
+        imageCache.clearAll()
         burnOTP()
     }
 
     // MARK: - Inbound
 
+    private func restoreCachedImagesOnLaunch() {
+        let now = Date()
+        let entries = imageCache.loadValidEntries(now: now, temporaryTTL: Self.temporaryImageTTL)
+        guard !entries.isEmpty else { return }
+        var restored: [Clip] = []
+        for entry in entries {
+            let clip = Clip(
+                id: nextClipID,
+                kind: "image",
+                text: nil,
+                mime: entry.mime,
+                imageData: nil,
+                hash: entry.hash,
+                device: entry.device,
+                device_id: entry.deviceID,
+                platform: entry.platform,
+                receivedAt: entry.receivedAt
+            )
+            nextClipID += 1
+            restored.append(clip)
+        }
+        clips = restored
+    }
+
     private func ingest(kind: String, text: String?, image: Data?, mime: String?, sender: V3SyncEngine.Sender) {
+        let now = Date()
         let hash = V3.b64u(V3.sha256(image ?? Data((text ?? "").utf8)))
         let linkish = text.map { t in
             let s = t.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             return !s.contains(" ") && (s.hasPrefix("http://") || s.hasPrefix("https://"))
         } ?? false
+        if let image, !image.isEmpty {
+            imageCache.store(
+                hash: hash,
+                data: image,
+                mime: mime,
+                device: sender.name,
+                deviceID: sender.deviceID,
+                platform: sender.platform,
+                receivedAt: now
+            )
+        }
         let clip = Clip(id: nextClipID, kind: image != nil ? "image" : (linkish ? "link" : kind), text: text, mime: mime,
-                        imageData: image, hash: hash, device: sender.name, device_id: sender.deviceID, platform: sender.platform)
+                        imageData: image, hash: hash, device: sender.name, device_id: sender.deviceID, platform: sender.platform,
+                        receivedAt: now)
         nextClipID += 1
         clips.insert(clip, at: 0)
         clips = Array(clips.prefix(80))
@@ -265,6 +346,7 @@ final class PolaClipSyncClient: ObservableObject {
 
     /// `kind`: "text" | "link" | "image" (links travel as inner `text`, §4.3).
     func send(text: String, kind: String = "text", targetDevice: Device? = nil, data: Data? = nil, lanOnly: Bool = false) async throws {
+        guard outboundSyncEnabled else { throw SyncError.outboundPaused }
         if kind != "image", PolaClipSecurity.looksSecret(text), !syncSecrets { throw SyncError.secretBlocked }
         guard engine.isPaired else { throw SyncError.notPaired }
         engine.lastActionMessage = nil
@@ -290,16 +372,80 @@ final class PolaClipSyncClient: ObservableObject {
 
     // MARK: - Images & pasteboard
 
-    func imageData(for clip: Clip) async -> Data? { clip.imageData }
+    func imageData(for clip: Clip) async -> Data? {
+        switch await resolveImage(for: clip) {
+        case .ready(let data): return data
+        case .expired: return nil
+        }
+    }
+
+    /// Resolves image bytes from memory, app-private LRU cache, or remote URL; reports `.expired` on 404 or missing expired temporary image.
+    func resolveImage(for clip: Clip) async -> ImageLoadResult {
+        if let mem = clip.imageData, !mem.isEmpty {
+            if let hash = clip.hash { imageCache.touch(hash: hash) }
+            return .ready(mem)
+        }
+        if let hash = clip.hash, let cached = imageCache.read(hash: hash) {
+            return .ready(cached)
+        }
+        if let url = clip.remoteURL {
+            do {
+                let (data, resp) = try await URLSession.shared.data(from: url)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if code == 200, !data.isEmpty {
+                    let hash = clip.hash ?? V3.b64u(V3.sha256(data))
+                    imageCache.store(hash: hash, data: data, mime: clip.mime, device: clip.device,
+                                     deviceID: clip.device_id, platform: clip.platform, receivedAt: clip.receivedAt)
+                    return .ready(data)
+                }
+                if code == 404 || code == 410 {
+                    return .expired
+                }
+            } catch {
+                if Date().timeIntervalSince(clip.receivedAt) >= Self.temporaryImageTTL {
+                    return .expired
+                }
+            }
+        }
+        return .expired
+    }
+
+    /// Removes a clip (e.g. an expired temporary image) from the live list and cache index.
+    func removeClip(id: Int64) {
+        if let idx = clips.firstIndex(where: { $0.id == id }) {
+            let removed = clips.remove(at: idx)
+            if let hash = removed.hash {
+                imageCache.remove(hash: hash)
+            }
+        }
+    }
+
+    /// Prunes expired image shells that have neither in-memory bytes nor a local cached file.
+    @discardableResult
+    func pruneExpiredImages(now: Date = Date()) -> Int {
+        var removedCount = 0
+        clips.removeAll { clip in
+            guard clip.isImage else { return false }
+            if let d = clip.imageData, !d.isEmpty { return false }
+            if let h = clip.hash, imageCache.hasFile(hash: h) { return false }
+            if now.timeIntervalSince(clip.receivedAt) >= Self.temporaryImageTTL || clip.remoteURL == nil {
+                removedCount += 1
+                if let h = clip.hash { imageCache.remove(hash: h) }
+                return true
+            }
+            return false
+        }
+        return removedCount
+    }
 
     /// Every write is `localOnly` (never handed to Universal Clipboard); secrets additionally expire after 60 s
-    /// and are never altered by Markdown stripping.
-    func copyToPasteboard(_ clip: Clip, raw: Bool = false) async {
+    /// and are never altered by Markdown stripping unless the user explicitly unmasked this clip as non-secret.
+    func copyToPasteboard(_ clip: Clip, raw: Bool = false, unmasked: Bool = false) async {
         if let text = clip.text {
-            let isSecret = PolaClipSecurity.looksSecret(text)
+            let isSecret = !unmasked && PolaClipSecurity.looksSecret(text)
             let outText = (!raw && stripMarkdown && !isSecret) ? PolaClipMarkdownStripper.strip(text) : text
             Self.writePasteboard(text: outText, expiresAfter: isSecret ? PolaClipSecurity.sensitivePasteboardTTL : nil)
-        } else if clip.isImage, let data = clip.imageData {
+        } else if clip.isImage, let data = await imageData(for: clip) {
             UIPasteboard.general.setItems([[clip.mime ?? UTType.png.identifier: data]], options: [.localOnly: true])
         }
     }
@@ -335,4 +481,165 @@ final class PolaClipSyncClient: ObservableObject {
         ]
     }
     #endif
+}
+
+/// Lightweight app-private LRU image cache (~20 images / 30 MB).
+/// Lives exclusively inside the host app's own `Library/Caches/PolaClipRecentImages`
+/// (excluded from backups, NEVER in the App Group container, invisible to `PolaClipKeyboard`).
+private final class PrivateImageLRUCache {
+    struct Entry: Codable {
+        let hash: String
+        let fileName: String
+        let mime: String?
+        let device: String
+        let deviceID: String?
+        let platform: String?
+        let receivedAt: Date
+        var lastAccessAt: Date
+        let byteSize: Int
+    }
+
+    private let maxCount = 20
+    private let maxTotalBytes = 30 * 1024 * 1024
+    private let fm = FileManager.default
+    private let dirURL: URL
+    private let indexURL: URL
+    private var entries: [Entry] = []
+
+    init() {
+        let base = fm.urls(for: .cachesDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
+        dirURL = base.appendingPathComponent("PolaClipRecentImages", isDirectory: true)
+        indexURL = dirURL.appendingPathComponent("index.json")
+        ensureDirectory()
+        entries = loadIndex()
+    }
+
+    func loadValidEntries(now: Date, temporaryTTL: TimeInterval) -> [Entry] {
+        var changed = false
+        var valid: [Entry] = []
+        for entry in entries {
+            let fileURL = dirURL.appendingPathComponent(entry.fileName)
+            if fm.fileExists(atPath: fileURL.path) {
+                valid.append(entry)
+            } else {
+                // Missing local cache file (e.g. OS purged Caches): prune expired zombie shells immediately.
+                if now.timeIntervalSince(entry.receivedAt) >= temporaryTTL {
+                    changed = true
+                } else {
+                    changed = true
+                }
+            }
+        }
+        entries = valid.sorted { $0.receivedAt > $1.receivedAt }
+        if changed { saveIndex() }
+        return entries
+    }
+
+    func store(hash: String, data: Data, mime: String?, device: String, deviceID: String?, platform: String?, receivedAt: Date) {
+        guard !data.isEmpty, data.count <= maxTotalBytes else { return }
+        ensureDirectory()
+        let fileName = safeFileName(for: hash)
+        let fileURL = dirURL.appendingPathComponent(fileName)
+        do {
+            try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            excludeFromBackup(fileURL)
+        } catch {
+            return
+        }
+        entries.removeAll { $0.hash == hash }
+        entries.insert(Entry(
+            hash: hash,
+            fileName: fileName,
+            mime: mime,
+            device: device,
+            deviceID: deviceID,
+            platform: platform,
+            receivedAt: receivedAt,
+            lastAccessAt: Date(),
+            byteSize: data.count
+        ), at: 0)
+        evictIfNeeded()
+        saveIndex()
+    }
+
+    func read(hash: String) -> Data? {
+        guard let idx = entries.firstIndex(where: { $0.hash == hash }) else { return nil }
+        let fileURL = dirURL.appendingPathComponent(entries[idx].fileName)
+        guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else {
+            entries.remove(at: idx)
+            saveIndex()
+            return nil
+        }
+        entries[idx].lastAccessAt = Date()
+        saveIndex()
+        return data
+    }
+
+    func hasFile(hash: String) -> Bool {
+        guard let entry = entries.first(where: { $0.hash == hash }) else { return false }
+        return fm.fileExists(atPath: dirURL.appendingPathComponent(entry.fileName).path)
+    }
+
+    func touch(hash: String) {
+        guard let idx = entries.firstIndex(where: { $0.hash == hash }) else { return }
+        entries[idx].lastAccessAt = Date()
+        saveIndex()
+    }
+
+    func remove(hash: String) {
+        let matching = entries.filter { $0.hash == hash }
+        for e in matching {
+            try? fm.removeItem(at: dirURL.appendingPathComponent(e.fileName))
+        }
+        entries.removeAll { $0.hash == hash }
+        saveIndex()
+    }
+
+    func clearAll() {
+        entries.removeAll()
+        try? fm.removeItem(at: dirURL)
+        ensureDirectory()
+    }
+
+    private func evictIfNeeded() {
+        var total = entries.reduce(0) { $0 + $1.byteSize }
+        while entries.count > maxCount || total > maxTotalBytes {
+            guard let victimIdx = entries.indices.min(by: { entries[$0].lastAccessAt < entries[$1].lastAccessAt }) else { break }
+            let victim = entries.remove(at: victimIdx)
+            total -= victim.byteSize
+            try? fm.removeItem(at: dirURL.appendingPathComponent(victim.fileName))
+        }
+    }
+
+    private func safeFileName(for hash: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        let cleaned = String(hash.unicodeScalars.filter { allowed.contains($0) }.prefix(48))
+        return (cleaned.isEmpty ? UUID().uuidString : cleaned) + ".img"
+    }
+
+    private func ensureDirectory() {
+        if !fm.fileExists(atPath: dirURL.path) {
+            try? fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        }
+        excludeFromBackup(dirURL)
+    }
+
+    private func excludeFromBackup(_ url: URL) {
+        var mutable = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? mutable.setResourceValues(values)
+    }
+
+    private func loadIndex() -> [Entry] {
+        guard let data = try? Data(contentsOf: indexURL),
+              let decoded = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
+        return decoded
+    }
+
+    private func saveIndex() {
+        guard let data = try? JSONEncoder().encode(entries) else { return }
+        try? data.write(to: indexURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        excludeFromBackup(indexURL)
+    }
 }

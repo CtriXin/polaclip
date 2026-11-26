@@ -961,12 +961,11 @@ struct PinboardPrivacyCard: View {
                 ForEach(PinboardAuthMode.allCases) { mode in
                     PinOptionRow(title: mode.title, selected: access.mode == mode) { access.mode = mode }
                 }
-                Text(access.mode.detail)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Text(authHint)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(access.capability == .none ? PolaTheme.ochre : .secondary)
+                if access.capability == .none {
+                    Text(authHint)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(PolaTheme.ochre)
+                }
             }
 
             Divider()
@@ -980,11 +979,8 @@ struct PinboardPrivacyCard: View {
                         if policy == .keep { store.retentionPolicy = .keep } else if policy != store.retentionPolicy { pendingPolicy = policy }
                     }
                 }
-                Text(store.retentionPolicy.detail)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
                 if store.retentionPolicy != .keep {
-                    Text("自动清空无法恢复；需要长期保留的条目请先在「高级与设备」导出 .pcvault 加密备份。")
+                    Text("自动清空无法恢复；重要条目请先在「高级与关于」导出 .pcvault。")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(PolaTheme.ochre)
                 }
@@ -1198,7 +1194,7 @@ struct PinboardVaultCard: View {
                     .foregroundStyle(statusIsError ? .red : PolaTheme.emerald)
             }
 
-            Text("常驻库只存在主 App 沙盒里（不进 App Group、不进 iCloud / 电脑备份），密钥在本机 Keychain 且不随备份迁移。换机或重装前请先导出 .pcvault。")
+            Text("仅存本机沙盒与 Keychain（不进 iCloud / 键盘）；换机前请先导出 .pcvault。")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 

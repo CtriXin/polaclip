@@ -1,11 +1,34 @@
 import SwiftUI
 import UIKit
 
-/// What the feed list shows: the live (in-memory) feed, one 常驻库 group, or the feed narrowed to a platform.
+/// What the feed list shows: the live (in-memory) feed, one 常驻库 group, or the feed narrowed to a platform / device.
 private enum FeedFilter: Hashable {
     case all
     case pin(String)
     case platform(String)
+    case device(String)
+}
+
+private enum BottomTab: CaseIterable, Identifiable {
+    case all
+    case common
+    case secret
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .common: return "常用"
+        case .secret: return "密钥"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .all: return "tray.full.fill"
+        case .common: return "pin.fill"
+        case .secret: return "lock.shield.fill"
+        }
+    }
 }
 
 private enum PinSheet: Identifiable {
@@ -33,6 +56,7 @@ private extension View {
 }
 
 struct PolaroidFeedView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var sync: PolaClipSyncClient
     /// 常驻库: the persistent, encrypted pinboard (main app only).
     @EnvironmentObject private var pinboard: PinboardStore
@@ -40,6 +64,8 @@ struct PolaroidFeedView: View {
     @StateObject private var pip = PolaClipPiPController()
 
     @State private var filter: FeedFilter = PolaroidFeedView.launchFilter
+    @State private var lastFeedFilter: FeedFilter = .all
+    @State private var selectedCommonGroupID: String = PinboardIDs.common
     @State private var pinSheet: PinSheet?
     @State private var copiedPin: String?
     @State private var pinAfterDetail: PolaClipSyncClient.Clip?
@@ -48,6 +74,10 @@ struct PolaroidFeedView: View {
     @State private var target: PolaClipSyncClient.Device?
     @State private var copied: Int64?
     @State private var revealed: Set<Int64> = []
+    /// Session-only allow-list for feed cards the user explicitly marked as "not a password".
+    @State private var notSecretKeys: Set<String> = []
+    /// Image clip IDs currently fading out after expiring past temporary retention.
+    @State private var expiredClipIDs: Set<Int64> = []
     @State private var sendStatus: String?
     @State private var sendIsError = false
     @State private var statusClearTask: Task<Void, Never>?
@@ -83,10 +113,22 @@ struct PolaroidFeedView: View {
         ("iPhone", "iphone", ["ios"]),
     ]
 
-    /// Identity of a feed card for the local "dismiss" list (content hash, else its id).
+    /// Identity of a feed card for local dismiss / session unmask lists (content hash, else its id).
     private static func clipKey(_ clip: PolaClipSyncClient.Clip) -> String {
         if let h = clip.hash, !h.isEmpty { return "h:\(h)" }
         return "id:\(clip.id)"
+    }
+
+    /// True if this feed card should currently be treated as a masked secret.
+    private func isClipSecret(_ clip: PolaClipSyncClient.Clip) -> Bool {
+        Self.looksSecret(clip.text) && !notSecretKeys.contains(Self.clipKey(clip))
+    }
+
+    private var activeBottomTab: BottomTab {
+        if case .pin(let gid) = filter {
+            return gid == PinboardIDs.secret ? .secret : .common
+        }
+        return .all
     }
 
     private var activeClips: [PolaClipSyncClient.Clip] {
@@ -95,13 +137,20 @@ struct PolaroidFeedView: View {
 
     private var visibleClips: [PolaClipSyncClient.Clip] {
         var list = activeClips
-        if case .platform(let label) = filter, let platforms = platformFilters.first(where: { $0.label == label })?.platforms {
-            list = list.filter { platforms.contains(($0.platform ?? "").lowercased()) }
+        switch filter {
+        case .platform(let label):
+            if let platforms = platformFilters.first(where: { $0.label == label })?.platforms {
+                list = list.filter { platforms.contains(($0.platform ?? "").lowercased()) }
+            }
+        case .device(let deviceName):
+            list = list.filter { $0.device == deviceName }
+        case .all, .pin:
+            break
         }
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if !q.isEmpty {
             list = list.filter { clip in
-                if Self.looksSecret(clip.text) {
+                if isClipSecret(clip) {
                     // Never allow searching inside secret payloads.
                     return clip.device.lowercased().contains(q)
                 }
@@ -118,14 +167,25 @@ struct PolaroidFeedView: View {
         return activeClips.filter { platforms.contains(($0.platform ?? "").lowercased()) }.count
     }
 
+    private var seenDeviceNames: [String] {
+        var names: [String] = []
+        var seen: Set<String> = []
+        for d in sync.devices where d.id != sync.deviceID {
+            if seen.insert(d.name).inserted { names.append(d.name) }
+        }
+        for c in activeClips where !c.device.isEmpty {
+            if seen.insert(c.device).inserted { names.append(c.device) }
+        }
+        return names
+    }
+
     /// The 常驻库 group on screen, or nil while the live feed is shown.
     private var activePinGroup: String? {
         guard case .pin(let gid) = filter else { return nil }
         return pinboard.group(gid) != nil ? gid : PinboardIDs.common
     }
 
-    /// The pinboard works offline and unpaired, so the shelf also shows whenever it has anything to offer.
-    private var showsShelf: Bool {
+    private var showsSearchBar: Bool {
         sync.isPaired || !activeClips.isEmpty || activePinGroup != nil
             || !pinboard.isEmpty || pinboard.isLocked || !pinboard.customGroups.isEmpty
     }
@@ -161,13 +221,8 @@ struct PolaroidFeedView: View {
                             .listRowBackground(Color.clear)
                     }
 
-                    if showsShelf {
+                    if showsSearchBar {
                         searchBar
-                            .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 6, trailing: 18))
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-
-                        filterShelf
                             .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 10, trailing: 18))
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
@@ -183,30 +238,33 @@ struct PolaroidFeedView: View {
                     } else {
                         ForEach(visibleClips) { clip in
                             let pinned = pinboard.contains(text: clip.text)
-                            let secretLocked = Self.looksSecret(clip.text) && !revealed.contains(clip.id)
+                            let secretLocked = isClipSecret(clip) && !revealed.contains(clip.id)
+                            let expired = expiredClipIDs.contains(clip.id)
                             polaroidCard(clip)
                                 .listRowInsets(EdgeInsets(top: 8, leading: 18, bottom: 8, trailing: 18))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
                                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                    // Swipe right (leading) = positive "use it" actions: Copy + Detail
-                                    Button {
-                                        if secretLocked {
-                                            copySecretClip(clip)
-                                        } else {
-                                            copy(clip)
+                                    if !expired {
+                                        // Swipe right (leading) = positive "use it" actions: Copy + Detail
+                                        Button {
+                                            if secretLocked {
+                                                copySecretClip(clip)
+                                            } else {
+                                                copy(clip)
+                                            }
+                                        } label: {
+                                            Label(secretLocked ? "一键复制" : "复制", systemImage: "doc.on.doc.fill")
                                         }
-                                    } label: {
-                                        Label(secretLocked ? "一键复制" : "复制", systemImage: "doc.on.doc.fill")
-                                    }
-                                    .tint(PolaTheme.coral)
+                                        .tint(PolaTheme.coral)
 
-                                    Button {
-                                        selectedClip = clip
-                                    } label: {
-                                        Label("详情", systemImage: "arrow.up.left.and.arrow.down.right")
+                                        Button {
+                                            selectedClip = clip
+                                        } label: {
+                                            Label("详情", systemImage: "arrow.up.left.and.arrow.down.right")
+                                        }
+                                        .tint(PolaTheme.cobalt)
                                     }
-                                    .tint(PolaTheme.cobalt)
                                 }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     // Swipe left (trailing) = standard iOS management: Delete (far right) + Pin
@@ -229,7 +287,7 @@ struct PolaroidFeedView: View {
                     }
 
                     Color.clear
-                        .frame(height: (sync.isPaired || sync.connected) ? 104 : 24)
+                        .frame(height: 88)
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
@@ -238,20 +296,14 @@ struct PolaroidFeedView: View {
                 .scrollContentBackground(.hidden)
                 .scrollDismissesKeyboard(.interactively)
 
-                if sync.isPaired || sync.connected {
-                    bottomActionDock
-                } else if activePinGroup != nil, let sendStatus {
-                    // No dock while unpaired: pinboard feedback still needs somewhere to land.
-                    toastPill(sendStatus, isError: sendIsError)
-                        .padding(.bottom, 22)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-
                 #if targetEnvironment(simulator)
                 if simFloatingPiP {
                     simulatorFloatingPiPOverlay
                 }
                 #endif
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                bottomChrome
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
@@ -298,7 +350,7 @@ struct PolaroidFeedView: View {
                 ClipDetailSheet(
                     clip: clip,
                     isPinned: pinboard.contains(text: clip.text),
-                    isSecret: Self.looksSecret(clip.text),
+                    isSecret: isClipSecret(clip),
                     isRevealed: revealed.contains(clip.id),
                     stripMarkdownEnabled: sync.stripMarkdown,
                     onPin: {
@@ -307,7 +359,9 @@ struct PolaroidFeedView: View {
                     },
                     onCopy: { copy(clip, raw: false) },
                     onCopyRaw: { copy(clip, raw: true) },
-                    onReveal: { reveal(clip.id) }
+                    onReveal: { reveal(clip.id) },
+                    onMarkNotSecret: { markNotSecret(clip) },
+                    onImageExpired: { handleExpiredImage(clip) }
                 )
             }
             .pairingConfirmation($pendingQuickPair, sync: sync) { ok, target in
@@ -316,6 +370,7 @@ struct PolaroidFeedView: View {
                 }
             }
             .onAppear {
+                _ = sync.pruneExpiredImages()
                 pip.update(snapshot: currentPiPSnapshot())
                 #if DEBUG
                 let args = ProcessInfo.processInfo.arguments
@@ -323,8 +378,17 @@ struct PolaroidFeedView: View {
                 if args.contains("-polaclip-settings-advanced") { openSettings(.advanced) }
                 #endif
             }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                _ = sync.pruneExpiredImages()
+                Task {
+                    if let msg = await ScreenshotCollector.collectRecentScreenshotIfNeeded(sync: sync) {
+                        showToast(msg, isError: false)
+                    }
+                }
+            }
             .onChange(of: sync.clips.first?.id) { _, _ in
-                if pip.isActive, let latest = sync.clips.first, !Self.looksSecret(latest.text), !latest.isImage {
+                if pip.isActive, let latest = sync.clips.first, !isClipSecret(latest), !latest.isImage {
                     Task {
                         await sync.copyToPasteboard(latest)
                         pipCopiedNotice = true
@@ -431,25 +495,6 @@ struct PolaroidFeedView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(activeNow ? "管理悬浮预览窗" : "开启实时悬浮预览窗（画中画）")
-            }
-
-            if !(sync.isPaired || sync.connected) {
-                // Unpaired: the 常驻库 still works offline, so it gets its own entry point.
-                let open = activePinGroup != nil
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.snappy(duration: 0.22)) { filter = open ? .all : .pin(PinboardIDs.common) }
-                } label: {
-                    Image(systemName: open ? "pin.fill" : "pin")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(open ? .white : PolaTheme.ink)
-                        .frame(width: 42, height: 42)
-                        .background(open ? PolaTheme.coral : PolaTheme.card, in: Circle())
-                        .overlay(Circle().strokeBorder(open ? Color.clear : PolaTheme.hairline, lineWidth: 1))
-                        .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(open ? "返回最近卡片" : "打开常驻库")
             }
 
             Button {
@@ -569,55 +614,41 @@ struct PolaroidFeedView: View {
         .shadow(color: .black.opacity(0.03), radius: 4, y: 2)
     }
 
-    private var filterShelf: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+    /// Compact group sub-switcher inside the `常用` tab so custom Pinboard groups remain accessible
+    /// without cluttering or clipping the 3-tab bottom navigation bar.
+    private var commonGroupShelf: some View {
+        let nonSecretGroups = pinboard.groups.filter { !$0.isSecretGroup }
+        return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                shelfChip("全部", icon: nil, total: activeClips.count, active: filter == .all, tint: PolaTheme.coral) {
-                    filter = .all
+                ForEach(nonSecretGroups) { g in
+                    shelfChip(g.name, icon: "pin.fill", total: pinboard.count(in: g.id),
+                              active: activePinGroup == g.id, tint: Color(pinHex: g.color)) {
+                        selectedCommonGroupID = g.id
+                        filter = .pin(g.id)
+                    }
+                    .contextMenu {
+                        if !g.isBuiltIn {
+                            Button { pinSheet = .group(g) } label: { Label("编辑分组", systemImage: "pencil") }
+                        }
+                    }
                 }
-
-                // 常驻库: 常用 / 密钥 / 自定义分组 — persistent and encrypted, unlike the in-memory feed.
-                if pinboard.isLocked {
-                    // Locked: the groups cannot be read, so one chip leads to the banner with the way out.
-                    shelfChip("常驻库已锁定", icon: "lock.trianglebadge.exclamationmark.fill", total: 0,
-                              active: activePinGroup != nil, tint: .red) {
-                        filter = .pin(PinboardIDs.common)
-                    }
-                } else {
-                    ForEach(pinboard.groups) { g in
-                        shelfChip(g.name, icon: g.isSecretGroup ? "lock.fill" : "pin.fill", total: pinboard.count(in: g.id),
-                                  active: activePinGroup == g.id, tint: Color(pinHex: g.color)) {
-                            filter = .pin(g.id)
-                        }
-                        .contextMenu {
-                            if !g.isBuiltIn {
-                                Button { pinSheet = .group(g) } label: { Label("编辑分组", systemImage: "pencil") }
-                            }
-                        }
-                    }
-                    Button {
-                        pinSheet = .group(nil)
-                    } label: {
+                Button {
+                    pinSheet = .group(nil)
+                } label: {
+                    HStack(spacing: 4) {
                         Image(systemName: "plus")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(PolaTheme.ink.opacity(0.7))
-                            .frame(width: 32, height: 32)
-                            .background(PolaTheme.card, in: Circle())
-                            .overlay(Circle().strokeBorder(PolaTheme.hairline, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                            .font(.caption2.weight(.bold))
+                        Text("分组")
+                            .font(.caption2.weight(.semibold))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("新建常驻分组")
+                    .foregroundStyle(PolaTheme.ink.opacity(0.75))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(PolaTheme.card, in: Capsule())
+                    .overlay(Capsule().strokeBorder(PolaTheme.hairline, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
                 }
-
-                Capsule()
-                    .fill(PolaTheme.hairline)
-                    .frame(width: 1.5, height: 18)
-
-                ForEach(platformFilters, id: \.label) { f in
-                    shelfChip(f.label, icon: f.icon, total: count(platform: f.label), active: filter == .platform(f.label), tint: PolaTheme.coral) {
-                        filter = .platform(f.label)
-                    }
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("新建常驻分组")
             }
             .padding(.vertical, 2)
         }
@@ -664,6 +695,10 @@ struct PolaroidFeedView: View {
             }, onOpenSettings: { openSettings(.advanced) })
             .feedRow(top: 6, bottom: 14)
         } else {
+            if gid != PinboardIDs.secret {
+                commonGroupShelf
+                    .feedRow(top: 2, bottom: 6)
+            }
             addEntryRow(group)
                 .feedRow(top: 4, bottom: 6)
 
@@ -766,6 +801,7 @@ struct PolaroidFeedView: View {
             }
         case .new(let gid):
             PinEditorSheet(store: pinboard, gid: gid) { item in
+                if item.gid != PinboardIDs.secret { selectedCommonGroupID = item.gid }
                 filter = .pin(item.gid)
                 showToast("已添加「\(item.title)」", isError: false)
             }
@@ -774,7 +810,9 @@ struct PolaroidFeedView: View {
                            onCopy: { copyPin($0) }, onNotice: { showToast($0, isError: $1) })
         case .group(let editing):
             PinGroupSheet(store: pinboard, editing: editing) { result in
-                filter = .pin(result?.id ?? PinboardIDs.common)
+                let gid = result?.id ?? PinboardIDs.common
+                if gid != PinboardIDs.secret { selectedCommonGroupID = gid }
+                filter = .pin(gid)
             }
         }
     }
@@ -1000,47 +1038,72 @@ struct PolaroidFeedView: View {
     // MARK: - Polaroid Card
 
     private func polaroidCard(_ clip: PolaClipSyncClient.Clip) -> some View {
-        let secret = Self.looksSecret(clip.text)
+        let secret = isClipSecret(clip)
         let hidden = secret && !revealed.contains(clip.id)
+        let expired = expiredClipIDs.contains(clip.id)
         let pinned = pinboard.contains(text: clip.text)
         let pColor = PolaTheme.platformColor(clip.platform)
 
         return VStack(alignment: .leading, spacing: 0) {
             // Top photo print well — tap to zoom into full detail sheet (or Face ID unlock if locked secret)
-            Button {
-                if hidden {
-                    reveal(clip.id)
-                } else {
-                    selectedClip = clip
-                }
-            } label: {
-                HStack(alignment: .top, spacing: 10) {
-                    FilmPerforations(color: pColor, count: clip.isImage ? 6 : 4)
-                        .padding(.top, 4)
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        if hidden {
-                            confidentialWell
-                        } else if clip.isImage {
-                            LazyImageView(clip: clip)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        } else if clip.kind.lowercased() == "link" || looksLikeURL(clip.text) {
-                            linkWell(clip.text ?? "")
-                        } else {
-                            Text(clip.text ?? "")
-                                .font(.system(.callout, design: .monospaced))
-                                .foregroundStyle(PolaTheme.ink)
-                                .lineLimit(5)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    guard !expired else { return }
+                    if hidden {
+                        reveal(clip.id)
+                    } else {
+                        selectedClip = clip
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    HStack(alignment: .top, spacing: 10) {
+                        FilmPerforations(color: pColor, count: clip.isImage ? 6 : 4)
+                            .padding(.top, 4)
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            if hidden {
+                                confidentialWell
+                            } else if clip.isImage {
+                                LazyImageView(clip: clip) {
+                                    handleExpiredImage(clip)
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            } else if clip.kind.lowercased() == "link" || looksLikeURL(clip.text) {
+                                linkWell(clip.text ?? "")
+                            } else {
+                                Text(clip.text ?? "")
+                                    .font(.system(.callout, design: .monospaced))
+                                    .foregroundStyle(PolaTheme.ink)
+                                    .lineLimit(5)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
-                .padding(13)
-                .background(PolaTheme.paper.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .buttonStyle(PolaroidPressStyle())
+                .disabled(expired)
+
+                if hidden {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button {
+                            markNotSecret(clip)
+                        } label: {
+                            Label("这不是密码（显示原文）", systemImage: "eye")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(PolaTheme.ink.opacity(0.75))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(PolaTheme.card, in: Capsule())
+                                .overlay(Capsule().strokeBorder(PolaTheme.hairline, lineWidth: 0.8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
-            .buttonStyle(PolaroidPressStyle())
+            .padding(13)
+            .background(PolaTheme.paper.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .padding(.top, 10)
             .padding(.horizontal, 10)
 
@@ -1098,17 +1161,19 @@ struct PolaroidFeedView: View {
                     .accessibilityLabel(pinned ? "已在常驻库，可再收入其他分组" : "收入常驻库")
                 }
 
-                Button {
-                    // A masked secret copies in one tap (verified per the user's setting) without being shown.
-                    if hidden { copySecretClip(clip) } else { copy(clip) }
-                } label: {
-                    Image(systemName: hidden ? "doc.on.doc.fill" : "doc.on.doc")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(hidden ? PolaTheme.coral : .secondary)
-                        .frame(width: 28, height: 28)
+                if !expired {
+                    Button {
+                        // A masked secret copies in one tap (verified per the user's setting) without being shown.
+                        if hidden { copySecretClip(clip) } else { copy(clip) }
+                    } label: {
+                        Image(systemName: hidden ? "doc.on.doc.fill" : "doc.on.doc")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(hidden ? PolaTheme.coral : .secondary)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(hidden ? "一键复制机密卡片" : "复制")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(hidden ? "一键复制机密卡片" : "复制")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
@@ -1120,17 +1185,20 @@ struct PolaroidFeedView: View {
         )
         .shadow(color: .black.opacity(0.08), radius: 12, y: 5)
         .contextMenu {
-            if !hidden {
-                Button { copy(clip) } label: { Label("复制到本机剪贴板", systemImage: "doc.on.doc") }
-            } else {
-                Button { copySecretClip(clip) } label: { Label("一键复制（60 秒后清除）", systemImage: "doc.on.doc.fill") }
-                Button { reveal(clip.id) } label: { Label("验证后显影 3 秒", systemImage: "faceid") }
+            if !expired {
+                if !hidden {
+                    Button { copy(clip) } label: { Label("复制到本机剪贴板", systemImage: "doc.on.doc") }
+                } else {
+                    Button { copySecretClip(clip) } label: { Label("一键复制（60 秒后清除）", systemImage: "doc.on.doc.fill") }
+                    Button { reveal(clip.id) } label: { Label("验证后显影 3 秒", systemImage: "faceid") }
+                    Button { markNotSecret(clip) } label: { Label("这不是密码（显示原文）", systemImage: "eye") }
+                }
+                if !clip.isImage {
+                    Button { savePin(clip, gid: PinboardIDs.common) } label: { Label("收入常驻库「常用」", systemImage: "pin") }
+                    Button { savePin(clip, gid: PinboardIDs.secret) } label: { Label("收入常驻库「密钥」", systemImage: "lock") }
+                }
+                Button { selectedClip = clip } label: { Label("查看完整卡片", systemImage: "doc.text.magnifyingglass") }
             }
-            if !clip.isImage {
-                Button { savePin(clip, gid: PinboardIDs.common) } label: { Label("收入常驻库「常用」", systemImage: "pin") }
-                Button { savePin(clip, gid: PinboardIDs.secret) } label: { Label("收入常驻库「密钥」", systemImage: "lock") }
-            }
-            Button { selectedClip = clip } label: { Label("查看完整卡片", systemImage: "doc.text.magnifyingglass") }
         }
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
@@ -1203,101 +1271,289 @@ struct PolaroidFeedView: View {
         return t.hasPrefix("https://") || t.hasPrefix("http://")
     }
 
-    // MARK: - Floating Bottom Quick-Send Dock
+    // MARK: - One-Handed Bottom Chrome (Floating Controls + Fixed 3-Tab Bar)
 
-    private var bottomActionDock: some View {
-        VStack(spacing: 8) {
-            if let undoKey = lastDismissedKey {
-                HStack(spacing: 10) {
-                    Image(systemName: "trash")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text("已从本机列表移除")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(PolaTheme.ink)
-                    Button("撤销") {
-                        undoClearTask?.cancel()
-                        withAnimation(.snappy(duration: 0.22)) {
-                            dismissedKeys.remove(undoKey)
-                            lastDismissedKey = nil
-                        }
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    }
-                    .font(.caption.weight(.black))
-                    .foregroundStyle(PolaTheme.coral)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(PolaTheme.card, in: Capsule())
-                .overlay(Capsule().strokeBorder(PolaTheme.hairline, lineWidth: 1))
-                .shadow(color: .black.opacity(0.10), radius: 8, y: 4)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if let sendStatus {
-                toastPill(sendStatus, isError: sendIsError)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+    private var deviceFilterLabel: String {
+        switch filter {
+        case .platform(let label): return label
+        case .device(let name): return name
+        case .all, .pin: return "所有设备"
+        }
+    }
 
-            HStack(spacing: 10) {
-                Menu {
-                    Button {
-                        target = nil
-                    } label: {
-                        Label("所有在线设备", systemImage: target == nil ? "checkmark" : "antenna.radiowaves.left.and.right")
-                    }
-                    let peers = sync.devices.filter { $0.id != sync.deviceID }
-                    if !peers.isEmpty {
-                        Divider()
-                        ForEach(peers) { d in
-                            Button {
-                                target = d
-                            } label: {
-                                Label("\(d.icon) \(d.name)", systemImage: target?.identity == d.identity ? "checkmark" : PolaTheme.platformSymbol(d.platform))
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: target != nil ? PolaTheme.platformSymbol(target?.platform) : "paperplane")
+    private var isDeviceFilterActive: Bool {
+        switch filter {
+        case .platform, .device: return true
+        case .all, .pin: return false
+        }
+    }
+
+    private var bottomChrome: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 10) {
+                if let undoKey = lastDismissedKey {
+                    HStack(spacing: 10) {
+                        Image(systemName: "trash")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(PolaTheme.coral)
-                        Text(target?.name ?? "所有设备")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(PolaTheme.ink)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
+                        Text("已从本机列表移除")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(PolaTheme.ink)
+                        Button("撤销") {
+                            undoClearTask?.cancel()
+                            withAnimation(.snappy(duration: 0.22)) {
+                                dismissedKeys.remove(undoKey)
+                                lastDismissedKey = nil
+                            }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        }
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(PolaTheme.coral)
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 9)
                     .background(PolaTheme.card, in: Capsule())
                     .overlay(Capsule().strokeBorder(PolaTheme.hairline, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.10), radius: 8, y: 4)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if let sendStatus {
+                    toastPill(sendStatus, isError: sendIsError)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                Button {
-                    sendClipboard()
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "arrow.up.doc.fill")
-                            .font(.subheadline.weight(.semibold))
-                        Text("发送剪贴板")
-                            .font(.subheadline.weight(.bold))
+                // Floating row directly above the bottom nav bar:
+                // Left: lightweight device filter capsule (on 全部)
+                // Right: large circular Send FAB (right-thumb golden zone) or + FAB (on 常用 / 密钥)
+                HStack(alignment: .center, spacing: 10) {
+                    if activeBottomTab == .all && (sync.isPaired || !activeClips.isEmpty) {
+                        deviceFilterCapsule
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(PolaTheme.coral, in: Capsule())
+
+                    Spacer(minLength: 8)
+
+                    if activeBottomTab == .all && (sync.isPaired || sync.connected) {
+                        if let chosen = target {
+                            Button {
+                                withAnimation(.snappy(duration: 0.2)) { target = nil }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: PolaTheme.platformSymbol(chosen.platform))
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(PolaTheme.coral)
+                                    Text(chosen.name)
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(PolaTheme.ink)
+                                        .lineLimit(1)
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(PolaTheme.card, in: Capsule())
+                                .overlay(Capsule().strokeBorder(PolaTheme.coral.opacity(0.35), lineWidth: 1))
+                                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("取消定向发送到 \(chosen.name)")
+                        }
+
+                        floatingSendFAB
+                    } else if let gid = activePinGroup, !pinboard.isLocked {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            pinSheet = .new(gid)
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 24, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 58, height: 58)
+                                .background(PolaTheme.coral, in: Circle())
+                                .shadow(color: PolaTheme.coral.opacity(0.36), radius: 12, y: 5)
+                        }
+                        .buttonStyle(PolaroidPressStyle())
+                        .accessibilityLabel("新建常驻条目")
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 10)
+            }
+
+            bottomTabBar
+        }
+    }
+
+    private var deviceFilterCapsule: some View {
+        Menu {
+            Button {
+                withAnimation(.snappy(duration: 0.2)) {
+                    filter = .all
+                    lastFeedFilter = .all
+                }
+            } label: {
+                Label("所有设备（\(activeClips.count)）", systemImage: filter == .all ? "checkmark" : "square.stack.3d.up")
+            }
+
+            Divider()
+
+            ForEach(platformFilters, id: \.label) { f in
+                let total = count(platform: f.label)
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        filter = .platform(f.label)
+                        lastFeedFilter = .platform(f.label)
+                    }
+                } label: {
+                    Label(total > 0 ? "\(f.label)（\(total)）" : f.label,
+                          systemImage: filter == .platform(f.label) ? "checkmark" : f.icon)
+                }
+            }
+
+            if !seenDeviceNames.isEmpty {
+                Divider()
+                ForEach(seenDeviceNames, id: \.self) { name in
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            filter = .device(name)
+                            lastFeedFilter = .device(name)
+                        }
+                    } label: {
+                        Label(name, systemImage: filter == .device(name) ? "checkmark" : "laptopcomputer.and.iphone")
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isDeviceFilterActive ? PolaTheme.coral : .secondary)
+                Text(deviceFilterLabel)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isDeviceFilterActive ? PolaTheme.coral : PolaTheme.ink)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 9)
+            .background(PolaTheme.card.opacity(0.95), in: Capsule())
+            .overlay(Capsule().strokeBorder(isDeviceFilterActive ? PolaTheme.coral.opacity(0.45) : PolaTheme.hairline, lineWidth: 1))
+            .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+        }
+        .accessibilityLabel("按设备筛选卡片")
+    }
+
+    private var floatingSendFAB: some View {
+        Button {
+            sendClipboard()
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "paperplane.fill")
+                    .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(.white)
-                    .shadow(color: PolaTheme.coral.opacity(0.28), radius: 8, y: 4)
+                    .frame(width: 58, height: 58)
+                    .background(
+                        (sync.outboundSyncEnabled ? PolaTheme.coral : Color.secondary.opacity(0.75)),
+                        in: Circle()
+                    )
+                    .shadow(
+                        color: (sync.outboundSyncEnabled ? PolaTheme.coral : Color.black).opacity(0.32),
+                        radius: 12,
+                        y: 5
+                    )
+
+                if !sync.outboundSyncEnabled {
+                    Image(systemName: "pause.fill")
+                        .font(.system(size: 9, weight: .black))
+                        .foregroundStyle(.white)
+                        .frame(width: 18, height: 18)
+                        .background(PolaTheme.ochre, in: Circle())
+                        .overlay(Circle().stroke(PolaTheme.paper, lineWidth: 1.5))
+                        .offset(x: 2, y: -2)
+                }
+            }
+        }
+        .buttonStyle(PolaroidPressStyle())
+        .contextMenu {
+            Button {
+                target = nil
+                showToast("发送目标：所有在线设备", isError: false)
+            } label: {
+                Label("发给所有设备", systemImage: target == nil ? "checkmark" : "antenna.radiowaves.left.and.right")
+            }
+
+            let peers = sync.devices.filter { $0.id != sync.deviceID }
+            if !peers.isEmpty {
+                Divider()
+                ForEach(peers) { d in
+                    Button {
+                        target = d
+                        showToast("已指定发给 \(d.name)", isError: false)
+                    } label: {
+                        Label("发给 \(d.icon) \(d.name)", systemImage: target?.identity == d.identity ? "checkmark" : PolaTheme.platformSymbol(d.platform))
+                    }
+                }
+            }
+
+            Divider()
+
+            Button {
+                sendLatestScreenshotFromFAB()
+            } label: {
+                Label("发送最新截图", systemImage: "camera.viewfinder")
+            }
+        }
+        .accessibilityLabel(target == nil ? "发送当前剪贴板（长按选设备）" : "发送当前剪贴板到 \(target!.name)")
+    }
+
+    /// Fixed 3-equal-width Bottom Navigation Bar: 全部 / 常用 / 密钥 (zero horizontal clipping).
+    private var bottomTabBar: some View {
+        HStack(spacing: 0) {
+            ForEach(BottomTab.allCases) { tab in
+                let active = activeBottomTab == tab
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.snappy(duration: 0.2)) {
+                        switch tab {
+                        case .all:
+                            filter = lastFeedFilter
+                        case .common:
+                            let gid = (pinboard.group(selectedCommonGroupID) != nil && selectedCommonGroupID != PinboardIDs.secret)
+                                ? selectedCommonGroupID : PinboardIDs.common
+                            filter = .pin(gid)
+                        case .secret:
+                            filter = .pin(PinboardIDs.secret)
+                        }
+                    }
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 18, weight: active ? .bold : .medium))
+                        Text(tab.title)
+                            .font(.system(size: 11, weight: active ? .bold : .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(active ? PolaTheme.coral : .secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 9)
+                    .padding(.bottom, 6)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
-            .padding(8)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(PolaTheme.hairline, lineWidth: 1))
-            .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
         }
-        .padding(.horizontal, 18)
-        .padding(.bottom, 10)
+        .background(
+            PolaTheme.card.opacity(0.96)
+                .background(.ultraThinMaterial)
+                .ignoresSafeArea(edges: .bottom)
+        )
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(PolaTheme.hairline)
+                .frame(height: 0.6)
+        }
     }
 
     private func toastPill(_ message: String, isError: Bool) -> some View {
@@ -1367,6 +1623,10 @@ struct PolaroidFeedView: View {
     }
 
     private func sendClipboard() {
+        guard sync.outboundSyncEnabled else {
+            showToast(PolaClipSyncClient.SyncError.outboundPaused.localizedDescription, isError: true)
+            return
+        }
         // 一键复制 never echoes back into sync: while the copied secret is still on the pasteboard it is not sent.
         if pinAccess.isConcealedEcho(UIPasteboard.general.string) {
             showToast("这是刚从密钥卡一键复制的内容，不会发往其他设备", isError: true)
@@ -1400,10 +1660,61 @@ struct PolaroidFeedView: View {
         }
     }
 
-    private func copy(_ clip: PolaClipSyncClient.Clip, raw: Bool = false) {
+    private func sendLatestScreenshotFromFAB() {
+        guard sync.outboundSyncEnabled else {
+            showToast(PolaClipSyncClient.SyncError.outboundPaused.localizedDescription, isError: true)
+            return
+        }
         Task {
-            await sync.copyToPasteboard(clip, raw: raw)
-            if let text = clip.text, Self.looksSecret(text) { pinAccess.noteConcealedCopy(text) }
+            let granted = await ScreenshotCollector.requestAuthorizationIfNeeded()
+            guard granted else {
+                showToast("请先允许访问相册以发送最新截图", isError: true)
+                return
+            }
+            let maxBytes = sync.relayLimits?.maxImage ?? V3.maxRawBytes
+            guard let latest = await ScreenshotCollector.fetchLatestScreenshotData(maxAgeSeconds: 300, skipSeen: false, maxBytes: maxBytes) else {
+                showToast("最近 5 分钟内没有新截图", isError: true)
+                return
+            }
+            ScreenshotCollector.markSeen(latest.id)
+            do {
+                try await sync.send(text: "", kind: "image", targetDevice: target, data: latest.data)
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                showToast("已发送最新截图到 \(target?.name ?? "所有设备")", isError: false)
+            } catch {
+                showToast("发送失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    private func markNotSecret(_ clip: PolaClipSyncClient.Clip) {
+        let key = Self.clipKey(clip)
+        withAnimation(.snappy(duration: 0.22)) {
+            _ = notSecretKeys.insert(key)
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        showToast("已显示原文（仅本次会话生效）", isError: false)
+    }
+
+    private func handleExpiredImage(_ clip: PolaClipSyncClient.Clip) {
+        guard !expiredClipIDs.contains(clip.id) else { return }
+        expiredClipIDs.insert(clip.id)
+        showToast(PolaClipSyncClient.expiredImageNotice, isError: false)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            withAnimation(.easeOut(duration: 0.25)) {
+                sync.removeClip(id: clip.id)
+                _ = expiredClipIDs.remove(clip.id)
+                if selectedClip?.id == clip.id { selectedClip = nil }
+            }
+        }
+    }
+
+    private func copy(_ clip: PolaClipSyncClient.Clip, raw: Bool = false) {
+        let unmasked = notSecretKeys.contains(Self.clipKey(clip))
+        Task {
+            await sync.copyToPasteboard(clip, raw: raw, unmasked: unmasked)
+            if let text = clip.text, !unmasked, Self.looksSecret(text) { pinAccess.noteConcealedCopy(text) }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             stampCopied(clip.id)
         }
@@ -1457,7 +1768,7 @@ struct PolaroidFeedView: View {
 
     /// Detected secrets default to 密钥, everything else to 常用.
     private func defaultPinGroup(for clip: PolaClipSyncClient.Clip) -> String {
-        Self.looksSecret(clip.text) ? PinboardIDs.secret : PinboardIDs.common
+        isClipSecret(clip) ? PinboardIDs.secret : PinboardIDs.common
     }
 
     private func savePin(_ clip: PolaClipSyncClient.Clip, gid: String) {
@@ -1466,7 +1777,7 @@ struct PolaroidFeedView: View {
             return
         }
         guard !pinboard.isLocked else {
-            showToast("常驻库已锁定，请先到「高级与设备」处理", isError: true)
+            showToast("常驻库已锁定，请先到「高级与关于」处理", isError: true)
             return
         }
         if pinboard.isSecret(text: text, gid: gid) {
@@ -1704,6 +2015,8 @@ private struct ClipDetailSheet: View {
     let onCopy: () -> Void
     let onCopyRaw: () -> Void
     let onReveal: () -> Void
+    let onMarkNotSecret: () -> Void
+    let onImageExpired: () -> Void
 
     private var hidden: Bool { isSecret && !isRevealed }
     private var hasMarkdown: Bool { !isSecret && !clip.isImage && PolaClipMarkdownStripper.containsMarkdown(clip.text) }
@@ -1743,12 +2056,26 @@ private struct ClipDetailSheet: View {
                                         .padding(.vertical, 10)
                                         .background(PolaTheme.coral, in: Capsule())
                                         .foregroundStyle(.white)
+                                    Button {
+                                        onMarkNotSecret()
+                                    } label: {
+                                        Label("这不是密码（显示原文）", systemImage: "eye")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(PolaTheme.ink.opacity(0.8))
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 8)
+                                            .background(PolaTheme.paper, in: Capsule())
+                                            .overlay(Capsule().strokeBorder(PolaTheme.hairline, lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 32)
+                                .padding(.vertical, 26)
                             } else if clip.isImage {
-                                LazyImageView(clip: clip)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                LazyImageView(clip: clip) {
+                                    onImageExpired()
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             } else {
                                 Text(clip.text ?? "")
                                     .font(.system(.body, design: .monospaced))
@@ -1840,11 +2167,13 @@ private struct ClipDetailSheet: View {
     }
 }
 
-/// Loads image cards on demand via `/api/history/{id}/raw` (hub sends no bytes with `meta=1`).
+/// Loads image cards from memory or the app-private LRU cache; gracefully evicts expired temporary images.
 private struct LazyImageView: View {
     @EnvironmentObject private var sync: PolaClipSyncClient
     let clip: PolaClipSyncClient.Clip
+    var onExpired: (() -> Void)? = nil
     @State private var image: UIImage?
+    @State private var expired = false
 
     var body: some View {
         Group {
@@ -1853,6 +2182,18 @@ private struct LazyImageView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: 220)
+            } else if expired {
+                HStack(spacing: 8) {
+                    Image(systemName: "clock.badge.exclamationmark")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(PolaClipSyncClient.expiredImageNotice)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 26)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             } else {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color.primary.opacity(0.06))
@@ -1861,7 +2202,18 @@ private struct LazyImageView: View {
             }
         }
         .task(id: clip.id) {
-            if let data = await sync.imageData(for: clip) { image = UIImage(data: data) }
+            switch await sync.resolveImage(for: clip) {
+            case .ready(let data):
+                if let ui = UIImage(data: data) {
+                    image = ui
+                } else {
+                    expired = true
+                    onExpired?()
+                }
+            case .expired:
+                expired = true
+                onExpired?()
+            }
         }
     }
 }

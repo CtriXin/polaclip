@@ -3,21 +3,19 @@ import AVFoundation
 import UIKit
 
 /// 3-tab grouped Settings & Pairing Studio (Protocol v3):
-/// 1. 连接与配对 (current E2EE group, nearby LAN hosts, single-shot QR viewfinder, paste link)
-/// 2. 剪贴与隐私 (Auto-strip Markdown, Sync secrets toggle, 常驻库 copy verification + retention, Keyboard guide)
-/// 3. 高级与设备 (device name, default relay, 常驻库 Vault diagnostics / .pcvault / erase, leave group)
+/// 1. 同步与连接 (current E2EE group, nearby LAN hosts, single-shot QR viewfinder, paste link)
+/// 2. 剪贴与隐私 (grouped clipboard & screenshot toggles, 常驻库 copy verification + retention, Keyboard guide)
+/// 3. 高级与关于 (device name, default relay, 常驻库 Vault diagnostics / .pcvault / erase, about, leave group)
 ///
 /// iOS is always a joiner: every entry point ends at the confirmation alert (§8.2) and then the
 /// large 6-digit SAS sheet that the user types on the desktop host (§7.3).
 struct QRPairingView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case pairing = "连接与配对"
+        case pairing = "同步与连接"
         case privacy = "剪贴与隐私"
-        case advanced = "高级与设备"
+        case advanced = "高级与关于"
         var id: String { rawValue }
-        func title(isPaired: Bool) -> String {
-            self == .pairing && isPaired ? "同步状态" : rawValue
-        }
+        func title(isPaired: Bool) -> String { rawValue }
     }
 
     @EnvironmentObject private var sync: PolaClipSyncClient
@@ -27,7 +25,7 @@ struct QRPairingView: View {
     @StateObject private var lan = LanHostBrowser()
     @State private var tab: Tab
     @State private var code = ""
-    @State private var status = "在电脑上打开「添加设备」，点击下方按钮扫码或选择附近的主机"
+    @State private var status = "打开电脑「添加设备」后扫码或选择附近主机"
     @State private var pending: PendingPairing?
     /// Queued from the on-demand camera sheet so the confirmation alert presents cleanly after sheet dismissal.
     @State private var pendingAfterScan: PendingPairing?
@@ -39,9 +37,12 @@ struct QRPairingView: View {
     @State private var relayDraft = ""
     @State private var showUnpairConfirm = false
     @State private var copiedVersion = false
+    @State private var photoPermissionHint: String?
 
+    @AppStorage(PolaClipSyncClient.outboundSyncEnabledKey, store: PolaClipSharedStore.defaults) private var outboundSyncEnabled = true
     @AppStorage(PolaClipSyncClient.syncSecretsKey, store: PolaClipSharedStore.defaults) private var syncSecrets = false
     @AppStorage(PolaClipSyncClient.stripMarkdownKey, store: PolaClipSharedStore.defaults) private var stripMarkdown = true
+    @AppStorage(ScreenshotCollector.enabledKey, store: PolaClipSharedStore.defaults) private var autoCollectScreenshots = false
 
     /// `initialTab` lets the feed's locked-pinboard banner land straight on the Vault tools.
     init(initialTab: Tab = .pairing) {
@@ -89,7 +90,6 @@ struct QRPairingView: View {
                             deviceIdentityCard
                             relayCard
                             if !pinboard.isLocked { PinboardVaultCard(store: pinboard) }
-                            supportedFormatsCard
                             aboutCard
                             if sync.isPaired { disconnectCard }
                         }
@@ -184,9 +184,9 @@ struct QRPairingView: View {
     // MARK: - Tab 1: Pairing
 
     private var unpairedIntroCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Label("端到端加密同步（Protocol v3）", systemImage: "lock.shield.fill")
+                Label("端到端加密同步（v3）", systemImage: "lock.shield.fill")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(PolaTheme.ink)
                 Spacer()
@@ -197,19 +197,9 @@ struct QRPairingView: View {
                     .foregroundStyle(PolaTheme.coral)
             }
 
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.caption)
-                    .foregroundStyle(PolaTheme.emerald)
-                Text("已内置公共中继 \(URL(string: RelayConfig.defaultRelayURL)?.host ?? RelayConfig.defaultRelayURL) · 同 Wi-Fi 自动局域网直连")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-
-            Text("① 在主力电脑上点击「添加新设备」 → ② 点击下方「打开相机扫码」或选附近主机 → ③ 在电脑输入本机显示的 6 位校验码即可加密入组。")
+            Text("在电脑点「添加设备」→ 扫码或选附近主机 → 输入 6 位校验码即可入组。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineSpacing(3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -370,7 +360,7 @@ struct QRPairingView: View {
                 if lan.browsing { ProgressView().controlSize(.small) }
             }
             if lan.hosts.isEmpty {
-                Text("在同一 Wi-Fi 下的电脑上点「添加设备」，主机会出现在这里。名字由局域网广播提供、未经验证；安全性来自电脑上输入的 6 位校验码。")
+                Text("同一 Wi-Fi 下电脑打开「添加设备」后将显示在此（名称未验证，以 6 位校验码为准）。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else {
@@ -567,33 +557,72 @@ struct QRPairingView: View {
     // MARK: - Tab 2: Clipboard & Privacy
 
     private var clipboardPrivacyCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("剪贴板策略", systemImage: "hand.raised.fill")
+        VStack(alignment: .leading, spacing: 12) {
+            Label("剪贴板同步与隐私", systemImage: "hand.raised.fill")
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(PolaTheme.ink)
 
-            Toggle(isOn: $stripMarkdown) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("自动清除 Markdown 格式（默认开）")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(PolaTheme.ink)
-                    Text("复制时自动去掉 **加粗**、### 标题、代码块围栏等符号，方便直接贴进微信；卡片详情页仍支持「复制原文」。")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+            Toggle(isOn: $outboundSyncEnabled) {
+                Text("将本机复制同步到其他设备")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(PolaTheme.ink)
             }
             .tint(PolaTheme.coral)
 
             Divider()
 
+            Toggle(isOn: $stripMarkdown) {
+                Text("自动清除 Markdown 格式")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(PolaTheme.ink)
+            }
+            .tint(PolaTheme.coral)
+
+            Divider()
+
+            Toggle(isOn: Binding(
+                get: { autoCollectScreenshots },
+                set: { enabled in
+                    photoPermissionHint = nil
+                    if !enabled {
+                        autoCollectScreenshots = false
+                        return
+                    }
+                    Task {
+                        let granted = await ScreenshotCollector.requestAuthorizationIfNeeded()
+                        await MainActor.run {
+                            if granted {
+                                autoCollectScreenshots = true
+                            } else {
+                                autoCollectScreenshots = false
+                                photoPermissionHint = "未获得相册权限，请在系统设置中允许 PolaClip 读取照片。"
+                            }
+                        }
+                    }
+                }
+            )) {
+                Text("打开 App 时自动收取最新截图")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(PolaTheme.ink)
+            }
+            .tint(PolaTheme.coral)
+
+            if let hint = photoPermissionHint {
+                Text(hint)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(PolaTheme.ochre)
+            }
+
+            Divider()
+
             Toggle(isOn: $syncSecrets) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("同步密钥类内容（密码 / API Key / Token）")
+                    Text("同步密钥类内容")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(PolaTheme.ink)
-                    Text("默认关闭：识别为密钥的内容不会发往其他设备，且永远不会进入自定义键盘扩展。")
+                    Text("开启后密码/Token 将端到端加密发往同组设备，仍不进键盘扩展。")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(PolaTheme.ochre)
                 }
             }
             .tint(PolaTheme.coral)
@@ -605,15 +634,14 @@ struct QRPairingView: View {
     }
 
     private var keyboardGuideCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             Label("快捷键盘与系统分享", systemImage: "keyboard")
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(PolaTheme.ink)
 
-            Text("1. 前往 iOS 设置 → 通用 → 键盘 → 添加「PolaClip」并开启允许完全访问，即可在微信等任意 App 一键贴入非敏感历史卡片。\n2. 键盘扩展在系统权限与编译层均彻底隔离同步密钥与常驻库（常用 / 密钥只在主 App 的加密 Vault 里），零联网请求。\n3. 在任意 App 点系统「分享 → PolaClip」即可直接发往电脑。")
-                .font(.caption)
+            Text("系统设置 → 通用 → 键盘添加「PolaClip」即可一键粘贴；扩展隔离密钥与常驻库，零联网。")
+                .font(.caption2)
                 .foregroundStyle(.secondary)
-                .lineSpacing(3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -709,28 +737,9 @@ struct QRPairingView: View {
                 .buttonStyle(.plain)
             }
 
-            Text(sync.effectiveRelay.isEmpty ? RelayConfig.missingRelayNotice : "当前生效中继：\(sync.effectiveRelay)")
+            Text(sync.effectiveRelay.isEmpty ? RelayConfig.missingRelayNotice : "当前生效：\(sync.effectiveRelay)")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(sync.effectiveRelay.isEmpty ? PolaTheme.coral : PolaTheme.emerald)
-            Text("留空即自动使用内置公共 E2EE 中继；扫码入组时优先采用邀请码中的中继地址，同一 Wi-Fi 下自动局域网直连。")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
-    }
-
-    private var supportedFormatsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("支持的配对方式", systemImage: "doc.plaintext")
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(PolaTheme.ink)
-            Text("• 扫码 / 链接：polaclip://v3/pair?via=…（2 分钟内有效，一次性）\n• 附近主机：同一 Wi-Fi 下电脑打开「添加设备」\n• 两种方式都需要在电脑上输入本机显示的 6 位校验码")
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineSpacing(3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)

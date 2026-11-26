@@ -12,7 +12,7 @@ settings:
     SWIFT_VERSION: 5.9
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: 1.0.0
-    CURRENT_PROJECT_VERSION: 6
+    CURRENT_PROJECT_VERSION: 7
     TARGETED_DEVICE_FAMILY: '1,2'
     SWIFT_EMIT_LOC_STRINGS: true
 targets:
@@ -35,6 +35,7 @@ targets:
             CFBundleURLSchemes: [polaclip]
         NSCameraUsageDescription: PolaClip scans the pairing QR code shown by your Mac or PC.
         NSFaceIDUsageDescription: PolaClip uses Face ID to copy or reveal confidential cards.
+        NSPhotoLibraryUsageDescription: PolaClip reads your latest screenshot only when you turn on automatic screenshot collection or run the screenshot shortcut.
         # Expanded by Xcode from the signing team at build time (empty in unsigned Simulator builds). Lets the
         # main app address its own `…polaclip.vault` Keychain group without a Team ID in any tracked file.
         PolaClipAppIdentifierPrefix: $(AppIdentifierPrefix)
