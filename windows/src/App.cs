@@ -74,6 +74,7 @@ namespace PolaClip
             drawer.PinnedChanged = on => { if (pinItem != null) pinItem.Checked = on; };
             drawer.RemoveHistoryItem = item => { if (item != null) { history.RemoveAll(x => x.Id == item.Id); drawer.Refresh(); } };
             drawer.ShowToast = msg => capsule.Present(PreferredZone(), msg, 2600);
+            drawer.OnOcrRecognized = HandleOcrText;
             pinboard.Changed += delegate { Dispatch(drawer.Refresh); };
             string retentionPolicy = Settings.GetString("pinboard.retention");
             string retentionVersion = Settings.GetString("pinboard.appVersion") ?? "";
@@ -475,6 +476,30 @@ namespace PolaClip
             history.Insert(0, item);
             while (history.Count > MaxHistory) history.RemoveAt(history.Count - 1);
             drawer.Refresh();
+        }
+
+        void HandleOcrText(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            bool isSecret = SecretDetector.LooksSecret(text) && !Privacy.IsNotSecret(text);
+            SecureClipboard.WriteText(text, isSecret, 0);
+            var top = history.FirstOrDefault();
+            if (top == null || !(top.IsLocal && top.Kind == ClipKind.Text && top.Text == text))
+            {
+                AddHistory(new ClipItem
+                {
+                    Kind = ClipKind.Text,
+                    Text = text,
+                    IsLocal = true,
+                    Device = sync.DeviceName,
+                    DeviceId = sync.DeviceId,
+                    Platform = "windows",
+                    SourceApp = "OCR 识别",
+                    Secret = isSecret
+                });
+            }
+            if (Privacy.OutboundSyncEnabled && (!isSecret || Privacy.SyncSecrets))
+                sync.PushText(text);
         }
 
         void HandleLocalText(string text)

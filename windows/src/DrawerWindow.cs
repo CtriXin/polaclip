@@ -24,7 +24,8 @@ namespace PolaClip
         {
             WindowStyle = WindowStyle.None; AllowsTransparency = true; Topmost = true; ShowInTaskbar = false;
             ShowActivated = false; Focusable = false; IsHitTestVisible = false; Background = Brushes.Transparent;
-            Width = 320; Height = 180; body.Padding = new Thickness(12); body.CornerRadius = new CornerRadius(8); body.Child = stack; Content = body;
+            SizeToContent = SizeToContent.WidthAndHeight; MaxWidth = 460; MaxHeight = 360;
+            body.Padding = new Thickness(12); body.CornerRadius = new CornerRadius(8); body.Child = stack; Content = body;
         }
         protected override void OnSourceInitialized(EventArgs e) { base.OnSourceInitialized(e); Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle); }
         public void Present(ClipItem item, Point screenDip)
@@ -62,6 +63,7 @@ namespace PolaClip
         public Action<bool> PinnedChanged;
         public Action<ClipItem> RemoveHistoryItem;
         public Action<string> ShowToast;
+        public Action<string> OnOcrRecognized;
 
         Theme theme = Theme.Current();
         ModernTheme mt = ModernTheme.Current();
@@ -1268,7 +1270,8 @@ namespace PolaClip
                     {
                         recognizingIds.Remove(item.Id); Rebuild();
                         if (string.IsNullOrWhiteSpace(text)) { if (ShowToast != null) ShowToast("未在图片中识别到文字"); return; }
-                        SecureClipboard.WriteText(text, SecretDetector.LooksSecret(text), 0);
+                        if (OnOcrRecognized != null) OnOcrRecognized(text);
+                        else SecureClipboard.WriteText(text, SecretDetector.LooksSecret(text) && !Privacy.IsNotSecret(text), 0);
                         string snippet = text.Replace("\r", " ").Replace("\n", " "); if (snippet.Length > 36) snippet = snippet.Substring(0, 36) + "…";
                         if (ShowToast != null) ShowToast("已识别并复制文字（" + text.Length + " 字） " + snippet);
                     }));
