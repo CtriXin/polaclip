@@ -96,15 +96,54 @@ public final class SyncEngine {
 
     /**
      * Idempotent: remembers the application context, migrates v2 state (§15.3), loads the sealed v3 group and the
-     * encrypted pinboard ({@code files/polaclip_board.json}).
+     * split encrypted store ({@code files/pinboard2.pcv} vault + {@code files/history.pcv} history; the legacy
+     * combined {@code polaclip_board.json} is migrated once and left untouched).
      */
     public synchronized void init(Context ctx) {
         if (appCtx == null) appCtx = ctx.getApplicationContext();
-        if (store == null) store = new PinboardStore(new File(appCtx.getFilesDir(), "polaclip_board.json"),
-                KeystoreKeys.box(KeystoreKeys.ALIAS_STORE));
+        if (store == null) {
+            File dir = appCtx.getFilesDir();
+            File historyFile = new File(dir, "history.pcv");
+            File vaultFile = new File(dir, "pinboard2.pcv");
+            File legacyFile = new File(dir, "polaclip_board.json");
+            // Ciphertext on disk + missing Keystore alias must LOCK, never silently re-key (getOrCreate would
+            // mint a fresh key whose first save overwrites the still-good vault).
+            boolean sealedOnDisk = isSealedFile(historyFile) || isSealedFile(vaultFile) || isSealedFile(legacyFile);
+            store = new PinboardStore(historyFile, vaultFile, legacyFile,
+                    KeystoreKeys.boxGuarded(KeystoreKeys.ALIAS_STORE, sealedOnDisk));
+            if (store.isLocked()) logDiag("pinboard locked: " + store.getLockReason());
+            if (store.applyRetention(SyncPrefs.getRetentionPolicy(appCtx), appVersionName(appCtx))) {
+                logDiag("retention policy wiped local store");
+                store.save();
+            } else if (store.isDirty()) {
+                store.save();   // legacy split / id migration pending
+            }
+        }
         if (sync == null) {
             if (SyncPrefs.migrateLegacy(appCtx)) logDiag("v2 pairing found -> wiped (upgrade to v3)");
             sync = new V3Sync(new Host(), "android", SyncPrefs.getDeviceName(appCtx), SyncPrefs.loadGroup(appCtx));
+        }
+    }
+
+    private static boolean isSealedFile(File f) {
+        try {
+            if (!f.isFile()) return false;
+            byte[] head = new byte[SecretBox.MAGIC.length];
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            int n = in.read(head);
+            in.close();
+            return n == head.length && SecretBox.isSealed(head);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String appVersionName(Context c) {
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            return pi.versionName != null ? pi.versionName : "dev";
+        } catch (Exception e) {
+            return "dev";
         }
     }
 
@@ -219,6 +258,8 @@ public final class SyncEngine {
                 .append(g == null ? "-" : g.deviceId.substring(0, 8) + "…").append("\n");
         sb.append("enabled=").append(SyncPrefs.isEnabled(ctx)).append(" sealed=").append(SyncPrefs.isGroupSealed(ctx))
                 .append(" syncSecrets=").append(SyncPrefs.isSyncSecrets(ctx)).append("\n");
+        PinboardStore st = store;
+        if (st != null) sb.append("pinboard locked=").append(st.isLocked()).append("\n");
         for (String line : sync().diagnostics()) sb.append(line).append("\n");
         sb.append("--- recent logs ---\n");
         synchronized (diagLogs) { for (String line : diagLogs) sb.append(line).append("\n"); }
@@ -234,6 +275,22 @@ public final class SyncEngine {
         if (s.crossNetworkUnavailable) return V3Sync.CROSS_NETWORK_UNAVAILABLE + (V3Sync.ROUTE_LAN_DIRECT.equals(s.lastRoute) ? " · " + V3Sync.LABEL_LAN_DIRECT : "");
         String l = V3Sync.routeLabel(s.lastRoute);
         return l.isEmpty() ? V3Sync.LABEL_LAN_DIRECT + "优先 · " + V3Sync.LABEL_RELAY + "兜底" : l;
+    }
+
+    /** Online devices other than this phone that advertise a LAN endpoint (「N 台可达」). */
+    public int lanPeerCount(Context ctx) {
+        int n = 0;
+        for (DeviceInfo d : getRemoteDevices(ctx)) if (!d.lanUrl.isEmpty()) n++;
+        return n;
+    }
+
+    /**
+     * Split transport-route label for Settings: line 0 = 发送 (LAN direct for reachable peers, relay for the
+     * rest), line 1 = 接收 (always the E2EE relay — the phone opens no listening port).
+     */
+    public String[] getRouteLines(Context ctx) {
+        V3Sync s = sync;
+        return V3Sync.routeLines(lanPeerCount(ctx), s != null && s.connected);
     }
 
     public boolean isCrossNetworkUnavailable() { V3Sync s = sync; return s != null && s.crossNetworkUnavailable; }

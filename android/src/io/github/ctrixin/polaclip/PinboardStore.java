@@ -18,16 +18,30 @@ import java.util.Map;
  * The Polaroid workbench's data: recent history (max {@value #MAX_HISTORY}) plus custom pinboard groups and the
  * items pinned into them. Pure Java (no Android classes) so the persistence rules are JVM-testable.
  *
+ * <p>Two on-disk files so the frequent clipboard-history churn NEVER rewrites the secrets vault:
+ * <ul>
+ *   <li>{@code history.pcv} — recent clips + tombstones + the cleared-through watermark;</li>
+ *   <li>{@code pinboard2.pcv} — the pinboard vault (groups + pins, AES-256-GCM sealed), v2 schema with the
+ *       optional fields {@code rev / by / del / gid / secret / ord}.</li>
+ * </ul>
+ * A legacy combined {@code polaclip_board.json} is migrated into the two files on first load while the legacy
+ * file itself is left untouched. Every overwrite first rotates {@code .bak1 → .bak2 → .bak3} rolling backups.
+ *
  * <p>Privacy rules enforced HERE, not in the UI:
  * <ul>
  *   <li>one-time codes ({@code kind=otp}) are never stored — neither in memory nor on disk;</li>
  *   <li>secret-looking clips (passwords / API keys) stay in the in-memory list but are NOT written to the
  *       history file; only an explicit pin into a group persists them;</li>
+ *   <li>a pin into 密钥 never accepts a 备注名 that equals / contains the secret value ({@link #remarkSafe});</li>
  *   <li>image bytes are never stored here, only metadata;</li>
  *   <li>deleting / clearing leaves tombstones (content key + hub-id watermark) so the next
  *       {@code GET /api/history} pull or SSE replay can never resurrect what the user removed;</li>
- *   <li>with a {@link SecretBox} the whole file is AES-GCM sealed (Android Keystore key); a legacy plaintext file
- *       is read once and re-written sealed.</li>
+ *   <li>with a {@link SecretBox} both files are AES-GCM sealed (Android Keystore key); a legacy plaintext file
+ *       is read once and re-written sealed;</li>
+ *   <li>on ANY load / decrypt / parse error the store enters a read-only {@link #isLocked locked} state and
+ *       refuses all saves, so the original bytes can never be silently overwritten; recovery paths are
+ *       {@link #retry}, {@link #restoreFromBackup}, {@link #importVault} and {@link #resetLocked} (renames the
+ *       unreadable file aside).</li>
  * </ul>
  */
 public final class PinboardStore {
@@ -36,8 +50,16 @@ public final class PinboardStore {
     public static final int MAX_PINS = 400;
     public static final int MAX_TOMBSTONES = 1000;
     private static final long TOMBSTONE_TTL_MS = 30L * 24 * 3600 * 1000;
-    public static final String GROUP_FAV = "fav";
-    public static final String GROUP_SECRET = "sec";
+    /** Built-in group ids (v2): 常用 and 密钥. The legacy ids {@code fav} / {@code sec} migrate on load. */
+    public static final String GROUP_FAV = "common";
+    public static final String GROUP_SECRET = "secret";
+    private static final String LEGACY_GROUP_FAV = "fav";
+    private static final String LEGACY_GROUP_SECRET = "sec";
+
+    /** Retention policies for {@link #applyRetention} (Settings → 高级与存储 → 保留策略). */
+    public static final int RETENTION_KEEP = 0;
+    public static final int RETENTION_CLEAR_ON_LAUNCH = 1;
+    public static final int RETENTION_CLEAR_ON_UPGRADE = 2;
 
     /** Tag colors offered when creating a group: vermilion, amber, blue, teal, purple, green. */
     public static final int[] PALETTE = {0xFFD8412F, 0xFFE8A33D, 0xFF2F6FEB, 0xFF22B8B0, 0xFF8B5CF6, 0xFF2EA043};
@@ -61,6 +83,12 @@ public final class PinboardStore {
         public String title;
         public final long pinnedAt;
         public final ClipItem item;
+        /** v2: revision, bumped on every title / group change. */
+        public long rev = 1;
+        /** v2: originating device name. */
+        public String by = "";
+        /** v2: manual order hint; -1 = not set (keeps file order). */
+        public long ord = -1;
         Pin(String id, String groupId, String title, long pinnedAt, ClipItem item) {
             this.id = id;
             this.groupId = groupId;
@@ -68,9 +96,14 @@ public final class PinboardStore {
             this.pinnedAt = pinnedAt;
             this.item = item;
         }
+        /** A pin is confidential when it sits in 密钥 or its content was detected as a secret. */
+        public boolean isSecretPin() { return GROUP_SECRET.equals(groupId) || (item != null && item.isSecret()); }
     }
 
-    private final File file;
+    private final File file;         // combined mode (legacy single file); null in split mode
+    private final File historyFile;  // split mode: recent history + tombstones
+    private final File vaultFile;    // split mode: pinboard vault (groups + pins)
+    private final File legacyFile;   // split mode: legacy combined file to migrate from (never overwritten)
     private final SecretBox box;
     private final List<ClipItem> history = new ArrayList<>();
     /** content key -> deletion time. */
@@ -80,21 +113,220 @@ public final class PinboardStore {
     private final List<Group> groups = new ArrayList<>();
     private final List<Pin> pins = new ArrayList<>();
     private long seq = 0;
-    private boolean dirty = false;
+    private long ordSeq = 0;
+    private boolean historyDirty = false;
+    private boolean vaultDirty = false;
+    private boolean locked = false;
+    private String lockReason = null;
+    /** App version recorded in the history file (drives {@link #RETENTION_CLEAR_ON_UPGRADE}). */
+    private String appVersion = "";
 
     /** In-memory store (tests, previews). */
-    public PinboardStore() { this(null); }
+    public PinboardStore() { this((File) null, null); }
 
-    /** File-backed store: loads {@code file} if it exists (a corrupt file is ignored, never fatal). */
+    /** File-backed store: loads {@code file} if it exists (a corrupt file LOCKS the store, never fatal). */
     public PinboardStore(File file) { this(file, null); }
 
-    /** File-backed store sealed with {@code box} (null = plaintext, tests only). */
+    /** File-backed store sealed with {@code box} (null = plaintext, tests only). Combined single-file mode. */
     public PinboardStore(File file, SecretBox box) {
         this.file = file;
+        this.historyFile = null;
+        this.vaultFile = null;
+        this.legacyFile = null;
         this.box = box;
+        addBuiltIns();
+        if (file != null && file.isFile()) {
+            try {
+                boolean migrateSeal = loadCombined(file);
+                if (migrateSeal) markAll();
+            } catch (Exception e) {
+                lock("本机数据文件无法读取或解密");
+            }
+        }
+    }
+
+    /**
+     * Split mode: {@code historyFile} ({@code history.pcv}) + {@code vaultFile} ({@code pinboard2.pcv}).
+     * When the vault file does not exist yet but {@code legacyFile} (the old combined {@code polaclip_board.json})
+     * does, it is loaded and migrated into the two new files; the legacy file is never modified.
+     */
+    public PinboardStore(File historyFile, File vaultFile, File legacyFile, SecretBox box) {
+        this.file = null;
+        this.historyFile = historyFile;
+        this.vaultFile = vaultFile;
+        this.legacyFile = legacyFile;
+        this.box = box;
+        addBuiltIns();
+        boolean vaultLoaded = false, historyLoaded = false;
+        if (vaultFile != null && vaultFile.isFile()) {
+            try { vaultLoaded = loadVaultFile(vaultFile); }
+            catch (Exception e) { lock("常驻分组库无法读取或解密"); }
+        }
+        if (!vaultLoaded && legacyFile != null && legacyFile.isFile()) {
+            try {
+                loadCombined(legacyFile);              // loads both sections from the old file
+                vaultLoaded = historyLoaded = true;
+                markAll();                             // migrate into the split files on next save
+            } catch (Exception e) { lock("旧版本机数据无法读取或解密"); }
+        }
+        if (historyFile != null && historyFile.isFile()) {
+            try { historyLoaded = loadHistoryFile(historyFile); }
+            catch (Exception e) { lock("最近历史文件无法读取或解密"); }
+        } else if (!historyLoaded && legacyFile != null && legacyFile.isFile()) {
+            try { loadHistoryOnly(legacyFile); } catch (Exception ignored) {}
+        }
+    }
+
+    private void addBuiltIns() {
         groups.add(new Group(GROUP_FAV, "常用", PALETTE[1], true));
         groups.add(new Group(GROUP_SECRET, "密钥", PALETTE[0], true));
-        if (file != null && file.isFile()) load();
+    }
+
+    private void markHistory() { historyDirty = true; }
+    private void markVault() { vaultDirty = true; }
+    private void markAll() { historyDirty = true; vaultDirty = true; }
+
+    // ------------------------------------------------------------------ lock state
+
+    private void lock(String reason) {
+        locked = true;
+        lockReason = lockReason == null ? reason : lockReason + "；" + reason;
+    }
+
+    /** Read-only mode after a load/decrypt/parse error: {@link #save} refuses until recovery. */
+    public synchronized boolean isLocked() { return locked; }
+
+    /** Human-readable reason for the lock ("" when not locked). */
+    public synchronized String getLockReason() { return lockReason == null ? "" : lockReason; }
+
+    private List<File> targetFiles() {
+        List<File> out = new ArrayList<>();
+        if (file != null) out.add(file);
+        if (historyFile != null) out.add(historyFile);
+        if (vaultFile != null) out.add(vaultFile);
+        return out;
+    }
+
+    /** Side-effect-free readability probe: bytes readable + decryptable + parseable. */
+    private boolean peekLoadable(File f) {
+        try {
+            byte[] raw = Files.readAllBytes(f.toPath());
+            if (SecretBox.isSealed(raw)) {
+                if (box == null) return false;
+                raw = box.open(raw);
+            }
+            MiniJson.parse(new String(raw, StandardCharsets.UTF_8));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Unlocks when every existing target file is readable again. */
+    private void updateLockState() {
+        if (!locked) return;
+        for (File f : targetFiles()) {
+            if (f != null && f.isFile() && !peekLoadable(f)) return;
+        }
+        locked = false;
+        lockReason = null;
+    }
+
+    /** Re-attempts loading from disk. @return true when the store is usable (unlocked) afterwards. */
+    public synchronized boolean retry() {
+        if (!locked) return true;
+        locked = false;
+        lockReason = null;
+        if (file != null) {
+            if (file.isFile()) {
+                try { if (loadCombined(file)) markAll(); } catch (Exception e) { lock("本机数据文件无法读取或解密"); }
+            }
+            return !locked;
+        }
+        if (vaultFile != null && vaultFile.isFile()) {
+            try { loadVaultFile(vaultFile); } catch (Exception e) { lock("常驻分组库无法读取或解密"); }
+        }
+        if (historyFile != null && historyFile.isFile()) {
+            try { loadHistoryFile(historyFile); } catch (Exception e) { lock("最近历史文件无法读取或解密"); }
+        }
+        return !locked;
+    }
+
+    /**
+     * Recovery: for every target file that is unreadable right now, copy the newest loadable
+     * {@code .bak1..3} back over it, then reload. @return true when the store is unlocked afterwards.
+     */
+    public synchronized boolean restoreFromBackup() {
+        boolean restored = false;
+        for (File f : targetFiles()) {
+            if (f == null || !f.isFile() || peekLoadable(f)) continue;
+            for (int i = 1; i <= 3; i++) {
+                File b = new File(f.getPath() + ".bak" + i);
+                if (!b.isFile() || !peekLoadable(b)) continue;
+                try {
+                    Files.copy(b.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    restored = true;
+                } catch (Exception ignored) {}
+                break;
+            }
+        }
+        if (!restored) return false;
+        return retry();
+    }
+
+    /** Last-resort recovery: renames every unreadable file aside ({@code .corrupt.<ts>}) and unlocks. */
+    public synchronized boolean resetLocked() {
+        if (!locked) return false;
+        long ts = System.currentTimeMillis();
+        for (File f : targetFiles()) {
+            if (f == null || !f.isFile() || peekLoadable(f)) continue;
+            File aside = new File(f.getPath() + ".corrupt." + ts);
+            try { Files.move(f.toPath(), aside.toPath(), StandardCopyOption.REPLACE_EXISTING); } catch (Exception ignored) {}
+        }
+        locked = false;
+        lockReason = null;
+        markAll();
+        return true;
+    }
+
+    /**
+     * 安全擦除本机常驻库: drops every pin and custom group, overwrites the vault file and purges its
+     * {@code .bak1..3} so the erased secrets cannot be recovered from a backup either. Recent history stays.
+     */
+    public synchronized boolean eraseVault() {
+        pins.clear();
+        for (int i = groups.size() - 1; i >= 0; i--) if (!groups.get(i).builtin) groups.remove(i);
+        File vf = vaultTarget();
+        if (vf != null) {
+            if (vf.isFile() && !peekLoadable(vf)) vf.delete();
+            deleteBackups(vf);
+        }
+        updateLockState();
+        markVault();
+        boolean ok = save();
+        if (vf != null) deleteBackups(vf);   // the pre-erase file was rotated to .bak1 by save()
+        return ok;
+    }
+
+    private File vaultTarget() { return file != null ? file : vaultFile; }
+
+    private static void deleteBackups(File f) {
+        for (int i = 1; i <= 3; i++) {
+            File b = new File(f.getPath() + ".bak" + i);
+            if (b.isFile()) b.delete();
+        }
+    }
+
+    private static void rotateBackups(File f) {
+        try {
+            File b3 = new File(f.getPath() + ".bak3");
+            File b2 = new File(f.getPath() + ".bak2");
+            File b1 = new File(f.getPath() + ".bak1");
+            if (b3.isFile()) b3.delete();
+            if (b2.isFile()) Files.move(b2.toPath(), b3.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            if (b1.isFile()) Files.move(b1.toPath(), b2.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            Files.copy(f.toPath(), b1.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception ignored) {}
     }
 
     // ------------------------------------------------------------------ history
@@ -106,7 +338,7 @@ public final class PinboardStore {
     public synchronized boolean addHistory(ClipItem item) {
         if (item == null || item.isOtp()) return false;
         // A fresh local capture (or a live remote copy) is a new event: it may come back after a delete.
-        if (tombstones.remove(item.key()) != null) dirty = true;
+        if (tombstones.remove(item.key()) != null) markHistory();
         boolean isNew = true;
         ClipItem merged = item;
         for (int i = 0; i < history.size(); i++) {
@@ -120,7 +352,7 @@ public final class PinboardStore {
         }
         history.add(0, merged);
         trim();
-        dirty = true;
+        markHistory();
         return isNew;
     }
 
@@ -140,12 +372,12 @@ public final class PinboardStore {
                 ClipItem old = history.get(idx);
                 if (old.clipId == 0 && r.clipId > 0) {
                     history.set(idx, old.withClipId(r.clipId));
-                    dirty = true;
+                    markHistory();
                 }
             } else {
                 history.add(r);
                 added++;
-                dirty = true;
+                markHistory();
             }
         }
         if (added > 0) {
@@ -196,7 +428,7 @@ public final class PinboardStore {
             Pin p = pins.get(i);
             if (p.item.clipId != 0) pins.set(i, new Pin(p.id, p.groupId, p.title, p.pinnedAt, p.item.withClipId(0)));
         }
-        dirty = true;
+        markAll();
     }
 
     public synchronized int tombstoneCount() { return tombstones.size(); }
@@ -216,7 +448,7 @@ public final class PinboardStore {
         if (idx < 0) return false;
         history.remove(idx);
         tombstone(item, System.currentTimeMillis());
-        dirty = true;
+        markHistory();
         return true;
     }
 
@@ -228,10 +460,51 @@ public final class PinboardStore {
             if (it.clipId > clearedThroughId) clearedThroughId = it.clipId;
         }
         history.clear();
-        dirty = true;
+        markHistory();
     }
 
     public synchronized List<ClipItem> history() { return new ArrayList<>(history); }
+
+    // ------------------------------------------------------------------ retention policy
+
+    /**
+     * Applied once at start-up (Settings → 保留策略):
+     * <ul>
+     *   <li>{@link #RETENTION_CLEAR_ON_LAUNCH} — the recent-clipboard history never survives an app launch.
+     *       Pins （常驻收藏） and tombstones (hash-only, needed so deletes are not resurrected) stay.</li>
+     *   <li>{@link #RETENTION_CLEAR_ON_UPGRADE} （高敏模式） — after an app-version change the WHOLE local
+     *       store is wiped: history, pins and custom groups. Tombstones and the cleared watermark stay
+     *       (they carry no content). First run only records the version, never wipes.</li>
+     * </ul>
+     * @return true when anything was wiped.
+     */
+    public synchronized boolean applyRetention(int policy, String version) {
+        boolean wiped = false;
+        if (policy == RETENTION_CLEAR_ON_LAUNCH) {
+            if (!history.isEmpty()) { history.clear(); markHistory(); wiped = true; }
+        } else if (policy == RETENTION_CLEAR_ON_UPGRADE) {
+            if (!appVersion.isEmpty() && version != null && !version.isEmpty() && !appVersion.equals(version)) {
+                wipeLocal();
+                wiped = true;
+            }
+        }
+        if (version != null && !version.isEmpty() && !version.equals(appVersion)) {
+            appVersion = version;
+            markHistory();
+        }
+        return wiped;
+    }
+
+    /** Full local wipe (retention upgrade mode): history + pins + custom groups; tombstones are kept. */
+    public synchronized void wipeLocal() {
+        history.clear();
+        pins.clear();
+        for (int i = groups.size() - 1; i >= 0; i--) if (!groups.get(i).builtin) groups.remove(i);
+        markAll();
+    }
+
+    /** The app version recorded by the last save ("" = none yet). */
+    public synchronized String storedAppVersion() { return appVersion; }
 
     // ------------------------------------------------------------------ groups & pins
 
@@ -249,7 +522,7 @@ public final class PinboardStore {
         for (Group g : groups) if (g.name.equalsIgnoreCase(n)) return null;
         Group g = new Group("g" + (++seq) + Long.toString(System.currentTimeMillis() % 100000, 36), n, color, false);
         groups.add(g);
-        dirty = true;
+        markVault();
         return g;
     }
 
@@ -261,42 +534,73 @@ public final class PinboardStore {
             if (n.isEmpty() || n.length() > 12) return false;
             for (Group o : groups) if (o != g && o.name.equalsIgnoreCase(n)) return false;
             g.name = n;
+            for (Pin p : pins) if (p.groupId.equals(id)) p.rev++;
         }
         g.color = color;
-        dirty = true;
-        return true;
-    }
-
-    /** Removes a custom group together with its pins. Built-in groups cannot be removed. */
-    public synchronized boolean removeGroup(String id) {
-        Group g = group(id);
-        if (g == null || g.builtin) return false;
-        groups.remove(g);
-        for (int i = pins.size() - 1; i >= 0; i--) if (pins.get(i).groupId.equals(id)) pins.remove(i);
-        dirty = true;
+        markVault();
         return true;
     }
 
     /**
-     * Pins a clip into a group (the same clip pinned twice into one group only updates its title).
-     * @return the pin, or null for one-time codes / unknown groups / a full board.
+     * Removes a custom group; its pins are relocated to 常用 (macOS / Windows parity) rather than deleted.
+     * Built-in groups cannot be removed.
+     */
+    public synchronized boolean removeGroup(String id) {
+        Group g = group(id);
+        if (g == null || g.builtin) return false;
+        groups.remove(g);
+        for (Pin p : pins) {
+            if (p.groupId.equals(id)) {
+                p.groupId = GROUP_FAV;
+                p.rev++;
+            }
+        }
+        markVault();
+        return true;
+    }
+
+    /**
+     * 备注名 guard: a title that equals or contains the secret value would leak it into the UI in
+     * plaintext — rejected for anything pinned into 密钥 or detected as a secret.
+     */
+    public static boolean remarkSafe(String title, ClipItem item) {
+        if (item == null) return true;
+        String s = item.text == null ? "" : item.text.trim();
+        String t = title == null ? "" : title.trim();
+        if (s.isEmpty() || t.isEmpty()) return true;
+        return !t.toLowerCase(Locale.ROOT).contains(s.toLowerCase(Locale.ROOT));
+    }
+
+    /** A safe suggested 备注名 for a secret (never derived from the secret value itself). */
+    public static String suggestRemark(ClipItem item) {
+        String d = item == null || item.device == null ? "" : item.device.trim();
+        return d.isEmpty() ? "我的密钥" : d + " 的密钥";
+    }
+
+    /**
+     * Pins a clip into a group (the same clip pinned twice into one group only updates its title, rev +1).
+     * @return the pin, or null for one-time codes / unknown groups / an unsafe 备注名 / a full board.
      */
     public synchronized Pin pin(ClipItem item, String groupId, String title) {
         if (item == null || item.isOtp() || group(groupId) == null) return null;
         String t = title == null ? "" : title.trim();
         if (t.length() > 40) t = t.substring(0, 40);
+        if ((item.isSecret() || GROUP_SECRET.equals(groupId)) && !remarkSafe(t, item)) return null;
         for (Pin p : pins) {
             if (p.groupId.equals(groupId) && p.item.key().equals(item.key())) {
                 p.title = t;
-                dirty = true;
+                p.rev++;
+                markVault();
                 return p;
             }
         }
         if (pins.size() >= MAX_PINS) return null;
         Pin p = new Pin("p" + (++seq) + Long.toString(System.currentTimeMillis() % 100000, 36), groupId, t,
                 System.currentTimeMillis(), item);
+        p.by = item.device;
+        p.ord = ordSeq++;
         pins.add(0, p);
-        dirty = true;
+        markVault();
         return p;
     }
 
@@ -304,7 +608,7 @@ public final class PinboardStore {
         for (int i = 0; i < pins.size(); i++) {
             if (pins.get(i).id.equals(pinId)) {
                 pins.remove(i);
-                dirty = true;
+                markVault();
                 return true;
             }
         }
@@ -374,60 +678,85 @@ public final class PinboardStore {
 
     // ------------------------------------------------------------------ persistence
 
-    public synchronized boolean isDirty() { return dirty; }
+    public synchronized boolean isDirty() { return historyDirty || vaultDirty; }
 
-    /** Writes the store atomically (temp file + rename). No-op for an in-memory store. */
+    /**
+     * Writes the store atomically (temp file + rename, {@code .bak1..3} rotation of the previous file).
+     * In split mode only the dirty half is touched, so routine history writes NEVER rewrite the secrets vault.
+     * A locked store refuses every save: the original bytes are never overwritten by a failed load.
+     */
     public synchronized boolean save() {
-        if (file == null) return false;
+        if (file == null && historyFile == null && vaultFile == null) return false;
+        if (locked) return false;
+        if (file != null) {
+            boolean ok = writeAtomic(file, toJson().getBytes(StandardCharsets.UTF_8));
+            if (ok) { historyDirty = false; vaultDirty = false; }
+            return ok;
+        }
+        boolean ok = true;
+        if (historyDirty && historyFile != null) {
+            if (writeAtomic(historyFile, toHistoryJson().getBytes(StandardCharsets.UTF_8))) historyDirty = false;
+            else ok = false;
+        }
+        if (vaultDirty && vaultFile != null) {
+            if (writeAtomic(vaultFile, toVaultJson().getBytes(StandardCharsets.UTF_8))) vaultDirty = false;
+            else ok = false;
+        }
+        return ok;
+    }
+
+    private boolean writeAtomic(File f, byte[] plain) {
         try {
-            File dir = file.getParentFile();
+            File dir = f.getParentFile();
             if (dir != null && !dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) return false;
-            File tmp = new File(file.getPath() + ".tmp");
-            byte[] plain = toJson().getBytes(StandardCharsets.UTF_8);
+            File tmp = new File(f.getPath() + ".tmp");
             byte[] bytes = box == null ? plain : box.seal(plain);
             try (FileOutputStream out = new FileOutputStream(tmp)) {
                 out.write(bytes);
                 out.getFD().sync();
             }
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            dirty = false;
+            if (f.isFile()) rotateBackups(f);
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING);
             return true;
         } catch (Exception e) {
             return false;
         }
     }
 
-    /** The JSON that {@link #save} writes: history WITHOUT secrets / one-time codes. */
+    // ------------------------------------------------------------------ serialization
+
+    /** The combined JSON (v2): history WITHOUT secrets / one-time codes + the whole vault. */
     public synchronized String toJson() {
         Map<String, Object> root = new LinkedHashMap<>();
+        root.put("v", 2L);
+        writeHistoryMap(root);
+        writeVaultMap(root);
+        return MiniJson.stringify(root);
+    }
+
+    /** The history file's JSON: recent clips, tombstones, watermark, seq, app version. */
+    public synchronized String toHistoryJson() {
+        Map<String, Object> root = new LinkedHashMap<>();
         root.put("v", 1L);
+        writeHistoryMap(root);
+        return MiniJson.stringify(root);
+    }
+
+    /** The pinboard vault's JSON (v2): groups + pins with {@code gid / rev / by / ord / secret}. */
+    public synchronized String toVaultJson() {
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("v", 2L);
+        writeVaultMap(root);
+        return MiniJson.stringify(root);
+    }
+
+    private void writeHistoryMap(Map<String, Object> root) {
         List<Object> h = new ArrayList<>();
         for (ClipItem it : history) {
             if (it.isOtp() || it.isSecret()) continue;
             h.add(it.toMap());
         }
         root.put("history", h);
-        List<Object> g = new ArrayList<>();
-        for (Group x : groups) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", x.id);
-            m.put("name", x.name);
-            m.put("color", (long) x.color);
-            g.add(m);
-        }
-        root.put("groups", g);
-        List<Object> p = new ArrayList<>();
-        for (Pin x : pins) {
-            if (x.item.isOtp()) continue;
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", x.id);
-            m.put("group", x.groupId);
-            m.put("title", x.title);
-            m.put("at", x.pinnedAt);
-            m.put("item", x.item.toMap());
-            p.add(m);
-        }
-        root.put("pins", p);
         long now = System.currentTimeMillis();
         List<Object> t = new ArrayList<>();
         for (Map.Entry<String, Long> e : tombstones.entrySet()) {
@@ -440,38 +769,134 @@ public final class PinboardStore {
         root.put("tombstones", t);
         root.put("cleared_through_id", clearedThroughId);
         root.put("seq", seq);
-        return MiniJson.stringify(root);
+        root.put("app_version", appVersion);
     }
 
-    private void load() {
-        boolean migrate = false;
-        try {
-            byte[] raw = Files.readAllBytes(file.toPath());
-            if (SecretBox.isSealed(raw)) {
-                if (box == null) return;                  // sealed but no key: never parse ciphertext as JSON
-                raw = box.open(raw);
-            } else if (box != null) {
-                migrate = true;                           // legacy plaintext board: re-write it sealed
-            }
-            fromJson(new String(raw, StandardCharsets.UTF_8));
-        } catch (Exception ignored) {
-            // corrupt / unreadable / undecryptable file: start with an empty (but working) board
+    private void writeVaultMap(Map<String, Object> root) {
+        List<Object> g = new ArrayList<>();
+        for (Group x : groups) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", x.id);
+            m.put("name", x.name);
+            m.put("color", (long) x.color);
+            g.add(m);
         }
-        dirty = migrate;
+        root.put("groups", g);
+        List<Object> p = new ArrayList<>();
+        long ord = 0;
+        for (Pin x : pins) {
+            if (x.item.isOtp()) continue;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", x.id);
+            m.put("gid", x.groupId);
+            m.put("title", x.title);
+            m.put("at", x.pinnedAt);
+            m.put("rev", x.rev);
+            m.put("by", x.by);
+            m.put("ord", ord++);
+            m.put("secret", x.isSecretPin());
+            m.put("item", x.item.toMap());
+            p.add(m);
+        }
+        root.put("pins", p);
+        root.put("seq", seq);
     }
 
-    /** True when the on-disk file is AES-GCM sealed (tests / diagnostics). */
+    private byte[] readPossiblySealed(File f) throws Exception {
+        byte[] raw = Files.readAllBytes(f.toPath());
+        if (SecretBox.isSealed(raw)) {
+            if (box == null) throw new IOException("sealed but no key");
+            raw = box.open(raw);
+            return raw;
+        }
+        return raw;   // plaintext
+    }
+
+    /** Combined (legacy single file). @return true when a plaintext file should be re-written sealed. */
+    private boolean loadCombined(File f) throws Exception {
+        byte[] raw = Files.readAllBytes(f.toPath());
+        boolean plaintext = true;
+        if (SecretBox.isSealed(raw)) {
+            if (box == null) throw new IOException("sealed but no key");
+            raw = box.open(raw);
+            plaintext = false;
+        }
+        Map<String, Object> root = MiniJson.asObject(MiniJson.parse(new String(raw, StandardCharsets.UTF_8)));
+        fromHistoryMap(root);
+        fromVaultMap(root);
+        return plaintext && box != null;
+    }
+
+    /** Vault-only load (split mode). @return true on success; a plaintext vault is flagged for re-seal. */
+    private boolean loadVaultFile(File f) throws Exception {
+        byte[] raw = Files.readAllBytes(f.toPath());
+        boolean plaintext = true;
+        if (SecretBox.isSealed(raw)) {
+            if (box == null) throw new IOException("sealed but no key");
+            raw = box.open(raw);
+            plaintext = false;
+        }
+        Map<String, Object> root = MiniJson.asObject(MiniJson.parse(new String(raw, StandardCharsets.UTF_8)));
+        fromVaultMap(root);
+        if (plaintext && box != null) markVault();
+        return true;
+    }
+
+    private boolean loadHistoryFile(File f) throws Exception {
+        byte[] raw = Files.readAllBytes(f.toPath());
+        boolean plaintext = true;
+        if (SecretBox.isSealed(raw)) {
+            if (box == null) throw new IOException("sealed but no key");
+            raw = box.open(raw);
+            plaintext = false;
+        }
+        Map<String, Object> root = MiniJson.asObject(MiniJson.parse(new String(raw, StandardCharsets.UTF_8)));
+        fromHistoryMap(root);
+        if (plaintext && box != null) markHistory();
+        return true;
+    }
+
+    private void loadHistoryOnly(File f) throws Exception {
+        byte[] raw = readPossiblySealed(f);
+        Map<String, Object> root = MiniJson.asObject(MiniJson.parse(new String(raw, StandardCharsets.UTF_8)));
+        fromHistoryMap(root);
+    }
+
+    /** True when the on-disk vault file is AES-GCM sealed (tests / diagnostics). */
     public boolean isFileSealed() {
-        try { return file != null && file.isFile() && SecretBox.isSealed(Files.readAllBytes(file.toPath())); }
+        File f = vaultTarget();
+        try { return f != null && f.isFile() && SecretBox.isSealed(Files.readAllBytes(f.toPath())); }
         catch (IOException e) { return false; }
     }
 
-    synchronized void fromJson(String json) {
-        Map<String, Object> root = MiniJson.asObject(MiniJson.tryParse(json));
+    private static String normalizeGroupId(String id) {
+        if (LEGACY_GROUP_FAV.equals(id)) return GROUP_FAV;
+        if (LEGACY_GROUP_SECRET.equals(id)) return GROUP_SECRET;
+        return id;
+    }
+
+    private void fromHistoryMap(Map<String, Object> root) {
+        seq = Math.max(seq, MiniJson.lng(root, "seq", 0));
+        for (Object o : MiniJson.asArray(root.get("history"))) {
+            ClipItem it = ClipItem.fromMap(MiniJson.asObject(o));
+            if (it != null && history.size() < MAX_HISTORY && indexOfKey(it.key()) < 0) history.add(it);
+        }
+        for (Object o : MiniJson.asArray(root.get("tombstones"))) {
+            Map<String, Object> m = MiniJson.asObject(o);
+            String k = MiniJson.str(m, "k", "");
+            if (!k.isEmpty() && tombstones.size() < MAX_TOMBSTONES) tombstones.put(k, MiniJson.lng(m, "at", 0));
+        }
+        clearedThroughId = Math.max(clearedThroughId, MiniJson.lng(root, "cleared_through_id", 0));
+        String v = MiniJson.str(root, "app_version", "");
+        if (!v.isEmpty()) appVersion = v;
+    }
+
+    private void fromVaultMap(Map<String, Object> root) {
         seq = Math.max(seq, MiniJson.lng(root, "seq", 0));
         for (Object o : MiniJson.asArray(root.get("groups"))) {
             Map<String, Object> m = MiniJson.asObject(o);
-            String id = MiniJson.str(m, "id", "");
+            String rawId = MiniJson.str(m, "id", "");
+            String id = normalizeGroupId(rawId);
             String name = MiniJson.str(m, "name", "");
             int color = (int) MiniJson.lng(m, "color", PALETTE[2]);
             if (id.isEmpty()) continue;
@@ -482,23 +907,107 @@ public final class PinboardStore {
                 groups.add(new Group(id, name, color, false));
             }
         }
-        for (Object o : MiniJson.asArray(root.get("history"))) {
-            ClipItem it = ClipItem.fromMap(MiniJson.asObject(o));
-            if (it != null && history.size() < MAX_HISTORY) history.add(it);
-        }
+        List<Pin> loaded = new ArrayList<>();
+        boolean anyOrd = false;
         for (Object o : MiniJson.asArray(root.get("pins"))) {
             Map<String, Object> m = MiniJson.asObject(o);
+            if (MiniJson.bool(m, "del", false)) continue;                 // v2 soft-deleted pin tombstone
             ClipItem it = ClipItem.fromMap(MiniJson.asObject(m.get("item")));
-            String gid = MiniJson.str(m, "group", "");
-            if (it == null || group(gid) == null || pins.size() >= MAX_PINS) continue;
-            pins.add(new Pin(MiniJson.str(m, "id", "p" + (++seq)), gid, MiniJson.str(m, "title", ""),
-                    MiniJson.lng(m, "at", 0), it));
+            String rawGid = MiniJson.str(m, "gid", MiniJson.str(m, "group", ""));
+            String gid = normalizeGroupId(rawGid.isEmpty() ? "x" : rawGid);
+            if (it == null || pins.size() + loaded.size() >= MAX_PINS) continue;
+            if (group(gid) == null) gid = GROUP_FAV;                      // orphan pin → 常用 (macOS/Windows parity)
+            String pid = MiniJson.str(m, "id", "");
+            if (pid.isEmpty()) pid = "p" + (++seq);
+            boolean dup = false;
+            for (Pin x : pins) if (x.id.equals(pid)) { dup = true; break; }
+            for (Pin x : loaded) if (x.id.equals(pid)) { dup = true; break; }
+            if (dup) continue;
+            Pin p = new Pin(pid, gid, MiniJson.str(m, "title", ""), MiniJson.lng(m, "at", 0), it);
+            p.rev = Math.max(1, MiniJson.lng(m, "rev", 1));
+            p.by = MiniJson.str(m, "by", it.device);
+            p.ord = MiniJson.lng(m, "ord", -1);
+            if (p.ord >= 0) anyOrd = true;
+            loaded.add(p);
         }
-        for (Object o : MiniJson.asArray(root.get("tombstones"))) {
-            Map<String, Object> m = MiniJson.asObject(o);
-            String k = MiniJson.str(m, "k", "");
-            if (!k.isEmpty() && tombstones.size() < MAX_TOMBSTONES) tombstones.put(k, MiniJson.lng(m, "at", 0));
+        if (anyOrd) {
+            Collections.sort(loaded, new Comparator<Pin>() {
+                @Override public int compare(Pin a, Pin b) {
+                    return Long.compare(a.ord < 0 ? Long.MAX_VALUE : a.ord, b.ord < 0 ? Long.MAX_VALUE : b.ord);
+                }
+            });
         }
-        clearedThroughId = Math.max(clearedThroughId, MiniJson.lng(root, "cleared_through_id", 0));
+        pins.addAll(loaded);
+    }
+
+    // ------------------------------------------------------------------ .pcvault export / import
+
+    /** Password-protected {@code .pcvault} export of the whole vault (PBKDF2 600k + AES-256-GCM). */
+    public synchronized byte[] exportVault(char[] password) throws Exception {
+        return VaultExport.seal(toVaultJson(), password);
+    }
+
+    /**
+     * Imports a {@code .pcvault} (replaces groups + pins; history is untouched). Custom groups are dropped and
+     * the built-ins re-seeded, then the vault JSON is applied with the same legacy-id migration as disk load.
+     * @return true on success (the vault is marked dirty; caller should save).
+     */
+    public synchronized boolean importVault(byte[] blob, char[] password) {
+        final String json;
+        try {
+            json = VaultExport.open(blob, password);
+        } catch (Exception e) {
+            return false;
+        }
+        Map<String, Object> root;
+        try {
+            root = MiniJson.asObject(MiniJson.parse(json));
+        } catch (Exception e) {
+            return false;
+        }
+        // An explicit import is a recovery path: when the lock came from an unreadable vault file,
+        // rename that file aside so the imported data can be saved.
+        File vf = vaultTarget();
+        if (locked && vf != null && vf.isFile() && !peekLoadable(vf)) {
+            File aside = new File(vf.getPath() + ".corrupt." + System.currentTimeMillis());
+            try { Files.move(vf.toPath(), aside.toPath(), StandardCopyOption.REPLACE_EXISTING); } catch (Exception ignored) {}
+            updateLockState();
+        }
+        pins.clear();
+        groups.clear();
+        addBuiltIns();
+        fromVaultMap(root);
+        markVault();
+        return true;
+    }
+
+    // ------------------------------------------------------------------ diagnostics
+
+    /** Vault state for the Settings diagnostic sheet (no secret content, only metadata). */
+    public synchronized String vaultDiagnostics() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("locked=").append(locked);
+        if (lockReason != null) sb.append(" (").append(lockReason).append(")");
+        sb.append("\npins=").append(pins.size()).append(" groups=").append(groups.size())
+                .append(" history=").append(history.size()).append(" tombstones=").append(tombstones.size());
+        sb.append("\napp_version=").append(appVersion.isEmpty() ? "-" : appVersion);
+        for (File f : targetFiles()) {
+            if (f == null) continue;
+            sb.append("\n").append(f.getName()).append(": ")
+                    .append(f.isFile() ? f.length() + "B" : "不存在")
+                    .append(peekableQuiet(f));
+            StringBuilder baks = new StringBuilder();
+            for (int i = 1; i <= 3; i++) {
+                File b = new File(f.getPath() + ".bak" + i);
+                if (b.isFile()) baks.append(" .bak").append(i).append('(').append(b.length()).append('B').append(')');
+            }
+            if (baks.length() > 0) sb.append("  备份:").append(baks);
+        }
+        return sb.toString();
+    }
+
+    private boolean peekableQuiet(File f) {
+        try { return f.isFile() && SecretBox.isSealed(Files.readAllBytes(f.toPath())); }
+        catch (Exception e) { return false; }
     }
 }

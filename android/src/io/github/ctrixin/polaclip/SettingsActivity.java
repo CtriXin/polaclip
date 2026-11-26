@@ -72,7 +72,8 @@ public final class SettingsActivity extends Activity {
     private TextView statusView;
     private LinearLayout routeBadge;
     private ImageView routeIcon;
-    private TextView routeText;
+    private TextView routeSend;
+    private TextView routeRecv;
     private TextView revokedView;
     private LinearLayout devicesBox;
     private LinearLayout leaveBtn;
@@ -121,6 +122,17 @@ public final class SettingsActivity extends Activity {
     private EditText relayInput;
     private TextView relayNote;
     private EditText deviceInput;
+
+    private TextView secretAuthValue;
+    private LinearLayout vaultLockBox;
+    private TextView vaultLockReason;
+    private TextView vaultStatus;
+    private LinearLayout vaultGroupsBox;
+    private TextView retentionValue;
+    private byte[] pendingVaultExport;
+
+    private static final int REQ_VAULT_EXPORT = 401;
+    private static final int REQ_VAULT_IMPORT = 402;
 
     private final SyncEngine.Listener syncListener = this::refreshUi;
 
@@ -173,12 +185,43 @@ public final class SettingsActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (SecretCopyGate.onActivityResult(requestCode, resultCode)) return;
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK && data != null) {
             String qr = data.getStringExtra(QrScanActivity.EXTRA_QR_TEXT);
             if (!PairingUi.looksLikePairing(qr)) {
                 Toast.makeText(this, "未识别到有效的 polaclip://v3/pair 邀请二维码", Toast.LENGTH_LONG).show();
             } else {
                 PairingUi.handleIncoming(this, qr, this::refreshUi);
+            }
+            return;
+        }
+        if (requestCode == REQ_VAULT_EXPORT && resultCode == RESULT_OK && data != null) {
+            byte[] blob = pendingVaultExport;
+            pendingVaultExport = null;
+            if (blob != null && data.getData() != null) {
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(data.getData())) {
+                    out.write(blob);
+                    Toast.makeText(this, "已导出 .pcvault 备份", Toast.LENGTH_SHORT).show();
+                } catch (Exception e) {
+                    Toast.makeText(this, "写入备份失败", Toast.LENGTH_SHORT).show();
+                }
+            }
+            return;
+        }
+        if (requestCode == REQ_VAULT_IMPORT && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[16 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                byte[] blob = bos.toByteArray();
+                if (!VaultExport.isVault(blob)) {
+                    Toast.makeText(this, "不是有效的 .pcvault 备份文件", Toast.LENGTH_LONG).show();
+                } else {
+                    importVaultPassword(blob);
+                }
+            } catch (Exception e) {
+                Toast.makeText(this, "读取备份失败", Toast.LENGTH_SHORT).show();
             }
         }
     }
@@ -512,13 +555,19 @@ public final class SettingsActivity extends Activity {
         routeBadge = new LinearLayout(this);
         routeBadge.setOrientation(LinearLayout.HORIZONTAL);
         routeBadge.setGravity(Gravity.CENTER_VERTICAL);
-        routeBadge.setPadding(ui.dp(10), ui.dp(5), ui.dp(12), ui.dp(5));
+        routeBadge.setPadding(ui.dp(10), ui.dp(7), ui.dp(12), ui.dp(7));
         routeBadge.setBackground(ui.round(ui.subtleFill(), 10, ui.border(), 1));
         routeIcon = ui.icon(R.drawable.ic_bolt, 14, Ui.CORAL);
         ((LinearLayout.LayoutParams) routeIcon.getLayoutParams()).rightMargin = ui.dp(6);
         routeBadge.addView(routeIcon);
-        routeText = ui.label("", 12f, ui.text(), true);
-        routeBadge.addView(routeText);
+        LinearLayout routeCol = new LinearLayout(this);
+        routeCol.setOrientation(LinearLayout.VERTICAL);
+        routeSend = ui.label("", 12f, ui.text(), true);
+        routeCol.addView(routeSend);
+        routeRecv = ui.label("", 11.5f, ui.muted(), false);
+        routeRecv.setPadding(0, ui.dp(2), 0, 0);
+        routeCol.addView(routeRecv);
+        routeBadge.addView(routeCol);
         LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(-2, -2);
         rblp.topMargin = ui.dp(4);
         sync.addView(routeBadge, rblp);
@@ -759,6 +808,26 @@ public final class SettingsActivity extends Activity {
         secretsNote.setLineSpacing(ui.dp(2.5f), 1f);
         secretsNote.setPadding(0, ui.dp(6), 0, 0);
         policy.addView(secretsNote);
+
+        policy.addView(divider());
+
+        LinearLayout authRow = new LinearLayout(this);
+        authRow.setOrientation(LinearLayout.HORIZONTAL);
+        authRow.setGravity(Gravity.CENTER_VERTICAL);
+        authRow.setPadding(0, ui.dp(4), 0, ui.dp(4));
+        TextView authTitle = ui.label("密钥复制验证", 14.5f, ui.text(), true);
+        authRow.addView(authTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        secretAuthValue = ui.label("", 13f, Ui.CORAL, true);
+        secretAuthValue.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+        secretAuthValue.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 24), 12, 0, 0));
+        authRow.addView(secretAuthValue);
+        authRow.setOnClickListener(v -> authChoiceDialog());
+        policy.addView(authRow);
+        TextView authNote = ui.label("一键复制机密内容 / 查看机密前的验证方式；设备无锁屏或生物识别不可用时自动放行。",
+                11.5f, ui.muted(), false);
+        authNote.setLineSpacing(ui.dp(2.5f), 1f);
+        authNote.setPadding(0, ui.dp(4), 0, 0);
+        policy.addView(authNote);
         col.addView(policy);
 
         col.addView(sectionLabel("验证码拾取与后台权限", 4));
@@ -855,6 +924,9 @@ public final class SettingsActivity extends Activity {
         cfgCard.addView(btnSave, ui.fullWidth(12));
         col.addView(cfgCard);
 
+        col.addView(sectionLabel("常驻库与本机密钥", 4));
+        col.addView(buildVaultPanel());
+
         col.addView(sectionLabel("本机存储与诊断", 4));
         LinearLayout hist = ui.panel();
         hist.addView(ui.label("本机加密历史与日志", 15f, ui.text(), true));
@@ -914,6 +986,285 @@ public final class SettingsActivity extends Activity {
         col.addView(aboutCard);
 
         return col;
+    }
+
+    // ------------------------------------------------------------------ vault manager (Tab 2)
+
+    /** 「常驻库与本机密钥」 panel: lock banner + status + group manager + retention + .pcvault + 安全擦除. */
+    private LinearLayout buildVaultPanel() {
+        LinearLayout vault = ui.panel();
+        vault.addView(ui.label("常驻分组库（pinboard2.pcv · AES-256-GCM）", 15f, ui.text(), true));
+        TextView vn = ui.label("常驻收藏与最近历史分文件加密存储：日常历史写入不再重写密钥库；每次覆盖前自动生成 .bak1-3 滚动备份。",
+                12f, ui.muted(), false);
+        vn.setLineSpacing(ui.dp(2.5f), 1f);
+        vn.setPadding(0, ui.dp(6), 0, ui.dp(10));
+        vault.addView(vn);
+
+        // Lock banner — only visible while the store is in read-only protection mode.
+        vaultLockBox = new LinearLayout(this);
+        vaultLockBox.setOrientation(LinearLayout.VERTICAL);
+        vaultLockBox.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+        vaultLockBox.setBackground(ui.round(Ui.withAlpha(Ui.DANGER, 20), 12, Ui.withAlpha(Ui.DANGER, 60), 1));
+        vaultLockReason = ui.label("", 12f, Ui.DANGER, true);
+        vaultLockReason.setLineSpacing(ui.dp(2), 1f);
+        vaultLockBox.addView(vaultLockReason);
+        LinearLayout lockBtns = new LinearLayout(this);
+        lockBtns.setOrientation(LinearLayout.HORIZONTAL);
+        lockBtns.setPadding(0, ui.dp(8), 0, 0);
+        TextView bRetry = lockChip("重试加载");
+        bRetry.setOnClickListener(v -> {
+            boolean ok = SyncEngine.get().store().retry();
+            Toast.makeText(this, ok ? "已解锁" : "仍无法读取：" + SyncEngine.get().store().getLockReason(), Toast.LENGTH_LONG).show();
+            refreshUi();
+        });
+        TextView bRestore = lockChip("从备份恢复");
+        bRestore.setOnClickListener(v -> {
+            boolean ok = SyncEngine.get().store().restoreFromBackup();
+            Toast.makeText(this, ok ? "已从备份恢复" : "没有可用备份或备份同样不可读", Toast.LENGTH_LONG).show();
+            refreshUi();
+        });
+        TextView bReset = lockChip("重置（原文件移走）");
+        bReset.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("重置常驻库？")
+                .setMessage("无法读取的文件会被改名保留（.corrupt），随后以空库重新启动。已知的收藏会被重置。")
+                .setPositiveButton("重置", (d, w) -> {
+                    SyncEngine.get().store().resetLocked();
+                    SyncEngine.get().scheduleSave();
+                    Toast.makeText(this, "已重置，原文件已改名保留", Toast.LENGTH_SHORT).show();
+                    refreshUi();
+                })
+                .setNegativeButton("取消", null)
+                .show());
+        lockBtns.addView(bRetry);
+        lockBtns.addView(bRestore);
+        lockBtns.addView(bReset);
+        vaultLockBox.addView(lockBtns);
+        vault.addView(vaultLockBox, ui.fullWidth(8));
+
+        vaultStatus = ui.label("", 12f, ui.muted(), false);
+        vaultStatus.setLineSpacing(ui.dp(2), 1f);
+        vault.addView(vaultStatus, ui.fullWidth(4));
+
+        // Pinboard group manager.
+        TextView gmTitle = ui.label("常驻分组管理", 12f, ui.muted(), true);
+        gmTitle.setPadding(0, ui.dp(10), 0, ui.dp(4));
+        vault.addView(gmTitle);
+        vaultGroupsBox = new LinearLayout(this);
+        vaultGroupsBox.setOrientation(LinearLayout.VERTICAL);
+        vault.addView(vaultGroupsBox);
+
+        vault.addView(divider());
+
+        // Retention policy switch.
+        LinearLayout retRow = new LinearLayout(this);
+        retRow.setOrientation(LinearLayout.HORIZONTAL);
+        retRow.setGravity(Gravity.CENTER_VERTICAL);
+        retRow.setPadding(0, ui.dp(4), 0, ui.dp(4));
+        retRow.addView(ui.label("保留策略", 14.5f, ui.text(), true), new LinearLayout.LayoutParams(0, -2, 1f));
+        retentionValue = ui.label("", 13f, Ui.CORAL, true);
+        retentionValue.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+        retentionValue.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 24), 12, 0, 0));
+        retRow.addView(retentionValue);
+        retRow.setOnClickListener(v -> retentionDialog());
+        vault.addView(retRow);
+
+        LinearLayout btnVaultDiag = ui.actionButton(0, "常驻库诊断（不含内容）", 0);
+        btnVaultDiag.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("常驻库诊断")
+                .setMessage(SyncEngine.get().store().vaultDiagnostics()
+                        + "\nretention=" + retentionLabel(SyncPrefs.getRetentionPolicy(this)))
+                .setPositiveButton("关闭", null)
+                .show());
+        vault.addView(btnVaultDiag, ui.fullWidth(8));
+
+        LinearLayout btnExport = ui.actionButton(0, "导出 .pcvault 加密备份", 0);
+        btnExport.setOnClickListener(v -> exportVaultDialog());
+        vault.addView(btnExport, ui.fullWidth(8));
+
+        LinearLayout btnImport = ui.actionButton(0, "导入 .pcvault 备份", 0);
+        btnImport.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            try { startActivityForResult(i, REQ_VAULT_IMPORT); }
+            catch (Exception e) { Toast.makeText(this, "没有可用的文件选择器", Toast.LENGTH_SHORT).show(); }
+        });
+        vault.addView(btnImport, ui.fullWidth(8));
+
+        // 安全擦除: long-press to arm, then a confirmation dialog — a stray tap can never nuke the vault.
+        LinearLayout wipe = ui.actionButton(R.drawable.ic_close, "安全擦除本机常驻库（长按）", 3);
+        wipe.setOnClickListener(v -> Toast.makeText(this, "请长按以执行安全擦除", Toast.LENGTH_SHORT).show());
+        wipe.setOnLongClickListener(v -> {
+            new AlertDialog.Builder(this)
+                    .setTitle("安全擦除本机常驻库？")
+                    .setMessage("将删除全部收藏与自定义分组，覆盖写入空库并清除 .bak 备份，不可撤销。最近历史与配对不受影响。")
+                    .setPositiveButton("擦除", (d, w) -> {
+                        boolean ok = SyncEngine.get().store().eraseVault();
+                        Toast.makeText(this, ok ? "已安全擦除常驻库" : "擦除写入失败", Toast.LENGTH_SHORT).show();
+                        refreshUi();
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return true;
+        });
+        vault.addView(wipe, ui.fullWidth(8));
+        return vault;
+    }
+
+    private TextView lockChip(String label) {
+        TextView t = ui.label(label, 11.5f, Ui.DANGER, true);
+        t.setPadding(ui.dp(9), ui.dp(5), ui.dp(9), ui.dp(5));
+        t.setBackground(ui.round(Ui.withAlpha(Ui.DANGER, 28), 10, 0, 0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.rightMargin = ui.dp(6);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private void refreshVaultSection() {
+        if (vaultStatus == null) return;
+        PinboardStore st = SyncEngine.get().store();
+        vaultLockBox.setVisibility(st.isLocked() ? View.VISIBLE : View.GONE);
+        if (st.isLocked()) {
+            vaultLockReason.setText("常驻库已锁定 · " + st.getLockReason() + "\n所有写入已暂停，原文件不会被覆盖。");
+        }
+        vaultStatus.setText("分组 " + st.groups().size() + " 个 · 收藏 " + st.pinCount() + " 条 · 最近历史 "
+                + st.history().size() + " 条" + (st.isLocked() ? " · 已锁定" : " · 已加密落盘"));
+        retentionValue.setText(retentionLabel(SyncPrefs.getRetentionPolicy(this)));
+
+        vaultGroupsBox.removeAllViews();
+        for (final PinboardStore.Group g : st.groups()) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, ui.dp(3), 0, ui.dp(3));
+            View sw = new View(this);
+            sw.setBackground(ui.round(g.color, 5, 0, 0));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ui.dp(10), ui.dp(10));
+            slp.rightMargin = ui.dp(8);
+            row.addView(sw, slp);
+            row.addView(ui.label(g.name + "（" + st.pinsIn(g.id).size() + " 条）" + (g.builtin ? " · 内置" : ""),
+                    12.5f, ui.text(), false), new LinearLayout.LayoutParams(0, -2, 1f));
+            if (!g.builtin) {
+                TextView del = ui.label("删除", 11.5f, Ui.DANGER, true);
+                del.setPadding(ui.dp(9), ui.dp(4), ui.dp(9), ui.dp(4));
+                del.setBackground(ui.round(Ui.withAlpha(Ui.DANGER, 24), 10, 0, 0));
+                del.setOnClickListener(v -> new AlertDialog.Builder(this)
+                        .setTitle("删除分组「" + g.name + "」？")
+                        .setMessage("其中收藏会并入「常用」，不会被删除。")
+                        .setPositiveButton("删除", (d, w) -> {
+                            SyncEngine.get().store().removeGroup(g.id);
+                            SyncEngine.get().scheduleSave();
+                            Toast.makeText(this, "已删除分组，收藏并入「常用」", Toast.LENGTH_SHORT).show();
+                            refreshUi();
+                        })
+                        .setNegativeButton("取消", null)
+                        .show());
+                row.addView(del);
+            }
+            vaultGroupsBox.addView(row);
+        }
+    }
+
+    private static String retentionLabel(int v) {
+        switch (v) {
+            case PinboardStore.RETENTION_CLEAR_ON_LAUNCH: return "每次启动清空";
+            case PinboardStore.RETENTION_CLEAR_ON_UPGRADE: return "版本升级后清空（高敏模式）";
+            default: return "保留（默认）";
+        }
+    }
+
+    private void retentionDialog() {
+        final String[] labels = {"保留（默认）", "每次启动清空", "版本升级后清空（高敏模式）"};
+        new AlertDialog.Builder(this)
+                .setTitle("保留策略")
+                .setSingleChoiceItems(labels, SyncPrefs.getRetentionPolicy(this), (d, which) -> {
+                    SyncPrefs.setRetentionPolicy(this, which);
+                    retentionValue.setText(labels[which]);
+                    d.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static String authLabel(int v) {
+        switch (v) {
+            case SyncPrefs.SECRET_AUTH_ALWAYS: return "每次验证";
+            case SyncPrefs.SECRET_AUTH_NEVER: return "免验证";
+            default: return "5 分钟内免验证（默认）";
+        }
+    }
+
+    private void authChoiceDialog() {
+        final String[] labels = {"每次验证", "5 分钟内免验证（默认）", "免验证"};
+        new AlertDialog.Builder(this)
+                .setTitle("密钥复制验证")
+                .setSingleChoiceItems(labels, SyncPrefs.getSecretCopyAuth(this), (d, which) -> {
+                    SyncPrefs.setSecretCopyAuth(this, which);
+                    secretAuthValue.setText(labels[which]);
+                    d.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------ .pcvault export / import
+
+    private void exportVaultDialog() {
+        final EditText pw = styledInput("备份密码（至少 6 位）",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(ui.dp(22), ui.dp(4), ui.dp(22), 0);
+        box.addView(pw);
+        new AlertDialog.Builder(this)
+                .setTitle("导出 .pcvault 加密备份")
+                .setMessage("用密码加密整个常驻分组库（PBKDF2-HMAC-SHA256 600,000 轮 + AES-256-GCM），可在其他设备导入。")
+                .setView(box)
+                .setPositiveButton("导出", (d, w) -> {
+                    String s = pw.getText().toString();
+                    if (s.length() < 6) {
+                        Toast.makeText(this, "密码至少 6 位", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    try {
+                        pendingVaultExport = SyncEngine.get().store().exportVault(s.toCharArray());
+                        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("application/octet-stream")
+                                .putExtra(Intent.EXTRA_TITLE, "pinboard2.pcvault");
+                        startActivityForResult(i, REQ_VAULT_EXPORT);
+                    } catch (Exception e) {
+                        pendingVaultExport = null;
+                        Toast.makeText(this, "导出失败", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void importVaultPassword(final byte[] blob) {
+        final EditText pw = styledInput("备份密码",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(ui.dp(22), ui.dp(4), ui.dp(22), 0);
+        box.addView(pw);
+        new AlertDialog.Builder(this)
+                .setTitle("导入 .pcvault 备份")
+                .setMessage("导入会替换当前常驻分组与收藏（最近历史不受影响）。")
+                .setView(box)
+                .setPositiveButton("导入", (d, w) -> {
+                    boolean ok = SyncEngine.get().store().importVault(blob, pw.getText().toString().toCharArray());
+                    if (ok) {
+                        SyncEngine.get().scheduleSave();
+                        Toast.makeText(this, "已导入常驻库", Toast.LENGTH_SHORT).show();
+                        refreshUi();
+                    } else {
+                        Toast.makeText(this, "密码错误或文件已损坏", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     @SuppressWarnings("deprecation")
@@ -1124,6 +1475,7 @@ public final class SettingsActivity extends Activity {
         stripMdSwitch.setChecked(SyncPrefs.isAutoStripMarkdown(this));
         otpSwitch.setChecked(SyncPrefs.isOtpPushEnabled(this));
         secretsSwitch.setChecked(SyncPrefs.isSyncSecrets(this));
+        secretAuthValue.setText(authLabel(SyncPrefs.getSecretCopyAuth(this)));
         if (!relayInput.hasFocus()) relayInput.setText(SyncPrefs.getRelayUrl(this));
         if (!deviceInput.hasFocus()) deviceInput.setText(SyncPrefs.getDeviceName(this));
         updatingUi = false;
@@ -1142,11 +1494,15 @@ public final class SettingsActivity extends Activity {
 
         if (paired) {
             routeBadge.setVisibility(View.VISIBLE);
-            String r = eng.getLastRoute();
-            boolean isLan = SyncEngine.ROUTE_LAN_DIRECT.equals(r);
+            int lanN = eng.lanPeerCount(this);
+            boolean isLan = lanN > 0 || SyncEngine.ROUTE_LAN_DIRECT.equals(eng.getLastRoute());
             routeIcon.setImageResource(isLan ? R.drawable.ic_bolt : R.drawable.ic_cloud);
             routeIcon.setColorFilter(isLan ? ui.green() : Ui.CORAL, PorterDuff.Mode.SRC_IN);
-            routeText.setText("当前链路：" + eng.getRouteLabel(this));
+            // Split 发送/接收 path — the old single 「当前链路」 line hid the relay-vs-LAN distinction.
+            String[] lines = eng.getRouteLines(this);
+            routeSend.setText(lines[0]);
+            routeSend.setTextColor(isLan ? ui.green() : ui.text());
+            routeRecv.setText(lines[1]);
         } else {
             routeBadge.setVisibility(View.GONE);
         }
@@ -1174,6 +1530,7 @@ public final class SettingsActivity extends Activity {
         relayNote.setTextColor(effRelay.isEmpty() ? Ui.CORAL : ui.muted());
 
         rebuildDevices();
+        refreshVaultSection();
 
         boolean otpAccess = OtpNotificationListenerService.isAccessGranted(this);
         if (otpAccess) {

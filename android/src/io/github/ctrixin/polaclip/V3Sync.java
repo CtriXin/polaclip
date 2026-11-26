@@ -277,6 +277,24 @@ public final class V3Sync {
         return "";
     }
 
+    /**
+     * Split 发送 / 接收 route label (Settings): sending prefers verified LAN peers and falls back to the E2EE
+     * relay for the rest; receiving always goes through the relay since the phone opens no listening port.
+     * {@code lanPeers} = online peers advertising a LAN endpoint, {@code sseConnected} = live SSE to the relay.
+     */
+    public static String[] routeLines(int lanPeers, boolean sseConnected) {
+        String send;
+        if (lanPeers > 0) {
+            send = "发送：" + LABEL_LAN_DIRECT + "（" + lanPeers + " 台可达）· 其余经 ☁️ 加密中继";
+        } else {
+            send = sseConnected ? "发送：" + LABEL_RELAY : "发送：等待中继连接…";
+        }
+        String recv = sseConnected
+                ? "接收：☁️ 加密中继（手机不开放监听端口，全程端到端加密）"
+                : "接收：等待中继连接（端到端加密）";
+        return new String[]{send, recv};
+    }
+
     static String nowIso() {
         SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
         f.setTimeZone(TimeZone.getTimeZone("UTC"));

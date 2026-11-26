@@ -244,8 +244,20 @@ public final class QuickHistoryActivity extends Activity {
         list.removeAllViews();
         PinboardStore st = SyncEngine.get().store();
         final ClipCards.Callbacks cb = new ClipCards.Callbacks() {
-            @Override public void onOpen(ClipItem item, PinboardStore.Pin pin, PolaroidCard card) { copyAndClose(item, card); }
+            @Override public void onOpen(ClipItem item, PinboardStore.Pin pin, PolaroidCard card) {
+                boolean secret = item.isSecret() || (pin != null && pin.isSecretPin());
+                if (secret) ClipDetailSheet.show(QuickHistoryActivity.this, item, pin, QuickHistoryActivity.this::rebuildList);
+                else copyAndClose(item, card);
+            }
             @Override public void onQuickCopy(ClipItem item, PolaroidCard card) { copyAndClose(item, card); }
+            @Override public void onSecretCopy(ClipItem item, PinboardStore.Pin pin, PolaroidCard card) {
+                final String remark = pin != null ? pin.title : "";
+                SecretCopyGate.authorize(QuickHistoryActivity.this, () -> {
+                    ClipActions.copyConcealed(QuickHistoryActivity.this, item.text, remark);
+                    card.flashCopied();
+                    h.postDelayed(QuickHistoryActivity.this::dismiss, 360);
+                });
+            }
         };
         int n = 0;
         int cap = query.trim().isEmpty() ? LATEST : 30;
@@ -285,10 +297,24 @@ public final class QuickHistoryActivity extends Activity {
     }
 
     private void copyAndClose(ClipItem it, final PolaroidCard card) {
+        if (it.isSecret()) {
+            SecretCopyGate.authorize(this, () -> {
+                ClipActions.copyConcealed(this, it.text, "");
+                card.flashCopied();
+                h.postDelayed(this::dismiss, 360);
+            });
+            return;
+        }
         ClipActions.copyItem(this, it, ok -> {
             if (!ok) return;
             card.flashCopied();
             h.postDelayed(this::dismiss, 360);
         });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        SecretCopyGate.onActivityResult(requestCode, resultCode);
     }
 }

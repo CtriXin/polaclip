@@ -54,7 +54,7 @@ public class PinboardStoreTest {
         PinboardStore.Pin sp = s.pin(secret, PinboardStore.GROUP_SECRET, "  wifi  ");
         check(sp != null && sp.title.equals("wifi"), "pin into 密钥 trims the title");
         check(s.toJson().contains("hunter2"), "an explicitly pinned secret does persist");
-        check(s.pin(secret, PinboardStore.GROUP_SECRET, "wifi2") == sp && s.pinsIn("sec").size() == 1 && sp.title.equals("wifi2"), "pinning twice updates the title, no duplicate");
+        check(s.pin(secret, PinboardStore.GROUP_SECRET, "wifi2") == sp && s.pinsIn(PinboardStore.GROUP_SECRET).size() == 1 && sp.title.equals("wifi2"), "pinning twice updates the title, no duplicate");
         check(s.pin(secret, "nope", "x") == null, "unknown group rejected");
 
         // ---- groups
@@ -64,7 +64,7 @@ public class PinboardStoreTest {
         check(s.addGroup("123456789012345", 0) == null, "over-long name rejected");
         s.pin(text("work note", "Mac", 100), g.id, "t1");
         check(s.pinsIn(g.id).size() == 1 && s.groupsOf(text("work note", "Mac", 1)).contains(g.id), "pin / groupsOf");
-        check(!s.removeGroup("fav") && !s.removeGroup("sec"), "built-in groups cannot be removed");
+        check(!s.removeGroup("common") && !s.removeGroup("secret"), "built-in groups cannot be removed");
         for (int i = 0; i < 20; i++) s.addGroup("g" + i, 0);
         check(s.groups().size() == PinboardStore.MAX_GROUPS, "group count is capped");
 
@@ -76,8 +76,8 @@ public class PinboardStoreTest {
         for (ClipItem it : r.history()) texts.add(it.text);
         check(texts.equals(Arrays.asList("second", "hello")), "history survives a restart (secret + OTP excluded): " + texts);
         check(r.group(g.id) != null && r.group(g.id).name.equals("工作") && r.group(g.id).color == PinboardStore.PALETTE[2], "custom group + tag color survive");
-        check(r.pinsIn(g.id).size() == 1 && r.pinsIn(g.id).get(0).title.equals("t1") && r.pinsIn("sec").size() == 1, "pins survive");
-        check(r.group("fav").name.equals("常用") && r.groups().get(0).id.equals("fav") && r.groups().get(1).id.equals("sec"), "built-ins come first");
+        check(r.pinsIn(g.id).size() == 1 && r.pinsIn(g.id).get(0).title.equals("t1") && r.pinsIn(PinboardStore.GROUP_SECRET).size() == 1, "pins survive");
+        check(r.group("common").name.equals("常用") && r.groups().get(0).id.equals("common") && r.groups().get(1).id.equals("secret"), "built-ins come first");
 
         // ---- corrupt file does not crash
         Files.write(f.toPath(), "{not json".getBytes(StandardCharsets.UTF_8));
@@ -87,12 +87,14 @@ public class PinboardStoreTest {
         PinboardStore c2 = new PinboardStore(f);
         check(c2.history().size() == 1 && c2.history().get(0).text.equals("ok"), "bad / otp records in the file are dropped on load");
 
-        // ---- remove group drops its pins; unpin; remove history
+        // ---- removing a group relocates its pins to 常用 (macOS/Windows parity); unpin; remove history
         r.removeGroup(r.groups().get(5).id);
         PinboardStore.Group g2 = r.addGroup("临时", 0);
         PinboardStore.Pin p2 = r.pin(text("tmp", "Mac", 1), g2.id, "");
-        check(r.removeGroup(g2.id) && r.pinsIn(g2.id).isEmpty() && r.group(g2.id) == null, "removing a group removes its pins");
-        PinboardStore.Pin p3 = r.pin(text("keep", "Mac", 1), "fav", "");
+        int commonBefore = r.pinsIn("common").size();
+        check(r.removeGroup(g2.id) && r.pinsIn(g2.id).isEmpty() && r.group(g2.id) == null, "removing a group removes the group");
+        check(r.pinsIn("common").size() == commonBefore + 1 && r.pinsIn("common").contains(p2), "removed group's pins relocate to 常用");
+        PinboardStore.Pin p3 = r.pin(text("keep", "Mac", 1), "common", "");
         check(r.unpin(p3.id) && !r.unpin(p3.id), "unpin");
         check(r.removeHistory(text("hello", "Mac", 1)) && !r.removeHistory(text("hello", "Mac", 1)), "removeHistory");
 

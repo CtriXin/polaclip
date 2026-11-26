@@ -153,6 +153,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (SecretCopyGate.onActivityResult(requestCode, resultCode)) return;
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK && data != null) {
             String qr = data.getStringExtra(QrScanActivity.EXTRA_QR_TEXT);
             if (!PairingUi.looksLikePairing(qr)) {
@@ -582,6 +583,26 @@ public final class MainActivity extends Activity {
 
     private void rebuildAlertBanner() {
         alertBox.removeAllViews();
+        PinboardStore st = null;
+        try { st = SyncEngine.get().store(); } catch (Exception ignored) {}
+        if (st != null && st.isLocked()) {
+            // The on-disk vault/history could not be decrypted or parsed — surface it loudly, never silently.
+            alertBox.setVisibility(View.VISIBLE);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(ui.dp(14), ui.dp(12), ui.dp(12), ui.dp(12));
+            row.setBackground(ui.round(Ui.withAlpha(Ui.DANGER, 22), 14, Ui.withAlpha(Ui.DANGER, 55), 1));
+            TextView tv = ui.label("本机常驻库已锁定 · 已停止写入以保护原数据", 12.5f, Ui.DANGER, true);
+            row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView btn = ui.label("去处理", 12f, Ui.DANGER, true);
+            btn.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
+            btn.setBackground(ui.round(Ui.withAlpha(Ui.DANGER, 30), 14, 0, 0));
+            btn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+            row.addView(btn);
+            alertBox.addView(row);
+            return;
+        }
         String revoked = SyncPrefs.getRevokedNote(this);
         if (revoked.isEmpty() || SyncPrefs.isEnabled(this)) {
             alertBox.setVisibility(View.GONE);
@@ -829,19 +850,36 @@ public final class MainActivity extends Activity {
                     card.flashCopied();
                 }
             }
+            @Override public void onSecretCopy(ClipItem item, PinboardStore.Pin pin, PolaroidCard card) {
+                final String remark = pin != null ? pin.title : "";
+                SecretCopyGate.authorize(MainActivity.this, () -> {
+                    ClipActions.copyConcealed(MainActivity.this, item.text, remark);
+                    card.flashCopied();
+                });
+            }
             @Override public void onTogglePin(ClipItem item, PinboardStore.Pin pin) {
-                PinboardStore store = SyncEngine.get().store();
-                String targetGroup = item.isSecret() ? PinboardStore.GROUP_SECRET : PinboardStore.GROUP_FAV;
-                PinboardStore.Pin existing = pin != null ? pin : store.findPin(item, targetGroup);
+                final PinboardStore store = SyncEngine.get().store();
+                final String targetGroup = item.isSecret() ? PinboardStore.GROUP_SECRET : PinboardStore.GROUP_FAV;
+                final PinboardStore.Pin existing = pin != null ? pin : store.findPin(item, targetGroup);
                 if (existing != null) {
                     store.unpin(existing.id);
                     Toast.makeText(MainActivity.this, "已取消收藏", Toast.LENGTH_SHORT).show();
+                    SyncEngine.get().scheduleSave();
+                    scheduleRefresh();
+                } else if (item.isSecret()) {
+                    // Secrets get a 备注名 first — it's what the CONFIDENTIAL card shows in plaintext.
+                    ClipActions.promptSecretRemark(MainActivity.this, item, "", title -> {
+                        store.pin(item, PinboardStore.GROUP_SECRET, title);
+                        Toast.makeText(MainActivity.this, "已收藏到「密钥」", Toast.LENGTH_SHORT).show();
+                        SyncEngine.get().scheduleSave();
+                        scheduleRefresh();
+                    });
                 } else {
                     store.pin(item, targetGroup, "");
-                    Toast.makeText(MainActivity.this, item.isSecret() ? "已收藏到「密钥」" : "已收藏", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, "已收藏", Toast.LENGTH_SHORT).show();
+                    SyncEngine.get().scheduleSave();
+                    scheduleRefresh();
                 }
-                SyncEngine.get().scheduleSave();
-                scheduleRefresh();
             }
             @Override public void onDismiss(ClipItem item, PinboardStore.Pin pin) {
                 String key = item.key();
