@@ -72,7 +72,12 @@ namespace PolaClip
             drawer.FindItem = id => history.FirstOrDefault(i => i.Id == id);
             drawer.OpenSettings = () => SettingsWindow.ShowSingleton(this, 0);
             drawer.PinnedChanged = on => { if (pinItem != null) pinItem.Checked = on; };
+            drawer.RemoveHistoryItem = item => { if (item != null) { history.RemoveAll(x => x.Id == item.Id); drawer.Refresh(); } };
+            drawer.ShowToast = msg => capsule.Present(PreferredZone(), msg, 2600);
             pinboard.Changed += delegate { Dispatch(drawer.Refresh); };
+            string retentionPolicy = Settings.GetString("pinboard.retention");
+            string retentionVersion = Settings.GetString("pinboard.appVersion") ?? "";
+            sync.PinSyncRetentionPaused = PinboardRetention.ShouldClear(retentionPolicy, retentionVersion, AppVersionInfo.Version);
             ApplyPinboardRetention();
             sync.LoadPinReplica(pinboard.SyncSnapshot());
             sync.BindPinReplicaEvents(pinboard);
@@ -212,6 +217,7 @@ namespace PolaClip
                 ApplyWindowCapture(drawer);
                 ApplyWindowCapture(toast);
                 ApplyWindowCapture(capsule);
+                drawer.RefreshCaptureProtection();
                 foreach (var h in handles) ApplyWindowCapture(h);
                 SettingsWindow.ApplyCaptureProtectionIfOpen();
                 if (captureItem != null) captureItem.Checked = Privacy.ExcludeFromCapture;

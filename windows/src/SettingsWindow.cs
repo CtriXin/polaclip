@@ -13,8 +13,7 @@ using System.Windows.Threading;
 
 namespace PolaClip
 {
-    /// Modern Win11 x Dieter Rams Settings Center with frameless 4-tab segmented icon navigation:
-    /// 0: 通用与暗盒 | 1: 触发区域 | 2: 跨设备同步 | 3: 常驻与隐私
+    /// Modern Win11 x Dieter Rams Settings Center with frameless 5-tab segmented icon navigation.
     /// Zero Win98 controls, auto dark/light + DWM rounded chrome + WDA_EXCLUDEFROMCAPTURE.
     sealed class SettingsWindow : Window
     {
@@ -195,8 +194,8 @@ namespace PolaClip
             };
 
             var grid = new Grid();
-            string[] icons = new[] { "◫", "⌖", "⇄", "🛡" };
-            string[] titles = new[] { "通用与暗盒", "触发区域", "跨设备同步", "常驻与隐私" };
+            string[] icons = new[] { "◫", "⌖", "⇄", "★", "🛡" };
+            string[] titles = new[] { "通用", "触发区域", "跨设备同步", "收藏分组", "隐私与提示" };
 
             for (int i = 0; i < titles.Length; i++)
             {
@@ -230,7 +229,7 @@ namespace PolaClip
 
         void SwitchTab(int tab)
         {
-            activeTab = Math.Max(0, Math.Min(3, tab));
+            activeTab = PrivacySettingsRules.ClampTab(tab);
             for (int i = 0; i < navButtons.Count; i++)
             {
                 bool on = i == activeTab;
@@ -251,6 +250,7 @@ namespace PolaClip
                 case 1: pageHost.Content = BuildTriggerTab(); break;
                 case 2: pageHost.Content = BuildSyncTab(); RefreshSyncFromModel(); break;
                 case 3: pageHost.Content = BuildPinboardPrivacyTab(); break;
+                case 4: pageHost.Content = BuildPinboardPrivacyTab(); break;
             }
         }
 
@@ -1474,6 +1474,7 @@ namespace PolaClip
             if (g == null) return;
             var online = new HashSet<string>(sync.OnlineDevices.Select(d => d.Id));
             var reportedLeft = sync.RelayReportedLeft;
+            var incompatible = sync.IncompatiblePinSyncPeers;
             foreach (var r in g.Roster)
             {
                 var dev = new RemoteDevice { Id = r.DeviceId, Name = r.Name, Platform = r.Platform, Role = r.Role };
@@ -1482,7 +1483,8 @@ namespace PolaClip
                 bool isSelf = r.DeviceId == g.DeviceId;
                 var item = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 string tags = (isSelf ? "（本机）" : "") + (r.Role == "owner" ? " · 主机" : "") + (!isSelf && live != null && !string.IsNullOrEmpty(live.LanUrl) ? " ⚡" : "") +
-                              (!isSelf && !online.Contains(r.DeviceId) ? " · 离线" : "") + (left ? " · 中继报告已退出" : "");
+                              (!isSelf && !online.Contains(r.DeviceId) ? " · 离线" : "") + (left ? " · 中继报告已退出" : "") +
+                              (incompatible.Contains(r.DeviceId) ? " · 对方版本过旧，常驻条目未同步" : "");
                 item.Children.Add(new TextBlock
                 {
                     Text = DeviceStyle.Glyph(r.Platform, r.Name) + " " + r.Name + tags,

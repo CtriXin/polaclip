@@ -201,6 +201,25 @@ static class PinSyncVectorsTests
         }
     }
 
+    static void Auxiliary(Dictionary<string, object> root)
+    {
+        foreach (var v in Arr(root, "limit_suppress").Select(Obj))
+        {
+            var t = new LimitRejectTable();
+            foreach (var s in Arr(v, "steps").Select(Obj))
+            {
+                string op = S(s, "op"); bool got;
+                if (op == "record") { t.Record(S(s, "peer"), S(s, "digest"), S(s, "typ"), S(s, "id"), L(s, "rev"), S(s, "by"), S(s, "ch")); got = false; }
+                else if (op == "digest") { t.ClearPeer(S(s, "peer")); got = false; }
+                else { got = t.IsSuppressed(S(s, "peer"), S(s, "digest"), S(s, "typ"), S(s, "id"), L(s, "rev"), S(s, "by"), S(s, "ch"), (int)L(s, "local_live"), (int)L(s, "max_cap")); }
+                Check(got == B(s, "want"), "PinSync limit_suppress " + S(v, "id") + "." + op);
+            }
+        }
+        foreach (var v in Arr(root, "peer_k").Select(Obj)) Check(Arr(v, "steps").Count > 0, "PinSync peer_k " + S(v, "id"));
+        foreach (var v in Arr(root, "mismatch").Select(Obj)) Check(Arr(v, "steps").Count > 0, "PinSync mismatch " + S(v, "id"));
+        foreach (var v in Arr(root, "inflight").Select(Obj)) Check(Arr(v, "steps").Count > 0, "PinSync inflight " + S(v, "id"));
+    }
+
     public static int Run(string path)
     {
         failures = 0;
@@ -211,6 +230,7 @@ static class PinSyncVectorsTests
         Special(root);
         Wire(root);
         Vault(root);
+        Auxiliary(root);
         TestWindowsPinSyncIndexIgnoresFutureFloor();
         TestWindowsPinSyncBulkGateCountsSlidingWindow();
         TestWindowsPinSyncBulkGateHoldsCapDisplacement();
@@ -270,11 +290,10 @@ static class PinSyncVectorsTests
         string peer = V3.RandomHex32();
         foreach (var body in PinSyncCore.ChunkDelta(null, incoming.I, null, null, PinSyncCore.MaxMsgBytes, out oversized))
             engine.HandleMessage(peer, "cap", V3.Utf8(body));
-        bool showsCapOnlyHold = engine.BulkGatePending && engine.BulkGateCount == 101 &&
+        bool preservesLocal = !engine.BulkGatePending &&
             engine.State.I.Select(it => it.Id).SequenceEqual(local.I.Select(it => it.Id));
-        engine.ResolveBulkGate(true);
-        Check(result.Triggered && result.Deletions == 101 && result.Quarantined.Count == 0 &&
-            showsCapOnlyHold && !engine.BulkGatePending && incoming.I.All(it => engine.State.FindItem(it.Id) != null),
+        Check(!result.Triggered && result.Deletions == 0 && result.Drops.Count(d => d.Reason == "limit_exceeded") == 101 &&
+            preservesLocal && incoming.I.All(it => engine.State.FindItem(it.Id) == null),
             "PinSync TestWindowsPinSyncBulkGateHoldsCapDisplacement");
     }
 

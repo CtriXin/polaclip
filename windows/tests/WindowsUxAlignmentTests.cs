@@ -1,0 +1,78 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using PolaClip;
+
+static class WindowsUxAlignmentTests
+{
+    static int failures;
+    static void Check(bool ok, string name) { Console.WriteLine((ok ? "PASS  " : "FAIL  ") + name); if (!ok) failures++; }
+    public static int Run()
+    {
+        failures = 0;
+        TestWindowsHoverPreviewGeometryClampsTopSideAndMultiMonitor();
+        TestWindowsOcrHelpersAndFallbackBehavior();
+        TestWindowsCardContextMenuActionsCoverImageLinkTextSecretAndMultiSelect();
+        TestWindowsMultiSelectRangeAndToggleBehavior();
+        TestWindowsPrivacySettingsConditionalVisibility();
+        return failures;
+    }
+    public static void TestWindowsHoverPreviewGeometryClampsTopSideAndMultiMonitor()
+    {
+        var left = new RectD(0, 0, 1920, 1080);
+        var right = new RectD(1920, 0, 1920, 1080);
+        var screens = new[] { left, right };
+        Check(HoverPreviewGeometry.VisibleFrame(new PointD(2200, 200), left, screens).Equals(right), "preview selects hovered monitor");
+        var top = HoverPreviewGeometry.TopFrame(new SizeD(500, 300), 2100, 900, right);
+        Check(top.Left >= right.Left && top.Right <= right.Right && top.Top >= right.Top && top.Bottom <= right.Bottom, "top preview clamps inside monitor");
+        var side = HoverPreviewGeometry.SideFrame(new SizeD(500, 300), new RectD(1900, 300, 100, 500), false, 20, right);
+        Check(side.Left >= right.Left && side.Right <= right.Right && side.Top >= right.Top && side.Bottom <= right.Bottom, "side preview clamps vertical overflow");
+        var tiny = HoverPreviewGeometry.Clamp(new RectD(-100, -100, 500, 500), new RectD(0, 0, 200, 100));
+        Check(tiny.Width == 176 && tiny.Height == 76 && tiny.Left == 12 && tiny.Top == 12, "clamp handles oversized frame");
+    }
+    public static void TestWindowsOcrHelpersAndFallbackBehavior()
+    {
+        Check(WindowsOcr.SelectPreferredLanguageTag(new[] { "en-US", "zh-Hant-TW", "zh-Hans-CN" }) == "zh-Hans-CN", "OCR prefers Simplified Chinese");
+        Check(WindowsOcr.SelectPreferredLanguageTag(new[] { "en-GB", "zh-TW" }) == "zh-TW", "OCR prefers Traditional Chinese");
+        Check(WindowsOcr.JoinLines(new[] { "  A ", "", " B" }) == "A\nB", "OCR joins and trims lines");
+        bool rejected = false;
+        try { WindowsOcr.Recognize(new byte[0]); } catch (InvalidOperationException) { rejected = true; }
+        Check(rejected, "OCR rejects empty PNG");
+    }
+    public static void TestWindowsCardContextMenuActionsCoverImageLinkTextSecretAndMultiSelect()
+    {
+        var image = new ClipItem { Kind = ClipKind.Image };
+        var link = new ClipItem { Kind = ClipKind.Text, Text = "https://example.com" };
+        var file = new ClipItem { Kind = ClipKind.Text, Text = "file://x" };
+        var text = new ClipItem { Kind = ClipKind.Text, Text = "hello" };
+        var secret = new ClipItem { Kind = ClipKind.Text, Text = "password=abc", Secret = true };
+        Check(CardMenuBuilder.BuildActions(image, false, 0, false, 1).Contains(CardActionKind.Ocr), "image menu has OCR");
+        Check(CardMenuBuilder.BuildActions(link, true, 0, false, 1).Contains(CardActionKind.OpenBrowser), "http link menu opens browser");
+        Check(!CardMenuBuilder.BuildActions(file, false, 0, false, 1).Contains(CardActionKind.OpenBrowser), "file URL is text menu");
+        Check(CardMenuBuilder.BuildActions(text, false, 0, false, 1).Contains(CardActionKind.CopyText), "text menu copies text");
+        Check(CardMenuBuilder.BuildActions(secret, false, 0, false, 1).Contains(CardActionKind.Reveal), "secret menu reveals");
+        Check(CardMenuBuilder.BuildActions(text, false, 2, false, 1)[0] == CardActionKind.BatchCopy, "multi-select menu starts with batch copy");
+    }
+    public static void TestWindowsMultiSelectRangeAndToggleBehavior()
+    {
+        var s = new CardSelectionState(); var ids = new long[] { 1, 2, 3, 4 };
+        s.Click(ids, 2, false, false); s.Click(ids, 2, true, false);
+        Check(s.Count == 0, "ctrl click toggles selected card");
+        s.Click(ids, 1, false, false); s.Click(ids, 4, false, true);
+        Check(s.Count == 4 && s.Contains(2) && s.Contains(3), "shift click selects contiguous range");
+        Check(s.JoinText(id => "v" + id) == "v1\nv2\nv3\nv4", "batch text join preserves card order");
+        s.Click(ids, 3, false, false); Check(s.Count == 1 && s.Contains(3), "plain click clears previous selection");
+    }
+    public static void TestWindowsPrivacySettingsConditionalVisibility()
+    {
+        Check(!PrivacySettingsRules.ShowGlow(SyncFeedbackMode.Silent), "silent hides glow");
+        Check(PrivacySettingsRules.ShowGlow(SyncFeedbackMode.BreathOnly), "breath shows glow");
+        Check(PrivacySettingsRules.ShowPlaintextOtp(SyncFeedbackMode.Capsule), "capsule shows plaintext OTP");
+        Check(PrivacySettingsRules.ClampTab(-2) == 0 && PrivacySettingsRules.ClampTab(0) == 0 && PrivacySettingsRules.ClampTab(4) == 4 && PrivacySettingsRules.ClampTab(9) == 4, "five tabs clamp to 0..4");
+    }
+}
+static class CardMenuContract
+{
+    public static bool SafeHttp(string value)
+    { Uri u; return Uri.TryCreate(value, UriKind.Absolute, out u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps); }
+}

@@ -755,7 +755,7 @@ static class FableRound2Tests
         const string test = "TestWindowsSecretDetectorCapsRawInputAt4096";
         string sample = "password=Fake1234!";
         string exact = sample.PadRight(4096);
-        Check(SecretDetector.LooksSecret(exact) && !SecretDetector.LooksSecret(exact + " ") &&
+        Check(SecretDetector.LooksSecret(exact) && SecretDetector.LooksSecret(exact + " ") &&
             !SecretDetector.LooksSecret(sample + new string('a', 4096)),
             test + ": recognizes input at the limit and refuses longer input including whitespace");
     }

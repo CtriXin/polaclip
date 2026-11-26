@@ -312,6 +312,37 @@ namespace PolaClip
             return records.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Value).ToList();
         }
 
+        // The cap limits admission of incoming live records.  It is never an
+        // eviction policy for records already live on this replica.
+        static List<T> AdmitRecords<T>(Dictionary<string, T> local, Dictionary<string, T> winners,
+            Func<T, bool> deleted, Func<T, long> rev, Func<T, string> by, Func<T, string> hash,
+            int cap, string type, List<Drop> drops)
+        {
+            var result = new Dictionary<string, T>(local, StringComparer.Ordinal);
+            int live = result.Values.Count(x => !deleted(x));
+            foreach (var pair in winners.OrderByDescending(x => deleted(x.Value) ? 0 : 1)
+                .ThenByDescending(x => rev(x.Value)).ThenByDescending(x => by(x.Value), StringComparer.Ordinal)
+                .ThenByDescending(x => hash(x.Value), StringComparer.Ordinal).ThenByDescending(x => x.Key, StringComparer.Ordinal))
+            {
+                T old;
+                if (result.TryGetValue(pair.Key, out old))
+                {
+                    if (rev(pair.Value) > rev(old) || (rev(pair.Value) == rev(old) &&
+                        (string.CompareOrdinal(by(pair.Value), by(old)) > 0 ||
+                         (string.Equals(by(pair.Value), by(old), StringComparison.Ordinal) &&
+                          string.CompareOrdinal(hash(pair.Value), hash(old)) > 0)))) result[pair.Key] = pair.Value;
+                    continue;
+                }
+                if (deleted(pair.Value) || live < cap)
+                {
+                    result[pair.Key] = pair.Value;
+                    if (!deleted(pair.Value)) live++;
+                }
+                else drops.Add(new Drop(type, pair.Key, "limit_exceeded"));
+            }
+            return result.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Value).ToList();
+        }
+
         public static bool ValidFloor(long floor, long nowMs)
         {
             return floor >= 0 && floor <= MaxRev && floor <= nowMs + FutureSkewMs;
@@ -337,8 +368,10 @@ namespace PolaClip
             long future = nowMs + FutureSkewMs;
             long fc = MergeFloor(local.Fc, inp.Fc, nowMs, ScopeCommon, true, drops);
             long fk = MergeFloor(local.Fk, inp.Fk, nowMs, ScopeSecret, kEnabled, drops);
-            var groups = local.G.ToDictionary(g => g.Id, StringComparer.Ordinal);
-            var items = local.I.ToDictionary(it => it.Id, StringComparer.Ordinal);
+            var localGroups = local.G.ToDictionary(g => g.Id, StringComparer.Ordinal);
+            var localItems = local.I.ToDictionary(it => it.Id, StringComparer.Ordinal);
+            var groups = new Dictionary<string, Group>(StringComparer.Ordinal);
+            var items = new Dictionary<string, Item>(StringComparer.Ordinal);
             var incomingGroups = new HashSet<string>(StringComparer.Ordinal);
             var incomingItems = new HashSet<string>(StringComparer.Ordinal);
             foreach (var g in inp.G)
@@ -355,19 +388,23 @@ namespace PolaClip
                 if (it.Secret && !kEnabled) { drops.Add(new Drop("i", it.Id, DropScopeOff)); continue; }
                 if (it.Rev > future) { drops.Add(new Drop("i", it.Id, DropFuture)); continue; }
                 Item existing;
-                if (items.TryGetValue(it.Id, out existing) && existing.Secret != it.Secret)
+                if (localItems.TryGetValue(it.Id, out existing) && existing.Secret != it.Secret)
                 { drops.Add(new Drop("i", it.Id, DropSecret)); continue; }
                 if (it.Rev <= (it.Secret ? fk : fc)) { drops.Add(new Drop("i", it.Id, "stale_floor")); continue; }
                 incomingItems.Add(it.Id);
                 KeepWinner(items, it.Id, it, Newer);
             }
-            foreach (var g in groups.Values.Where(g => g.Rev <= fc).ToList()) groups.Remove(g.Id);
-            foreach (var it in items.Values.Where(it => it.Rev <= (it.Secret ? fk : fc)).ToList()) items.Remove(it.Id);
+            foreach (var g in localGroups.Values.Where(g => g.Rev <= fc).ToList()) localGroups.Remove(g.Id);
+            foreach (var it in localItems.Values.Where(it => it.Rev <= (it.Secret ? fk : fc)).ToList()) localItems.Remove(it.Id);
+            groups = groups.Where(x => x.Value.Rev > fc).ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+            items = items.Where(x => x.Value.Rev > (x.Value.Secret ? fk : fc)).ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+            var acceptedGroups = AdmitRecords(localGroups, groups, g => g.Del, g => g.Rev, g => g.By, ContentHash, MaxGroups, "g", drops);
+            var acceptedItems = AdmitRecords(localItems, items, it => it.Del, it => it.Rev, it => it.By, ContentHash, MaxItems, "i", drops);
             return new State
             {
                 Fc = fc, Fk = fk,
-                G = CapRecords(groups, incomingGroups, g => g.Del, g => g.Rev, g => g.By, ContentHash, MaxGroups, "g", drops),
-                I = CapRecords(items, incomingItems, it => it.Del, it => it.Rev, it => it.By, ContentHash, MaxItems, "i", drops, protectedItems)
+                G = acceptedGroups,
+                I = acceptedItems
             };
         }
 
@@ -940,6 +977,22 @@ namespace PolaClip
         public long RetryAfterSec;
     }
 
+    /// Capacity drops are remembered per peer and digest so a full replica does
+    /// not ask for the same record on every index exchange.
+    sealed class LimitRejectTable
+    {
+        readonly object gate = new object();
+        readonly HashSet<string> rows = new HashSet<string>(StringComparer.Ordinal);
+        static string Key(string peer, string digest, string typ, string id, long rev, string by, string ch)
+        { return (peer ?? "") + "|" + (digest ?? "") + "|" + (typ ?? "") + "|" + (id ?? "") + "|" + rev.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (by ?? "") + "|" + (ch ?? ""); }
+        public void Record(string peer, string digest, string typ, string id, long rev, string by, string ch)
+        { lock (gate) rows.Add(Key(peer, digest, typ, id, rev, by, ch)); }
+        public bool IsSuppressed(string peer, string digest, string typ, string id, long rev, string by, string ch, int localLive, int maxCap)
+        { if (localLive < maxCap) return false; lock (gate) return rows.Contains(Key(peer, digest, typ, id, rev, by, ch)); }
+        public void ClearPeer(string peer) { lock (gate) rows.RemoveWhere(x => x.StartsWith((peer ?? "") + "|", StringComparison.Ordinal)); }
+        public void ClearAll() { lock (gate) rows.Clear(); }
+    }
+
     /// PinSync protocol flow for one replica: digests, index/delta exchanges,
     /// batching, the §18.9 quarantine, §18.10 rate limiting and §18.12 state
     /// wipes. All transport/UI effects go through delegates; the engine itself
@@ -1008,6 +1061,7 @@ namespace PolaClip
         public Func<string> SelfBy = () => "00000000000000000000000000000000";
         public Func<bool> KEnabled = () => false;
         public Func<bool> OutboundEnabled = () => true;
+        public bool RetentionPaused;
         /// Online roster device_ids (peers only) — used to address scope-k deltas.
         public Func<HashSet<string>> OnlinePeerIds = () => new HashSet<string>();
         public Func<uint> CurrentEpoch = () => 0;
@@ -1242,6 +1296,7 @@ namespace PolaClip
         /// outer envelope (already authenticated by §4.6 before this call).
         public void HandleMessage(string senderId, string instanceId, byte[] raw, uint? authenticatedEpoch = null)
         {
+            if (RetentionPaused) return;
             var m = PinSyncCore.ParseBody(raw);
             if (m == null) return;
             long now = NowMs();

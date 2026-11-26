@@ -88,18 +88,24 @@ namespace PolaClip
         readonly Action<ClipItem> onContextMenu;
         public Action OnNotSecret;
         readonly Action<bool> onDragState;
+        readonly Action<ClipItem, bool, FrameworkElement> onHover;
+        readonly Action<ClipItem> onOcr;
+        readonly Func<long, bool> isRecognizing;
+        readonly Func<ClipItem, bool> isSelected;
+        readonly Action<ClipItem, bool, bool> onSelect;
 
         // Shared across rebuilds so reveal expiry always finds and masks the LIVE card by item.Id (Falbe #4).
         static readonly Dictionary<long, DateTime> revealed = new Dictionary<long, DateTime>();
         static readonly Dictionary<long, WeakReference> liveMasks = new Dictionary<long, WeakReference>();
         static readonly HashSet<long> developed = new HashSet<long>();
 
-        public CardFactory(Theme theme, Action<ClipItem, FrameworkElement> onCopy, Action<ClipItem> onContextMenu, Action<bool> onDragState)
+        public CardFactory(Theme theme, Action<ClipItem, FrameworkElement> onCopy, Action<ClipItem> onContextMenu, Action<bool> onDragState, Action<ClipItem, bool, FrameworkElement> onHover, Action<ClipItem> onOcr, Func<long, bool> isRecognizing, Func<ClipItem, bool> isSelected, Action<ClipItem, bool, bool> onSelect)
         {
             this.theme = theme;
             this.onCopy = onCopy;
             this.onContextMenu = onContextMenu;
             this.onDragState = onDragState;
+            this.onHover = onHover; this.onOcr = onOcr; this.isRecognizing = isRecognizing; this.isSelected = isSelected; this.onSelect = onSelect;
         }
 
         static SolidColorBrush B(Color c) { return ModernTheme.B(c); }
@@ -190,12 +196,17 @@ namespace PolaClip
             };
             rootGrid.Children.Add(stamp);
 
+            var selected = new Border { Background = B(theme.Brand), CornerRadius = new CornerRadius(8), Padding = new Thickness(4, 1, 4, 1), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed, Child = new TextBlock { Text = "✓", Foreground = Brushes.White, FontWeight = FontWeights.Bold } };
+            rootGrid.Children.Add(selected);
+
             card.Child = rootGrid;
             card.Tag = new CardState { Item = item, Stamp = stamp, Photo = photo };
+            if (isSelected != null && isSelected(item)) { card.BorderBrush = B(theme.Brand); card.BorderThickness = new Thickness(2); selected.Visibility = Visibility.Visible; }
 
             // Hover: straighten and lift subtly (never shows secret preview tooltip — Falbe #4)
             card.MouseEnter += delegate
             {
+                if (onHover != null) onHover(item, true, card);
                 rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(120)));
                 lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-5, TimeSpan.FromMilliseconds(120)));
                 cardShadow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(20, TimeSpan.FromMilliseconds(140)));
@@ -203,6 +214,7 @@ namespace PolaClip
             };
             card.MouseLeave += delegate
             {
+                if (onHover != null) onHover(item, false, card);
                 rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(tilt, TimeSpan.FromMilliseconds(160)));
                 lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)));
                 cardShadow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(14, TimeSpan.FromMilliseconds(160)));
@@ -276,7 +288,12 @@ namespace PolaClip
             {
                 box.Child = new TextBlock { Text = "📷", FontSize = 26, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             }
-            return box;
+            var wrap = new Grid(); wrap.Children.Add(box);
+            var ocr = new Border { Background = B(Color.FromArgb(0xB8, 0, 0, 0)), CornerRadius = new CornerRadius(9), Padding = new Thickness(7, 2, 7, 2), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6), Cursor = Cursors.Hand };
+            var ocrText = new TextBlock { Foreground = Brushes.White, FontSize = 10.5 };
+            ocrText.Text = isRecognizing != null && isRecognizing(item.Id) ? "识别中…" : "识别文字"; ocr.IsEnabled = !(isRecognizing != null && isRecognizing(item.Id));
+            ocr.Child = ocrText; ocr.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (onOcr != null) onOcr(item); };
+            wrap.Children.Add(ocr); return wrap;
         }
 
         FrameworkElement BuildText(ClipItem item, bool horizontalTray)
@@ -588,6 +605,8 @@ namespace PolaClip
 
         void OnClick(ClipItem item, Border card)
         {
+            if (onSelect != null && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != ModifierKeys.None)
+            { onSelect(item, (Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.None, (Keyboard.Modifiers & ModifierKeys.Shift) != ModifierKeys.None); return; }
             // Vault v2: primary click on a secret card = direct 1-click concealed copy.
             // Plaintext is NEVER revealed on screen by clicking — only the 👁 badge or the
             // context-menu 显影 entry calls RevealSecret for a 3-second peek.

@@ -16,7 +16,11 @@ $refs = @(
   "/r:System.dll", "/r:System.Core.dll", "/r:System.Security.dll", "/r:System.Web.Extensions.dll"
 )
 
-& $csc /nologo /warn:4 /target:winexe /optimize+ /codepage:65001 /out:build\PolaClip.exe /win32icon:assets\PolaClip.ico /win32manifest:src\app.manifest $refs (Get-ChildItem src\*.cs).FullName
+$sources = @(Get-ChildItem src\*.cs)
+foreach ($required in @('CardActions.cs', 'HoverPreview.cs', 'PrivacySettingsRules.cs', 'WindowsOcr.cs')) {
+  if (-not ($sources.Name -contains $required)) { throw "Required source missing: $required" }
+}
+& $csc /nologo /warn:4 /target:winexe /optimize+ /codepage:65001 /out:build\PolaClip.exe /win32icon:assets\PolaClip.ico /win32manifest:src\app.manifest $refs $sources.FullName
 if ($LASTEXITCODE) { throw "Build failed" }
 Copy-Item assets\PolaClip.ico build\PolaClip.ico -Force
 Write-Host "Built $(Resolve-Path build\PolaClip.exe)"

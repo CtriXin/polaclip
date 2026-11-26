@@ -12,6 +12,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 DOTNET="${DOTNET_ROOT:+$DOTNET_ROOT/}dotnet"
 GO="${GO:-go}"
+# Keep the selected Go toolchain consistent with cached build artifacts.
+export GOTOOLCHAIN=local
 mkdir -p build/test-work
 T="$(mktemp -d "$PWD/build/test-work/run.XXXXXX")"
 cleanup() {
@@ -43,6 +45,8 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/src/Secrets.cs" />
   <Compile Include="$PWD/src/PinboardStore.cs" />
   <Compile Include="$PWD/src/PinSyncCore.cs" />
+  <Compile Include="$PWD/src/CardActions.cs" />
+  <Compile Include="$PWD/src/HoverPreview.cs" />
   <Compile Include="$PWD/tests/ZipperTest.cs" />
   <Compile Include="$PWD/tests/PrivacyTests.cs" />
   <Compile Include="$PWD/tests/FeatureTests.cs" />
@@ -53,6 +57,10 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/tests/PinboardVaultTests.cs" />
   <Compile Include="$PWD/tests/PinSyncVectorsTests.cs" />
   <Compile Include="$PWD/tests/FableRound2Tests.cs" />
+  <Compile Include="$PWD/src/WindowsOcr.cs" />
+  <Compile Include="$PWD/src/PrivacySettingsRules.cs" />
+  <Compile Include="$PWD/tests/WindowsUxAlignmentTests.cs" />
+  <Compile Include="$PWD/tests/CardActionsTestModel.cs" />
 </ItemGroup></Project>
 CS
 "$DOTNET" run --project "$T/t.csproj" -v q 2>&1 | tee "$T/out.txt"

@@ -102,6 +102,7 @@ namespace PolaClip
         readonly Dictionary<string, string> relayWaits = new Dictionary<string, string>();
         readonly HashSet<string> deliveredGrantSessions = new HashSet<string>();
         readonly HashSet<string> relayReportedLeft = new HashSet<string>(StringComparer.Ordinal);
+        readonly HashSet<string> incompatiblePinSyncPeers = new HashSet<string>(StringComparer.Ordinal);
         readonly List<PendingClip> staged = new List<PendingClip>();
         Timer pairTimer, netDebounce;
         Thread joinThread;
@@ -847,6 +848,10 @@ namespace PolaClip
         {
             get { lock (gate) return new HashSet<string>(relayReportedLeft, StringComparer.Ordinal); }
         }
+        public HashSet<string> IncompatiblePinSyncPeers
+        {
+            get { lock (gate) return new HashSet<string>(incompatiblePinSyncPeers, StringComparer.Ordinal); }
+        }
 
         void UpdateDevices(object raw, bool viaRelay, string left = null)
         {
@@ -869,6 +874,12 @@ namespace PolaClip
                 {
                     if (viaRelay) relayDevices = list; else hubDevices = list;
                     relayReportedLeft.ExceptWith(list.Where(d => d.Online).Select(d => d.DeviceId));
+                    if (viaRelay && group != null && group.IsOwner)
+                    {
+                        var present = new HashSet<string>(list.Select(d => d.DeviceId), StringComparer.Ordinal);
+                        foreach (var member in group.ActiveMembers)
+                            if (member.DeviceId != group.OwnerDeviceId && !present.Contains(member.DeviceId)) relayReportedLeft.Add(member.DeviceId);
+                    }
                 }
                 if (viaRelay && left != null && group != null && group.IsOwner &&
                     group.ActiveMembers.Any(m => m.DeviceId == left))
@@ -1391,6 +1402,11 @@ namespace PolaClip
                 Notify();
             }
         }
+        public bool PinSyncRetentionPaused
+        {
+            get { return pinSync.RetentionPaused; }
+            set { pinSync.RetentionPaused = value; }
+        }
 
         /// §18.9 pending bulk-delete decision surfaced to the Settings banner.
         public string PinBulkPeerName { get; private set; }
@@ -1447,12 +1463,28 @@ namespace PolaClip
                 Toast("「" + name + "」删除了 " + d + " 条常驻条目，请到设置确认");
                 Notify();
             };
-            pinTick = new Timer(_ => pinSync.Tick(), null, 2000, 1000);
+            pinTick = new Timer(_ => { pinSync.Tick(); RetryPendingDepartures(); }, null, 2000, 1000);
+        }
+
+        void RetryPendingDepartures()
+        {
+            string[] ids;
+            lock (gate) ids = pendingDepartures.ToArray();
+            foreach (var id in ids) Rotate(id, true);
         }
 
         /// Engine sees an authenticated `kind:"pin"` body (§4.6 checks already done).
         void HandlePin(string senderId, string instanceId, byte[] raw, uint? epoch = null)
         {
+            var obj = V3.ParseObject(raw);
+            long? version = obj == null ? null : V3.Int(V3.Get(obj, "v"));
+            lock (gate)
+            {
+                if (version.HasValue && version.Value == PinSyncCore.Version) incompatiblePinSyncPeers.Remove(senderId);
+                else incompatiblePinSyncPeers.Add(senderId);
+            }
+            Notify();
+            if (!version.HasValue || version.Value != PinSyncCore.Version) return;
             try { pinSync.HandleMessage(senderId, instanceId, raw, epoch); }
             catch (Exception e) { LogDiag("pinsync handle failed: " + e.Message); }
         }
@@ -2086,6 +2118,7 @@ namespace PolaClip
         }
 
         readonly object rotateLock = new object();
+        readonly HashSet<string> pendingDepartures = new HashSet<string>(StringComparer.Ordinal);
 
         bool Rotate(string id, bool left)
         {
@@ -2129,6 +2162,7 @@ namespace PolaClip
                     if (r == null || r.Status != 200)
                     {
                         Message("断开 " + name + " 失败（中继 HTTP " + (r == null ? 0 : r.Status) + " " + (r == null ? "" : r.Error) + "）");
+                        if (left && id != null) lock (gate) pendingDepartures.Add(id);
                         return false;
                     }
                 }
@@ -2138,13 +2172,15 @@ namespace PolaClip
                 if (!PersistState(next))
                 {
                     Message("保存组状态失败，未应用密钥轮换");
+                    if (left && id != null) lock (gate) pendingDepartures.Add(id);
                     return false;
                 }
                 lock (gate)
                 {
                     group = next;
+                    if (id != null) pendingDepartures.Remove(id);
                     probeCache.Clear();
-                    if (id != null) relayReportedLeft.Remove(id);
+                    if (id != null) { relayReportedLeft.Remove(id); incompatiblePinSyncPeers.Remove(id); }
                 }
                 var h = hub;
                 if (h != null)

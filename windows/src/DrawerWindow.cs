@@ -2,17 +2,45 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.IO;
+using System.Threading;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
 namespace PolaClip
 {
+    sealed class HoverPreviewWindow : Window
+    {
+        readonly Border body = new Border(); readonly StackPanel stack = new StackPanel();
+        public HoverPreviewWindow()
+        {
+            WindowStyle = WindowStyle.None; AllowsTransparency = true; Topmost = true; ShowInTaskbar = false;
+            ShowActivated = false; Focusable = false; IsHitTestVisible = false; Background = Brushes.Transparent;
+            Width = 320; Height = 180; body.Padding = new Thickness(12); body.CornerRadius = new CornerRadius(8); body.Child = stack; Content = body;
+        }
+        protected override void OnSourceInitialized(EventArgs e) { base.OnSourceInitialized(e); Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle); }
+        public void Present(ClipItem item, Point screenDip)
+        {
+            stack.Children.Clear(); Theme t = Theme.Current(); body.Background = new SolidColorBrush(t.Paper); body.BorderBrush = new SolidColorBrush(t.PaperEdge); body.BorderThickness = new Thickness(1);
+            if (item != null && item.Kind == ClipKind.Image && item.Png != null)
+            {
+                try { var bi = new BitmapImage(); bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.StreamSource = new MemoryStream(item.Png); bi.EndInit(); bi.Freeze(); stack.Children.Add(new Image { Source = bi, MaxWidth = 420, MaxHeight = 300, Stretch = Stretch.Uniform }); } catch (Exception) { }
+            }
+            else { string text = item == null ? "" : (item.Secret ? "CONFIDENTIAL · ••••••••" : (item.Text ?? "")); if (text.Length > 1200) text = text.Substring(0, 1200) + "…"; stack.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 420, Foreground = new SolidColorBrush(t.Ink), FontSize = 13 }); }
+            UpdateLayout(); Left = screenDip.X; Top = screenDip.Y; if (!IsVisible) Show(); Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle);
+        }
+        public void Dismiss() { Hide(); }
+        public void RefreshCaptureProtection() { if (IsVisible) Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle); }
+    }
+
     /// Floating Polaroid tray (Top-center horizontal strip by default, or Left/Right side vertical drawer).
     /// Never activates or steals keyboard focus (WS_EX_NOACTIVATE), and is excluded from screen capture.
     sealed class DrawerWindow : ScreenWindow
@@ -32,6 +60,8 @@ namespace PolaClip
         public Func<long, ClipItem> FindItem;
         public Action OpenSettings;
         public Action<bool> PinnedChanged;
+        public Action<ClipItem> RemoveHistoryItem;
+        public Action<string> ShowToast;
 
         Theme theme = Theme.Current();
         ModernTheme mt = ModernTheme.Current();
@@ -45,6 +75,12 @@ namespace PolaClip
         readonly ScaleTransform panelScale = new ScaleTransform(1, 1);
         readonly TranslateTransform panelShift = new TranslateTransform();
         readonly DispatcherTimer closeTimer = new DispatcherTimer();
+        readonly DispatcherTimer hoverTimer = new DispatcherTimer();
+        readonly HoverPreviewWindow hoverPreview = new HoverPreviewWindow();
+        readonly CardSelectionState selection = new CardSelectionState();
+        readonly HashSet<long> recognizingIds = new HashSet<long>();
+        ClipItem hoverItem;
+        FrameworkElement hoverCard;
         readonly DropShadowEffect shadow = new DropShadowEffect { Color = Colors.Black, ShadowDepth = 6, Direction = 270 };
 
         Border leftPageBtn, rightPageBtn;
@@ -163,7 +199,20 @@ namespace PolaClip
                 Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 90);
 
             shadow.Opacity = theme.Dark ? 0.62 : 0.24;
-            cards = new CardFactory(theme, OnCopyCard, OnCardContextMenu, OnDragState);
+            hoverTimer.Tick += delegate
+            {
+                hoverTimer.Stop();
+                if (hoverItem != null && hoverCard != null && IsOpen && !dragging && !menuOpen)
+                {
+                    Point p = hoverCard.PointToScreen(new Point(hoverCard.ActualWidth / 2, hoverCard.ActualHeight));
+                    double scale = Zone == null ? 1 : Zone.Scale;
+                    var wa = Zone == null ? new RectD(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight) : new RectD(Zone.Screen.WorkingArea.Left / scale, Zone.Screen.WorkingArea.Top / scale, Zone.Screen.WorkingArea.Width / scale, Zone.Screen.WorkingArea.Height / scale);
+                    var panelFrame = new RectD(Left, Top, ActualWidth, ActualHeight);
+                    RectD frame = IsTopMode ? HoverPreviewGeometry.TopFrame(new SizeD(320, 180), p.X / scale, p.Y / scale, wa) : HoverPreviewGeometry.SideFrame(new SizeD(320, 180), panelFrame, Zone.Side == EdgeSide.Left, p.Y / scale, wa);
+                    hoverPreview.Present(hoverItem, new Point(frame.X * scale, frame.Y * scale));
+                }
+            };
+            cards = new CardFactory(theme, OnCopyCard, OnCardContextMenu, OnDragState, OnCardHover, OnOcrClick, id => recognizingIds.Contains(id), item => selection.Contains(item.Id), OnCardSelect);
             cards.OnNotSecret = Rebuild;
         }
 
@@ -241,6 +290,7 @@ namespace PolaClip
             IsOpen = false;
             leftAt = null;
             menuOpen = false;
+            hoverTimer.Stop(); hoverItem = null; hoverCard = null; hoverPreview.Dismiss();
             dropOverlay.Visibility = Visibility.Collapsed;
             if (immediate) { animToken++; Hide(); return; }
             AnimateClose(Zone == null ? EdgeSide.Top : Zone.Side);
@@ -361,6 +411,8 @@ namespace PolaClip
         {
             if (IsOpen) Rebuild();
         }
+
+        public void RefreshCaptureProtection() { hoverPreview.RefreshCaptureProtection(); if (hwnd != IntPtr.Zero) Native.ExcludeFromCapture(hwnd); }
 
         void Rebuild()
         {
@@ -1191,6 +1243,40 @@ namespace PolaClip
 
         // ------------------------------------------------------------------ Card callbacks + Context Menu
 
+        void OnCardHover(ClipItem item, bool entered, FrameworkElement cardEl)
+        {
+            if (!entered) { hoverTimer.Stop(); hoverItem = null; hoverCard = null; hoverPreview.Dismiss(); return; }
+            hoverItem = item; hoverCard = cardEl; hoverTimer.Stop(); hoverTimer.Interval = TimeSpan.FromMilliseconds(400); hoverTimer.Start();
+        }
+
+        void OnCardSelect(ClipItem item, bool ctrl, bool shift)
+        {
+            var visible = VisibleItems(GetPinboard == null ? null : GetPinboard());
+            selection.Click(visible.Select(x => x.Id).ToList(), item.Id, ctrl, shift); Rebuild();
+        }
+
+        void OnOcrClick(ClipItem item)
+        {
+            if (item == null || item.Png == null || recognizingIds.Contains(item.Id)) return;
+            recognizingIds.Add(item.Id); Rebuild(); if (ShowToast != null) ShowToast("正在识别中，稍后将会直接复制到剪贴板中");
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    string text = WindowsOcr.Recognize(item.Png);
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        recognizingIds.Remove(item.Id); Rebuild();
+                        if (string.IsNullOrWhiteSpace(text)) { if (ShowToast != null) ShowToast("未在图片中识别到文字"); return; }
+                        SecureClipboard.WriteText(text, SecretDetector.LooksSecret(text), 0);
+                        string snippet = text.Replace("\r", " ").Replace("\n", " "); if (snippet.Length > 36) snippet = snippet.Substring(0, 36) + "…";
+                        if (ShowToast != null) ShowToast("已识别并复制文字（" + text.Length + " 字） " + snippet);
+                    }));
+                }
+                catch (Exception ex) { Dispatcher.BeginInvoke(new Action(delegate { recognizingIds.Remove(item.Id); Rebuild(); if (ShowToast != null) ShowToast("文字识别失败：" + ex.Message); })); }
+            });
+        }
+
         void OnCopyCard(ClipItem item, FrameworkElement card)
         {
             bool strip = item.Kind == ClipKind.Text && !item.Secret && Privacy.StripMarkdownByDefault && item.LooksMarkdown;
@@ -1212,6 +1298,15 @@ namespace PolaClip
             var menu = new ContextMenu();
             menu.Closed += delegate { menuOpen = false; };
 
+            if (selection.Count > 0)
+            {
+                var batch = new MenuItem { Header = "批量复制已选 " + selection.Count + " 项" };
+                batch.Click += delegate { BatchCopySelection(); };
+                menu.Items.Add(batch);
+                var clear = new MenuItem { Header = "取消多选" }; clear.Click += delegate { selection.Clear(); Rebuild(); };
+                menu.Items.Add(clear); menu.Items.Add(new Separator());
+            }
+
             if (item.Secret && item.PinGroup != PinboardStore.SecretGroupName && SecretDetector.LooksSecret(item.Text))
             {
                 var notSecret = new MenuItem { Header = "这不是密码（显示原文）" };
@@ -1229,6 +1324,21 @@ namespace PolaClip
             }
 
             // Copy options (including Markdown strip!)
+            if (item.Kind == ClipKind.Image)
+            {
+                var copyImage = new MenuItem { Header = "复制图片" }; copyImage.Click += delegate { SecureClipboard.WriteImage(item.Png, false); }; menu.Items.Add(copyImage);
+                var ocr = new MenuItem { Header = "识别文字并复制（OCR）" }; ocr.Click += delegate { OnOcrClick(item); }; menu.Items.Add(ocr);
+                var save = new MenuItem { Header = "另存为 PNG…" }; save.Click += delegate
+                {
+                    var dlg = new Microsoft.Win32.SaveFileDialog { Filter = "PNG 图片|*.png", FileName = "polaclip.png" };
+                    if (dlg.ShowDialog() == true) File.WriteAllBytes(dlg.FileName, item.Png);
+                }; menu.Items.Add(save); menu.Items.Add(new Separator());
+            }
+            else if (CardActions.IsHttpLink(item.Text))
+            {
+                var open = new MenuItem { Header = "在浏览器中打开" }; open.Click += delegate { Process.Start(new ProcessStartInfo(item.Text.Trim()) { UseShellExecute = true }); }; menu.Items.Add(open);
+                var copyLink = new MenuItem { Header = "复制链接" }; copyLink.Click += delegate { SecureClipboard.WriteText(item.Text.Trim(), false, 0); }; menu.Items.Add(copyLink); menu.Items.Add(new Separator());
+            }
             if (item.Kind == ClipKind.Text)
             {
                 var copyRaw = new MenuItem { Header = "复制原文" };
@@ -1273,6 +1383,7 @@ namespace PolaClip
                         };
                         pinMenu.Items.Add(mi);
                     }
+                    var newGroup = new MenuItem { Header = "+ 新建分组…" }; newGroup.Click += delegate { PromptNewGroup(pinboard); }; pinMenu.Items.Add(newGroup);
                     menu.Items.Add(pinMenu);
                 }
                 else
@@ -1321,7 +1432,23 @@ namespace PolaClip
                 menu.Items.Add(mi);
             }
 
+            if (!item.IsPinnedEntry && activeShelf == PinboardStore.RecentTabName)
+            {
+                menu.Items.Add(new Separator());
+                var removeRecent = new MenuItem { Header = "从历史中移除" };
+                removeRecent.Click += delegate { if (RemoveHistoryItem != null) RemoveHistoryItem(item); };
+                menu.Items.Add(removeRecent);
+            }
+
             menu.IsOpen = true;
+        }
+
+        void BatchCopySelection()
+        {
+            var ids = selection.SelectedIds; var items = VisibleItems(GetPinboard == null ? null : GetPinboard()).Where(x => ids.Contains(x.Id)).ToList();
+            if (items.Count == 1 && items[0].Kind == ClipKind.Image) SecureClipboard.WriteImage(items[0].Png, false);
+            else SecureClipboard.WriteText(string.Join("\n", items.Where(x => x.Kind == ClipKind.Text).Select(x => x.Text).ToArray()), false, 0);
+            int n = selection.Count; selection.Clear(); Rebuild(); if (ShowToast != null) ShowToast("已批量复制 " + n + " 项");
         }
 
         void OnDragState(bool on)
