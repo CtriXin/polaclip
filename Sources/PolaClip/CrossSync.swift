@@ -69,6 +69,8 @@ final class CrossSync: ObservableObject {
         var connected_at: String? = nil
         /// Decrypted, sanitized `lan_hint` (§9.2).
         var lanURL: String? = nil
+        /// True when reachable via LAN direct inbox (`lanURL`) OR currently connected via the local LAN Hub.
+        var isLanDirect: Bool = false
         var role: String = "member"
         var online = true
         var id: String { deviceID ?? name }
@@ -749,6 +751,7 @@ final class CrossSync: ObservableObject {
     private func rebuildOnline() {
         guard let g = group, let k = try? g.groupKeys() else { onlineDevices = []; return }
         var online: [String: LocalSyncHub.DeviceView] = [:]
+        let hubOnlineIDs = Set(hubDevices.filter(\.online).map(\.deviceID))
         for d in hubDevices + relayDevices where d.online { if online[d.deviceID]?.lanHint.isEmpty != false { online[d.deviceID] = d } }
         if g.isOwner, hub != nil { online[g.deviceID] = .init(deviceID: g.deviceID, role: "owner", online: true, connectedAt: "", lanHint: "") }
         if !g.isOwner, !g.hub.isEmpty, hub != nil, hubDevices.isEmpty == false { online[g.ownerDeviceID] = online[g.ownerDeviceID] ?? .init(deviceID: g.ownerDeviceID, role: "owner", online: true, connectedAt: "", lanHint: "") }
@@ -759,8 +762,9 @@ final class CrossSync: ObservableObject {
                 url = V3.sanitizeLanURL(u)
             }
             if r.deviceID == g.ownerDeviceID && url == nil && !g.hub.isEmpty { url = g.hub }
+            let lanDirect = (url != nil) || hubOnlineIDs.contains(r.deviceID) || (!g.isOwner && r.deviceID == g.ownerDeviceID && !g.hub.isEmpty && !hubDevices.isEmpty)
             return RemoteDevice(deviceID: r.deviceID, name: r.name, platform: r.platform, connected_at: d.connectedAt,
-                                lanURL: url, role: r.role, online: true)
+                                lanURL: url, isLanDirect: lanDirect, role: r.role, online: true)
         }
         // §18.11: a device coming online gets our digest.
         let nowOnline = Set(onlineDevices.compactMap(\.deviceID)).subtracting([deviceID])

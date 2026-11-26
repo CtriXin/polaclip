@@ -1197,7 +1197,7 @@ struct SyncTab: View {
                     let isIncompat = sync.incompatiblePinSyncPeers.contains(r.deviceID)
                     let isReportedLeft = g.isOwner && sync.relayReportedLeft.contains(r.deviceID)
                     let hasWarning = isIncompat || isReportedLeft
-                    let isLan = online?.lanURL != nil
+                    let isLan = !isSelf && (online?.isLanDirect == true)
                     HStack(spacing: 8) {
                         Group {
                             if hasWarning {
@@ -1237,7 +1237,7 @@ struct SyncTab: View {
                         if sync.incompatiblePinSyncPeers.contains(r.deviceID) {
                             SyncBadge(icon: nil, text: "对方版本过旧，常驻条目未同步", tint: .orange)
                         }
-                        if online?.lanURL != nil {
+                        if isLan {
                             SyncBadge(icon: "bolt.fill", text: "局域网", tint: .green)
                         }
                         Spacer()

@@ -402,7 +402,9 @@ struct DrawerView: View {
             Text("PolaClip").font(.system(size: 13, weight: .bold, design: .rounded))
             Text("拍立贴").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             Spacer()
-            SyncDot(state: sync.state)
+            SyncDot(state: sync.state,
+                    hasLan: sync.otherDevices.contains(where: \.isLanDirect),
+                    hasWarning: !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty))
             Button { model.pinned.toggle(); model.onPinChanged?(model.pinned) } label: {
                 Image(systemName: model.pinned ? "pin.fill" : "pin")
                     .rotationEffect(.degrees(model.pinned ? 0 : 35))
@@ -602,19 +604,35 @@ struct MultiDragHandle: NSViewRepresentable {
 
 struct SyncDot: View {
     let state: CrossSync.ConnectionState
+    var hasLan: Bool = false
+    var hasWarning: Bool = false
+
     var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: 6, height: 6)
-            .help("跨设备同步：\(state.label)")
-    }
-    private var color: Color {
-        switch state {
-        case .connected: return .green
-        case .connecting: return .orange
-        case .error: return .red
-        case .disabled: return .gray.opacity(0.5)
+        Group {
+            if case .error = state {
+                Circle().fill(Color.red).frame(width: 6.5, height: 6.5)
+            } else if case .disabled = state {
+                Circle().fill(Color.gray.opacity(0.45)).frame(width: 6, height: 6)
+            } else if hasWarning {
+                Circle().fill(Color.orange).frame(width: 6.5, height: 6.5)
+            } else if case .connected = state, hasLan {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(Color.green)
+            } else if case .connected = state {
+                Circle().fill(Color.green).frame(width: 6.5, height: 6.5)
+            } else {
+                Circle().fill(Color.orange).frame(width: 6, height: 6)
+            }
         }
+        .help(helpText)
+    }
+
+    private var helpText: String {
+        if hasWarning { return "跨设备同步：有设备需要注意（可在设置中查看）" }
+        if case .connected = state, hasLan { return "跨设备同步：局域网高速直连" }
+        if case .connected = state { return "跨设备同步：端到端加密在线" }
+        return "跨设备同步：\(state.label)"
     }
 }
 
@@ -650,7 +668,7 @@ struct DevicePortsBar: View {
                     let warnText: String? = (!did.isEmpty && sync.relayReportedLeft.contains(did))
                         ? "中继报告已退出"
                         : ((!did.isEmpty && sync.incompatiblePinSyncPeers.contains(did)) ? "对方版本过旧，常驻条目未同步" : nil)
-                    let routeText = dev.lanURL != nil ? "局域网直连" : "端到端加密在线"
+                    let routeText = dev.isLanDirect ? "局域网直连" : "端到端加密在线"
                     pill(key: dev.id, label: label,
                          symbol: dev.sourcePlatform.symbol, color: dev.sourcePlatform.sprocketColor, device: dev)
                         .help("\(dev.name)（\(warnText ?? routeText)）· 点击筛选，拖卡片到这里定向发送")
@@ -676,7 +694,7 @@ struct DevicePortsBar: View {
                     || sync.relayReportedLeft.contains(did))
                 if hasWarning {
                     Circle().fill(Color.orange).frame(width: 5.5, height: 5.5)
-                } else if device.lanURL != nil {
+                } else if device.isLanDirect {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(selected ? Color.white : Color.green)

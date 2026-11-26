@@ -73,7 +73,9 @@ struct TopTrayView: View {
             DevicePortsBar(model: model, sync: sync, store: store)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if model.shelf == .recent { KindSwitcher(model: model) }
-            SyncDot(state: sync.state)
+            SyncDot(state: sync.state,
+                    hasLan: sync.otherDevices.contains(where: \.isLanDirect),
+                    hasWarning: !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty))
             Button { model.pinned.toggle(); model.onPinChanged?(model.pinned) } label: {
                 Image(systemName: model.pinned ? "pin.fill" : "pin")
                     .rotationEffect(.degrees(model.pinned ? 0 : 35))
