@@ -300,8 +300,8 @@ struct GeneralTab: View {
                 HStack {
                     Spacer()
                     Button(copiedVersion ? "已复制版本信息 ✓" : "复制版本信息") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(AppIdentity.aboutCopyText, forType: .string)
+                        AppIdentity.pasteboard.clearContents()
+                        AppIdentity.pasteboard.setString(AppIdentity.aboutCopyText, forType: .string)
                         copiedVersion = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copiedVersion = false }
                     }
@@ -967,7 +967,7 @@ struct SyncTab: View {
     }
 
     private func importFromClipboard() {
-        let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let clip = AppIdentity.pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if clip.isEmpty {
             pasteIsError = true
             pasteResult = "剪贴板里没有文字：请先在组主机点「添加新设备 → 复制配对链接」"

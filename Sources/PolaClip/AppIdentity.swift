@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import os
 
 /// Everything that keeps PolaClip fully separate from Clipline when both are
@@ -36,14 +36,25 @@ enum AppIdentity {
     /// The app's own preferences domain. Inside the bundle that is simply
     /// `.standard`; run from `swift run` it still writes to the PolaClip
     /// domain instead of a domain named after the bare executable.
+    ///
+    /// `PolaClip --demo` (the hero-video stage) never reaches it: preferences,
+    /// scratch files and the clipboard all come from `DemoMode.live` instead.
     static let defaults: UserDefaults = {
+        if DemoMode.isActive { return DemoMode.live.defaults }
         if Bundle.main.bundleIdentifier == bundleID { return .standard }
         return UserDefaults(suiteName: bundleID) ?? .standard
     }()
 
-    /// Scratch files for copied images. Wiped on launch and quit.
-    static let cacheDir: URL = FileManager.default.temporaryDirectory
+    /// The installed app's scratch folder.
+    static let realCacheDir: URL = FileManager.default.temporaryDirectory
         .appendingPathComponent("PolaClip", isDirectory: true)
+
+    /// Scratch files for copied images. Wiped on launch and quit.
+    static let cacheDir: URL = DemoMode.isActive ? DemoMode.live.cacheDir : realCacheDir
+
+    /// The clipboard PolaClip reads and writes: the system one, or the demo
+    /// stage's private named pasteboard.
+    static var pasteboard: NSPasteboard { DemoMode.isActive ? DemoMode.live.pasteboard : .general }
 }
 
 let log = Logger(subsystem: AppIdentity.bundleID, category: "app")

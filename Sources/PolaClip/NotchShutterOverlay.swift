@@ -368,7 +368,7 @@ final class NotchShutterStage {
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
         panel.sharingType = ScreenCaptureProtection.currentSharingType
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        panel.level = DemoMode.level(NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false

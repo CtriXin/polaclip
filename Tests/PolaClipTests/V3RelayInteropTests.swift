@@ -8,7 +8,7 @@ import XCTest
 /// two / three real `CrossSync` instances through it end to end.
 @MainActor
 final class V3RelayInteropTests: XCTestCase {
-    static let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    nonisolated static let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     nonisolated(unsafe) static var binary: URL?
     nonisolated(unsafe) static var buildError: String?
 

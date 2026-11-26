@@ -46,7 +46,7 @@ final class DrawerPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        level = .popUpMenu
+        level = DemoMode.level(.popUpMenu)
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
@@ -68,7 +68,7 @@ final class FloatingPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         ignoresMouseEvents = true
-        level = .popUpMenu
+        level = DemoMode.level(.popUpMenu)
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         isReleasedWhenClosed = false
         hidesOnDeactivate = false

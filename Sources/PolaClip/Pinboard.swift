@@ -316,7 +316,8 @@ final class Pinboard: ObservableObject {
     nonisolated static let maxNameLength = 12
     nonisolated static let maxTitleLength = 40
 
-    static let shared = Pinboard(vault: PinboardVault())
+    /// The demo stage keeps its pinboard in memory: no vault, no Keychain.
+    static let shared = DemoMode.isActive ? DemoMode.makePinboard() : Pinboard(vault: PinboardVault())
 
     @Published private(set) var groups: [PinGroup] = []
     @Published private(set) var items: [PinnedItem] = []

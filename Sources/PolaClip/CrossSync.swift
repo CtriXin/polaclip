@@ -45,7 +45,8 @@ final class V3KeySnapshot: @unchecked Sendable {
 /// pairing is a 120 s window confirmed by a 6-digit SAS typed on the owner.
 @MainActor
 final class CrossSync: ObservableObject {
-    static let shared = CrossSync()
+    /// The demo stage gets a mock with scripted peers and no network at all.
+    static let shared = DemoMode.isActive ? DemoMode.makeSync(DemoMode.live) : CrossSync()
 
     enum ConnectionState: Equatable {
         case disabled, connecting, connected
@@ -311,11 +312,13 @@ final class CrossSync: ObservableObject {
     // MARK: Lifecycle
 
     func startIfEnabled() {
+        guard !isDemoMock else { return }
         guard isEnabled else { state = .disabled; return }
         restart()
     }
 
     func restart() {
+        guard !isDemoMock else { return }
         stop()
         guard isEnabled else { state = .disabled; return }
         guard let g = group else { state = .error("尚未加入同步组"); return }
@@ -333,6 +336,7 @@ final class CrossSync: ObservableObject {
     }
 
     func stop() {
+        guard !isDemoMock else { return }
         runGeneration += 1
         streamTask?.cancel(); streamTask = nil
         healthTask?.cancel(); healthTask = nil
@@ -707,6 +711,7 @@ final class CrossSync: ObservableObject {
 
     @discardableResult
     func pushText(_ text: String, target: RemoteDevice? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
+        if isDemoMock { return demoSend(kind: "text", bytes: text.utf8.count, target: target, completion: completion) }
         guard isEnabled, group != nil, !text.isEmpty else { return false }
         let raw = Data(text.utf8)
         Task { let r = await send(kind: "text", mime: nil, raw: raw, target: target?.deviceID); completion?(Self.ok(r)) }
@@ -715,12 +720,47 @@ final class CrossSync: ObservableObject {
 
     @discardableResult
     func pushImage(_ pngData: Data, target: RemoteDevice? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
+        if isDemoMock { return demoSend(kind: "image", bytes: pngData.count, target: target, completion: completion) }
         guard isEnabled, group != nil, syncImages, !pngData.isEmpty else { return false }
         Task { let r = await send(kind: "image", mime: "image/png", raw: pngData, target: target?.deviceID); completion?(Self.ok(r)) }
         return true
     }
 
     private static func ok(_ r: SendResult) -> Bool { if case .sent = r { return true }; return false }
+
+    // MARK: Demo mock (`PolaClip --demo`)
+
+    /// One send the mock acknowledged instead of putting it on a network.
+    struct DemoSend: Equatable {
+        let kind: String
+        let bytes: Int
+        let target: String?
+    }
+
+    /// True on the demo stage: no hub, no relay stream, no LAN advertiser,
+    /// no pairing. Sends are acknowledged locally after a short beat.
+    private(set) var isDemoMock = false
+    private(set) var demoSends: [DemoSend] = []
+    static let demoSendDelay: TimeInterval = 0.32
+
+    /// Turns this instance into the demo mock: "connected" to `peers`
+    /// without a group, a socket or a listener. Irreversible.
+    func installDemoMock(deviceName name: String, peers: [RemoteDevice]) {
+        stop()
+        isDemoMock = true
+        suppressAutoRestart = true
+        isEnabled = true
+        deviceName = name
+        state = .connected
+        onlineDevices = peers
+    }
+
+    private func demoSend(kind: String, bytes: Int, target: RemoteDevice?, completion: ((Bool) -> Void)?) -> Bool {
+        guard bytes > 0 else { return false }
+        demoSends.append(DemoSend(kind: kind, bytes: bytes, target: target?.name))
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.demoSendDelay) { completion?(true) }
+        return true
+    }
 
     /// §11.1 human sizes.
     nonisolated static func formatSize(_ n: Int) -> String {
@@ -1375,7 +1415,7 @@ final class CrossSync: ObservableObject {
     nonisolated static let sensitiveClipboardLifetime: TimeInterval = 60
 
     @discardableResult
-    static func copySensitivePairing(_ text: String, pasteboard pb: NSPasteboard = .general,
+    static func copySensitivePairing(_ text: String, pasteboard pb: NSPasteboard = AppIdentity.pasteboard,
                                      wipeAfter: TimeInterval = sensitiveClipboardLifetime) -> Int {
         pb.clearContents()
         pb.declareTypes([.string, ClipboardWatcher.concealedType, ClipboardWatcher.transientType], owner: nil)

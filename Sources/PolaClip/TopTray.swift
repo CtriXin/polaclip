@@ -29,7 +29,7 @@ struct TopTrayView: View {
         // Specular highlight + luminous hairline, drawn inside the glass instead of on the layer.
         .glassRim(RoundedRectangle(cornerRadius: TrayLayout.cornerRadius, style: .circular))
         .overlay {
-            if model.drawerDropTargeted {
+            if model.showsDropHint {
                 RoundedRectangle(cornerRadius: 20)
                     .strokeBorder(Paper.accent, style: StrokeStyle(lineWidth: 2.5, dash: [7, 5]))
                     .padding(5)
@@ -53,6 +53,7 @@ struct TopTrayView: View {
             model.onDropProviders?(providers, nil)
             return true
         }
+        .demoAnchorRoot()
     }
 
     private var topBar: some View {
@@ -103,6 +104,7 @@ struct TopTrayView: View {
                     }
                     ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                         PolaroidCardView(item: item, model: model, index: idx, width: card.width, fixedHeight: card.height)
+                            .background(DemoAnchor(key: DemoMode.cardAnchor(idx)))
                             .id(item.id)
                             .opacity(model.presented ? 1 : 0)
                             .offset(y: model.presented ? 0 : -16)
@@ -502,7 +504,7 @@ final class TopHandleView: NSView {
 final class TopHandlePanel: NSPanel {
     /// Minimum strip height; notched screens get `safeAreaTop + 22`.
     static let minStripHeight: CGFloat = 52
-    static let windowLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+    static let windowLevel = DemoMode.level(NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
     let handleView = TopHandleView()
 
     init(zone: TopZone, glow: TopGlowGeometry? = nil, safeAreaTop: CGFloat = 0) {

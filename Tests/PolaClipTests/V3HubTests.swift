@@ -99,7 +99,7 @@ final class V3HubTests: XCTestCase {
         let hist = try await ep.call("GET", "history")
         let items = hist.json?["items"] as? [Any] ?? []
         XCTAssertEqual(items.count, 1, "targeted and ephemeral envelopes never enter history (§4.5)")
-        lock.lock(); let n = received.count; lock.unlock()
+        let n = lock.withLock { received.count }
         XCTAssertEqual(n, 3, "owner got the broadcast, the targeted and the ephemeral clip")
         // revoked device → 403 forever
         hub.revoke(deviceID: member, reason: "kicked")

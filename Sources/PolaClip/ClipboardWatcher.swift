@@ -6,10 +6,10 @@ import ImageIO
 /// concealed and transient (nspasteboard.org), so clipboard managers,
 /// Clipline included, leave them out of their history.
 final class SystemEphemeralPasteboard: EphemeralPasteboard {
-    var changeCount: Int { NSPasteboard.general.changeCount }
+    var changeCount: Int { AppIdentity.pasteboard.changeCount }
 
     func writeConcealed(_ string: String) -> Int {
-        let pb = NSPasteboard.general
+        let pb = AppIdentity.pasteboard
         pb.clearContents()
         pb.declareTypes([.string, ClipboardWatcher.concealedType, ClipboardWatcher.transientType], owner: nil)
         pb.setString(string, forType: .string)
@@ -21,8 +21,8 @@ final class SystemEphemeralPasteboard: EphemeralPasteboard {
     }
 
     func clearContents() {
-        NSPasteboard.general.clearContents()
-        MainActor.assumeIsolated { ClipboardWatcher.ownChangeCount = NSPasteboard.general.changeCount }
+        AppIdentity.pasteboard.clearContents()
+        MainActor.assumeIsolated { ClipboardWatcher.ownChangeCount = AppIdentity.pasteboard.changeCount }
     }
 }
 
@@ -54,7 +54,7 @@ final class ClipboardWatcher {
 
     private let store: ClipStore
     private var timer: Timer?
-    private var lastCount = NSPasteboard.general.changeCount
+    private var lastCount = AppIdentity.pasteboard.changeCount
     private var lastImageHash: String?
 
     private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp"]
@@ -75,7 +75,7 @@ final class ClipboardWatcher {
 
     func start() {
         stop()
-        lastCount = NSPasteboard.general.changeCount
+        lastCount = AppIdentity.pasteboard.changeCount
         let t = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
         }
@@ -89,7 +89,7 @@ final class ClipboardWatcher {
     }
 
     private func check() {
-        let pb = NSPasteboard.general
+        let pb = AppIdentity.pasteboard
         guard pb.changeCount != lastCount else { return }
         lastCount = pb.changeCount
         guard pb.changeCount != Self.ownChangeCount, isEnabled() else { return }
@@ -224,10 +224,9 @@ final class ClipboardWatcher {
 
     /// Copies a card to the clipboard. Secrets go out marked concealed.
     /// `mode` nil = the left-click default.
-    static func copy(_ item: ClipItem, mode: CopyMode? = nil) {
+    static func copy(_ item: ClipItem, mode: CopyMode? = nil, pasteboard pb: NSPasteboard = AppIdentity.pasteboard) {
         let mode = mode ?? defaultMode(kind: item.kind, text: item.text,
                                        stripMarkdown: PolaSettings.shared.stripMarkdownOnDefaultCopy)
-        let pb = NSPasteboard.general
         pb.clearContents()
         switch item.kind {
         case .text where mode == .rich && item.hasRichText:

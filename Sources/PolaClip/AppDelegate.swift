@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var screenshots: ScreenshotWatcher?
     private var hotKey: HotKey?
     private var otp: EphemeralOTPClipboard!
+    private var demo: DemoDirector?
     private var bag = Set<AnyCancellable>()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -97,6 +98,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             .store(in: &bag)
 
+        if DemoMode.isActive {
+            // The stage: no menu bar item, no global hotkey, no clipboard or
+            // screenshot watcher, no onboarding. Just the mock sync and the script.
+            setUpSync()
+            startDemo()
+            return
+        }
+
         setUpStatusItem()
         registerHotKey()
         setUpClipboard()
@@ -111,6 +120,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         sync.stop()
         ClipStore.wipeCache()
+        DemoMode.shutdown()
+    }
+
+    /// `--demo`: hands the real tray, store and mock sync to the director.
+    private func startDemo() {
+        drawer.toast = { [weak self] symbol, title, detail in
+            self?.toast.show(symbol: symbol, title: title, detail: detail, duration: DemoDirector.Timeline.toastDuration)
+        }
+        let director = DemoDirector(store: store, sync: sync, drawer: drawer,
+                                    playShutter: { [weak self] in self?.playShutter(.shutter) })
+        demo = director
+        director.start()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -340,7 +361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             let item = self.store.addImage(data: data, sender: sender, isRemote: true)
             if self.settings.remoteAutoWriteClipboard {
-                let pb = NSPasteboard.general
+                let pb = AppIdentity.pasteboard
                 pb.clearContents()
                 pb.setData(data, forType: .png)
                 ClipboardWatcher.ownChangeCount = pb.changeCount
@@ -365,7 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Concealed + Transient (nspasteboard.org) so other clipboard managers
     /// skip them; our own watcher is told to ignore the write either way.
     @discardableResult
-    static func writeRemoteText(_ text: String, concealed: Bool, pasteboard pb: NSPasteboard = .general) -> Int {
+    static func writeRemoteText(_ text: String, concealed: Bool, pasteboard pb: NSPasteboard = AppIdentity.pasteboard) -> Int {
         pb.clearContents()
         if concealed {
             pb.declareTypes([.string, ClipboardWatcher.concealedType, ClipboardWatcher.transientType], owner: nil)

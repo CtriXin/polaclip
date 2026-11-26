@@ -280,6 +280,16 @@ final class ClipStore: ObservableObject {
 
     func item(id: UUID) -> ClipItem? { items.first { $0.id == id } }
 
+    /// The demo stage: replaces the strip with ready-made cards (leftmost
+    /// first), without dedup, the history limit or the unread count.
+    func seed(_ cards: [ClipItem]) {
+        for item in items where !cards.contains(where: { $0.id == item.id || $0.imageURL == item.imageURL }) {
+            deleteFileIfOwned(item)
+        }
+        items = cards
+        unreadRemote = 0
+    }
+
     private func insert(_ item: ClipItem) {
         items.insert(item, at: 0)
         if item.isRemote && !drawerIsOpen { unreadRemote += 1 }

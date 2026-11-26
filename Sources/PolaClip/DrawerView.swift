@@ -31,6 +31,9 @@ final class DrawerModel: ObservableObject {
 
     /// The card being dragged out right now, if it started in the drawer.
     var draggingItemID: UUID?
+    /// 「松手放入并同步到全部设备」 is for things dragged in from outside; a
+    /// card of our own passing over the tray is not being "put in".
+    var showsDropHint: Bool { drawerDropTargeted && draggingItemID == nil }
     var pinboard: Pinboard { Pinboard.shared }
     /// Drives the top tray's film strip for the ‹ › buttons and the mouse wheel.
     let stripScroller = StripScroller()
@@ -282,7 +285,7 @@ struct DrawerView: View {
         // Specular highlight + luminous hairline, drawn inside the glass instead of on the layer.
         .glassRim(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .circular))
         .overlay {
-            if model.drawerDropTargeted {
+            if model.showsDropHint {
                 RoundedRectangle(cornerRadius: 22)
                     .strokeBorder(Paper.accent, style: StrokeStyle(lineWidth: 2.5, dash: [7, 5]))
                     .padding(6)
@@ -459,6 +462,7 @@ struct DevicePortsBar: View {
                                         lineWidth: targeted ? 2 : 1))
         .scaleEffect(targeted ? 1.12 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: targeted)
+        .background(DemoAnchor(key: DemoMode.portAnchor(device?.name ?? "")))
         .contentShape(Capsule())
         .onTapGesture { model.filterKey = key }
         .onDrop(of: DrawerView.dropTypes, isTargeted: Binding(
