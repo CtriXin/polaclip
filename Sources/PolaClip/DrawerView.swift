@@ -342,6 +342,7 @@ struct DrawerView: View {
     @ObservedObject var model: DrawerModel
     @ObservedObject var store: ClipStore
     @ObservedObject var sync: CrossSync
+    @ObservedObject private var settings = PolaSettings.shared
     let width: CGFloat
     @ObservedObject var pinboard: Pinboard = .shared
 
@@ -412,9 +413,19 @@ struct DrawerView: View {
             }
             .buttonStyle(.plain)
             .help(model.pinned ? "已锁钉：抽屉常驻" : "锁钉：保持抽屉展开")
-            Button { model.onOpenSettings?() } label: { Image(systemName: "gearshape").foregroundStyle(.secondary) }
+            Button { model.onOpenSettings?() } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "gearshape").foregroundStyle(.secondary)
+                    if settings.unreadUpdateBadgeCount > 0 {
+                        Circle()
+                            .fill(Color(nsColor: .systemBlue))
+                            .frame(width: 6, height: 6)
+                            .offset(x: 2, y: -2)
+                    }
+                }
+            }
                 .buttonStyle(.plain)
-                .help("设置")
+                .help(settings.unreadUpdateBadgeCount > 0 ? "设置（有 \(settings.unreadUpdateBadgeCount) 项新改动）" : "设置")
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)

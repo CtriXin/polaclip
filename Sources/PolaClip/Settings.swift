@@ -8,7 +8,8 @@ import ServiceManagement
 @MainActor
 final class PolaSettings: ObservableObject {
     static let defaultLoadFavicons = false
-    static let defaultSyncScreenshots = false
+    /// Desktop default ON (Mac & Windows): local screenshots auto-sync unless user toggles off.
+    static let defaultSyncScreenshots = true
 
     static let shared = PolaSettings()
 
@@ -71,6 +72,7 @@ final class PolaSettings: ObservableObject {
         static let shortcutCode = "shortcut.keyCode"
         static let shortcutMods = "shortcut.modifiers"
         static let shortcutKey = "shortcut.key"
+        static let seenUpdateBadges = "settings.seenUpdateBadges"
     }
 
     // Edge trigger
@@ -216,8 +218,7 @@ final class PolaSettings: ObservableObject {
     @Published var pinRetention: Int { didSet { d.set(pinRetention, forKey: K.pinRetention) } }
     /// Off by default (A13): expanding the drawer must not ping an intranet host.
     @Published var loadFavicons: Bool { didSet { d.set(loadFavicons, forKey: K.loadFavicons) } }
-    /// Off by default (A13): new screenshots land in this Mac's drawer only;
-    /// a card can still be sent by hand (right click).
+    /// Desktop default ON: new screenshots auto-sync to paired devices; toggle off anytime in Settings.
     @Published var syncScreenshots: Bool { didSet { d.set(syncScreenshots, forKey: K.syncScreenshots) } }
     @Published var excludedApps: [String] { didSet { d.set(excludedApps, forKey: K.excludedApps) } }
     /// How arrivals are announced while the drawer stays closed (DESIGN_SPEC §5).
@@ -236,6 +237,10 @@ final class PolaSettings: ObservableObject {
 
     @Published var sound: Bool { didSet { d.set(sound, forKey: K.sound) } }
     @Published var onboardingDone: Bool { didSet { d.set(onboardingDone, forKey: K.onboardingDone) } }
+    /// Acknowledged Tesla-style "What's New" blue-dot setting badge IDs.
+    @Published var seenUpdateBadges: Set<String> {
+        didSet { d.set(Array(seenUpdateBadges).sorted(), forKey: K.seenUpdateBadges) }
+    }
     @Published var shortcut: Shortcut {
         didSet {
             d.set(shortcut.keyCode, forKey: K.shortcutCode)
@@ -310,12 +315,42 @@ final class PolaSettings: ObservableObject {
         deviceAliases = (d.dictionary(forKey: K.deviceAliases) as? [String: String]) ?? [:]
         sound = bool(K.sound, true)
         onboardingDone = d.bool(forKey: K.onboardingDone)
+        seenUpdateBadges = Set(d.stringArray(forKey: K.seenUpdateBadges) ?? [])
         if let key = d.string(forKey: K.shortcutKey) {
             shortcut = Shortcut(keyCode: d.integer(forKey: K.shortcutCode), modifiers: d.integer(forKey: K.shortcutMods), key: key)
         } else {
             shortcut = .standard
         }
         if defaults === AppIdentity.defaults { ClipStore.shared.limit = historyLimit }
+    }
+
+    // MARK: Tesla-style "What's New" blue-dot update badges
+
+    var unreadUpdateBadgeCount: Int {
+        SettingsCatalog.unreadEntries(seen: seenUpdateBadges).count
+    }
+
+    func hasUnreadUpdateBadges(for tab: SettingsTab? = nil) -> Bool {
+        SettingsCatalog.hasUnread(seen: seenUpdateBadges, tab: tab)
+    }
+
+    func isUpdateBadgeUnread(_ badgeID: String) -> Bool {
+        SettingsCatalog.isUnread(badgeID, seen: seenUpdateBadges)
+    }
+
+    func markUpdateBadgeSeen(_ badgeID: String) {
+        guard !badgeID.isEmpty, !seenUpdateBadges.contains(badgeID) else { return }
+        seenUpdateBadges.insert(badgeID)
+    }
+
+    func markTabBadgesSeen(_ tab: SettingsTab) {
+        let ids = SettingsCatalog.badgeIDs(for: tab)
+        guard !ids.isEmpty else { return }
+        seenUpdateBadges.formUnion(ids)
+    }
+
+    func markAllUpdateBadgesSeen() {
+        seenUpdateBadges.formUnion(SettingsCatalog.allBadgeIDs)
     }
 
     /// `.none` while 防投屏隐身 is on, `.readOnly` (visible over a remote

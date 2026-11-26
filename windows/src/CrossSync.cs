@@ -896,8 +896,14 @@ namespace PolaClip
             var k = g.GroupKeys();
             var online = new Dictionary<string, LocalWindowsHub.DeviceView>();
             List<LocalWindowsHub.DeviceView> all;
+            HashSet<string> hubOnlineIds;
             bool hubUp;
-            lock (gate) { all = hubDevices.Concat(relayDevices).ToList(); hubUp = hub != null; }
+            lock (gate)
+            {
+                all = hubDevices.Concat(relayDevices).ToList();
+                hubOnlineIds = new HashSet<string>(hubDevices.Where(x => x.Online).Select(x => x.DeviceId));
+                hubUp = hub != null;
+            }
             foreach (var d in all)
             {
                 if (!d.Online) continue;
@@ -905,7 +911,7 @@ namespace PolaClip
                 if (!online.TryGetValue(d.DeviceId, out cur) || cur.LanHint.Length == 0) online[d.DeviceId] = d;
             }
             if (g.IsOwner && hubUp) online[g.DeviceId] = new LocalWindowsHub.DeviceView { DeviceId = g.DeviceId, Role = "owner", Online = true };
-            if (!g.IsOwner && g.Hub.Length > 0 && hubDevices.Count > 0 && !online.ContainsKey(g.OwnerDeviceId))
+            if (!g.IsOwner && g.Hub.Length > 0 && hubOnlineIds.Count > 0 && !online.ContainsKey(g.OwnerDeviceId))
                 online[g.OwnerDeviceId] = new LocalWindowsHub.DeviceView { DeviceId = g.OwnerDeviceId, Role = "owner", Online = true };
             var list = new List<RemoteDevice>();
             foreach (var r in g.Roster)
@@ -917,7 +923,8 @@ namespace PolaClip
                     try { url = V3.SanitizeLanUrl(V3.OpenLanHint(k.Content, g.RoomId, g.Epoch, r.DeviceId, d.LanHint)) ?? ""; }
                     catch (V3Exception) { url = ""; }
                 if (r.DeviceId == g.OwnerDeviceId && url.Length == 0 && g.Hub.Length > 0) url = g.Hub;
-                list.Add(new RemoteDevice { Id = r.DeviceId, Name = r.Name, Platform = r.Platform, LanUrl = url, Role = r.Role });
+                bool lanDirect = url.Length > 0 || hubOnlineIds.Contains(r.DeviceId) || (!g.IsOwner && r.DeviceId == g.OwnerDeviceId && g.Hub.Length > 0 && hubOnlineIds.Count > 0);
+                list.Add(new RemoteDevice { Id = r.DeviceId, Name = r.Name, Platform = r.Platform, LanUrl = url, IsLanDirect = lanDirect, Role = r.Role });
             }
             var previous = OnlineDevices;
             OnlineDevices = list;

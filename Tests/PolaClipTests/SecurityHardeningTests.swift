@@ -185,7 +185,33 @@ final class PrivacyHardeningTests: XCTestCase {
 
     func testSaferPrivacyDefaults() {
         XCTAssertFalse(PolaSettings.defaultLoadFavicons)
-        XCTAssertFalse(PolaSettings.defaultSyncScreenshots)
+        // Desktop default ON per user decision; user can toggle off anytime via Settings or Search.
+        XCTAssertTrue(PolaSettings.defaultSyncScreenshots)
+    }
+
+    func testSettingsCatalogSearchAndUpdateBadges() {
+        // Multi-keyword & Chinese search finds screenshot toggle and LAN lightning status.
+        let shotHits = SettingsCatalog.search("截图 同步")
+        XCTAssertTrue(shotHits.contains(where: { $0.id == "sync.screenshots" }))
+        let lanHits = SettingsCatalog.search("闪电")
+        XCTAssertTrue(lanHits.contains(where: { $0.id == "sync.deviceStatus" }))
+        XCTAssertTrue(SettingsCatalog.search("   ").isEmpty)
+
+        // Fresh suite starts with unread blue-dot badges, which clear cleanly per badge / per tab.
+        let suiteName = "io.github.ctrixin.polaclip.test.badges.\(UUID().uuidString)"
+        let ud = UserDefaults(suiteName: suiteName)!
+        defer { ud.removePersistentDomain(forName: suiteName) }
+        let s = PolaSettings(defaults: ud)
+        XCTAssertGreaterThan(s.unreadUpdateBadgeCount, 0)
+        XCTAssertTrue(s.hasUnreadUpdateBadges(for: .sync))
+        XCTAssertTrue(s.isUpdateBadgeUnread(SettingsCatalog.BadgeID.syncScreenshotsDefault))
+
+        s.markUpdateBadgeSeen(SettingsCatalog.BadgeID.syncScreenshotsDefault)
+        XCTAssertFalse(s.isUpdateBadgeUnread(SettingsCatalog.BadgeID.syncScreenshotsDefault))
+
+        s.markTabBadgesSeen(.sync)
+        XCTAssertFalse(s.hasUnreadUpdateBadges(for: .sync))
+        XCTAssertEqual(s.unreadUpdateBadgeCount, 0)
     }
 }
 

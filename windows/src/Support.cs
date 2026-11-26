@@ -189,11 +189,43 @@ namespace PolaClip
             set { Settings.Set("sync.syncSecrets", value); }
         }
 
-        /// Falbe audit #6: local screenshots stay in local drawer only by default.
+        /// Desktop default ON (Mac & Windows): local screenshots & images auto-sync unless user toggles off.
         public static bool SyncScreenshots
         {
-            get { return Settings.Get("sync.syncScreenshots", false); }
+            get { return Settings.Get("sync.syncScreenshots", true); }
             set { Settings.Set("sync.syncScreenshots", value); }
+        }
+
+        /// Tesla-style "What's New" blue-dot acknowledged badge IDs (comma-separated).
+        public static string SeenUpdateBadges
+        {
+            get { return Settings.GetString("settings.seenUpdateBadges") ?? ""; }
+            set { Settings.SetString("settings.seenUpdateBadges", value ?? ""); }
+        }
+
+        public static int UnreadUpdateBadgeCount
+        {
+            get { return SettingsCatalog.UnreadEntries(SeenUpdateBadges, null).Count; }
+        }
+
+        public static bool HasUnreadUpdateBadges(int? tabIndex)
+        {
+            return SettingsCatalog.HasUnread(SeenUpdateBadges, tabIndex);
+        }
+
+        public static bool IsUpdateBadgeUnread(string badgeId)
+        {
+            return SettingsCatalog.IsUnread(badgeId, SeenUpdateBadges);
+        }
+
+        public static void MarkUpdateBadgeSeen(string badgeId)
+        {
+            SeenUpdateBadges = SettingsCatalog.MarkSeen(SeenUpdateBadges, badgeId);
+        }
+
+        public static void MarkTabBadgesSeen(int tabIndex)
+        {
+            SeenUpdateBadges = SettingsCatalog.MarkTabSeen(SeenUpdateBadges, tabIndex);
         }
 
         /// Falbe audit #6: loadFavicons default off.

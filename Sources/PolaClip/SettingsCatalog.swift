@@ -1,0 +1,337 @@
+import Foundation
+
+/// Identifies a boolean setting that can be toggled directly from Settings Search results.
+enum SettingsToggleKey: String, Equatable, Hashable {
+    case launchAtLogin
+    case watchClipboard
+    case watchScreenshots
+    case stripMarkdownOnDefaultCopy
+    case sound
+    case edgeEnabled
+    case topGlide
+    case livePreview
+    case syncEnabled
+    case outboundSyncEnabled
+    case remoteAutoWriteClipboard
+    case syncImages
+    case syncScreenshots
+    case pinSyncCommon
+    case pinSyncSecrets
+    case maskSecrets
+    case hideFromScreenCapture
+    case syncSecrets
+    case loadFavicons
+    case showPlaintextOTPInToast
+    case flashOnLocalText
+    case flashOnLocalImage
+    case flashOnRemoteArrival
+}
+
+/// One searchable Settings entry, optionally carrying a Tesla-style "What's New" blue-dot badge.
+struct SettingsSearchItem: Identifiable, Equatable {
+    let id: String
+    let tab: SettingsTab
+    let title: String
+    let subtitle: String
+    let keywords: String
+    let toggleKey: SettingsToggleKey?
+    /// Non-nil when this setting was recently added or changed. Adding a new badgeID in a future
+    /// release automatically lights up the blue dot on the gear icon, tab bar, and setting row.
+    let badgeID: String?
+    let changeNote: String?
+
+    init(
+        id: String,
+        tab: SettingsTab,
+        title: String,
+        subtitle: String,
+        keywords: String,
+        toggleKey: SettingsToggleKey? = nil,
+        badgeID: String? = nil,
+        changeNote: String? = nil
+    ) {
+        self.id = id
+        self.tab = tab
+        self.title = title
+        self.subtitle = subtitle
+        self.keywords = keywords
+        self.toggleKey = toggleKey
+        self.badgeID = badgeID
+        self.changeNote = changeNote
+    }
+}
+
+/// Declarative catalog powering Settings live search (with direct 1-click toggles)
+/// and versioned Tesla-style blue-dot "What's New" indicators across tabs.
+enum SettingsCatalog {
+    enum BadgeID {
+        static let syncScreenshotsDefault = "b9.sync_screenshots_default"
+        static let lanLightningStatus = "b9.lan_lightning_status"
+    }
+
+    static let entries: [SettingsSearchItem] = [
+        // 通用
+        SettingsSearchItem(
+            id: "general.launchAtLogin",
+            tab: .general,
+            title: "登录时启动 PolaClip",
+            subtitle: "开机登录 macOS 后自动在后台运行",
+            keywords: "开机 启动 登录 自动 launch login startup",
+            toggleKey: .launchAtLogin
+        ),
+        SettingsSearchItem(
+            id: "general.shortcut",
+            tab: .general,
+            title: "打开抽屉全局快捷键",
+            subtitle: "默认 ⌃⌥P 随时呼出或收起暗盒",
+            keywords: "快捷键 热键 键盘 shortcut hotkey",
+            toggleKey: nil
+        ),
+        SettingsSearchItem(
+            id: "general.watchClipboard",
+            tab: .general,
+            title: "记录剪贴板",
+            subtitle: "自动收集本机复制的文字与图片进入暗盒",
+            keywords: "剪贴板 监听 收集 记录 clipboard watch",
+            toggleKey: .watchClipboard
+        ),
+        SettingsSearchItem(
+            id: "general.watchScreenshots",
+            tab: .general,
+            title: "收集新截图（系统截图文件夹）",
+            subtitle: "监听 macOS 截图保存目录，新截图自动进暗盒",
+            keywords: "截图 文件夹 桌面 收集 screenshot folder",
+            toggleKey: .watchScreenshots
+        ),
+        SettingsSearchItem(
+            id: "general.stripMarkdown",
+            tab: .general,
+            title: "复制 Markdown 文本时默认去除标记",
+            subtitle: "点按卡片复制纯文本，右键仍可随时复制原文",
+            keywords: "markdown md 纯文本 去除标记 格式 复制",
+            toggleKey: .stripMarkdownOnDefaultCopy
+        ),
+        SettingsSearchItem(
+            id: "general.sound",
+            tab: .general,
+            title: "触发时播放轻提示音",
+            subtitle: "胶片显影轻响与抽屉滑出反馈音",
+            keywords: "声音 音效 提示音 静音 sound audio",
+            toggleKey: .sound
+        ),
+
+        // 触发区域
+        SettingsSearchItem(
+            id: "edge.enabled",
+            tab: .edge,
+            title: "启用屏幕边缘触发",
+            subtitle: "鼠标触碰屏幕顶边或侧边自动滑出暗盒",
+            keywords: "边缘 触发 顶边 侧边 悬停 呼出 edge trigger hover",
+            toggleKey: .edgeEnabled
+        ),
+        SettingsSearchItem(
+            id: "edge.topGlide",
+            tab: .edge,
+            title: "顶边顺滑展开",
+            subtitle: "顶部暗盒平滑滑落，支持刘海屏与外接屏微光条调校",
+            keywords: "顶边 刘海 微光 展开 动画 glide notch glow",
+            toggleKey: .topGlide
+        ),
+        SettingsSearchItem(
+            id: "edge.livePreview",
+            tab: .edge,
+            title: "触发区域实时联调预览",
+            subtitle: "调整滑块时在屏幕边缘同步显示真实触发条与暗盒",
+            keywords: "预览 联调 滑块 宽度 长度 preview",
+            toggleKey: .livePreview
+        ),
+
+        // 跨设备同步
+        SettingsSearchItem(
+            id: "sync.enabled",
+            tab: .sync,
+            title: "开启跨设备同步",
+            subtitle: "端到端加密（E2EE）+ 局域网直连同步总开关",
+            keywords: "跨设备 同步 总开关 e2ee sync",
+            toggleKey: .syncEnabled
+        ),
+        SettingsSearchItem(
+            id: "sync.outbound",
+            tab: .sync,
+            title: "将本机复制同步到其他设备",
+            subtitle: "关闭后本机仅接收，不主动外发剪贴内容",
+            keywords: "外发 发送 推送 同步 outbound push",
+            toggleKey: .outboundSyncEnabled
+        ),
+        SettingsSearchItem(
+            id: "sync.remoteAutoWrite",
+            tab: .sync,
+            title: "远端内容自动写入本机剪贴板",
+            subtitle: "默认关闭：远端内容先落入暗盒，不覆盖本机当前剪贴板",
+            keywords: "远端 自动写入 覆盖 剪贴板 nonclobber remote clipboard",
+            toggleKey: .remoteAutoWriteClipboard
+        ),
+        SettingsSearchItem(
+            id: "sync.images",
+            tab: .sync,
+            title: "同步图片",
+            subtitle: "允许跨设备收发图片与剪贴板截图",
+            keywords: "图片 照片 同步 image photo png",
+            toggleKey: .syncImages
+        ),
+        SettingsSearchItem(
+            id: "sync.screenshots",
+            tab: .sync,
+            title: "自动同步本机截图到其他设备",
+            subtitle: "电脑端默认开启：本机新截图自动加密同步到其他设备，可随时关闭",
+            keywords: "截图 自动同步 图片 screenshot sync 默认",
+            toggleKey: .syncScreenshots,
+            badgeID: BadgeID.syncScreenshotsDefault,
+            changeNote: "电脑端现已默认开启截图自动同步，如不需要可随时直接关闭。"
+        ),
+        SettingsSearchItem(
+            id: "sync.deviceStatus",
+            tab: .sync,
+            title: "设备在线状态与四态图标（⚡ 闪电标）",
+            subtitle: "局域网高速直连显示绿色闪电 ⚡，E2EE 为绿点，异常为黄点，离线为灰点",
+            keywords: "闪电 局域网 状态 图标 绿点 黄点 离线 设备 lan lightning status",
+            toggleKey: nil,
+            badgeID: BadgeID.lanLightningStatus,
+            changeNote: "同局域网设备现以绿色闪电 ⚡ 标识，版本过低或连接异常以黄点提示。"
+        ),
+
+        // 收藏分组
+        SettingsSearchItem(
+            id: "pinboard.syncCommon",
+            tab: .pinboard,
+            title: "跨设备同步常用与自定义收藏分组",
+            subtitle: "已配对设备间自动加密同步常驻条目",
+            keywords: "收藏 常驻 分组 同步 pinboard pin",
+            toggleKey: .pinSyncCommon
+        ),
+        SettingsSearchItem(
+            id: "pinboard.syncSecrets",
+            tab: .pinboard,
+            title: "同步「密钥」分组条目",
+            subtitle: "默认关闭：仅向同样开启此选项的设备同步密钥常驻库",
+            keywords: "密钥 密码 常驻 同步 secret pin vault",
+            toggleKey: .pinSyncSecrets
+        ),
+
+        // 隐私与提示
+        SettingsSearchItem(
+            id: "privacy.hideCapture",
+            tab: .privacy,
+            title: "防投屏 / 防录屏隐藏窗口",
+            subtitle: "会议共享屏幕或录屏时隐藏暗盒与设置窗口（远控如 UU/ToDesk 需关闭）",
+            keywords: "防投屏 录屏 隐身 共享屏幕 远控 screen capture sharing",
+            toggleKey: .hideFromScreenCapture
+        ),
+        SettingsSearchItem(
+            id: "privacy.maskSecrets",
+            tab: .privacy,
+            title: "暗盒中自动遮罩密钥与密码",
+            subtitle: "检测为 API Key / 密码的卡片默认全遮罩，按住 ⌥ 可临时翻看",
+            keywords: "遮罩 密钥 密码 隐私 mask secret password",
+            toggleKey: .maskSecrets
+        ),
+        SettingsSearchItem(
+            id: "privacy.syncSecrets",
+            tab: .privacy,
+            title: "允许跨设备同步密钥 / Token 内容",
+            subtitle: "默认关闭：识别为敏感密钥的剪贴板条目仅留在本机",
+            keywords: "密钥 token 密码 跨设备 同步 隐私 secret",
+            toggleKey: .syncSecrets
+        ),
+        SettingsSearchItem(
+            id: "privacy.loadFavicons",
+            tab: .privacy,
+            title: "加载链接卡片网站图标（Favicon）",
+            subtitle: "默认关闭：展开暗盒时不主动请求外部网站图标",
+            keywords: "图标 网站 链接 favicon url 隐私",
+            toggleKey: .loadFavicons
+        ),
+        SettingsSearchItem(
+            id: "privacy.otpPlaintext",
+            tab: .privacy,
+            title: "提示胶囊中显示明文验证码",
+            subtitle: "默认关闭：避免旁人看到屏幕上的验证码数字",
+            keywords: "验证码 otp 胶囊 明文 隐私 toast",
+            toggleKey: .showPlaintextOTPInToast
+        ),
+        SettingsSearchItem(
+            id: "privacy.flashLocalText",
+            tab: .privacy,
+            title: "本机复制文字时顶边轻闪",
+            subtitle: "默认关闭，保持日常写作打字零打扰",
+            keywords: "微光 轻闪 呼吸 文字 提示 flash glow text",
+            toggleKey: .flashOnLocalText
+        ),
+        SettingsSearchItem(
+            id: "privacy.flashLocalImage",
+            tab: .privacy,
+            title: "本机截图 / 复制图片时顶边轻闪",
+            subtitle: "默认开启：屏幕顶边轻柔呼吸暖朱红光带",
+            keywords: "微光 轻闪 呼吸 截图 图片 提示 flash glow image",
+            toggleKey: .flashOnLocalImage
+        ),
+        SettingsSearchItem(
+            id: "privacy.flashRemote",
+            tab: .privacy,
+            title: "远端同步到达时顶边轻闪",
+            subtitle: "默认开启：静默到达提示，不弹出暗盒打断焦点",
+            keywords: "微光 轻闪 呼吸 远端 到达 提示 flash glow remote",
+            toggleKey: .flashOnRemoteArrival
+        ),
+    ]
+
+    /// All currently active update badge entries (in display order).
+    static var badgedEntries: [SettingsSearchItem] {
+        entries.filter { $0.badgeID != nil }
+    }
+
+    static var allBadgeIDs: [String] {
+        badgedEntries.compactMap(\.badgeID)
+    }
+
+    static func badgeIDs(for tab: SettingsTab) -> [String] {
+        badgedEntries.filter { $0.tab == tab }.compactMap(\.badgeID)
+    }
+
+    static func unreadEntries(seen: Set<String>, tab: SettingsTab? = nil) -> [SettingsSearchItem] {
+        badgedEntries.filter { item in
+            guard let bid = item.badgeID, !seen.contains(bid) else { return false }
+            if let tab { return item.tab == tab }
+            return true
+        }
+    }
+
+    static func hasUnread(seen: Set<String>, tab: SettingsTab? = nil) -> Bool {
+        !unreadEntries(seen: seen, tab: tab).isEmpty
+    }
+
+    static func isUnread(_ badgeID: String?, seen: Set<String>) -> Bool {
+        guard let badgeID, !badgeID.isEmpty else { return false }
+        return !seen.contains(badgeID)
+    }
+
+    /// Multi-token case-insensitive substring search across title, subtitle, keywords, tab name, and update notes.
+    static func search(_ rawQuery: String) -> [SettingsSearchItem] {
+        let tokens = rawQuery
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+        guard !tokens.isEmpty else { return [] }
+        return entries.filter { item in
+            let haystack = [
+                item.title,
+                item.subtitle,
+                item.keywords,
+                item.tab.title,
+                item.changeNote ?? ""
+            ].joined(separator: " ").lowercased()
+            return tokens.allSatisfy { haystack.contains($0) }
+        }
+    }
+}

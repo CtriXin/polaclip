@@ -523,7 +523,7 @@ namespace PolaClip
             }
 
             right.Children.Add(MakeIconButton("📌", Pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开", Pinned, () => TogglePinned()));
-            right.Children.Add(MakeIconButton("⚙", "设置", false, () => { if (OpenSettings != null) OpenSettings(); }));
+            right.Children.Add(MakeSettingsIconButton());
             Grid.SetColumn(right, 2);
             bar.Children.Add(right);
             return bar;
@@ -551,7 +551,7 @@ namespace PolaClip
 
             var tools = new StackPanel { Orientation = Orientation.Horizontal };
             tools.Children.Add(MakeIconButton("📌", "锁钉常驻", Pinned, () => TogglePinned()));
-            tools.Children.Add(MakeIconButton("⚙", "设置", false, () => { if (OpenSettings != null) OpenSettings(); }));
+            tools.Children.Add(MakeSettingsIconButton());
             Grid.SetColumn(tools, 1);
             row1.Children.Add(tools);
             stack.Children.Add(row1);
@@ -735,6 +735,26 @@ namespace PolaClip
             return sp;
         }
 
+        FrameworkElement MakeSettingsIconButton()
+        {
+            int unread = Privacy.UnreadUpdateBadgeCount;
+            var tip = unread > 0 ? "设置（有 " + unread + " 项新改动）" : "设置";
+            var btn = MakeIconButton("⚙", tip, false, () => { if (OpenSettings != null) OpenSettings(); });
+            if (unread <= 0) return btn;
+            var host = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            host.Children.Add(btn);
+            host.Children.Add(new Ellipse
+            {
+                Width = 6.5, Height = 6.5,
+                Fill = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 2, 2, 0),
+                IsHitTestVisible = false
+            });
+            return host;
+        }
+
         Border MakeDevicePort(string label, RemoteDevice dev, bool selected, bool sticky)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -743,7 +763,7 @@ namespace PolaClip
                 var sync = CrossSync.Instance;
                 bool hasWarning = !string.IsNullOrEmpty(dev.Id) &&
                     (sync.IncompatiblePinSyncPeers.Contains(dev.Id) || sync.RelayReportedLeft.Contains(dev.Id));
-                bool isLan = !string.IsNullOrEmpty(dev.LanUrl);
+                bool isLan = dev.IsLanDirect || !string.IsNullOrEmpty(dev.LanUrl);
                 if (hasWarning)
                 {
                     row.Children.Add(new Ellipse

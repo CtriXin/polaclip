@@ -28,6 +28,8 @@ namespace PolaClip
         public string Name;
         public string Platform;
         public string LanUrl = "";
+        /// True when reachable via direct LAN inbox (LanUrl) OR currently connected via the local LAN Hub.
+        public bool IsLanDirect;
         /// roster role ("owner" | "member"); from the owner-signed roster only (S4).
         public string Role = "member";
 

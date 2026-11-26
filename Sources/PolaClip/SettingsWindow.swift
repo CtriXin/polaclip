@@ -188,13 +188,24 @@ struct SettingsView: View {
     var onShortcutChanged: () -> Void
     var onEdgeChanged: () -> Void
     var onTestShutter: () -> Void = {}
+    @State private var searchQuery = ""
+
+    private var searchResults: [SettingsSearchItem] {
+        SettingsCatalog.search(searchQuery)
+    }
+
+    private var isSearching: Bool {
+        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 ForEach(SettingsTab.allCases) { tab in
-                    let active = tabState.selected == tab
+                    let active = tabState.selected == tab && !isSearching
+                    let hasNew = settings.hasUnreadUpdateBadges(for: tab)
                     Button {
+                        searchQuery = ""
                         withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = tab }
                     } label: {
                         HStack(spacing: 5) {
@@ -202,6 +213,12 @@ struct SettingsView: View {
                                 .font(.system(size: 12, weight: active ? .semibold : .regular))
                             Text(tab.title)
                                 .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                            if hasNew {
+                                Circle()
+                                    .fill(Color(nsColor: .systemBlue))
+                                    .frame(width: 6, height: 6)
+                                    .help("此页有新改动")
+                            }
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
@@ -216,29 +233,291 @@ struct SettingsView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
             .frame(maxWidth: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor))
+
+            // Quick search bar + Tesla-style unread update indicator pill
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    TextField("搜索设置项（如：截图、闪电、密钥、防投屏、快捷键…）", text: $searchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                    if !searchQuery.isEmpty {
+                        Button { searchQuery = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("清空搜索")
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
+                        )
+                )
+
+                if settings.unreadUpdateBadgeCount > 0 && !isSearching {
+                    Button {
+                        if let first = SettingsCatalog.unreadEntries(seen: settings.seenUpdateBadges).first {
+                            withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = first.tab }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(Color(nsColor: .systemBlue))
+                                .frame(width: 6, height: 6)
+                            Text("\(settings.unreadUpdateBadgeCount) 项新改动")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .foregroundStyle(Color(nsColor: .systemBlue))
+                        .background(
+                            Capsule().fill(Color(nsColor: .systemBlue).opacity(0.12))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("点击查看本次更新的设置改动")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
             .background(Color(nsColor: .windowBackgroundColor))
 
             Divider()
 
             Group {
-                switch tabState.selected {
-                case .general:
-                    GeneralTab(settings: settings, onRerunOnboarding: onRerunOnboarding, onShortcutChanged: onShortcutChanged)
-                case .edge:
-                    EdgeTriggerTab(settings: settings, edge: edge, onChanged: onEdgeChanged, onTestShutter: onTestShutter)
-                case .sync:
-                    SyncTab(sync: sync, settings: settings)
-                case .pinboard:
-                    PinboardTab(settings: settings, sync: sync)
-                case .privacy:
-                    PrivacyTab(settings: settings, sync: sync)
+                if isSearching {
+                    SettingsSearchResultsView(
+                        query: searchQuery,
+                        results: searchResults,
+                        settings: settings,
+                        sync: sync,
+                        onEdgeChanged: onEdgeChanged,
+                        onJumpToTab: { tab in
+                            searchQuery = ""
+                            withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = tab }
+                        }
+                    )
+                } else {
+                    switch tabState.selected {
+                    case .general:
+                        GeneralTab(settings: settings, onRerunOnboarding: onRerunOnboarding, onShortcutChanged: onShortcutChanged)
+                    case .edge:
+                        EdgeTriggerTab(settings: settings, edge: edge, onChanged: onEdgeChanged, onTestShutter: onTestShutter)
+                    case .sync:
+                        SyncTab(sync: sync, settings: settings)
+                    case .pinboard:
+                        PinboardTab(settings: settings, sync: sync)
+                    case .privacy:
+                        PrivacyTab(settings: settings, sync: sync)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 640, height: 660)
+    }
+}
+
+/// Crisp Tesla-style blue dot + "新" badge shown next to newly added or changed settings.
+struct SettingsNewBadge: View {
+    var note: String? = nil
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(Color(nsColor: .systemBlue))
+                .frame(width: 6.5, height: 6.5)
+            Text("新")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(Color(nsColor: .systemBlue))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(Color(nsColor: .systemBlue).opacity(0.14)))
+        }
+        .help(note ?? "本次更新新增或调整的设置项")
+    }
+}
+
+/// Compact Tesla-style blue banner at the top of a tab that has unseen setting changes.
+struct SettingsUpdateBanner: View {
+    let tab: SettingsTab
+    @ObservedObject var settings: PolaSettings
+
+    private var items: [SettingsSearchItem] {
+        SettingsCatalog.unreadEntries(seen: settings.seenUpdateBadges, tab: tab)
+    }
+
+    var body: some View {
+        if !items.isEmpty {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(Color(nsColor: .systemBlue))
+                            .frame(width: 7, height: 7)
+                        Text("本页新增 / 调整（\(items.count)）")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Color(nsColor: .systemBlue))
+                        Spacer()
+                        Button("知道了") {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                settings.markTabBadgesSeen(tab)
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                    ForEach(items) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("· \(item.title)")
+                                .font(.system(size: 12, weight: .medium))
+                            if let note = item.changeNote {
+                                Text(note)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.leading, 10)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+}
+
+/// Live search results view with direct 1-click toggles and tab jump buttons.
+struct SettingsSearchResultsView: View {
+    let query: String
+    let results: [SettingsSearchItem]
+    @ObservedObject var settings: PolaSettings
+    @ObservedObject var sync: CrossSync
+    var onEdgeChanged: () -> Void
+    var onJumpToTab: (SettingsTab) -> Void
+
+    var body: some View {
+        if results.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 26))
+                    .foregroundStyle(.secondary.opacity(0.5))
+                Text("未找到与「\(query)」相关的设置项")
+                    .font(.headline)
+                Text("可尝试搜索：截图、图片、闪电、密钥、防投屏、快捷键、音效、微光")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            Form {
+                Section("搜索结果（\(results.count)）") {
+                    ForEach(results) { item in
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    if settings.isUpdateBadgeUnread(item.badgeID ?? "") {
+                                        SettingsNewBadge(note: item.changeNote)
+                                    }
+                                    Text(item.title)
+                                        .font(.system(size: 13, weight: .medium))
+                                    Text(item.tab.title)
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1.5)
+                                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                }
+                                Text(item.changeNote != nil && settings.isUpdateBadgeUnread(item.badgeID ?? "") ? item.changeNote! : item.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            if let key = item.toggleKey {
+                                Toggle("", isOn: toggleBinding(for: key, badgeID: item.badgeID))
+                                    .labelsHidden()
+                                    .toggleStyle(.switch)
+                                    .disabled(key == .syncScreenshots && !sync.syncImages)
+                            }
+                            Button("前往") {
+                                if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
+                                onJumpToTab(item.tab)
+                            }
+                            .controlSize(.small)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+        }
+    }
+
+    private func toggleBinding(for key: SettingsToggleKey, badgeID: String?) -> Binding<Bool> {
+        let ack = {
+            if let badgeID { settings.markUpdateBadgeSeen(badgeID) }
+        }
+        switch key {
+        case .launchAtLogin:
+            return Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0; ack() })
+        case .watchClipboard:
+            return Binding(get: { settings.watchClipboard }, set: { settings.watchClipboard = $0; ack() })
+        case .watchScreenshots:
+            return Binding(get: { settings.watchScreenshots }, set: { settings.watchScreenshots = $0; ack() })
+        case .stripMarkdownOnDefaultCopy:
+            return Binding(get: { settings.stripMarkdownOnDefaultCopy }, set: { settings.stripMarkdownOnDefaultCopy = $0; ack() })
+        case .sound:
+            return Binding(get: { settings.sound }, set: { settings.sound = $0; ack() })
+        case .edgeEnabled:
+            return Binding(get: { settings.edgeEnabled }, set: { settings.edgeEnabled = $0; onEdgeChanged(); ack() })
+        case .topGlide:
+            return Binding(get: { settings.topGlide }, set: { settings.topGlide = $0; onEdgeChanged(); ack() })
+        case .livePreview:
+            return Binding(get: { settings.livePreview }, set: { settings.livePreview = $0; ack() })
+        case .syncEnabled:
+            return Binding(get: { sync.isEnabled }, set: { sync.isEnabled = $0; ack() })
+        case .outboundSyncEnabled:
+            return Binding(get: { settings.outboundSyncEnabled }, set: { settings.outboundSyncEnabled = $0; ack() })
+        case .remoteAutoWriteClipboard:
+            return Binding(get: { settings.remoteAutoWriteClipboard }, set: { settings.remoteAutoWriteClipboard = $0; ack() })
+        case .syncImages:
+            return Binding(get: { sync.syncImages }, set: { sync.syncImages = $0; ack() })
+        case .syncScreenshots:
+            return Binding(get: { settings.syncScreenshots }, set: { settings.syncScreenshots = $0; ack() })
+        case .pinSyncCommon:
+            return Binding(get: { settings.pinSyncCommon }, set: { settings.pinSyncCommon = $0; ack() })
+        case .pinSyncSecrets:
+            return Binding(get: { settings.pinSyncSecrets }, set: { settings.pinSyncSecrets = $0; ack() })
+        case .maskSecrets:
+            return Binding(get: { settings.maskSecrets }, set: { settings.maskSecrets = $0; ack() })
+        case .hideFromScreenCapture:
+            return Binding(get: { settings.hideFromScreenCapture }, set: { settings.hideFromScreenCapture = $0; ack() })
+        case .syncSecrets:
+            return Binding(get: { settings.syncSecrets }, set: { settings.syncSecrets = $0; ack() })
+        case .loadFavicons:
+            return Binding(get: { settings.loadFavicons }, set: { settings.loadFavicons = $0; ack() })
+        case .showPlaintextOTPInToast:
+            return Binding(get: { settings.showPlaintextOTPInToast }, set: { settings.showPlaintextOTPInToast = $0; ack() })
+        case .flashOnLocalText:
+            return Binding(get: { settings.flashOnLocalText }, set: { settings.flashOnLocalText = $0; ack() })
+        case .flashOnLocalImage:
+            return Binding(get: { settings.flashOnLocalImage }, set: { settings.flashOnLocalImage = $0; ack() })
+        case .flashOnRemoteArrival:
+            return Binding(get: { settings.flashOnRemoteArrival }, set: { settings.flashOnRemoteArrival = $0; ack() })
+        }
     }
 }
 
@@ -618,6 +897,7 @@ struct SyncTab: View {
 
     var body: some View {
         Form {
+            SettingsUpdateBanner(tab: .sync, settings: settings)
             statusSection
             if !sync.isPaired {
                 setupCardsSection
@@ -635,8 +915,21 @@ struct SyncTab: View {
                 Toggle("将本机复制同步到其他设备", isOn: $settings.outboundSyncEnabled)
                 Toggle("远端内容自动写入本机剪贴板", isOn: $settings.remoteAutoWriteClipboard)
                 Toggle("同步图片", isOn: $sync.syncImages)
-                Toggle("自动同步本机截图到其他设备", isOn: $settings.syncScreenshots)
-                    .disabled(!sync.syncImages)
+                Toggle(isOn: Binding(
+                    get: { settings.syncScreenshots },
+                    set: {
+                        settings.syncScreenshots = $0
+                        settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.syncScreenshotsDefault)
+                    }
+                )) {
+                    HStack(spacing: 6) {
+                        Text("自动同步本机截图到其他设备")
+                        if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.syncScreenshotsDefault) {
+                            SettingsNewBadge(note: "电脑端现已默认开启截图自动同步，可随时关闭")
+                        }
+                    }
+                }
+                .disabled(!sync.syncImages)
             }
             Section {
                 HStack(alignment: .top, spacing: 8) {
@@ -1188,7 +1481,7 @@ struct SyncTab: View {
     // MARK: Devices
 
     private var devicesSection: some View {
-        Section("组内设备（\(sync.group?.roster.count ?? 0)）") {
+        Section {
             if let g = sync.group {
                 ForEach(g.roster, id: \.deviceID) { r in
                     let online = sync.onlineDevices.first { $0.deviceID == r.deviceID }
@@ -1253,6 +1546,13 @@ struct SyncTab: View {
                         }
                     }
                     .padding(.vertical, 2)
+                }
+            }
+        } header: {
+            HStack(spacing: 6) {
+                Text("组内设备（\(sync.group?.roster.count ?? 0)）")
+                if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.lanLightningStatus) {
+                    SettingsNewBadge(note: "局域网直连设备显示绿色闪电 ⚡，E2EE 为绿点，异常为黄点，离线为灰点")
                 }
             }
         }

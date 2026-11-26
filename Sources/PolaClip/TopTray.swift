@@ -10,6 +10,7 @@ struct TopTrayView: View {
     @ObservedObject var model: DrawerModel
     @ObservedObject var store: ClipStore
     @ObservedObject var sync: CrossSync
+    @ObservedObject private var settings = PolaSettings.shared
     let size: CGSize
     var cardSize: CGSize = PolaroidCardView.traySize
     @ObservedObject var pinboard: Pinboard = .shared
@@ -85,10 +86,18 @@ struct TopTrayView: View {
             .buttonStyle(.plain)
             .help(model.pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开，便于连续复制")
             Button { model.onOpenSettings?() } label: {
-                Image(systemName: "gearshape").foregroundStyle(.secondary).frame(width: 18, height: 18)
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "gearshape").foregroundStyle(.secondary).frame(width: 18, height: 18)
+                    if settings.unreadUpdateBadgeCount > 0 {
+                        Circle()
+                            .fill(Color(nsColor: .systemBlue))
+                            .frame(width: 6, height: 6)
+                            .offset(x: 1, y: -1)
+                    }
+                }
             }
             .buttonStyle(.plain)
-            .help("设置")
+            .help(settings.unreadUpdateBadgeCount > 0 ? "设置（有 \(settings.unreadUpdateBadgeCount) 项新改动）" : "设置")
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)

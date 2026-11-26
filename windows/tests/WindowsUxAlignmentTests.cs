@@ -15,6 +15,7 @@ static class WindowsUxAlignmentTests
         TestWindowsCardContextMenuActionsCoverImageLinkTextSecretAndMultiSelect();
         TestWindowsMultiSelectRangeAndToggleBehavior();
         TestWindowsPrivacySettingsConditionalVisibility();
+        TestWindowsSettingsCatalogSearchAndBadges();
         return failures;
     }
     public static void TestWindowsHoverPreviewGeometryClampsTopSideAndMultiMonitor()
@@ -69,6 +70,20 @@ static class WindowsUxAlignmentTests
         Check(PrivacySettingsRules.ShowGlow(SyncFeedbackMode.BreathOnly), "breath shows glow");
         Check(PrivacySettingsRules.ShowPlaintextOtp(SyncFeedbackMode.Capsule), "capsule shows plaintext OTP");
         Check(PrivacySettingsRules.ClampTab(-2) == 0 && PrivacySettingsRules.ClampTab(0) == 0 && PrivacySettingsRules.ClampTab(4) == 4 && PrivacySettingsRules.ClampTab(9) == 4, "five tabs clamp to 0..4");
+    }
+    public static void TestWindowsSettingsCatalogSearchAndBadges()
+    {
+        var screenshotHits = SettingsCatalog.Search("截图 同步");
+        Check(screenshotHits.Any(e => e.Id == "sync.screenshots"), "settings search finds screenshot sync");
+        Check(SettingsCatalog.UnreadEntries("", null).Count == 2, "settings badges start unread");
+        string seenScreenshot = SettingsCatalog.MarkSeen("", SettingsCatalog.BadgeSyncScreenshotsDefault);
+        Check(SettingsCatalog.UnreadEntries(seenScreenshot, 2).Count == 1 &&
+            SettingsCatalog.UnreadEntries(seenScreenshot, 2)[0].Id == "sync.deviceStatus", "mark seen removes one badge");
+        string seenTab = SettingsCatalog.MarkTabSeen("", 2);
+        Check(SettingsCatalog.UnreadEntries(seenTab, 2).Count == 0 &&
+            SettingsCatalog.UnreadEntries(seenTab, null).Count == 0, "mark tab seen removes tab badges");
+        Check(SettingsCatalog.Entries.Any(e => e.Id == "sync.screenshots" &&
+            e.BadgeId == SettingsCatalog.BadgeSyncScreenshotsDefault), "screenshot default has update badge");
     }
 }
 static class CardMenuContract
