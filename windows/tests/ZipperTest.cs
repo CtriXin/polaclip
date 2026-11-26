@@ -104,6 +104,7 @@ static class ZipperTest
             failures += V3EngineTests.Run(vectors);
         }
         failures += V3RelayInteropTests.Run();
+        failures += PinboardVaultTests.Run();
         Console.WriteLine(failures == 0 ? "ALL PASS" : failures + " FAILED");
         Environment.Exit(failures == 0 ? 0 : 1);
     }

@@ -76,7 +76,19 @@ if ($Uninstall) {
   Remove-ItemProperty -Path $runKey -Name "PolaClip" -ErrorAction SilentlyContinue
   if (Test-Path $lnk) { Remove-Item -LiteralPath $lnk -Force }
   if (Test-Path $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force }
-  if ($Purge -and (Test-Path $configDir)) { Remove-Item -LiteralPath $configDir -Recurse -Force }
+  if ($Purge -and (Test-Path $configDir)) {
+    # Vault v2 safety: never hard-delete the settings/vault folder. Move it into a
+    # timestamped %TEMP% trash folder so pinboard2.dat / pinboard.dat / .bak* survive.
+    $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+    $trash = Join-Path $env:TEMP ("trash-polaclip-" + $stamp)
+    try {
+      New-Item -ItemType Directory -Force $trash | Out-Null
+      Move-Item -LiteralPath $configDir -Destination (Join-Path $trash "PolaClip")
+      Write-Host "Moved settings/vault $configDir -> $trash\PolaClip (nothing was deleted; safe to remove later)."
+    } catch {
+      Write-Host "WARNING: could not move $configDir ($($_.Exception.Message)). It was left in place; nothing was deleted."
+    }
+  }
   Write-Host "PolaClip removed. (Settings kept in $configDir unless -Purge.)"
   return
 }

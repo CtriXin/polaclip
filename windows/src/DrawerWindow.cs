@@ -827,7 +827,7 @@ namespace PolaClip
                         Kind = ClipKind.Text,
                         Text = p.Text,
                         IsLocal = true,
-                        Secret = (grp != null && grp.IsSecretGroup) || SecretDetector.LooksSecret(p.Text),
+                        Secret = p.Secret || (grp != null && grp.IsSecretGroup) || SecretDetector.LooksSecret(p.Text),
                         PinnedId = p.Id,
                         Title = p.Title,
                         PinGroup = p.GroupName,
@@ -1069,12 +1069,101 @@ namespace PolaClip
                 {
                     if (!string.IsNullOrWhiteSpace(body))
                     {
-                        pinboard.Pin(body, title, groupName, "手动添加", groupName == PinboardStore.SecretGroupName || SecretDetector.LooksSecret(body));
+                        var grp = pinboard.FindGroup(groupName);
+                        bool secret = (grp != null && grp.IsSecretGroup) || SecretDetector.LooksSecret(body);
+                        if (secret)
+                        {
+                            // Secret remark title prompt: warn it displays in plaintext, block secret material.
+                            string suggested = PinboardStore.SuggestedTitle(body, "手动添加", true);
+                            if (PinboardStore.ValidateSecretTitle(title, body) == null && !string.IsNullOrEmpty(PinboardStore.CleanTitle(title)))
+                                suggested = PinboardStore.CleanTitle(title);
+                            string remark;
+                            if (!PromptSecretTitle(body, suggested, out remark)) return;
+                            title = remark;
+                        }
+                        pinboard.Pin(body, title, groupName, "手动添加", secret);
                         Rebuild();
                     }
                 }
             }
             finally { menuOpen = false; }
+        }
+
+        /// Small clean WPF dialog for a secret remark title (备注名): pre-filled suggestion,
+        /// Enter submits, warns it displays in plaintext and blocks any title that IS or
+        /// CONTAINS the secret value. Returns false when cancelled.
+        bool PromptSecretTitle(string secretText, string suggested, out string title)
+        {
+            string result = null;
+            bool accepted = false;
+            var dlg = new Window
+            {
+                Title = "密钥备注名",
+                Width = 400,
+                SizeToContent = SizeToContent.Height,
+                ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                Background = ModernTheme.B(mt.Canvas),
+                FontFamily = ModernTheme.UiFont,
+                ShowInTaskbar = false,
+                Topmost = true
+            };
+
+            var root = new StackPanel { Margin = new Thickness(20) };
+            root.Children.Add(new TextBlock
+            {
+                Text = "为这条密钥起一个备注名", FontSize = 14.5, FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextPrimary), Margin = new Thickness(0, 0, 0, 10)
+            });
+            root.Children.Add(new TextBlock
+            {
+                Text = "⚠ 备注名会明文显示在卡片上，请勿把密钥本身填进去",
+                FontSize = 11.5, Foreground = ModernTheme.B(mt.Warning), TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+            TextBox box;
+            var input = mt.RoundedInput(out box, "例如：公司邮箱密码 / 生产 API Key", 34);
+            box.Text = suggested ?? "";
+            input.Margin = new Thickness(0, 0, 0, 6);
+            root.Children.Add(input);
+            var errBlock = new TextBlock
+            {
+                FontSize = 11, Foreground = ModernTheme.B(mt.Danger),
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10)
+            };
+            root.Children.Add(errBlock);
+
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var cancel = mt.SecondaryButton("取消", () => { accepted = false; dlg.Close(); }, 34);
+            cancel.Margin = new Thickness(0, 0, 8, 0);
+            var ok = mt.PrimaryButton("确定", () => { }, 34);
+            Action submit = () =>
+            {
+                string err = PinboardStore.ValidateSecretTitle(box.Text, secretText);
+                if (err != null) { errBlock.Text = err; return; }
+                result = PinboardStore.CleanTitle(box.Text);
+                accepted = true;
+                dlg.Close();
+            };
+            ok.Click += (s, e) => submit();
+            btns.Children.Add(cancel);
+            btns.Children.Add(ok);
+            root.Children.Add(btns);
+
+            var glassHost = new Border { Child = root };
+            dlg.SourceInitialized += delegate { ModernTheme.ApplyGlassBackdrop(dlg, glassHost, mt.Dark); };
+            dlg.Content = glassHost;
+            dlg.Loaded += delegate { box.Focus(); box.SelectAll(); };
+            dlg.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Escape) dlg.Close();
+                else if (e.Key == Key.Enter) submit();
+            };
+            menuOpen = true;
+            try { dlg.ShowDialog(); }
+            finally { menuOpen = false; }
+            title = result;
+            return accepted;
         }
 
         // ------------------------------------------------------------------ Drag & Drop
@@ -1122,6 +1211,15 @@ namespace PolaClip
             var menu = new ContextMenu();
             menu.Closed += delegate { menuOpen = false; };
 
+            // Secondary secret action: 3-second plaintext reveal (primary click stays 1-click concealed copy)
+            if (item.Secret)
+            {
+                var reveal = new MenuItem { Header = "👁 显影明文 3 秒" };
+                reveal.Click += delegate { CardFactory.RevealSecret(item); };
+                menu.Items.Add(reveal);
+                menu.Items.Add(new Separator());
+            }
+
             // Copy options (including Markdown strip!)
             if (item.Kind == ClipKind.Text)
             {
@@ -1151,7 +1249,18 @@ namespace PolaClip
                         mi.Click += delegate
                         {
                             string src = item.IsLocal ? item.SourceApp : item.Device;
-                            pinboard.Pin(item.Text, "", grp.Name, src, item.Secret || grp.IsSecretGroup);
+                            bool secret = item.Secret || grp.IsSecretGroup || SecretDetector.LooksSecret(item.Text);
+                            if (secret)
+                            {
+                                string suggested = PinboardStore.SuggestedTitle(item.Text, src, true);
+                                string remark;
+                                if (!PromptSecretTitle(item.Text, suggested, out remark)) return;
+                                pinboard.Pin(item.Text, remark, grp.Name, src, true);
+                            }
+                            else
+                            {
+                                pinboard.Pin(item.Text, "", grp.Name, src, false);
+                            }
                             Rebuild();
                         };
                         pinMenu.Items.Add(mi);

@@ -382,20 +382,13 @@ namespace PolaClip
             };
         }
 
-        /// Falbe audit #4: fixed uniform 12-bullet mask, no length/prefix/suffix leak, no hover preview.
+        /// Falbe audit #4 + Vault v2 UX: bold remark title (备注名) on top, fixed uniform
+        /// 12-bullet mask, a visible copy badge and a secondary 👁 reveal affordance.
+        /// Primary click copies concealed — plaintext is never shown on screen unless the
+        /// user explicitly asks for the 3-second reveal. No length/prefix/suffix leak.
         FrameworkElement BuildSecret(ClipItem item)
         {
-            var mask = new TextBlock
-            {
-                FontFamily = ModernTheme.MonoFont,
-                FontSize = 13.5,
-                Foreground = B(theme.Ink),
-                Margin = new Thickness(0, 26, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.NoWrap,
-                Tag = "mask"
-            };
-            liveMasks[item.Id] = new WeakReference(mask);
+            var head = new Grid();
 
             var stampTxt = new Border
             {
@@ -416,33 +409,78 @@ namespace PolaClip
                     Foreground = B(theme.Brand)
                 }
             };
+            head.Children.Add(stampTxt);
 
-            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
-            if (!string.IsNullOrEmpty(item.Title))
+            // Secondary action: 👁 reveal plaintext for SecretRevealSeconds on the card.
+            var eye = new Border
             {
-                stack.Children.Add(new TextBlock
-                {
-                    Text = item.Title,
-                    FontFamily = ModernTheme.UiFont,
-                    FontSize = 11,
-                    FontWeight = FontWeights.Medium,
-                    Foreground = B(theme.Muted),
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                });
-            }
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(6, 1, 6, 1),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Cursor = Cursors.Hand,
+                ToolTip = "显影明文 " + SecretRevealSeconds.ToString("0", CultureInfo.InvariantCulture) + " 秒",
+                Background = B(theme.Dark ? Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x14, 0x00, 0x00, 0x00)),
+                Child = new TextBlock { Text = "👁", FontSize = 11, Foreground = B(theme.Muted) }
+            };
+            eye.MouseLeftButtonUp += (s, e) => { e.Handled = true; RevealSecret(item); };
+            head.Children.Add(eye);
+
+            var stack = new StackPanel();
+            stack.Children.Add(head);
+
+            // Bold 备注名 (user-provided remark title — validated to never contain secret material)
             stack.Children.Add(new TextBlock
             {
-                Text = "点按显影 3 秒 · 再点复制",
+                Text = string.IsNullOrEmpty(item.Title) ? "密钥条目" : item.Title,
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Foreground = B(theme.Ink),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 8, 0, 0)
+            });
+
+            var mask = new TextBlock
+            {
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 13.5,
+                Foreground = B(theme.Ink),
+                Margin = new Thickness(0, 6, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap,
+                Tag = "mask"
+            };
+            liveMasks[item.Id] = new WeakReference(mask);
+            stack.Children.Add(mask);
+
+            // Visible copy badge + caption: primary click = concealed copy, 60s burn
+            var foot = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+            foot.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Background = B(Color.FromArgb(0x2E, theme.Brand.R, theme.Brand.G, theme.Brand.B)),
+                Padding = new Thickness(8, 2, 8, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = "⧉ 复制",
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = B(theme.Brand)
+                }
+            });
+            foot.Children.Add(new TextBlock
+            {
+                Text = "点按复制 · 60 秒焚毁",
                 FontFamily = ModernTheme.UiFont,
                 FontSize = 10,
                 Foreground = B(theme.Muted),
-                Margin = new Thickness(0, 2, 0, 0)
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
             });
-
-            var g = new Grid { MinHeight = 76 };
-            g.Children.Add(stampTxt);
-            g.Children.Add(mask);
-            g.Children.Add(stack);
+            stack.Children.Add(foot);
 
             var back = new Border
             {
@@ -451,7 +489,8 @@ namespace PolaClip
                 BorderThickness = new Thickness(0.75),
                 CornerRadius = new CornerRadius(2),
                 Padding = new Thickness(8, 8, 8, 6),
-                Child = g
+                Child = stack,
+                MinHeight = 76
             };
             ApplyMask(item, mask);
             return back;
@@ -541,31 +580,32 @@ namespace PolaClip
 
         void OnClick(ClipItem item, Border card)
         {
-            if (item.Secret)
-            {
-                DateTime until;
-                bool open = revealed.TryGetValue(item.Id, out until) && until > DateTime.UtcNow;
-                if (!open)
-                {
-                    revealed[item.Id] = DateTime.UtcNow.AddSeconds(SecretRevealSeconds);
-                    RefreshLiveMask(item);
-                    var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(SecretRevealSeconds + 0.06) };
-                    t.Tick += delegate
-                    {
-                        t.Stop();
-                        DateTime u;
-                        if (revealed.TryGetValue(item.Id, out u) && u <= DateTime.UtcNow.AddMilliseconds(80))
-                        {
-                            revealed.Remove(item.Id);
-                            // Look up CURRENT rendered mask by item.Id (Falbe #4)
-                            RefreshLiveMask(item);
-                        }
-                    };
-                    t.Start();
-                    return;
-                }
-            }
+            // Vault v2: primary click on a secret card = direct 1-click concealed copy.
+            // Plaintext is NEVER revealed on screen by clicking — only the 👁 badge or the
+            // context-menu 显影 entry calls RevealSecret for a 3-second peek.
             if (onCopy != null) onCopy(item, card);
+        }
+
+        /// Secondary secret action (eye badge / context menu): reveal the plaintext on the
+        /// live card for SecretRevealSeconds, then re-mask automatically.
+        public static void RevealSecret(ClipItem item)
+        {
+            if (item == null || !item.Secret) return;
+            revealed[item.Id] = DateTime.UtcNow.AddSeconds(SecretRevealSeconds);
+            RefreshLiveMask(item);
+            var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(SecretRevealSeconds + 0.06) };
+            t.Tick += delegate
+            {
+                t.Stop();
+                DateTime u;
+                if (revealed.TryGetValue(item.Id, out u) && u <= DateTime.UtcNow.AddMilliseconds(80))
+                {
+                    revealed.Remove(item.Id);
+                    // Look up CURRENT rendered mask by item.Id (Falbe #4)
+                    RefreshLiveMask(item);
+                }
+            };
+            t.Start();
         }
 
         static void RefreshLiveMask(ClipItem item)

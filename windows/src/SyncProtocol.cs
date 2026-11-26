@@ -158,6 +158,37 @@ namespace PolaClip
         }
     }
 
+    /// 1-click concealed secret copy contract (pinned CONFIDENTIAL cards):
+    /// primary click writes the plaintext to the OS clipboard with all three Windows
+    /// privacy exclusion formats and a 60-second conditional burn — WITHOUT revealing
+    /// plaintext on screen. The write goes through SecureClipboard + ClipboardWatcher
+    /// .IgnoreNext / the monitor-exclusion flag, so it is a terminal local action that
+    /// can NEVER be re-captured by our own watcher or pushed to outbound sync.
+    static class SecretCopyPolicy
+    {
+        /// Seconds the concealed secret stays on the clipboard before auto-clearing
+        /// (cleared only if the clipboard still holds exactly our text).
+        public const int BurnSeconds = 60;
+
+        /// Seconds the secondary "eye" action may reveal plaintext on the card.
+        public const int RevealSeconds = 3;
+
+        /// Secret copies are always concealed (privacy exclusion formats attached).
+        public static bool Concealed { get { return true; } }
+
+        /// A concealed secret copy is terminal: it must never trigger outbound sync.
+        public static bool TriggersOutboundSync { get { return false; } }
+
+        /// Toast shown after a 1-click concealed copy. Uses only the remark title — never
+        /// the secret body, length, prefix or suffix.
+        public static string CopiedToast(string title)
+        {
+            string t = PinboardStore.CleanTitle(title);
+            if (t.Length == 0) t = "密钥";
+            return "已复制「" + t + "」· " + BurnSeconds.ToString(CultureInfo.InvariantCulture) + " 秒后清除";
+        }
+    }
+
     /// Testable key=value settings file store: if reading an existing file fails, NEVER overwrites it on disk.
     sealed class SettingsFileStore : IKeyValueStore
     {

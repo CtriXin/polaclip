@@ -23,7 +23,7 @@ namespace PolaClip
         readonly TopGlowManager topGlow = new TopGlowManager();
         readonly OtpToast toast = new OtpToast();
         readonly CapsuleToast capsule = new CapsuleToast();
-        readonly PinboardStore pinboard = new PinboardStore(new DpapiPinboardVault(DpapiPinboardVault.DefaultPath));
+        readonly PinboardStore pinboard = new PinboardStore(new PinboardVaultV2(PinboardVaultV2.DefaultPath));
         readonly ClipboardWatcher watcher;
         readonly ZipperGesture zipper = new ZipperGesture(new ZipperConfig());
         readonly DispatcherTimer poll = new DispatcherTimer(DispatcherPriority.Render);
@@ -73,6 +73,7 @@ namespace PolaClip
             drawer.OpenSettings = () => SettingsWindow.ShowSingleton(this, 0);
             drawer.PinnedChanged = on => { if (pinItem != null) pinItem.Checked = on; };
             pinboard.Changed += delegate { Dispatch(drawer.Refresh); };
+            ApplyPinboardRetention();
 
             watcher = new ClipboardWatcher(ToggleDrawer);
             watcher.OnText = text => Dispatch(() => HandleLocalText(text));
@@ -575,14 +576,37 @@ namespace PolaClip
             FeedbackRemoteArrival(item.Device, item.Kind == ClipKind.Image);
         }
 
+        /// Vault v2 retention policy (Settings tab 3「常驻库保留策略」):
+        /// keep (default) | clearOnLaunch | clearOnUpgrade. A locked vault is never touched.
+        void ApplyPinboardRetention()
+        {
+            try
+            {
+                string policy = Settings.GetString("pinboard.retention");
+                string lastVersion = Settings.GetString("pinboard.appVersion") ?? "";
+                if (PinboardRetention.ShouldClear(policy, lastVersion, AppVersionInfo.Version))
+                {
+                    pinboard.WipeContents();
+                    Dispatch(() => capsule.Present(PreferredZone(), "已按保留策略清空本机常驻库", 2600));
+                }
+                Settings.SetString("pinboard.appVersion", AppVersionInfo.Version);
+            }
+            catch (Exception ex) { Trace.Write("pinboard retention failed: " + ex.Message); }
+        }
+
         /// Falbe audit #3: remote clips and secrets ALWAYS carry the 3 Windows privacy exclusion formats.
+        /// Secrets additionally burn after 60s (cleared only if the clipboard still matches) — a
+        /// concealed copy is terminal: the watcher's IgnoreNext + exclusion flags mean it is
+        /// NEVER re-captured or pushed to outbound sync.
         void WriteClipboard(ClipItem item, bool stripMarkdown)
         {
             bool concealed = ClipboardPrivacy.ShouldConceal(item.IsLocal, item.Secret);
             if (item.Kind == ClipKind.Text)
             {
                 string payload = (stripMarkdown && !item.Secret) ? MarkdownStripper.Strip(item.Text) : item.Text;
-                SecureClipboard.WriteText(payload, concealed, 0);
+                int burn = item.Secret ? SecretCopyPolicy.BurnSeconds : 0;
+                if (SecureClipboard.WriteText(payload, concealed, burn) && item.Secret)
+                    capsule.Present(PreferredZone(), SecretCopyPolicy.CopiedToast(item.Title), 2200);
             }
             else
             {
