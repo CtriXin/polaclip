@@ -123,6 +123,21 @@ namespace PolaClip
     /// Privacy, restrained top-glow triggers, and copy preferences.
     static class Privacy
     {
+        public static bool OutboundSyncEnabled
+        {
+            get { return CrossSync.Instance.OutboundSyncEnabled; }
+            set { CrossSync.Instance.OutboundSyncEnabled = value; }
+        }
+
+        public static bool IsNotSecret(string text)
+        {
+            return SecretOverrides.Contains(Settings.GetString("NotSecretHashes"), text);
+        }
+
+        public static void MarkNotSecret(string text)
+        {
+            Settings.SetString("NotSecretHashes", SecretOverrides.Add(Settings.GetString("NotSecretHashes"), text));
+        }
         public static SyncFeedbackMode Mode
         {
             get { return Feedback.ParseMode(Settings.GetString("privacy.feedbackMode")); }

@@ -164,6 +164,7 @@ namespace PolaClip
 
             shadow.Opacity = theme.Dark ? 0.62 : 0.24;
             cards = new CardFactory(theme, OnCopyCard, OnCardContextMenu, OnDragState);
+            cards.OnNotSecret = Rebuild;
         }
 
         void GetCardSizeDip(out double w, out double h)
@@ -1211,6 +1212,13 @@ namespace PolaClip
             var menu = new ContextMenu();
             menu.Closed += delegate { menuOpen = false; };
 
+            if (item.Secret && item.PinGroup != PinboardStore.SecretGroupName && SecretDetector.LooksSecret(item.Text))
+            {
+                var notSecret = new MenuItem { Header = "这不是密码（显示原文）" };
+                notSecret.Click += delegate { Privacy.MarkNotSecret(item.Text); Rebuild(); };
+                menu.Items.Add(notSecret);
+            }
+
             // Secondary secret action: 3-second plaintext reveal (primary click stays 1-click concealed copy)
             if (item.Secret)
             {
@@ -1249,7 +1257,7 @@ namespace PolaClip
                         mi.Click += delegate
                         {
                             string src = item.IsLocal ? item.SourceApp : item.Device;
-                            bool secret = item.Secret || grp.IsSecretGroup || SecretDetector.LooksSecret(item.Text);
+                            bool secret = item.Secret || grp.IsSecretGroup;
                             if (secret)
                             {
                                 string suggested = PinboardStore.SuggestedTitle(item.Text, src, true);

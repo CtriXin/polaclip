@@ -32,6 +32,28 @@ static class ZipperTest
 
     static void Main()
     {
+        Check(SecretDetector.LooksSecret("AA~rXL.6T50^UGO"), "secret: 8 character strong password");
+        Check(SecretDetector.LooksSecret("Ab1!Cd2@"), "secret: 15 character strong password");
+        Check(!SecretDetector.LooksSecret(@"C:\Users\Example\File1!.txt"), "secret: Windows path rejected");
+        Check(!SecretDetector.LooksSecret("/usr/local/File1!"), "secret: Unix path rejected");
+        Check(!SecretDetector.LooksSecret("https://example.com/Abc1!"), "secret: URL rejected");
+        Check(!SecretDetector.LooksSecret("Report1!.pdf"), "secret: filename rejected");
+        Check(!SecretDetector.LooksSecret("Ab1!Ab1!Ab1!"), "secret: repeated sequence rejected");
+        Check(!SecretDetector.LooksSecret("hello123"), "secret: simple string rejected");
+        string marked = SecretOverrides.Add("", "sample");
+        Check(!SecretOverrides.Effective(true, false, marked, "sample"), "secret override unmasks matching text");
+        Check(SecretOverrides.Effective(true, true, marked, "sample"), "secret group overrides unmask");
+        Check(SecretOverrides.Effective(true, false, marked, "other"), "secret override is hash specific");
+        for (int i = 0; i < 205; i++) marked = SecretOverrides.Add(marked, "value" + i);
+        Check(marked.Split(',').Length == 200 && !SecretOverrides.Contains(marked, "sample"), "secret override capped at 200");
+        string settingsDir = V3TestKit.TempDir("outbound-setting");
+        var outbound = V3TestKit.Engine(settingsDir, "test");
+        Check(outbound.OutboundSyncEnabled, "outbound sync defaults enabled");
+        outbound.OutboundSyncEnabled = false;
+        Check(!V3TestKit.Engine(settingsDir, "test").OutboundSyncEnabled, "outbound sync setting persists disabled");
+        outbound.OutboundSyncEnabled = true;
+        Check(V3TestKit.Engine(settingsDir, "test").OutboundSyncEnabled, "outbound sync setting persists enabled");
+        V3TestKit.Cleanup(settingsDir);
         failures += PinSyncVectorsTests.Run(PinSyncVectorsTests.Find());
         { // 1. deliberate pull: dwell, then 70px over 300ms
             var s = new Sim(); s.Step(0); s.Hold(160);

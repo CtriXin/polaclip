@@ -37,6 +37,7 @@ namespace PolaClip
         string lastShape = "";
         DispatcherTimer syncTicker;
         CheckBox syncEnableToggle;
+        CheckBox outboundToggle;
         Ellipse statusDot;
         TextBlock statusLabel;
         TextBlock transportBadgeText;
@@ -271,9 +272,9 @@ namespace PolaClip
             c1.Children.Add(sizeSeg);
 
             CheckBox tMd, tNonClob, tOtp, tSound;
-            c1.Children.Add(mt.ToggleRow("点击卡片默认去 Markdown 标记复制", "自动去除 **粗体**、# 标题、代码块围栏与链接语法，粘贴到微信/飞书更干净", Privacy.StripMarkdownByDefault, v => Privacy.StripMarkdownByDefault = v, out tMd));
+            c1.Children.Add(mt.ToggleRow("点击卡片默认去 Markdown 标记复制", "", Privacy.StripMarkdownByDefault, v => Privacy.StripMarkdownByDefault = v, out tMd));
             c1.Children.Add(mt.Hairline());
-            c1.Children.Add(mt.ToggleRow("远端内容仅进暗盒，不覆盖本机剪贴板", "推荐开启：防止多台设备互相冲掉正在使用的剪贴板内容", Settings.Get("sync.nonClobber", true), v => Settings.Set("sync.nonClobber", v), out tNonClob));
+            c1.Children.Add(mt.ToggleRow("远端内容仅进暗盒，不覆盖本机剪贴板", "", Settings.Get("sync.nonClobber", true), v => Settings.Set("sync.nonClobber", v), out tNonClob));
             c1.Children.Add(mt.Hairline());
             c1.Children.Add(mt.ToggleRow("验证码自动写入剪贴板并 60 秒后焚毁", "附带 Windows 隐私排除标记，不写入 Win+V 历史与云剪贴板", Settings.Get("otp.autoCopy", true), v => Settings.Set("otp.autoCopy", v), out tOtp));
             c1.Children.Add(mt.Hairline());
@@ -828,6 +829,10 @@ namespace PolaClip
             syncRoot.Children.Clear();
             lastShape = SyncShape();
 
+            var outbound = new StackPanel();
+            outbound.Children.Add(mt.ToggleRow("将本机复制同步到其他设备", "关闭后仍可接收其他设备的内容", Privacy.OutboundSyncEnabled, v => { if (!loading) Privacy.OutboundSyncEnabled = v; }, out outboundToggle));
+            syncRoot.Children.Add(mt.CardBox(outbound));
+
             string effectiveRelay = RelayConfig.EffectiveRelay(null, sync.RelayUrl);
             string activeRelay = sync.IsPaired && sync.Group != null ? sync.Group.Relay : effectiveRelay;
             string activeHost = RelayHostLabel(activeRelay);
@@ -1365,6 +1370,7 @@ namespace PolaClip
             if (SyncShape() != lastShape) { RebuildSyncCards(); return; }
             loading = true;
             syncEnableToggle.IsChecked = sync.Enabled;
+            if (outboundToggle != null) outboundToggle.IsChecked = Privacy.OutboundSyncEnabled;
             loading = false;
             statusLabel.Text = sync.StatusSummary;
             switch (sync.State)

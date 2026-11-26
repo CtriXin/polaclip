@@ -180,6 +180,12 @@ namespace PolaClip
 
         // ------------------------------------------------------------------ settings
 
+        public bool OutboundSyncEnabled
+        {
+            get { return kv.GetString("sync.outboundEnabled") != "0"; }
+            set { kv.SetString("sync.outboundEnabled", value ? "1" : "0"); Notify(); }
+        }
+
         public bool Enabled
         {
             get { return kv.GetString("sync.enabled") == "1"; }
@@ -1048,8 +1054,8 @@ namespace PolaClip
 
         // ------------------------------------------------------------------ send (§4, §4.7, §9.4)
 
-        public void PushText(string text) { PushText(text, null, null); }
-        public void PushImage(byte[] png) { PushImage(png, null, null); }
+        public void PushText(string text) { if (OutboundSyncEnabled) PushText(text, null, null); }
+        public void PushImage(byte[] png) { if (OutboundSyncEnabled) PushImage(png, null, null); }
 
         public void PushText(string text, string targetId, string targetName)
         {

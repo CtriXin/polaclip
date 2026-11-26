@@ -460,7 +460,7 @@ namespace PolaClip
         void HandleLocalText(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
-            bool isSecret = SecretDetector.LooksSecret(text);
+            bool isSecret = SecretDetector.LooksSecret(text) && !Privacy.IsNotSecret(text);
             string appName = Native.ForegroundProcessName();
             var top = history.FirstOrDefault();
             if (top == null || !(top.IsLocal && top.Kind == ClipKind.Text && top.Text == text))
@@ -478,7 +478,7 @@ namespace PolaClip
                 });
             }
             // Falbe audit #4: secrets are NOT synced across devices unless user explicitly enabled SyncSecrets
-            if (!isSecret || Privacy.SyncSecrets)
+            if (Privacy.OutboundSyncEnabled && (!isSecret || Privacy.SyncSecrets))
                 sync.PushText(text);
 
             if (Privacy.GlowOnLocalText)
@@ -499,7 +499,7 @@ namespace PolaClip
                 SourceApp = appName
             });
             // Falbe audit #6: local screenshots stay local by default unless SyncScreenshots is enabled
-            if (Privacy.SyncScreenshots)
+            if (Privacy.OutboundSyncEnabled && Privacy.SyncScreenshots)
                 sync.PushImage(png);
 
             if (Privacy.GlowOnLocalImage)
@@ -765,6 +765,9 @@ namespace PolaClip
             menu.Items.Add(new Forms.ToolStripSeparator());
             add("设置…（外观 / 触发 / 隐私）", () => Dispatch(() => SettingsWindow.ShowSingleton(this, 0)));
             add("跨设备 E2EE 同步 / 配对…", () => Dispatch(() => SettingsWindow.ShowSingleton(this, 2)));
+            var outboundItem = new Forms.ToolStripMenuItem("将本机复制同步到其他设备");
+            outboundItem.Click += delegate { Privacy.OutboundSyncEnabled = !Privacy.OutboundSyncEnabled; outboundItem.Checked = Privacy.OutboundSyncEnabled; };
+            menu.Items.Add(outboundItem);
             edgeItem = new Forms.ToolStripMenuItem("启用边缘触发条") { Checked = Settings.Get("edge.enabled", true) };
             edgeItem.Click += delegate
             {
@@ -793,6 +796,7 @@ namespace PolaClip
                 pinItem.Checked = drawer.Pinned;
                 edgeItem.Checked = Settings.Get("edge.enabled", true);
                 captureItem.Checked = Privacy.ExcludeFromCapture;
+                outboundItem.Checked = Privacy.OutboundSyncEnabled;
             };
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add(new Forms.ToolStripMenuItem("PolaClip " + AppVersionInfo.VersionDisplay) { Enabled = false });

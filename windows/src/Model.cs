@@ -9,7 +9,7 @@ namespace PolaClip
     {
         public const string AppName = "PolaClip";
         public const string Version = "1.0.0";
-        public const string Build = "7";
+        public const string Build = "8";
         public const string BundleId = "io.github.ctrixin.polaclip";
         public const string Protocol = "Protocol v3 · 端到端加密";
         public static string VersionDisplay { get { return "v" + Version + " (Build " + Build + ")"; } }
@@ -41,7 +41,12 @@ namespace PolaClip
         public string SourceApp = "";
         public bool IsLocal;
         public DateTime At = DateTime.Now;
-        public bool Secret;
+        bool secret;
+        public bool Secret
+        {
+            get { return SecretOverrides.Effective(secret, PinGroup == PinboardStore.SecretGroupName, Settings.GetString("NotSecretHashes"), Text); }
+            set { secret = value; }
+        }
 
         // Pinboard fields (empty when in "最近")
         public string PinnedId = "";
@@ -107,36 +112,6 @@ namespace PolaClip
                     return (name ?? "").ToLowerInvariant().Contains("fold") ? "📖" : "📱";
                 default: return "●";
             }
-        }
-    }
-
-    /// Heuristic: does this clip look like a password / API key / token? Those are shown masked ("CONFIDENTIAL").
-    static class SecretDetector
-    {
-        static readonly Regex Known = new Regex(
-            @"(-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}\b|" +
-            @"\bsk-[A-Za-z0-9_-]{16,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|" +
-            @"bearer\s+[A-Za-z0-9._~+/=-]{16,}|" +
-            @"(password|passwd|pwd|secret|token|api[_-]?key|密码|口令|密钥)\s*[:=：]\s*\S{4,})",
-            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant);
-
-        public static bool LooksSecret(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return false;
-            string s = text.Trim();
-            if (s.Length == 0 || s.Length > 4096) return false;
-            if (Known.IsMatch(s)) return true;
-            if (s.Length >= 20 && s.Length <= 256 && s.IndexOf(' ') < 0 && s.IndexOf('\n') < 0 && s.IndexOf('/') < 0)
-            {
-                bool d = false, l = false;
-                foreach (char c in s)
-                {
-                    if (c >= '0' && c <= '9') d = true;
-                    else if (char.IsLetter(c)) l = true;
-                }
-                return d && l;
-            }
-            return false;
         }
     }
 

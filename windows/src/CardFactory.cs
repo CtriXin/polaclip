@@ -86,6 +86,7 @@ namespace PolaClip
         readonly Theme theme;
         readonly Action<ClipItem, FrameworkElement> onCopy;
         readonly Action<ClipItem> onContextMenu;
+        public Action OnNotSecret;
         readonly Action<bool> onDragState;
 
         // Shared across rebuilds so reveal expiry always finds and masks the LIVE card by item.Id (Falbe #4).
@@ -428,6 +429,13 @@ namespace PolaClip
 
             var stack = new StackPanel();
             stack.Children.Add(head);
+
+            if (item.PinGroup != PinboardStore.SecretGroupName && SecretDetector.LooksSecret(item.Text))
+            {
+                var notSecret = new TextBlock { Text = "这不是密码（显示原文）", FontSize = 10, Foreground = B(theme.Brand), Cursor = Cursors.Hand, Margin = new Thickness(0, 4, 0, 0) };
+                notSecret.MouseLeftButtonUp += (s, e) => { e.Handled = true; Privacy.MarkNotSecret(item.Text); if (OnNotSecret != null) OnNotSecret(); };
+                stack.Children.Add(notSecret);
+            }
 
             // Bold 备注名 (user-provided remark title — validated to never contain secret material)
             stack.Children.Add(new TextBlock

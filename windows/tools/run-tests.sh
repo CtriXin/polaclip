@@ -12,12 +12,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 DOTNET="${DOTNET_ROOT:+$DOTNET_ROOT/}dotnet"
 GO="${GO:-go}"
-T="$(mktemp -d)"
+mkdir -p build/test-work
+T="$(mktemp -d "$PWD/build/test-work/run.XXXXXX")"
 cleanup() {
-  local ts
-  ts="$(date +%Y%m%d-%H%M%S)-$$"
-  mkdir -p "/tmp/trash-${ts}"
-  mv "$T" "/tmp/trash-${ts}/" 2>/dev/null || true
+  :
 }
 trap cleanup EXIT
 
@@ -42,6 +40,7 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/src/V3Net.cs" />
   <Compile Include="$PWD/src/CrossSync.cs" />
   <Compile Include="$PWD/src/MarkdownStripper.cs" />
+  <Compile Include="$PWD/src/Secrets.cs" />
   <Compile Include="$PWD/src/PinboardStore.cs" />
   <Compile Include="$PWD/src/PinSyncCore.cs" />
   <Compile Include="$PWD/tests/ZipperTest.cs" />
