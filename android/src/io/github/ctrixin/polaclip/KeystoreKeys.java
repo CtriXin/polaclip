@@ -6,7 +6,19 @@ import java.security.KeyStore;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 
-/** Non-exportable AES-256 keys in the Android Keystore ({@code AndroidKeyStore}), created on first use. */
+/**
+ * Non-exportable AES-256 keys in the Android Keystore ({@code AndroidKeyStore}).
+ *
+ * <p>Two deliberately separate entry points:
+ * <ul>
+ *   <li>{@link #getExisting} — returns the key only when it already exists, NEVER generates one. Used
+ *       when decrypting existing ciphertext: if the ciphertext file is on disk but its Keystore alias
+ *       is gone (key rotation, restore, keystore wipe), the caller must LOCK instead of silently
+ *       minting a new key whose first save would overwrite the still-good ciphertext forever.</li>
+ *   <li>{@link #create} — get-or-generate. Used only when writing brand-new data that has no
+ *       existing ciphertext to protect.</li>
+ * </ul>
+ */
 final class KeystoreKeys {
     private KeystoreKeys() {}
 
@@ -25,11 +37,19 @@ final class KeystoreKeys {
         } catch (Exception ignored) {}
     }
 
-    static synchronized SecretKey getOrCreate(String alias) throws Exception {
+    /** The existing key, or null when the alias is absent. Never generates. */
+    static synchronized SecretKey getExisting(String alias) throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
         ks.load(null);
         KeyStore.Entry e = ks.getEntry(alias, null);
         if (e instanceof KeyStore.SecretKeyEntry) return ((KeyStore.SecretKeyEntry) e).getSecretKey();
+        return null;
+    }
+
+    /** Get-or-generate: the existing key, or a freshly generated non-exportable AES-256 key. */
+    static synchronized SecretKey create(String alias) throws Exception {
+        SecretKey k = getExisting(alias);
+        if (k != null) return k;
         KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
         kg.init(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -40,7 +60,26 @@ final class KeystoreKeys {
         return kg.generateKey();
     }
 
+    /** Read-only box: fails when the alias is missing — never silently re-keys existing ciphertext. */
+    static SecretBox boxExisting(final String alias) {
+        return new SecretBox(() -> {
+            SecretKey k = getExisting(alias);
+            if (k == null) throw new IllegalStateException("keystore alias missing: " + alias);
+            return k;
+        });
+    }
+
+    /**
+     * Box for the pinboard / group store: when ciphertext already exists on disk ({@code ciphertextExists})
+     * a missing alias must surface as a decrypt failure (caller locks) — never as a silent new key.
+     * When nothing sealed exists yet the box may create the key on first write (first run / migration).
+     */
+    static SecretBox boxGuarded(final String alias, final boolean ciphertextExists) {
+        return new SecretBox(() -> ciphertextExists ? getExisting(alias) : create(alias));
+    }
+
+    /** Legacy get-or-create box (key generated on first use). Prefer {@link #boxExisting}/{@link #boxGuarded}. */
     static SecretBox box(final String alias) {
-        return new SecretBox(() -> getOrCreate(alias));
+        return new SecretBox(() -> create(alias));
     }
 }

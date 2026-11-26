@@ -75,6 +75,81 @@ final class ClipActions {
         }
     }
 
+    /**
+     * 一键复制 for confidential pins: the value goes straight to the clipboard — never through the app's own
+     * recapture path ({@link SyncEngine#skipLocal}, so it can never be pushed out), tagged IS_SENSITIVE
+     * ({@code ClipDescription.EXTRA_IS_SENSITIVE} on API 33+), and auto-cleared after {@link #SENSITIVE_CLEAR_MS}
+     * only while it is still unchanged. The toast shows the 备注名, never the secret itself.
+     */
+    static void copyConcealed(Context ctx, final String text, String remark) {
+        final Context app = ctx.getApplicationContext();
+        try {
+            SyncEngine.get().skipLocal(text);
+            final ClipboardManager cm = (ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return;
+            cm.setPrimaryClip(plainClip(text, true));
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                try {
+                    if (!cm.hasPrimaryClip()) return;
+                    ClipData cur = cm.getPrimaryClip();
+                    CharSequence cs = (cur != null && cur.getItemCount() > 0) ? cur.getItemAt(0).getText() : null;
+                    if (cs == null || !text.contentEquals(cs)) return;
+                    if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip();
+                    else cm.setPrimaryClip(ClipData.newPlainText("", ""));
+                } catch (Exception ignored) {}
+            }, SENSITIVE_CLEAR_MS);
+            String name = remark == null || remark.trim().isEmpty() ? "机密内容" : remark.trim();
+            Toast.makeText(ctx, "已复制「" + name + "」· 60 秒后清除", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(ctx, "复制失败", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    interface RemarkCb { void onRemark(String title); }
+
+    /**
+     * The 备注名 (title) dialog shown when pinning a secret into 密钥 (or any detected secret). Pre-filled with a
+     * safe suggestion, warns that the remark displays in plaintext, and refuses to dismiss while the title
+     * equals / contains the secret value ({@link PinboardStore#remarkSafe}).
+     */
+    static void promptSecretRemark(final android.app.Activity act, final ClipItem item, String currentTitle,
+                                   final RemarkCb cb) {
+        Ui ui = new Ui(act);
+        android.widget.LinearLayout box = new android.widget.LinearLayout(act);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = ui.dp(4);
+        box.setPadding(pad, 0, pad, 0);
+        final android.widget.EditText title = new android.widget.EditText(act);
+        String pre = currentTitle != null ? currentTitle.trim() : "";
+        title.setText(pre.isEmpty() ? PinboardStore.suggestRemark(item) : pre);
+        title.setHint("备注名");
+        title.setSingleLine(true);
+        title.setSelectAllOnFocus(true);
+        android.widget.TextView warn = new android.widget.TextView(act);
+        warn.setText("备注名会明文显示在卡片顶部，请勿包含密钥原文");
+        warn.setTextColor(Ui.DANGER);
+        warn.setTextSize(11.5f);
+        warn.setPadding(0, ui.dp(6), 0, 0);
+        box.addView(title, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        box.addView(warn);
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(act)
+                .setTitle("收藏到「密钥」· 设置备注名")
+                .setView(box)
+                .setPositiveButton("收藏", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String t = title.getText().toString().trim();
+            if (!PinboardStore.remarkSafe(t, item)) {
+                Toast.makeText(act, "备注名不能包含密钥原文", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dlg.dismiss();
+            cb.onRemark(t);
+        });
+    }
+
     /** Text: copy now (auto-stripping Markdown when enabled). Image: fetch then copy via FileProvider. */
     static void copyItem(Context ctx, ClipItem it, Done cb) {
         if (!it.isImage()) {

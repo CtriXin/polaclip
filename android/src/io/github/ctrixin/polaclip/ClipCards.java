@@ -45,6 +45,10 @@ final class ClipCards {
     interface Callbacks {
         void onOpen(ClipItem item, PinboardStore.Pin pin, PolaroidCard card);
         void onQuickCopy(ClipItem item, PolaroidCard card);
+        /** 一键复制 on a CONFIDENTIAL card (verification + concealed copy handled by the caller). */
+        default void onSecretCopy(ClipItem item, PinboardStore.Pin pin, PolaroidCard card) {
+            onOpen(item, pin, card);
+        }
         default void onTogglePin(ClipItem item, PinboardStore.Pin pin) {}
         default void onDismiss(ClipItem item, PinboardStore.Pin pin) {}
     }
@@ -56,6 +60,10 @@ final class ClipCards {
                       final boolean compact, final int index, final Callbacks cb) {
         final android.content.Context ctx = ui.ctx;
         final boolean isPinned = pin != null || (tags != null && !tags.isEmpty());
+        // CONFIDENTIAL treatment: a detected secret OR anything pinned into 密钥.
+        boolean taggedSecret = false;
+        if (tags != null) for (PinboardStore.Group g : tags) if (PinboardStore.GROUP_SECRET.equals(g.id)) taggedSecret = true;
+        final boolean secretCard = it.isSecret() || (pin != null && pin.isSecretPin()) || taggedSecret;
         final PolaroidCard card = new PolaroidCard(ctx, ui.dark, isPinned);
         final int pColor = Ui.platformColor(it.platform);
 
@@ -67,12 +75,12 @@ final class ClipCards {
         well.setOrientation(LinearLayout.HORIZONTAL);
         well.setGravity(Gravity.TOP);
         well.setPadding(ui.dp(13), ui.dp(13), ui.dp(13), ui.dp(13));
-        well.setBackground(ui.round(ui.paper(), 11, 0, 0));
+        well.setBackground(secretCard ? ui.round(0xFF1E1E20, 11, 0, 0) : ui.round(ui.paper(), 11, 0, 0));
         well.setClickable(true);
         well.setFocusable(true);
 
         // Tactile Polaroid film sprocket dots along left edge
-        int dotColor = it.isSecret() ? Ui.CORAL : (it.isLink() ? Ui.COBALT : pColor);
+        int dotColor = secretCard ? Ui.CORAL : (it.isLink() ? Ui.COBALT : pColor);
         View sprockets = ui.filmPerforations(dotColor, it.isImage() ? 6 : 4);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
         slp.topMargin = ui.dp(4);
@@ -81,14 +89,14 @@ final class ClipCards {
 
         LinearLayout bodyCol = new LinearLayout(ctx);
         bodyCol.setOrientation(LinearLayout.VERTICAL);
-        if (pin != null && !pin.title.isEmpty()) {
+        if (pin != null && !pin.title.isEmpty() && !secretCard) {
             TextView pt = ui.label(pin.title, 12.5f, Ui.CORAL, true);
             pt.setSingleLine(true);
             pt.setEllipsize(TextUtils.TruncateAt.END);
             pt.setPadding(0, 0, 0, ui.dp(5));
             bodyCol.addView(pt);
         }
-        bodyCol.addView(buildWellContent(ui, it, compact), new LinearLayout.LayoutParams(-1, -2));
+        bodyCol.addView(buildWellContent(ui, it, pin, compact, cb, card), new LinearLayout.LayoutParams(-1, -2));
         well.addView(bodyCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
         // Tap card = zoom into full detail sheet (1:1 unified with iOS PolaroidFeedView)
@@ -122,7 +130,7 @@ final class ClipCards {
         chin.addView(who, whoLp);
 
         // Soft type badge (文本 / 链接 / 机密 / 图片)
-        chin.addView(typeBadge(ui, it));
+        chin.addView(typeBadge(ui, it, secretCard));
 
         // Flexible spacer
         chin.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
@@ -143,11 +151,13 @@ final class ClipCards {
             ((LinearLayout.LayoutParams) pinBtn.getLayoutParams()).rightMargin = ui.dp(2);
             chin.addView(pinBtn);
 
-            // Quick copy button (or unlock/view for secrets, matching iOS bottom-right icon)
-            LinearLayout copyBtn = ui.iconBtn(it.isSecret() ? R.drawable.ic_lock : R.drawable.ic_copy, 28, 13.5f,
-                    ui.muted(), Color.TRANSPARENT, 0, it.isSecret() ? "查看机密" : "复制");
+            // 一键复制: direct concealed copy for CONFIDENTIAL cards, quick copy otherwise
+            LinearLayout copyBtn = ui.iconBtn(R.drawable.ic_copy, 28, 13.5f,
+                    secretCard ? Ui.CORAL : ui.muted(),
+                    secretCard ? Ui.withAlpha(Ui.CORAL, 30) : Color.TRANSPARENT,
+                    0, secretCard ? "一键复制" : "复制");
             copyBtn.setOnClickListener(v -> {
-                if (it.isSecret()) cb.onOpen(it, pin, card);
+                if (secretCard) cb.onSecretCopy(it, pin, card);
                 else cb.onQuickCopy(it, card);
             });
             chin.addView(copyBtn);
@@ -157,7 +167,7 @@ final class ClipCards {
         card.addView(inner, 0, new FrameLayout.LayoutParams(-1, -2));
 
         playDevelopIfNew(ui, it, card);
-        return compact ? card : wrapWithSwipe(ui, card, it, pin, isPinned, cb);
+        return compact ? card : wrapWithSwipe(ui, card, it, pin, isPinned, secretCard, cb);
     }
 
     /**
@@ -170,8 +180,9 @@ final class ClipCards {
      * layer during drag/settle, and VelocityTracker flick detection.
      */
     private static View wrapWithSwipe(final Ui ui, final PolaroidCard card, final ClipItem it,
-                                      final PinboardStore.Pin pin, final boolean isPinned, final Callbacks cb) {
-        return new SwipeCardHost(ui, card, it, pin, isPinned, cb);
+                                      final PinboardStore.Pin pin, final boolean isPinned,
+                                      final boolean secretCard, final Callbacks cb) {
+        return new SwipeCardHost(ui, card, it, pin, isPinned, secretCard, cb);
     }
 
     private static final class SwipeCardHost extends FrameLayout {
@@ -218,16 +229,18 @@ final class ClipCards {
         private int lastZone = 0; // 0=none, 1=copy, -1=pin, -2=delete
         private boolean dismissing = false;
         private boolean ownHardwareLayer = false;
+        private boolean secretCard = false;
         private VelocityTracker velocity;
 
         SwipeCardHost(Ui ui, PolaroidCard card, ClipItem it, PinboardStore.Pin pin,
-                      boolean isPinned, Callbacks cb) {
+                      boolean isPinned, boolean secretCard, Callbacks cb) {
             super(ui.ctx);
             this.ui = ui;
             this.card = card;
             this.it = it;
             this.pin = pin;
             this.cb = cb;
+            this.secretCard = secretCard;
 
             setClipChildren(false);
             setClipToPadding(false);
@@ -249,8 +262,8 @@ final class ClipCards {
             actionBg.setBackground(bgDrawable);
             actionBg.setVisibility(View.INVISIBLE);
 
-            copyTray = makeTray(ui, it.isSecret() ? R.drawable.ic_lock : R.drawable.ic_copy,
-                    it.isSecret() ? "解锁查看" : "复制卡片");
+            copyTray = makeTray(ui, R.drawable.ic_copy,
+                    secretCard ? "一键复制" : "复制卡片");
             pinTray = makeTray(ui, R.drawable.ic_thumbtack, isPinned ? "取消收藏" : "置顶收藏");
             delTray = makeTray(ui, R.drawable.ic_close, "松手移除");
 
@@ -578,7 +591,7 @@ final class ClipCards {
 
             if (resolved == 1) {
                 snapBack(null);
-                if (it.isSecret()) cb.onOpen(it, pin, card);
+                if (secretCard) cb.onSecretCopy(it, pin, card);
                 else cb.onQuickCopy(it, card);
             } else if (resolved == -1) {
                 // Let card glide smoothly back into place before rebuilding feed for pin state
@@ -621,10 +634,10 @@ final class ClipCards {
         }
     }
 
-    private static View typeBadge(Ui ui, ClipItem it) {
+    private static View typeBadge(Ui ui, ClipItem it, boolean secretCard) {
         String label;
         int color;
-        if (it.isSecret()) { label = "机密"; color = Ui.CORAL; }
+        if (secretCard) { label = "机密"; color = Ui.CORAL; }
         else if (it.isImage()) { label = "图片"; color = Ui.EMERALD; }
         else if (it.isLink()) { label = "链接"; color = Ui.COBALT; }
         else { label = "文本"; color = ui.muted(); }
@@ -636,36 +649,64 @@ final class ClipCards {
         return tv;
     }
 
-    private static View buildWellContent(Ui ui, ClipItem it, boolean compact) {
+    private static View buildWellContent(final Ui ui, final ClipItem it, final PinboardStore.Pin pin,
+                                         boolean compact, final Callbacks cb, final PolaroidCard card) {
         android.content.Context ctx = ui.ctx;
         if (it.isImage()) return imageBody(ui, it, compact);
 
-        if (it.isSecret()) {
-            LinearLayout row = new LinearLayout(ctx);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, ui.dp(4), 0, ui.dp(4));
-
-            LinearLayout lockBox = ui.iconBtn(R.drawable.ic_lock, 38, 18, Ui.CORAL,
-                    Ui.withAlpha(Ui.CORAL, 34), 0, "");
-            lockBox.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 34), 10, 0, 0));
-            lockBox.setClickable(false);
-            ((LinearLayout.LayoutParams) lockBox.getLayoutParams()).rightMargin = ui.dp(12);
-            row.addView(lockBox);
-
+        boolean secret = it.isSecret() || (pin != null && pin.isSecretPin());
+        if (secret) {
+            // Dark CONFIDENTIAL print: bold 备注名 on top, fixed mask, visible 一键复制 chip.
             LinearLayout col = new LinearLayout(ctx);
             col.setOrientation(LinearLayout.VERTICAL);
+            col.setPadding(0, ui.dp(2), 0, ui.dp(4));
+
+            LinearLayout top = new LinearLayout(ctx);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView stamp = ui.label("CONFIDENTIAL", 9.5f, Ui.CORAL, true);
+            stamp.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            stamp.setLetterSpacing(0.18f);
+            stamp.setRotation(-3f);
+            stamp.setPadding(ui.dp(6), ui.dp(2), ui.dp(6), ui.dp(2));
+            stamp.setBackground(ui.round(Color.TRANSPARENT, 4, Ui.withAlpha(Ui.CORAL, 200), 1));
+            top.addView(stamp, new LinearLayout.LayoutParams(-2, -2));
+            top.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
+
+            // Primary action: 一键复制 → concealed copy (verification handled by the callback).
+            LinearLayout copyChip = new LinearLayout(ctx);
+            copyChip.setOrientation(LinearLayout.HORIZONTAL);
+            copyChip.setGravity(Gravity.CENTER_VERTICAL);
+            copyChip.setPadding(ui.dp(10), ui.dp(5), ui.dp(11), ui.dp(5));
+            copyChip.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 52), 12, Ui.withAlpha(Ui.CORAL, 110), 1));
+            copyChip.setClickable(true);
+            copyChip.setFocusable(true);
+            ImageView cpIc = ui.icon(R.drawable.ic_copy, 13, Ui.CORAL);
+            ((LinearLayout.LayoutParams) cpIc.getLayoutParams()).rightMargin = ui.dp(5);
+            copyChip.addView(cpIc);
+            copyChip.addView(ui.label("一键复制", 11.5f, Ui.CORAL, true));
+            copyChip.setOnClickListener(v -> cb.onSecretCopy(it, pin, card));
+            top.addView(copyChip, new LinearLayout.LayoutParams(-2, -2));
+            col.addView(top, new LinearLayout.LayoutParams(-1, -2));
+
+            String title = pin != null ? pin.title.trim() : "";
+            TextView pt = ui.label(title.isEmpty() ? "未命名机密" : title, 15f, 0xFFF7F4EE, true);
+            pt.setSingleLine(true);
+            pt.setEllipsize(TextUtils.TruncateAt.END);
+            pt.setPadding(0, ui.dp(8), 0, 0);
+            col.addView(pt);
+
             TextView mask = ui.label(SecretDetector.FULL_MASK, 12.5f, Ui.CORAL, true);
             mask.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
             mask.setLetterSpacing(0.10f);
             mask.setSingleLine(true);
+            mask.setPadding(0, ui.dp(6), 0, 0);
             col.addView(mask);
 
-            TextView hint = ui.label("机密内容已隐藏 · 点按查看 3 秒", 11f, ui.muted(), false);
-            hint.setPadding(0, ui.dp(3), 0, 0);
+            TextView hint = ui.label("机密内容已隐藏 · 点按卡片查看 · 复制需验证", 10.5f, 0xFF9A9388, false);
+            hint.setPadding(0, ui.dp(7), 0, 0);
             col.addView(hint);
-            row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
-            return row;
+            return col;
         }
 
         if (it.isLink()) {

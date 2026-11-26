@@ -47,7 +47,8 @@ public final class SyncPrefs {
             json = c[1];
         } else {
             try {
-                json = KeystoreKeys.box(KeystoreKeys.ALIAS_V3_GROUP).openFromBase64(enc);
+                // Read-only box: sealed credentials exist but the alias is gone → fail, never re-key.
+                json = KeystoreKeys.boxExisting(KeystoreKeys.ALIAS_V3_GROUP).openFromBase64(enc);
                 groupCache = new String[]{enc, json};
             } catch (Exception e) {
                 return null;
@@ -166,6 +167,32 @@ public final class SyncPrefs {
     public static boolean isSyncSecrets(Context ctx) { return prefs(ctx).getBoolean("sync_secrets", false); }
 
     public static void setSyncSecrets(Context ctx, boolean v) { prefs(ctx).edit().putBoolean("sync_secrets", v).apply(); }
+
+    // ------------------------------------------------------------------ secret copy verification & retention
+
+    /** 每次验证 — every concealed secret copy asks for biometric / device credential. */
+    public static final int SECRET_AUTH_ALWAYS = 0;
+    /** 5 分钟内免验证（默认）— one successful verification covers the next 5 minutes. */
+    public static final int SECRET_AUTH_GRACE5 = 1;
+    /** 免验证 — never verify before copying. */
+    public static final int SECRET_AUTH_NEVER = 2;
+
+    public static int getSecretCopyAuth(Context ctx) {
+        return prefs(ctx).getInt("secret_copy_auth", SECRET_AUTH_GRACE5);
+    }
+
+    public static void setSecretCopyAuth(Context ctx, int v) {
+        prefs(ctx).edit().putInt("secret_copy_auth", v).apply();
+    }
+
+    /** 保留策略（默认：保留）— see {@link PinboardStore#applyRetention}. */
+    public static int getRetentionPolicy(Context ctx) {
+        return prefs(ctx).getInt("retention_policy", PinboardStore.RETENTION_KEEP);
+    }
+
+    public static void setRetentionPolicy(Context ctx, int v) {
+        prefs(ctx).edit().putInt("retention_policy", v).apply();
+    }
 
     /** Sticky targeted-send device (long-press a port chip). Empty id = broadcast to everyone. */
     public static String getTargetId(Context ctx) { return prefs(ctx).getString("target_id", ""); }

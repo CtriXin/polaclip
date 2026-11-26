@@ -50,6 +50,7 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/tests/V3VectorsTests.cs" />
   <Compile Include="$PWD/tests/V3EngineTests.cs" />
   <Compile Include="$PWD/tests/V3RelayInteropTests.cs" />
+  <Compile Include="$PWD/tests/PinboardVaultTests.cs" />
 </ItemGroup></Project>
 CS
 "$DOTNET" run --project "$T/t.csproj" -v q 2>&1 | tee "$T/out.txt"

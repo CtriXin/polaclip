@@ -218,10 +218,12 @@ final class ClipDetailSheet {
 
     private void reveal() {
         if (secretText == null) return;
-        secretText.setText(it.text);
-        h.removeCallbacks(remask);
-        h.postDelayed(remask, REVEAL_MS);
-        Ui.setActionText(revealBtn, "3 秒后自动隐藏…");
+        SecretCopyGate.authorize(act, () -> {
+            secretText.setText(it.text);
+            h.removeCallbacks(remask);
+            h.postDelayed(remask, REVEAL_MS);
+            Ui.setActionText(revealBtn, "3 秒后自动隐藏…");
+        });
     }
 
     private View actions() {
@@ -237,9 +239,16 @@ final class ClipDetailSheet {
 
         boolean hasMd = it.isText() && !it.isSecret() && !it.isLink() && MarkdownStripper.containsMarkdown(it.text);
         boolean autoStrip = SyncPrefs.isAutoStripMarkdown(act);
-        final String copyLabel = it.isImage() ? "复制图片" : (hasMd && autoStrip ? "复制纯文本" : "复制原文");
+        final String copyLabel = it.isImage() ? "复制图片" : (it.isSecret() ? "一键复制（自动清除）" : (hasMd && autoStrip ? "复制纯文本" : "复制原文"));
         final LinearLayout copy = ui.actionButton(R.drawable.ic_copy, copyLabel, 2);
-        copy.setOnClickListener(v -> ClipActions.copyItem(act, it, ok -> { if (ok) flash(copy, "已复制", copyLabel); }));
+        copy.setOnClickListener(v -> {
+            if (it.isSecret()) {
+                final String remark = pin != null ? pin.title : "";
+                SecretCopyGate.authorize(act, () -> ClipActions.copyConcealed(act, it.text, remark));
+            } else {
+                ClipActions.copyItem(act, it, ok -> { if (ok) flash(copy, "已复制", copyLabel); });
+            }
+        });
         btns.add(copy);
 
         if (hasMd) {
@@ -347,9 +356,17 @@ final class ClipDetailSheet {
         title.setSingleLine(true);
         title.setInputType(InputType.TYPE_CLASS_TEXT);
         title.setMaxLines(1);
-        String prefill = pin != null ? pin.title : (it.isLink() ? ClipFormat.host(it.text) : "");
+        String prefill = pin != null ? pin.title
+                : (it.isSecret() ? PinboardStore.suggestRemark(it) : (it.isLink() ? ClipFormat.host(it.text) : ""));
         title.setText(prefill);
         box.addView(title);
+
+        final TextView secretWarn = new TextView(act);
+        secretWarn.setText("备注名会明文显示在卡片顶部，请勿包含密钥原文");
+        secretWarn.setTextColor(Ui.DANGER);
+        secretWarn.setTextSize(11.5f);
+        secretWarn.setPadding(0, ui.dp(6), 0, 0);
+        box.addView(secretWarn);
 
         final RadioGroup rg = new RadioGroup(act);
         rg.setPadding(0, ui.dp(10), 0, 0);
@@ -368,23 +385,19 @@ final class ClipDetailSheet {
         if (rg.getCheckedRadioButtonId() == -1 && rg.getChildCount() > 0) ((RadioButton) rg.getChildAt(0)).setChecked(true);
         box.addView(rg);
 
+        final Runnable refreshWarn = () -> {
+            int idx = rg.getCheckedRadioButtonId() - 1000;
+            boolean secretTarget = it.isSecret()
+                    || (idx >= 0 && idx < groups.size() && PinboardStore.GROUP_SECRET.equals(groups.get(idx).id));
+            secretWarn.setVisibility(secretTarget ? View.VISIBLE : View.GONE);
+        };
+        rg.setOnCheckedChangeListener((g2, id2) -> refreshWarn.run());
+        refreshWarn.run();
+
         AlertDialog.Builder b = new AlertDialog.Builder(act)
                 .setTitle("收藏到常驻分组")
                 .setView(box)
-                .setPositiveButton("收藏", (d, w) -> {
-                    int idx = rg.getCheckedRadioButtonId() - 1000;
-                    if (idx < 0 || idx >= groups.size()) return;
-                    PinboardStore.Group g = groups.get(idx);
-                    PinboardStore.Pin p = st.pin(it, g.id, title.getText().toString());
-                    if (p == null) {
-                        Toast.makeText(act, "收藏失败（常驻区已满？）", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    SyncEngine.get().scheduleSave();
-                    Toast.makeText(act, "已收藏到「" + g.name + "」", Toast.LENGTH_SHORT).show();
-                    dialog.dismiss();
-                    if (onChanged != null) onChanged.run();
-                })
+                .setPositiveButton("收藏", null)
                 .setNegativeButton("取消", null);
         if (isPinned()) {
             b.setNeutralButton("取消收藏", (d, w) -> {
@@ -402,6 +415,28 @@ final class ClipDetailSheet {
                 if (onChanged != null) onChanged.run();
             });
         }
-        b.show();
+        final AlertDialog dlg = b.create();
+        dlg.show();
+        // Validated manually so the dialog stays open on an unsafe 备注名.
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int idx = rg.getCheckedRadioButtonId() - 1000;
+            if (idx < 0 || idx >= groups.size()) return;
+            PinboardStore.Group g = groups.get(idx);
+            String t = title.getText().toString();
+            if ((it.isSecret() || PinboardStore.GROUP_SECRET.equals(g.id)) && !PinboardStore.remarkSafe(t, it)) {
+                Toast.makeText(act, "备注名不能包含密钥原文", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            PinboardStore.Pin p = st.pin(it, g.id, t);
+            if (p == null) {
+                Toast.makeText(act, "收藏失败（常驻区已满？）", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            SyncEngine.get().scheduleSave();
+            Toast.makeText(act, "已收藏到「" + g.name + "」", Toast.LENGTH_SHORT).show();
+            dlg.dismiss();
+            dialog.dismiss();
+            if (onChanged != null) onChanged.run();
+        });
     }
 }

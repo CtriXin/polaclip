@@ -1518,12 +1518,67 @@ namespace PolaClip
             c2.Children.Add(mt.ToggleRow("提示胶囊中显示明文验证码", "默认关闭：避免旁人看到屏幕上的验证码数字", Privacy.ShowPlaintextOtpInToast, v => Privacy.ShowPlaintextOtpInToast = v, out tOtpPlain));
             root.Children.Add(mt.CardBox(c2));
 
-            // Card 3: Persistent Pinboard Group Management
+            // Card 0 (conditional): Vault lock banner — the file was NEVER overwritten.
+            var pb0 = ctl.Pinboard;
+            if (pb0.IsLocked)
+            {
+                var lb = new StackPanel();
+                lb.Children.Add(mt.SectionHeader("⚠ 常驻库已锁定（本地文件未被改写）"));
+                string kind = pb0.LockErrorKind ?? "error";
+                string kindLabel = kind == "keyUnavailable" ? "本机密钥不可用（可能换了账户/机器）"
+                    : kind == "keyMismatch" ? "数据密钥与文件不匹配"
+                    : kind == "corrupt" ? "文件已损坏"
+                    : kind == "io" ? "文件读写失败" : kind;
+                lb.Children.Add(mt.SubText("读取 / 解密本机常驻库失败：" + kindLabel + "。\npinboard2.dat 与 pinboard.dat 均未被覆盖。可重试、从每日滚动备份恢复、导入 .pcvault 加密备份，或保留旧文件新建空库。"));
+
+                var btnRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 2) };
+                var retry = mt.SecondaryButton("重试", () =>
+                {
+                    ctl.Pinboard.RetryLoad();
+                    pageHost.Content = BuildPinboardPrivacyTab();
+                }, 30);
+                retry.Margin = new Thickness(0, 0, 6, 6);
+                btnRow.Children.Add(retry);
+
+                var fromBak = mt.SecondaryButton("从备份恢复", () =>
+                {
+                    string used = ctl.Pinboard.RecoverFromBackup();
+                    if (used == null)
+                        ModernTheme.ShowConfirm(this, "从备份恢复", "没有可用的滚动备份", ".bak1~.bak3 均不存在或同样无法读取。", "知道了", false);
+                    pageHost.Content = BuildPinboardPrivacyTab();
+                }, 30);
+                fromBak.Margin = new Thickness(0, 0, 6, 6);
+                btnRow.Children.Add(fromBak);
+
+                var imp = mt.SecondaryButton("导入加密备份", () =>
+                {
+                    ImportPcVaultFlow();
+                    pageHost.Content = BuildPinboardPrivacyTab();
+                }, 30);
+                imp.Margin = new Thickness(0, 0, 6, 6);
+                btnRow.Children.Add(imp);
+
+                var fresh = mt.DangerButton("新建空库（保留旧文件）", () =>
+                {
+                    if (ModernTheme.ShowConfirm(this, "新建空库", "确定要新建一个空的本机常驻库？",
+                        "无法读取的旧文件会被移为 pinboard2.dat.locked-<时间戳> 保留在 %APPDATA%\\PolaClip，不会被删除。之后新建的条目将写入新的加密库。", "新建空库", true))
+                    {
+                        ctl.Pinboard.NewEmptyVault();
+                        pageHost.Content = BuildPinboardPrivacyTab();
+                    }
+                }, 30);
+                fresh.Margin = new Thickness(0, 0, 6, 6);
+                btnRow.Children.Add(fresh);
+                lb.Children.Add(btnRow);
+                root.Children.Add(mt.CardBox(lb));
+            }
+
+            // Card 3: Persistent Pinboard Manager (groups + items + backup + diagnostics)
             var c3 = new StackPanel();
             var pinHeader = new Grid { Margin = new Thickness(0, 0, 0, 6) };
             pinHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             pinHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            pinHeader.Children.Add(mt.SectionHeader("常驻分组（DPAPI 加密持久化）"));
+            pinHeader.Children.Add(mt.SectionHeader("常驻库管理（AES-256-GCM + DPAPI 加密持久化）"));
             var addGrpBtn = mt.SecondaryButton("+ 新建分组", () =>
             {
                 string name, unused;
@@ -1538,29 +1593,32 @@ namespace PolaClip
             Grid.SetColumn(addGrpBtn, 1);
             pinHeader.Children.Add(addGrpBtn);
             c3.Children.Add(pinHeader);
-            c3.Children.Add(mt.SubText("「密钥」分组条目始终以固定长度遮罩显示 CONFIDENTIAL；所有常驻分组加密保存在 %APPDATA%\\PolaClip\\pinboard.dat。"));
+            c3.Children.Add(mt.SubText("「密钥」分组条目始终以固定长度遮罩显示 CONFIDENTIAL，仅备注名明文显示；点按 [复制] 一键隐匿复制（60 秒后自动清除），永不外发同步。库文件 pinboard2.dat 加密保存在 %APPDATA%\\PolaClip。"));
 
             var groups = ctl.Pinboard.Groups;
             for (int i = 0; i < groups.Count; i++)
             {
                 var g = groups[i];
-                var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+                var captured = g;
+                var box = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
+
+                var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                left.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = ModernTheme.B(ModernTheme.ParseHex(g.ColorHex, mt.Cobalt)), Margin = new Thickness(0, 0, 8, 0) });
+                left.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = ModernTheme.B(ModernTheme.ParseHex(g.ColorHex, mt.Cobalt)), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
                 left.Children.Add(new TextBlock
                 {
-                    Text = g.Name + (g.IsBuiltIn ? "（内置）" : "") + "  ·  " + ctl.Pinboard.CountIn(g.Name) + " 条",
-                    FontSize = 12.2, Foreground = ModernTheme.B(mt.TextPrimary)
+                    Text = (g.IsSecretGroup ? "🔑 " : "") + g.Name + (g.IsBuiltIn ? "（内置）" : "") + "  ·  " + ctl.Pinboard.CountIn(g.Name) + " 条",
+                    FontSize = 12.2, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary)
                 });
                 row.Children.Add(left);
 
+                var headBtns = new StackPanel { Orientation = Orientation.Horizontal };
                 if (!g.IsBuiltIn)
                 {
-                    var captured = g;
-                    var del = mt.DangerButton("删除", () =>
+                    var del = mt.DangerButton("删除分组", () =>
                     {
                         if (ModernTheme.ShowConfirm(this, "删除自定义分组", "删除分组「" + captured.Name + "」？",
                             "该分组中的已有条目不会丢失，会自动移入「常用」分组。", "删除分组", true))
@@ -1570,22 +1628,246 @@ namespace PolaClip
                         }
                     }, 24);
                     del.FontSize = 11;
-                    del.MinWidth = 48;
-                    Grid.SetColumn(del, 1);
-                    row.Children.Add(del);
+                    del.MinWidth = 56;
+                    headBtns.Children.Add(del);
                 }
+                Grid.SetColumn(headBtns, 1);
+                row.Children.Add(headBtns);
+                box.Children.Add(row);
+
+                // Item rows: remark title (editable) + fixed mask for secrets + [复制] [移动] [删除]
+                var pinnedItems = ctl.Pinboard.ItemsIn(g.Name);
+                foreach (var p in pinnedItems)
+                {
+                    var item = p;
+                    var irow = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                    irow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    irow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var ileft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    var titleTb = new TextBlock
+                    {
+                        Text = string.IsNullOrEmpty(item.Title) ? "（无备注名）" : item.Title,
+                        FontSize = 11.8, Foreground = ModernTheme.B(mt.TextPrimary),
+                        TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 150,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        ToolTip = item.Secret ? "备注名（明文显示）" : item.Title
+                    };
+                    ileft.Children.Add(titleTb);
+                    if (item.Secret)
+                    {
+                        ileft.Children.Add(new TextBlock
+                        {
+                            Text = "••••••••••••", FontFamily = ModernTheme.MonoFont, FontSize = 11,
+                            Foreground = ModernTheme.B(mt.TextMuted), VerticalAlignment = VerticalAlignment.Center,
+                            Margin = new Thickness(8, 0, 0, 0)
+                        });
+                    }
+                    irow.Children.Add(ileft);
+
+                    var ibtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    var copyBtn = mt.SecondaryButton("复制", () =>
+                    {
+                        bool ok = SecureClipboard.WriteText(item.Text, ClipboardPrivacy.ShouldConceal(true, item.Secret),
+                            item.Secret ? SecretCopyPolicy.BurnSeconds : 0);
+                        SetPinFeedback(ok ? (item.Secret ? SecretCopyPolicy.CopiedToast(item.Title) : "已复制「" + item.Title + "」") : "复制失败", !ok);
+                    }, 22);
+                    copyBtn.FontSize = 10.5;
+                    copyBtn.Margin = new Thickness(4, 0, 0, 0);
+                    copyBtn.Padding = new Thickness(8, 0, 8, 0);
+                    ibtns.Children.Add(copyBtn);
+
+                    var renameBtn = mt.SecondaryButton("重命名", () =>
+                    {
+                        string nextTitle, unused;
+                        if (ModernTheme.ShowInputDialog(this, "重命名常驻条目", "备注名（会明文显示）", item.Title, "输入备注名…", null, null, null, out nextTitle, out unused))
+                        {
+                            if (item.Secret)
+                            {
+                                string err = PinboardStore.ValidateSecretTitle(nextTitle, item.Text);
+                                if (err != null) { SetPinFeedback(err, true); return; }
+                            }
+                            if (ctl.Pinboard.RenameItem(item.Id, nextTitle)) pageHost.Content = BuildPinboardPrivacyTab();
+                        }
+                    }, 22);
+                    renameBtn.FontSize = 10.5;
+                    renameBtn.Margin = new Thickness(4, 0, 0, 0);
+                    renameBtn.Padding = new Thickness(8, 0, 8, 0);
+                    ibtns.Children.Add(renameBtn);
+
+                    Button moveBtn = null;
+                    moveBtn = mt.SecondaryButton("移动 ▾", () =>
+                    {
+                        var moveMenu = new ContextMenu();
+                        foreach (var tg in ctl.Pinboard.Groups)
+                        {
+                            if (tg.Name == item.GroupName) continue;
+                            var target = tg;
+                            var mi = new MenuItem { Header = target.Name };
+                            mi.Click += delegate
+                            {
+                                ctl.Pinboard.MoveItem(item.Id, target.Name);
+                                pageHost.Content = BuildPinboardPrivacyTab();
+                            };
+                            moveMenu.Items.Add(mi);
+                        }
+                        if (moveMenu.Items.Count > 0)
+                        {
+                            moveMenu.PlacementTarget = moveBtn;
+                            moveMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                            moveMenu.IsOpen = true;
+                        }
+                    }, 22);
+                    moveBtn.FontSize = 10.5;
+                    moveBtn.Margin = new Thickness(4, 0, 0, 0);
+                    moveBtn.Padding = new Thickness(8, 0, 8, 0);
+                    ibtns.Children.Add(moveBtn);
+
+                    var delBtn = mt.DangerButton("删除", () =>
+                    {
+                        string label = item.Secret ? "该密钥条目" : "「" + item.Title + "」";
+                        if (ModernTheme.ShowConfirm(this, "删除常驻条目", "确定删除" + label + "？",
+                            "将从本机常驻库中移除（删除会记录为墓碑，不再出现在任何分组）。", "删除", true))
+                        {
+                            ctl.Pinboard.RemoveItem(item.Id);
+                            pageHost.Content = BuildPinboardPrivacyTab();
+                        }
+                    }, 22);
+                    delBtn.FontSize = 10.5;
+                    delBtn.Margin = new Thickness(4, 0, 0, 0);
+                    delBtn.Padding = new Thickness(8, 0, 8, 0);
+                    ibtns.Children.Add(delBtn);
+
+                    Grid.SetColumn(ibtns, 1);
+                    irow.Children.Add(ibtns);
+
+                    box.Children.Add(new Border
+                    {
+                        Background = ModernTheme.B(mt.CardSubtle),
+                        CornerRadius = new CornerRadius(7),
+                        Padding = new Thickness(10, 4, 6, 4),
+                        Margin = new Thickness(0, 1, 0, 1),
+                        Child = irow
+                    });
+                }
+
+                if (pinnedItems.Count == 0)
+                    box.Children.Add(mt.SubText("（空 — 右键卡片收入常驻，或暗盒内点 + 添加）", new Thickness(0, 0, 0, 2)));
 
                 c3.Children.Add(new Border
                 {
                     Background = ModernTheme.B(mt.CardSubtle),
-                    CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(10, 6, 10, 6),
-                    Margin = new Thickness(0, 0, 0, 5),
-                    Child = row
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(10, 8, 10, 8),
+                    Margin = new Thickness(0, 0, 0, 6),
+                    Child = box
                 });
             }
+
+            // Diagnostics + encrypted backup transfer (.pcvault)
+            c3.Children.Add(mt.Hairline());
+            pinFeedback = new TextBlock { FontSize = 11.5, Margin = new Thickness(0, 6, 0, 4) };
+            pinFeedback.Text = ctl.Pinboard.DiagnosticsLine();
+            pinFeedback.Foreground = ModernTheme.B(mt.TextMuted);
+            c3.Children.Add(pinFeedback);
+
+            var ioRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
+            var expBtn = mt.SecondaryButton("导出 .pcvault 加密备份", ExportPcVaultFlow, 30);
+            expBtn.Margin = new Thickness(0, 0, 6, 6);
+            ioRow.Children.Add(expBtn);
+            var impBtn2 = mt.SecondaryButton("导入 .pcvault 加密备份", () =>
+            {
+                ImportPcVaultFlow();
+                pageHost.Content = BuildPinboardPrivacyTab();
+            }, 30);
+            impBtn2.Margin = new Thickness(0, 0, 6, 6);
+            ioRow.Children.Add(impBtn2);
+            c3.Children.Add(ioRow);
             root.Children.Add(mt.CardBox(c3));
+
+            // Card 4: 常驻库保留策略 + 安全擦除
+            var c4 = new StackPanel();
+            c4.Children.Add(mt.SectionHeader("常驻库保留策略"));
+            string retention = (Settings.GetString("pinboard.retention") ?? PinboardRetention.Keep).Trim();
+            int rIdx = retention == PinboardRetention.ClearOnLaunch ? 1 : (retention == PinboardRetention.ClearOnUpgrade ? 2 : 0);
+            var rSeg = mt.SegmentedControl(new[] { "保留（默认，更新/重启不清空）", "每次启动清空本机常驻库", "版本升级后清空（高敏模式）" }, rIdx, idx =>
+            {
+                Settings.SetString("pinboard.retention",
+                    idx == 1 ? PinboardRetention.ClearOnLaunch : (idx == 2 ? PinboardRetention.ClearOnUpgrade : PinboardRetention.Keep));
+            });
+            rSeg.Margin = new Thickness(0, 2, 0, 8);
+            c4.Children.Add(rSeg);
+            c4.Children.Add(mt.SubText("「每次启动清空」与「版本升级后清空」只影响本机常驻库，不会删除远端设备上已同步的内容。锁定的库不会被清空。"));
+
+            var wipeBtn = mt.DangerButton("安全擦除本机常驻库", () =>
+            {
+                if (ModernTheme.ShowConfirm(this, "安全擦除本机常驻库", "确定永久擦除本机常驻库？",
+                    "将删除 pinboard2.dat、旧版 pinboard.dat、全部滚动备份 (.bak1~.bak3) 与隔离文件。此操作只影响本机，不会擦除已配对的其他设备上的内容。", "永久擦除", true))
+                {
+                    ctl.Pinboard.WipeLocalVault();
+                    pageHost.Content = BuildPinboardPrivacyTab();
+                }
+            }, 30);
+            wipeBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            wipeBtn.Margin = new Thickness(0, 6, 0, 0);
+            c4.Children.Add(wipeBtn);
+            root.Children.Add(mt.CardBox(c4));
             return root;
+        }
+
+        TextBlock pinFeedback;
+
+        void SetPinFeedback(string msg, bool error)
+        {
+            if (pinFeedback == null) return;
+            pinFeedback.Text = msg;
+            pinFeedback.Foreground = ModernTheme.B(error ? mt.Danger : mt.Success);
+        }
+
+        /// Export the vault as a password-protected .pcvault (PBKDF2-HMAC-SHA256 600k + AES-256-GCM).
+        void ExportPcVaultFlow()
+        {
+            string pwd, confirm;
+            if (!ModernTheme.ShowInputDialog(this, "导出加密备份", "备份密码（用于解密此备份，请牢记）", "", "输入备份密码…", "确认密码", "", "再次输入…", out pwd, out confirm))
+                return;
+            if (string.IsNullOrEmpty(pwd)) { SetPinFeedback("备份密码不能为空", true); return; }
+            if (pwd != confirm) { SetPinFeedback("两次输入的密码不一致", true); return; }
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "导出 .pcvault 加密备份",
+                Filter = "PolaClip 加密备份 (*.pcvault)|*.pcvault",
+                FileName = "polaclip-backup-" + DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".pcvault",
+                DefaultExt = ".pcvault"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            string err;
+            if (ctl.Pinboard.ExportEncrypted(dlg.FileName, pwd, out err))
+            {
+                SetPinFeedback("已导出加密备份到 " + dlg.FileName, false);
+            }
+            else SetPinFeedback("导出失败：" + err, true);
+        }
+
+        /// Import a .pcvault encrypted backup (replaces local vault contents, unlocks if locked).
+        void ImportPcVaultFlow()
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "导入 .pcvault 加密备份",
+                Filter = "PolaClip 加密备份 (*.pcvault)|*.pcvault|所有文件 (*.*)|*.*"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            string env;
+            try { env = System.IO.File.ReadAllText(dlg.FileName); }
+            catch (Exception ex) { SetPinFeedback("无法读取备份文件：" + ex.Message, true); return; }
+            string pwd, unused;
+            if (!ModernTheme.ShowInputDialog(this, "导入加密备份", "备份密码", "", "输入导出时设置的备份密码…", null, null, null, out pwd, out unused))
+                return;
+            string err;
+            if (ctl.Pinboard.ImportEncrypted(env, pwd, out err))
+                SetPinFeedback("已从加密备份恢复常驻库", false);
+            else
+                SetPinFeedback("导入失败：" + err, true);
         }
     }
 }
