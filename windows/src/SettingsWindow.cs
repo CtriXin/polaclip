@@ -1480,15 +1480,56 @@ namespace PolaClip
                 var dev = new RemoteDevice { Id = r.DeviceId, Name = r.Name, Platform = r.Platform, Role = r.Role };
                 var live = sync.OnlineDevices.FirstOrDefault(d => d.Id == r.DeviceId);
                 bool left = reportedLeft.Contains(r.DeviceId);
+                bool incompat = incompatible.Contains(r.DeviceId);
                 bool isSelf = r.DeviceId == g.DeviceId;
+                bool isOnline = isSelf || online.Contains(r.DeviceId);
+                bool hasWarning = left || incompat;
+                bool isLan = !isSelf && live != null && !string.IsNullOrEmpty(live.LanUrl);
                 var item = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                string tags = (isSelf ? "（本机）" : "") + (r.Role == "owner" ? " · 主机" : "") + (!isSelf && live != null && !string.IsNullOrEmpty(live.LanUrl) ? " ⚡" : "") +
-                              (!isSelf && !online.Contains(r.DeviceId) ? " · 离线" : "") + (left ? " · 中继报告已退出" : "") +
-                              (incompatible.Contains(r.DeviceId) ? " · 对方版本过旧，常驻条目未同步" : "");
+                if (hasWarning)
+                {
+                    item.Children.Add(new Ellipse
+                    {
+                        Width = 7.5, Height = 7.5, Fill = ModernTheme.B(Color.FromRgb(0xF5, 0x9E, 0x0B)),
+                        Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
+                        ToolTip = left ? "中继报告已退出" : "对方版本过旧，常驻条目未同步"
+                    });
+                }
+                else if (!isOnline)
+                {
+                    item.Children.Add(new Ellipse
+                    {
+                        Width = 7, Height = 7, Fill = ModernTheme.B(mt.TextMuted), Opacity = 0.45,
+                        Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
+                        ToolTip = "离线"
+                    });
+                }
+                else if (isLan)
+                {
+                    item.Children.Add(new TextBlock
+                    {
+                        Text = "⚡", FontSize = 11.5, FontWeight = FontWeights.Bold,
+                        Foreground = ModernTheme.B(mt.Success),
+                        Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center,
+                        ToolTip = "局域网高速直连"
+                    });
+                }
+                else
+                {
+                    item.Children.Add(new Ellipse
+                    {
+                        Width = 7, Height = 7, Fill = ModernTheme.B(mt.Success),
+                        Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
+                        ToolTip = "端到端加密在线"
+                    });
+                }
+                string tags = (isSelf ? "（本机）" : "") + (r.Role == "owner" ? " · 主机" : "") + (isLan ? " · 局域网" : "") +
+                              (!isOnline ? " · 离线" : "") + (left ? " · 中继报告已退出" : "") +
+                              (incompat ? " · 对方版本过旧，常驻条目未同步" : "");
                 item.Children.Add(new TextBlock
                 {
                     Text = DeviceStyle.Glyph(r.Platform, r.Name) + " " + r.Name + tags,
-                    FontSize = 11.8, Foreground = ModernTheme.B(online.Contains(r.DeviceId) || isSelf ? mt.TextPrimary : mt.TextMuted), VerticalAlignment = VerticalAlignment.Center
+                    FontSize = 11.8, Foreground = ModernTheme.B(hasWarning ? Color.FromRgb(0xD9, 0x77, 0x06) : (isOnline ? mt.TextPrimary : mt.TextMuted)), VerticalAlignment = VerticalAlignment.Center
                 });
                 if (SyncProtocol.CanKick(dev, g.DeviceId, g.IsOwner))
                 {

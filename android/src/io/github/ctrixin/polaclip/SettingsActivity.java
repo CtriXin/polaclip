@@ -1737,12 +1737,24 @@ public final class SettingsActivity extends Activity {
             row.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
             row.setBackground(ui.round(ui.subtleFill(), 10, ui.border(), 1));
 
+            boolean hasLan = !d.lanUrl.isEmpty();
+            boolean hasWarning = d.relayReportedLeft || d.incompatiblePinSync;
+            boolean isOnline = self || !d.relayReportedLeft;
+            TextView statusMark = ui.label(
+                    hasWarning ? "●" : (!isOnline ? "●" : (hasLan ? "⚡" : "●")),
+                    hasLan && !hasWarning && isOnline ? 12.5f : 10f,
+                    hasWarning ? 0xFFF59E0B : (!isOnline ? ui.faint() : ui.green()),
+                    true);
+            LinearLayout.LayoutParams smLp = new LinearLayout.LayoutParams(ui.dp(14), -2);
+            smLp.rightMargin = ui.dp(6);
+            statusMark.setGravity(Gravity.CENTER);
+            row.addView(statusMark, smLp);
+
             ImageView devIc = ui.icon(Ui.platformIconRes(d.platform), 16, Ui.platformColor(d.platform));
             ((LinearLayout.LayoutParams) devIc.getLayoutParams()).rightMargin = ui.dp(10);
             row.addView(devIc);
 
             String plat = Ui.platformName(d.platform);
-            boolean hasLan = !d.lanUrl.isEmpty();
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
             TextView name = ui.label(d.name, 13.5f, ui.text(), true);
@@ -1752,7 +1764,7 @@ public final class SettingsActivity extends Activity {
             String sub = (plat.isEmpty() ? "" : plat) + ("owner".equals(d.role) ? " · 组主机" : "") + (hasLan ? " · " + V3Sync.LABEL_LAN_DIRECT : "");
             if (d.relayReportedLeft) sub += (sub.isEmpty() ? "" : " · ") + "中继报告已退出";
             if (d.incompatiblePinSync) sub += (sub.isEmpty() ? "" : " · ") + "对方版本过旧，常驻条目未同步";
-            if (!sub.isEmpty()) col.addView(ui.label(sub, 11f, hasLan ? ui.green() : ui.muted(), false));
+            if (!sub.isEmpty()) col.addView(ui.label(sub, 11f, hasWarning ? 0xFFF59E0B : (hasLan ? ui.green() : ui.muted()), false));
             row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
 
             if (self) {

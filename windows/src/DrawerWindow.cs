@@ -740,11 +740,35 @@ namespace PolaClip
             var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (dev != null)
             {
-                row.Children.Add(new Ellipse
+                var sync = CrossSync.Instance;
+                bool hasWarning = !string.IsNullOrEmpty(dev.Id) &&
+                    (sync.IncompatiblePinSyncPeers.Contains(dev.Id) || sync.RelayReportedLeft.Contains(dev.Id));
+                bool isLan = !string.IsNullOrEmpty(dev.LanUrl);
+                if (hasWarning)
                 {
-                    Width = 6, Height = 6, Fill = ModernTheme.B(mt.Success),
-                    Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center
-                });
+                    row.Children.Add(new Ellipse
+                    {
+                        Width = 6, Height = 6, Fill = ModernTheme.B(Color.FromRgb(0xF5, 0x9E, 0x0B)),
+                        Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+                else if (isLan)
+                {
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = "⚡", FontSize = 10.5, FontWeight = FontWeights.Bold,
+                        Foreground = selected ? Brushes.White : ModernTheme.B(mt.Success),
+                        Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+                else
+                {
+                    row.Children.Add(new Ellipse
+                    {
+                        Width = 6, Height = 6, Fill = selected ? Brushes.White : ModernTheme.B(mt.Success),
+                        Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
             }
             row.Children.Add(new TextBlock
             {

@@ -646,9 +646,14 @@ struct DevicePortsBar: View {
                 pill(key: nil, label: "全部", symbol: "square.stack", color: .secondary, device: nil)
                 ForEach(sync.otherDevices) { dev in
                     let label = Self.displayLabel(for: dev, aliases: settings.deviceAliases)
+                    let did = dev.deviceID ?? ""
+                    let warnText: String? = (!did.isEmpty && sync.relayReportedLeft.contains(did))
+                        ? "中继报告已退出"
+                        : ((!did.isEmpty && sync.incompatiblePinSyncPeers.contains(did)) ? "对方版本过旧，常驻条目未同步" : nil)
+                    let routeText = dev.lanURL != nil ? "局域网直连" : "端到端加密在线"
                     pill(key: dev.id, label: label,
                          symbol: dev.sourcePlatform.symbol, color: dev.sourcePlatform.sprocketColor, device: dev)
-                        .help("\(dev.name) · 点击筛选，拖卡片到这里定向发送")
+                        .help("\(dev.name)（\(warnText ?? routeText)）· 点击筛选，拖卡片到这里定向发送")
                 }
                 if sync.otherDevices.isEmpty {
                     Text(sync.isEnabled ? "暂无其它在线设备" : "未开启跨设备同步")
@@ -665,8 +670,19 @@ struct DevicePortsBar: View {
         let selected = model.filterKey == key
         let targeted = device != nil && model.dropTargetKey == device?.id
         HStack(spacing: 4) {
-            if device != nil {
-                Circle().fill(Color.green).frame(width: 5, height: 5)
+            if let device {
+                let did = device.deviceID ?? ""
+                let hasWarning = !did.isEmpty && (sync.incompatiblePinSyncPeers.contains(did)
+                    || sync.relayReportedLeft.contains(did))
+                if hasWarning {
+                    Circle().fill(Color.orange).frame(width: 5.5, height: 5.5)
+                } else if device.lanURL != nil {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(selected ? Color.white : Color.green)
+                } else {
+                    Circle().fill(selected ? Color.white : Color.green).frame(width: 5.5, height: 5.5)
+                }
             }
             Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
             Text(label).font(.system(size: 11, weight: .semibold)).lineLimit(1)

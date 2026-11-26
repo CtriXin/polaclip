@@ -1194,10 +1194,35 @@ struct SyncTab: View {
                     let online = sync.onlineDevices.first { $0.deviceID == r.deviceID }
                     let isSelf = r.deviceID == g.deviceID
                     let isOnline = online != nil || isSelf
+                    let isIncompat = sync.incompatiblePinSyncPeers.contains(r.deviceID)
+                    let isReportedLeft = g.isOwner && sync.relayReportedLeft.contains(r.deviceID)
+                    let hasWarning = isIncompat || isReportedLeft
+                    let isLan = online?.lanURL != nil
                     HStack(spacing: 8) {
-                        Circle()
-                            .fill(isOnline ? Color.green : Color.secondary.opacity(0.35))
-                            .frame(width: 7, height: 7)
+                        Group {
+                            if hasWarning {
+                                Circle()
+                                    .fill(Color.orange)
+                                    .frame(width: 7.5, height: 7.5)
+                                    .help(isReportedLeft ? "中继报告已退出" : "对方版本过旧，常驻条目未同步")
+                            } else if !isOnline {
+                                Circle()
+                                    .fill(Color.secondary.opacity(0.35))
+                                    .frame(width: 7, height: 7)
+                                    .help("离线")
+                            } else if isLan {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(Color.green)
+                                    .help("局域网高速直连")
+                            } else {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 7, height: 7)
+                                    .help("端到端加密在线")
+                            }
+                        }
+                        .frame(width: 11)
                         Image(systemName: platformSymbol(r.platform))
                             .font(.system(size: 13))
                             .foregroundStyle(.secondary)

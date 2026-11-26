@@ -276,8 +276,27 @@ struct QRPairingView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     ForEach(g.roster, id: \.deviceID) { d in
-                        let online = d.deviceID == g.deviceID || sync.devices.contains { $0.id == d.deviceID }
+                        let liveDev = sync.devices.first { $0.id == d.deviceID }
+                        let online = d.deviceID == g.deviceID || liveDev != nil
+                        let reportedLeft = sync.relayReportedLeft.contains(d.deviceID)
+                        let incompat = pinSync.incompatiblePinSyncPeers.contains(d.deviceID)
+                        let hasWarning = reportedLeft || incompat
+                        let isLan = liveDev?.lanDirect == true
                         HStack(spacing: 8) {
+                            Group {
+                                if hasWarning {
+                                    Circle().fill(PolaTheme.ochre).frame(width: 7.5, height: 7.5)
+                                } else if !online {
+                                    Circle().fill(Color.secondary.opacity(0.35)).frame(width: 7, height: 7)
+                                } else if isLan {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(PolaTheme.emerald)
+                                } else {
+                                    Circle().fill(PolaTheme.emerald).frame(width: 7, height: 7)
+                                }
+                            }
+                            .frame(width: 12)
                             Image(systemName: PolaTheme.platformSymbol(d.platform))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(PolaTheme.platformColor(d.platform))
@@ -288,16 +307,15 @@ struct QRPairingView: View {
                             if d.role == "owner" {
                                 Text("主机").font(.caption2.weight(.bold)).foregroundStyle(PolaTheme.coral)
                             }
-                            if pinSync.incompatiblePinSyncPeers.contains(d.deviceID) {
+                            if incompat {
                                 Text("对方版本过旧，常驻条目未同步")
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(PolaTheme.ochre)
                             }
                             Spacer()
-                            let reportedLeft = sync.relayReportedLeft.contains(d.deviceID)
-                            Text(reportedLeft ? "中继报告已退出" : online ? "在线" : "离线")
+                            Text(reportedLeft ? "中继报告已退出" : !online ? "离线" : isLan ? "局域网" : "在线")
                                 .font(.caption2)
-                                .foregroundStyle(online && !reportedLeft ? PolaTheme.emerald : .secondary)
+                                .foregroundStyle(hasWarning ? PolaTheme.ochre : online ? PolaTheme.emerald : .secondary)
                         }
                         .padding(.vertical, 3)
                     }
