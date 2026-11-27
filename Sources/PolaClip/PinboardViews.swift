@@ -320,6 +320,9 @@ struct CardPinMenu: View {
         if item.canMarkNotSecret {
             Button("这不是密码（显示原文）") { model.markNotSecret(item) }
             Divider()
+        } else if item.canMarkAsSecret {
+            Button("标记为密文（隐藏原文）") { model.markAsSecret(item) }
+            Divider()
         }
         if item.isPinned {
             Button("重命名标签…") { model.beginRename(item) }

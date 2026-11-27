@@ -142,7 +142,7 @@ struct PolaroidCardView: View {
     private var innerWidth: CGFloat { width - Self.border * 2 }
 
     var body: some View {
-        let _ = settings.notSecretTags.count
+        let _ = (settings.notSecretTags, settings.forcedSecretTags)
         cardBody
             // The vermilion corner: the paper is cut along the fold and
             // the flap lifts up-left, its ink side showing (photo / ticket / link; secret canister keeps clean film chassis).

@@ -331,4 +331,42 @@ final class ShiftMultiSelectTests: XCTestCase {
         XCTAssertFalse(policy.shouldDismiss(at: 10.4))
         XCTAssertFalse(policy.shouldDismiss(at: 15.0))
     }
+
+    func testBidirectionalSecretToggleBetweenPlainAndSecret() {
+        let settings = PolaSettings.shared
+        let origNot = settings.notSecretTags
+        let origForced = settings.forcedSecretTags
+        defer {
+            settings.notSecretTags = origNot
+            settings.forcedSecretTags = origForced
+        }
+
+        let store = ClipStore(limit: 10)
+        let sender = ClipSender(name: "Mac", id: nil, platform: "mac")
+        guard let plain = store.addText("Remember to water the plants.", sender: sender, isRemote: false) else {
+            return XCTFail("Expected plain item")
+        }
+        XCTAssertFalse(plain.isEffectiveSecret)
+        XCTAssertTrue(plain.canMarkAsSecret)
+        XCTAssertFalse(plain.canMarkNotSecret)
+
+        let model = DrawerModel()
+        model.markAsSecret(plain)
+        XCTAssertTrue(plain.isEffectiveSecret)
+        XCTAssertTrue(plain.canMarkNotSecret)
+        XCTAssertFalse(plain.canMarkAsSecret)
+
+        // Switching back to normal clears the forced secret tag cleanly.
+        model.markNotSecret(plain)
+        XCTAssertFalse(plain.isEffectiveSecret)
+        XCTAssertTrue(plain.canMarkAsSecret)
+        XCTAssertFalse(plain.canMarkNotSecret)
+    }
+
+    func testToastShadowInsetsPreventRectangularPanelClipping() {
+        XCTAssertGreaterThanOrEqual(ToastView.shadowHorizontalInset, 14)
+        XCTAssertGreaterThanOrEqual(ToastView.shadowTopInset, 8)
+        XCTAssertGreaterThanOrEqual(ToastView.shadowBottomInset, 14)
+        XCTAssertEqual(TopTrayView.gripWidth, 98)
+    }
 }

@@ -22,11 +22,43 @@ struct TopTrayView: View {
     @State private var scrollFadeTask: Task<Void, Never>?
     @State private var shutterFlashing = false
 
+    /// Fixed width of the right-hand camera control grip (scrollable vertical shelves + permanent shutter).
+    static let gripWidth: CGFloat = 98
+
+    private var stripWidth: CGFloat {
+        max(200, size.width - Self.gripWidth - 0.75)
+    }
+
     var body: some View {
+        let items = model.visibleItems(store)
         VStack(spacing: 0) {
             topBar
             Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5).padding(.horizontal, 14)
-            stripView
+            HStack(spacing: 0) {
+                stripView
+                    .frame(width: stripWidth)
+                    .overlay(alignment: .bottom) {
+                        if !model.multiSelectedIDs.isEmpty {
+                            BatchActionBar(model: model, store: store)
+                                .padding(.bottom, 8)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    .animation(.spring(response: 0.24, dampingFraction: 0.82), value: model.multiSelectedIDs.isEmpty)
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(width: 0.75)
+                CameraControlGrip(
+                    model: model,
+                    store: store,
+                    pinboard: pinboard,
+                    itemCount: items.count,
+                    limit: store.limit,
+                    cardHeight: cardSize.height,
+                    onShutter: triggerShutter
+                )
+                .frame(width: Self.gripWidth)
+            }
         }
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: TrayLayout.cornerRadius, style: .circular))
@@ -50,14 +82,6 @@ struct TopTrayView: View {
                     .padding(.bottom, 10)
             }
         }
-        .overlay(alignment: .bottom) {
-            if !model.multiSelectedIDs.isEmpty {
-                BatchActionBar(model: model, store: store)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: model.multiSelectedIDs.isEmpty)
         .animation(.spring(response: 0.26, dampingFraction: 0.85), value: model.pinPrompt != nil)
         .onDrop(of: DrawerView.dropTypes, isTargeted: $model.drawerDropTargeted) { providers in
             guard model.draggingItemID == nil else { return false }
@@ -71,16 +95,9 @@ struct TopTrayView: View {
     private var topBar: some View {
         HStack(spacing: 10) {
             BrandMark().frame(width: 16, height: 16)
-            ShelfTabs(model: model, store: store, pinboard: pinboard)
-                .layoutPriority(1)
-            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 0.75, height: 16)
             DevicePortsBar(model: model, sync: sync, store: store)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if model.shelf == .recent { KindSwitcher(model: model) }
-            if cardsCoverShutter {
-                CompactShutterButton(action: triggerShutter)
-                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
-            }
             SyncDot(state: sync.state,
                     hasLan: sync.otherDevices.contains(where: \.isLanDirect),
                     hasWarning: !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty))
@@ -142,27 +159,27 @@ struct TopTrayView: View {
     private var stripView: some View {
         let items = model.visibleItems(store)
         let card = cardSize
+        let visibleW = stripWidth
         let slotCount = items.count + (model.shelf.groupName != nil ? 1 : 0)
         let expectedWidth = Self.stripContentWidth(itemCount: slotCount, cardWidth: card.width)
         let effectiveStrip = StripMetrics(
             offset: strip.offset,
             contentWidth: max(strip.contentWidth, expectedWidth),
-            visibleWidth: size.width
+            visibleWidth: visibleW
         )
         let mouseControls = model.prefersMouseScrollControls
-        let showBodyShutter = !cardsCoverShutter && model.pinPrompt == nil
         return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .center, spacing: 18) {
                     if let group = model.shelf.groupName {
                         AddPinnedCard(width: card.width, height: card.height) { model.beginManualAdd(group: group) }
                         if items.isEmpty {
-                            Text("右键「最近」里的卡片 › 收入常驻分组，\n或直接把卡片拖到上方的分组标签上")
+                            Text("右键「最近」里的卡片 › 收入常驻分组，\n或直接把卡片拖到右侧的分组标签上")
                                 .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                                 .frame(height: card.height)
                         }
                     } else if items.isEmpty {
-                        EmptyDrawer().frame(width: size.width - 40, height: card.height)
+                        EmptyDrawer().frame(width: max(200, visibleW - 40), height: card.height)
                     }
                     ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                         PolaroidCardView(item: item, model: model, index: idx, width: card.width, fixedHeight: card.height)
@@ -185,11 +202,11 @@ struct TopTrayView: View {
                     Color.clear.preference(key: StripFrameKey.self, value: g.frame(in: .named(StripFrameKey.space)))
                 })
                 .background(EnclosingScrollViewFinder { sv in
-                    model.stripScroller.onMetricsChange = { offset, contentW, visibleW in
+                    model.stripScroller.onMetricsChange = { offset, contentW, svVisibleW in
                         let next = StripMetrics(
                             offset: max(0, offset),
                             contentWidth: max(contentW, Self.stripContentWidth(itemCount: model.visibleItems(store).count + (model.shelf.groupName != nil ? 1 : 0), cardWidth: cardSize.width)),
-                            visibleWidth: visibleW > 0 ? visibleW : size.width
+                            visibleWidth: svVisibleW > 0 ? svVisibleW : stripWidth
                         )
                         if abs(next.offset - strip.offset) > 0.5 { pulseScrollBar() }
                         if next != strip { strip = next }
@@ -206,19 +223,10 @@ struct TopTrayView: View {
                 )
                 .allowsHitTesting(false)
             }
-            .overlay(alignment: .bottomTrailing) {
-                if showBodyShutter {
-                    PolaroidShutterButton(action: triggerShutter)
-                        .padding(.trailing, 24)
-                        .padding(.bottom, 22)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                }
-            }
-            .animation(.easeOut(duration: 0.18), value: showBodyShutter)
             .onPreferenceChange(StripFrameKey.self) { frame in
                 // Keep contentWidth updated from SwiftUI layout while preserving real AppKit scroll offset.
                 let realOffset = model.stripScroller.liveOffset ?? max(0, -frame.minX)
-                let m = StripMetrics(offset: realOffset, contentWidth: frame.width, visibleWidth: size.width)
+                let m = StripMetrics(offset: realOffset, contentWidth: frame.width, visibleWidth: visibleW)
                 if m != strip { strip = m }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
@@ -246,7 +254,7 @@ struct TopTrayView: View {
             .overlay(alignment: .bottom) {
                 if model.multiSelectedIDs.isEmpty && !items.isEmpty {
                     let hideForScroll = effectiveStrip.overflows && (hoveringStrip || thumbDragStart != nil || scrollBarPulse)
-                    Text("⌘ 点击多选 · ⇧ 连选 · 拖出可直接发多张")
+                    Text("⌘ 点击多选 · ⇧ 连选 · 拖到右侧分组可收藏")
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(.tertiary)
                         .padding(.bottom, 3.5)
@@ -744,34 +752,28 @@ struct PolaroidBodyEtch: View {
 
     var body: some View {
         GeometryReader { geo in
-            ZStack(alignment: .trailing) {
-                // Subtle translucent Fresnel flash glass ribs + large architectural etched lens
-                // (outer barrel bleeds gracefully past the tray's top/bottom edges for full-body scale).
-                HStack(spacing: 26) {
+            ZStack(alignment: .bottomTrailing) {
+                // Subtle translucent Fresnel flash glass ribs (shifted comfortably left) +
+                // large architectural etched lens cleanly separated from the bottom-right mark.
+                HStack(spacing: 32) {
                     fresnelFlash
                     etchedLens
                 }
-                .padding(.trailing, 108)
+                .padding(.trailing, 78)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
 
-                // Far right: viewfinder with live frame count + debossed PolaClip spec mark
-                VStack(alignment: .trailing, spacing: 0) {
-                    viewfinder
-                    Spacer(minLength: 6)
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text("PolaClip")
-                            .font(.system(size: 12, weight: .heavy, design: .rounded))
-                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.16 : 0.14))
-                        Text(String(format: "I-TYPE · %02d/%02d", itemCount, limit))
-                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                            .tracking(0.8)
-                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.24 : 0.22))
-                    }
-                    .padding(.trailing, 62)
+                // Debossed PolaClip spec mark in the clear bottom-right corner of the strip.
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text("PolaClip")
+                        .font(.system(size: 11.5, weight: .heavy, design: .rounded))
+                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.16 : 0.14))
+                    Text(String(format: "I-TYPE · %02d/%02d", itemCount, limit))
+                        .font(.system(size: 8.2, weight: .semibold, design: .monospaced))
+                        .tracking(0.7)
+                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.24 : 0.22))
                 }
-                .padding(.top, 16)
-                .padding(.bottom, 18)
-                .padding(.trailing, 22)
+                .padding(.trailing, 14)
+                .padding(.bottom, 12)
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
@@ -935,5 +937,204 @@ struct CompactShutterButton: View {
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.14), value: hovering)
         .help("快门截图：自动收起暗盒并呼出系统框选截屏，松手即入盒并同步")
+    }
+}
+
+/// Fixed right-hand camera control grip in `TopTrayView`:
+/// - Upper zone: fixed-height vertical shelf pills (`最近`, `常用`, `密钥`, custom groups, `+ 新建`)
+///   that smoothly scroll vertically when exceeding 4–6 items (and accept card drops to pin).
+/// - Lower zone: permanent vermilion shutter button + live frame counter, always clickable even
+///   in compact (小) mode with 60 overflowing cards.
+struct CameraControlGrip: View {
+    @ObservedObject var model: DrawerModel
+    @ObservedObject var store: ClipStore
+    @ObservedObject var pinboard: Pinboard
+    let itemCount: Int
+    let limit: Int
+    let cardHeight: CGFloat
+    let onShutter: () -> Void
+
+    @State private var shutterHover = false
+    @State private var shutterPressed = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var isCompact: Bool { cardHeight <= 170 }
+    private var isLarge: Bool { cardHeight >= 220 }
+    private var rowHeight: CGFloat { isCompact ? 26 : (isLarge ? 28 : 27) }
+    private var rowSpacing: CGFloat { isCompact ? 4 : 4.5 }
+    private var shutterRingSize: CGFloat { isCompact ? 32 : 36 }
+    private var shutterCoreSize: CGFloat { isCompact ? 22 : 25 }
+    private var shutterZoneHeight: CGFloat { isCompact ? 50 : (isLarge ? 58 : 54) }
+    private var maxVisibleRowsWithoutScroll: Int { isCompact ? 4 : (isLarge ? 6 : 5) }
+
+    var body: some View {
+        let totalRows = 1 + pinboard.groups.count + 1 // 最近 + groups + 新建
+        let needsScrollHint = totalRows > maxVisibleRowsWithoutScroll
+        VStack(spacing: 0) {
+            ZStack(alignment: .bottom) {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: rowSpacing) {
+                        shelfRow(.recent, label: "最近", symbol: "clock", color: Paper.accent, count: nil)
+                        ForEach(pinboard.groups) { g in
+                            shelfRow(
+                                .group(g.name),
+                                label: g.name,
+                                symbol: g.isSecretGroup ? "key.fill" : (g.isBuiltIn ? "star.fill" : "tag.fill"),
+                                color: g.color,
+                                count: pinboard.count(in: g.name)
+                            )
+                        }
+                        Button { model.beginNewGroup() } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                Text("新建")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: rowHeight)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [3, 2.5]))
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("新建常驻分组（名称 + 颜色）")
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
+                    .padding(.bottom, needsScrollHint ? 12 : 6)
+                }
+
+                if needsScrollHint {
+                    LinearGradient(
+                        colors: [.clear, (scheme == .dark ? Color.black : Color.white).opacity(0.28)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 16)
+                    .allowsHitTesting(false)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .help("Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组 · 分组过多时可在此处上下滚动 · 把卡片拖到分组即可收入常驻")
+
+            Rectangle()
+                .fill(Color.primary.opacity(0.08))
+                .frame(height: 0.75)
+                .padding(.horizontal, 8)
+
+            shutterButton
+                .frame(maxWidth: .infinity)
+                .frame(height: shutterZoneHeight)
+                .padding(.horizontal, 6)
+                .padding(.bottom, isCompact ? 3 : 5)
+        }
+        .background(Color.primary.opacity(scheme == .dark ? 0.04 : 0.025))
+    }
+
+    @ViewBuilder
+    private func shelfRow(_ shelf: Shelf, label: String, symbol: String, color: Color, count: Int?) -> some View {
+        let selected = model.shelf == shelf
+        let targeted = shelf.groupName != nil && model.shelfDropTarget == shelf.groupName
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(selected ? Color.white : color)
+                .frame(width: 11)
+            Text(label)
+                .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 2)
+            if let count, count > 0 {
+                Text("\(count)")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .opacity(selected ? 0.9 : 0.52)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity)
+        .frame(height: rowHeight)
+        .foregroundStyle(selected ? Color.white : Color.primary)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(selected ? color : Color.primary.opacity(scheme == .dark ? 0.08 : 0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(targeted ? color : .clear, lineWidth: 2)
+        )
+        .scaleEffect(targeted ? 1.05 : 1.0)
+        .animation(.spring(response: 0.24, dampingFraction: 0.65), value: targeted)
+        .animation(.easeOut(duration: 0.14), value: selected)
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .onTapGesture { model.selectShelf(shelf, store: store) }
+        .onDrop(of: DrawerView.dropTypes, isTargeted: Binding(
+            get: { targeted },
+            set: { on in
+                guard let name = shelf.groupName else { return }
+                if on { model.shelfDropTarget = name } else if model.shelfDropTarget == name { model.shelfDropTarget = nil }
+            })) { providers in
+            guard let group = shelf.groupName else { return false }
+            model.shelfDropTarget = nil
+            if let id = model.draggingItemID, let item = model.item(id: id, store: store) {
+                model.pinDirect(item, group: group)
+                return true
+            }
+            return model.pinProviders(providers, group: group)
+        }
+    }
+
+    private var shutterButton: some View {
+        Button {
+            shutterPressed = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                shutterPressed = false
+                onShutter()
+            }
+        } label: {
+            HStack(spacing: 7) {
+                ZStack {
+                    Circle()
+                        .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.55))
+                        .overlay(
+                            Circle().strokeBorder(
+                                (scheme == .dark ? Color.white : Color.black).opacity(shutterHover ? 0.28 : 0.14),
+                                lineWidth: 1.2
+                            )
+                        )
+                        .frame(width: shutterRingSize, height: shutterRingSize)
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.10), radius: 4, y: 1.5)
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [Color(red: 1.0, green: 0.48, blue: 0.35), Paper.vermilion, Color(red: 0.85, green: 0.25, blue: 0.12)],
+                                center: .topLeading, startRadius: 2, endRadius: 18
+                            )
+                        )
+                        .frame(width: shutterCoreSize, height: shutterCoreSize)
+                        .scaleEffect(shutterPressed ? 0.88 : (shutterHover ? 1.06 : 1.0))
+                        .shadow(color: Paper.vermilion.opacity(shutterHover ? 0.48 : 0.28), radius: shutterHover ? 6 : 3, y: 1)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("截屏")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(Color.primary.opacity(shutterHover ? 1.0 : 0.82))
+                    Text(String(format: "%02d/%02d", itemCount, limit))
+                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { shutterHover = $0 }
+        .animation(.spring(response: 0.2, dampingFraction: 0.65), value: shutterHover)
+        .animation(.spring(response: 0.15, dampingFraction: 0.6), value: shutterPressed)
+        .help("快门截图：自动收起暗盒并呼出系统十字框选截屏，松手即入盒并同步")
     }
 }

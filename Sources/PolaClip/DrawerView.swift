@@ -115,6 +115,16 @@ final class DrawerModel: ObservableObject {
         onToast?("eye", "已解除密码隐藏，将显示原文", nil)
     }
 
+    func markAsSecret(_ item: ClipItem) {
+        guard let text = item.text, PolaSettings.shared.markAsSecret(text) else {
+            onToast?("exclamationmark.triangle", "无法保存密文设置", nil)
+            return
+        }
+        if revealedID == item.id { revealedID = nil }
+        objectWillChange.send()
+        onToast?("key.fill", "已标记为密文（暗盒胶卷保护）", nil)
+    }
+
     func recognizeText(_ item: ClipItem) {
         onOCR?(item)
     }
@@ -171,7 +181,12 @@ final class DrawerModel: ObservableObject {
         }
         guard filterKey != nil || kindFilter != nil else { return store.items }
         return store.items.filter { item in
-            (filterKey == nil || item.sender.key == filterKey) && (kindFilter == nil || item.kind == kindFilter)
+            guard filterKey == nil || item.sender.key == filterKey else { return false }
+            guard let kindFilter else { return true }
+            if kindFilter == .secret { return item.isEffectiveSecret }
+            if item.isEffectiveSecret { return false }
+            if kindFilter == .text && item.kind == .secret { return true }
+            return item.kind == kindFilter
         }
     }
 
@@ -1062,7 +1077,7 @@ struct PreviewView: View {
                 }
             case .text, .link, .secret:
                 ScrollView {
-                    Text(item.kind == .secret && !revealed ? item.displayText
+                    Text(item.isEffectiveSecret && !revealed ? item.displayText
                          : (PolaSettings.shared.maskSecrets ? item.displayText : (item.text ?? "")))
                         .font(.system(size: 12, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1079,7 +1094,7 @@ struct PreviewView: View {
                     Text("· \(Int(item.imageSize.width))×\(Int(item.imageSize.height))")
                 }
                 // A secret's length is part of what it hides (A6).
-                if let t = item.text, item.kind != .image, item.kind != .secret || revealed { Text("· \(t.count) 字") }
+                if let t = item.text, item.kind != .image, !item.isEffectiveSecret || revealed { Text("· \(t.count) 字") }
             }
             .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(.secondary)
@@ -1099,6 +1114,11 @@ struct ToastView: View {
     let title: String
     let detail: String?
 
+    /// Transparent padding around the shadow so `FloatingPanel` never hard-clips it into a rectangle.
+    static let shadowHorizontalInset: CGFloat = 18
+    static let shadowTopInset: CGFloat = 10
+    static let shadowBottomInset: CGFloat = 18
+
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
@@ -1113,7 +1133,10 @@ struct ToastView: View {
         .padding(.vertical, 10)
         .background(Capsule().fill(.thinMaterial))
         .glassRim(Capsule())
-        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        .padding(.horizontal, Self.shadowHorizontalInset)
+        .padding(.top, Self.shadowTopInset)
+        .padding(.bottom, Self.shadowBottomInset)
         .fixedSize()
     }
 }

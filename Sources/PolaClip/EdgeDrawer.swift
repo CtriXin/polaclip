@@ -650,18 +650,18 @@ final class DrawerController {
             }
             return e
         }) { clickMonitors.append(l) }
-        // In the top tray a plain mouse wheel scrolls the film strip sideways.
+        // In the top tray a plain mouse wheel over the card strip scrolls it sideways,
+        // while scrolling over the right-hand camera grip stays vertical for shelf tags.
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
             let num = e.windowNumber, precise = e.hasPreciseScrollingDeltas, point = e.locationInWindow
             let lines = abs(e.scrollingDeltaY) >= abs(e.scrollingDeltaX) ? e.scrollingDeltaY : e.scrollingDeltaX
             let action: WheelAction = MainActor.assumeIsolated {
                 guard let self, self.model.layout == .top, num == self.panel.windowNumber else { return .pass }
+                guard self.model.stripScroller.contains(windowPoint: point) else { return .pass }
                 // A notched mouse wheel: remember mouse-only ergonomics and glide the strip smoothly.
                 if !precise {
                     if !self.model.prefersMouseScrollControls { self.model.prefersMouseScrollControls = true }
-                    if self.model.stripScroller.contains(windowPoint: point) {
-                        if lines == 0 || self.model.stripScroller.wheel(lines: lines) { return .consumed }
-                    }
+                    if lines == 0 || self.model.stripScroller.wheel(lines: lines) { return .consumed }
                 }
                 return .convert
             }
@@ -759,7 +759,7 @@ final class DrawerController {
         // ⌥ flips the hovered or selected secret card for 3 s.
         let optionDown = NSEvent.modifierFlags.contains(.option)
         if optionDown && !optionWasDown, let id = model.hoveredID ?? model.selectedID,
-           model.item(id: id, store: store)?.kind == .secret {
+           model.item(id: id, store: store)?.isEffectiveSecret == true {
             reveal(id)
         }
         optionWasDown = optionDown
@@ -863,22 +863,34 @@ final class DrawerController {
 
     // MARK: Actions
 
-    /// Dismisses the tray and invokes macOS native interactive crosshair screenshot,
-    /// checking Screen Recording permission first so macOS never silently drops the capture.
+    /// Dismisses the tray and invokes macOS native interactive crosshair screenshot.
+    /// Uses `ScreenCaptureAccess.checkLive()` (`SCShareableContent`) so freshly toggled
+    /// Screen Recording permissions work immediately without restarting PolaClip; if still
+    /// denied, shows a floating draggable-app guide alongside System Settings.
     private func captureInteractiveScreenshot() {
         close()
-        if !CGPreflightScreenCaptureAccess() {
-            _ = CGRequestScreenCaptureAccess()
-            toast?("camera.aperture", "首次快门截图需授权「录屏与系统录音」", "请在系统设置中勾选 PolaClip 后重试")
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                NSWorkspace.shared.open(url)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let allowed = await ScreenCaptureAccess.checkLive()
+            guard allowed else {
+                _ = CGRequestScreenCaptureAccess()
+                ScreenCaptureAccess.openSystemSettings()
+                ScreenCapturePermissionGuideController.shared.present { [weak self] in
+                    guard let self else { return }
+                    self.toast?("checkmark.circle.fill", "录屏权限已实时生效", "正在启动框选截屏…")
+                    self.launchInteractiveScreencapture()
+                }
+                return
             }
-            return
+            self.launchInteractiveScreencapture()
         }
+    }
+
+    private func launchInteractiveScreencapture() {
         let wantSound = settings.sound
         let tmpURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("polaclip-shutter-\(UUID().uuidString).png")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
             DispatchQueue.global(qos: .userInitiated).async {
                 let p = Process()
                 let errPipe = Pipe()
@@ -913,7 +925,10 @@ final class DrawerController {
                         self.toast?("camera.aperture", "截图已收入暗盒并复制到剪贴板", nil)
                     } else if p.terminationStatus != 0 && !errText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         _ = CGRequestScreenCaptureAccess()
-                        self.toast?("camera.aperture", "截图未获得屏幕录制权限", "请在系统设置 › 录屏与系统录音中允许 PolaClip")
+                        ScreenCaptureAccess.openSystemSettings()
+                        ScreenCapturePermissionGuideController.shared.present { [weak self] in
+                            self?.launchInteractiveScreencapture()
+                        }
                     }
                 }
             }
@@ -1212,7 +1227,7 @@ final class ToastController {
             let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: a.midX, y: a.midY)) } ?? NSScreen.main
             let vis = screen?.visibleFrame ?? .zero
             let x = (a.midX - size.width / 2).rounded()
-            let finalY = vis.maxY - 10 - size.height
+            let finalY = vis.maxY - 10 - size.height + ToastView.shadowTopInset
             panel.setFrame(NSRect(x: x, y: finalY + 14, width: size.width, height: size.height), display: true)
             panel.alphaValue = 0
             panel.orderFrontRegardless()
@@ -1230,7 +1245,8 @@ final class ToastController {
         let vis = screen?.visibleFrame ?? .zero
         let left = side() == .left
         let y = vis.midY + vis.height * 0.18
-        let finalX = left ? vis.minX + 18 : vis.maxX - 18 - size.width
+        let finalX = left ? vis.minX + 18 - ToastView.shadowHorizontalInset
+                          : vis.maxX - 18 - size.width + ToastView.shadowHorizontalInset
         let startX = left ? vis.minX - size.width : vis.maxX
         panel.setFrame(NSRect(x: startX, y: y, width: size.width, height: size.height), display: true)
         panel.alphaValue = 0

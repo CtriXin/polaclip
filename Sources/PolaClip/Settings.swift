@@ -49,6 +49,7 @@ final class PolaSettings: ObservableObject {
         static let maskSecrets = "privacy.maskSecrets"
         static let notSecretHashes = "privacy.notSecretHashes"
         static let notSecretTags = "privacy.notSecretTags"
+        static let forcedSecretTags = "privacy.forcedSecretTags"
         static let hideFromScreenCapture = ScreenCaptureProtection.defaultsKey
         static let syncSecrets = "privacy.syncSecrets"
         /// PinSync v1 (§18.10): 常用分组同步 default on, 密钥分组同步
@@ -161,14 +162,24 @@ final class PolaSettings: ObservableObject {
     @Published var maskSecrets: Bool { didSet { d.set(maskSecrets, forKey: K.maskSecrets) } }
     /// Device-local tags for text explicitly marked as "这不是密码", capped at 200.
     @Published var notSecretTags: [String] { didSet { d.set(notSecretTags, forKey: K.notSecretTags) } }
+    /// Device-local tags for text explicitly marked as "标记为密文", capped at 200.
+    @Published var forcedSecretTags: [String] { didSet { d.set(forcedSecretTags, forKey: K.forcedSecretTags) } }
 
-    private func notSecretTag(_ text: String) -> String? {
+    private func secretOverrideTag(_ text: String, domain: String) -> String? {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }
         if notSecretKey == nil { notSecretKey = try? loadNotSecretKey() }
         guard let notSecretKey else { return nil }
-        let message = Data(("POLACLIP-NOT-SECRET\n" + value).utf8)
+        let message = Data((domain + "\n" + value).utf8)
         return V3.b64u(Data(HMAC<SHA256>.authenticationCode(for: message, using: notSecretKey)))
+    }
+
+    private func notSecretTag(_ text: String) -> String? {
+        secretOverrideTag(text, domain: "POLACLIP-NOT-SECRET")
+    }
+
+    private func forcedSecretTag(_ text: String) -> String? {
+        secretOverrideTag(text, domain: "POLACLIP-FORCED-SECRET")
     }
 
     func isNotSecret(_ text: String) -> Bool {
@@ -176,14 +187,36 @@ final class PolaSettings: ObservableObject {
         return notSecretTags.contains(tag)
     }
 
+    func isForcedSecret(_ text: String) -> Bool {
+        guard !forcedSecretTags.isEmpty, let tag = forcedSecretTag(text) else { return false }
+        return forcedSecretTags.contains(tag)
+    }
+
     @discardableResult
     func markNotSecret(_ text: String) -> Bool {
         guard let tag = notSecretTag(text) else { return false }
+        if let fTag = forcedSecretTag(text), forcedSecretTags.contains(fTag) {
+            forcedSecretTags.removeAll { $0 == fTag }
+        }
         guard !notSecretTags.contains(tag) else { return true }
         var next = notSecretTags
         next.append(tag)
         if next.count > 200 { next.removeFirst(next.count - 200) }
         notSecretTags = next
+        return true
+    }
+
+    @discardableResult
+    func markAsSecret(_ text: String) -> Bool {
+        guard let tag = forcedSecretTag(text) else { return false }
+        if let nTag = notSecretTag(text), notSecretTags.contains(nTag) {
+            notSecretTags.removeAll { $0 == nTag }
+        }
+        guard !forcedSecretTags.contains(tag) else { return true }
+        var next = forcedSecretTags
+        next.append(tag)
+        if next.count > 200 { next.removeFirst(next.count - 200) }
+        forcedSecretTags = next
         return true
     }
 
@@ -315,6 +348,7 @@ final class PolaSettings: ObservableObject {
         maskSecrets = bool(K.maskSecrets, true)
         d.removeObject(forKey: K.notSecretHashes)
         notSecretTags = d.stringArray(forKey: K.notSecretTags) ?? []
+        forcedSecretTags = d.stringArray(forKey: K.forcedSecretTags) ?? []
         hideFromScreenCapture = bool(K.hideFromScreenCapture, ScreenCaptureProtection.defaultHide)
         syncSecrets = bool(K.syncSecrets, false)
         pinSyncCommon = bool(K.pinSyncCommon, true)
