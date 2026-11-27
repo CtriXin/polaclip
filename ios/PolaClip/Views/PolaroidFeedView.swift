@@ -60,6 +60,7 @@ struct PolaroidFeedView: View {
     @EnvironmentObject private var sync: PolaClipSyncClient
     /// 常驻库: the persistent, encrypted pinboard (main app only).
     @EnvironmentObject private var pinboard: PinboardStore
+    @EnvironmentObject private var tempSession: TempSessionManager
     @EnvironmentObject private var pinAccess: PinboardAccess
     @StateObject private var pip = PolaClipPiPController()
 
@@ -85,6 +86,7 @@ struct PolaroidFeedView: View {
     @State private var selectedClip: PolaClipSyncClient.Clip?
     @State private var pendingQuickPair: PendingPairing?
     @State private var showPairingSheet = false
+    @State private var showTempSessionSheet = false
     @State private var dismissedKeys: Set<String> = []
     @State private var lastDismissedKey: String?
     @State private var undoClearTask: Task<Void, Never>?
@@ -346,6 +348,10 @@ struct PolaroidFeedView: View {
                     }()
                 )
             }
+            .sheet(isPresented: $showTempSessionSheet) {
+                TempSessionSheet()
+                    .environmentObject(tempSession)
+            }
             .sheet(item: $selectedClip, onDismiss: {
                 // The 备注名 prompt can only be presented once the detail sheet is gone.
                 if let clip = pinAfterDetail {
@@ -503,6 +509,30 @@ struct PolaroidFeedView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(activeNow ? "管理悬浮预览窗" : "开启实时悬浮预览窗（画中画）")
             }
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                showTempSessionSheet = true
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "person.2.wave.2.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(tempSession.isActive ? .white : PolaTheme.emerald)
+                        .frame(width: 42, height: 42)
+                        .background(tempSession.isActive ? PolaTheme.emerald : PolaTheme.card, in: Circle())
+                        .overlay(Circle().strokeBorder(tempSession.isActive ? Color.clear : PolaTheme.emerald.opacity(0.25), lineWidth: 1))
+                        .shadow(color: PolaTheme.emerald.opacity(tempSession.isActive ? 0.32 : 0.10), radius: 8, y: 3)
+                    if tempSession.isActive {
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 8, height: 8)
+                            .overlay(Circle().stroke(PolaTheme.emerald, lineWidth: 1.5))
+                            .offset(x: 1, y: -1)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(tempSession.isActive ? "管理临时互联" : "打开临时互联")
 
             Button {
                 openSettings(.pairing)
@@ -1213,6 +1243,9 @@ struct PolaroidFeedView: View {
                     Button { savePin(clip, gid: PinboardIDs.common) } label: { Label("收入常驻库「常用」", systemImage: "pin") }
                     Button { savePin(clip, gid: PinboardIDs.secret) } label: { Label("收入常驻库「密钥」", systemImage: "lock") }
                 }
+                if tempSession.isActive {
+                    Button { sendToTemp(clip) } label: { Label("发送到临时房间", systemImage: "person.2.wave.2") }
+                }
                 Button { selectedClip = clip } label: { Label("查看完整卡片", systemImage: "doc.text.magnifyingglass") }
             }
         }
@@ -1757,6 +1790,22 @@ struct PolaroidFeedView: View {
             if let text = clip.text, !unmasked, Self.looksSecret(text) { pinAccess.noteConcealedCopy(text) }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             stampCopied(clip.id)
+        }
+    }
+
+    private func sendToTemp(_ clip: PolaClipSyncClient.Clip) {
+        if clip.isImage {
+            Task {
+                guard let data = await sync.imageData(for: clip) else {
+                    showToast("图片已过期，无法发送", isError: true)
+                    return
+                }
+                tempSession.sendImage(data, mime: clip.mime ?? "image/png", manual: true)
+                showToast("已发送到临时房间", isError: false)
+            }
+        } else if let text = clip.text, !text.isEmpty {
+            tempSession.sendText(text, manual: true)
+            showToast("已发送到临时房间", isError: false)
         }
     }
 

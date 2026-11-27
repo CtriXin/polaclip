@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Pure iOS Shared logic: privacy masking, Markdown stripper, the §8 intake
@@ -7,6 +8,7 @@ struct SharedLogicTests {
     let legacyVectorsPath: String
 
     func run() -> Suite {
+        tempCrypto()
         // ---- secrets + fixed masking
         let secrets = ["sk-abcdEFGH1234567890abcd", "password: hunter2!x", "ghp_" + String(repeating: "a1", count: 18),
                        "AKIAABCDEFGHIJKLMNOP", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijkl", "Zx9Kq2Lm8Np4Rt6Vw1Yb3",
@@ -109,6 +111,68 @@ struct SharedLogicTests {
         s.check(PolaClipSharedStore.drainShareOutbox(defaults: outboxDefaults, containerURL: outboxContainer).isEmpty,
                 "share outbox clears queued records immediately")
         return s
+    }
+
+    private func tempCrypto() {
+        let sessionID = "0123456789abcdef0123456789abcdef"
+        let memberID = "member-123"
+        let roomKey = bytes(0x11, 32)
+        let host = P256.KeyAgreement.PrivateKey()
+        let joiner = P256.KeyAgreement.PrivateKey()
+        var hostShared: Data?
+        var joinerShared: Data?
+        hostShared = nil
+        joinerShared = nil
+        do {
+            hostShared = try V3.ecdh(host, peer: joiner.publicKey.x963Representation).dh
+            joinerShared = try V3.ecdh(joiner, peer: host.publicKey.x963Representation).dh
+        } catch {
+        }
+        s.check(hostShared != nil && hostShared == joinerShared, "temporary ECDH shared secret matches")
+
+        if let shared = hostShared,
+           let grant = try? TempCrypto.sealRoomKey(roomKey: roomKey, sharedSecret: shared,
+                                                   sessionID: sessionID, targetMemberID: memberID),
+           let opened = try? TempCrypto.openRoomKey(nonce: grant.nonce, sealed: grant.sealed,
+                                                    sharedSecret: joinerShared!, sessionID: sessionID,
+                                                    targetMemberID: memberID) {
+            s.eq(opened, roomKey, "temporary room-key wrap/open round-trip")
+            s.check((try? TempCrypto.openRoomKey(nonce: grant.nonce, sealed: grant.sealed,
+                                                  sharedSecret: joinerShared!, sessionID: sessionID,
+                                                  targetMemberID: "wrong-member")) == nil,
+                    "temporary room-key wrong AAD rejected")
+        } else {
+            s.check(false, "temporary room-key wrap/open round-trip")
+            s.check(false, "temporary room-key wrong AAD rejected")
+        }
+
+        let plaintext = Data("temporary clip".utf8)
+        if let sealed = try? TempCrypto.sealClip(innerJSON: plaintext, roomKey: roomKey,
+                                                 sessionID: sessionID, senderID: memberID, metaKind: "text"),
+           let opened = try? TempCrypto.openClip(nonce: sealed.nonce, ciphertext: sealed.ciphertext,
+                                                 roomKey: roomKey, sessionID: sessionID,
+                                                 senderID: memberID, metaKind: "text") {
+            s.eq(opened, plaintext, "temporary clip seal/open round-trip")
+            s.check((try? TempCrypto.openClip(nonce: sealed.nonce, ciphertext: sealed.ciphertext,
+                                               roomKey: roomKey, sessionID: sessionID,
+                                               senderID: memberID, metaKind: "image")) == nil,
+                    "temporary clip wrong AAD rejected")
+        } else {
+            s.check(false, "temporary clip seal/open round-trip")
+            s.check(false, "temporary clip wrong AAD rejected")
+        }
+
+        let invite = TempCrypto.buildInviteLink(
+            relay: "https://relay.example.com/",
+            sessionID: sessionID,
+            roomKey: roomKey
+        )
+        let parsed = TempCrypto.parseInviteLink(invite)
+        s.eq(parsed?.relay, "https://relay.example.com", "temporary invite link relay normalization")
+        s.eq(parsed?.sessionID, sessionID, "temporary invite link session id")
+        s.eq(parsed?.roomKey, roomKey, "temporary invite link room key")
+        s.eq(TempCrypto.normalizeCode(" ab-c_2 "), "ABC2", "temporary code normalization")
+        s.eq(TempCrypto.formatCode("abc123"), "ABC-123", "temporary code formatting")
     }
 
     private static let embeddedLegacyVectorsTSV = """

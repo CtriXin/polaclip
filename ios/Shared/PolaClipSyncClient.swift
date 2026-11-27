@@ -429,6 +429,38 @@ final class PolaClipSyncClient: ObservableObject {
         }
     }
 
+    /// Inserts a clip received through the memory-only temporary session.
+    /// The normal `ingest` path keeps the visible card in RAM and excludes detected
+    /// secret text from the App Group recent list.
+    func ingestExternalTemp(text: String, senderName: String, platform: String) {
+        ingest(
+            kind: "text",
+            text: text,
+            image: nil,
+            mime: nil,
+            sender: .init(
+                deviceID: "temp-\(senderName)",
+                name: "🤝 临时 · \(senderName)",
+                platform: platform.isEmpty ? "ios" : platform
+            )
+        )
+    }
+
+    /// Inserts a temporary image into the app-private image cache and visible feed.
+    func ingestExternalTemp(image: Data, mime: String, senderName: String, platform: String) {
+        ingest(
+            kind: "image",
+            text: nil,
+            image: image,
+            mime: mime,
+            sender: .init(
+                deviceID: "temp-\(senderName)",
+                name: "🤝 临时 · \(senderName)",
+                platform: platform.isEmpty ? "ios" : platform
+            )
+        )
+    }
+
     // MARK: - Images & pasteboard
 
     func imageData(for clip: Clip) async -> Data? {
