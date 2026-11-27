@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Pinboard.applyRetentionPolicy(defaults: AppIdentity.defaults)
         }
         setUpMainMenu()
+        settings.applyAppearance()
         otp = EphemeralOTPClipboard(pasteboard: SystemEphemeralPasteboard())
 
         edge = EdgeTriggerController(settings: settings)

@@ -354,3 +354,25 @@ final class SmartJoinParserTests: XCTestCase {
         XCTAssertEqual(CrossSync.parseSmartJoin("   ", defaultRelay: defRelay), .invalid)
     }
 }
+
+@MainActor
+final class AppearanceAndExcludedAppTests: XCTestCase {
+    func testAppearanceDefaultsSystemAndPersists() throws {
+        let suite = "polaclip.tests.appearance.\(UUID().uuidString)"
+        let d = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { d.removePersistentDomain(forName: suite) }
+        let s = PolaSettings(defaults: d)
+        XCTAssertEqual(s.appearance, .system)
+        s.appearance = .dark
+        XCTAssertEqual(PolaSettings(defaults: d).appearance, .dark)
+        s.appearance = .light
+        XCTAssertEqual(PolaSettings(defaults: d).appearance, .light)
+    }
+
+    func testExcludedAppInfoResolvesKnownNames() {
+        let onePass = ExcludedAppInfo.resolve(bundleID: "com.1password.1password")
+        XCTAssertTrue(onePass.name.contains("1Password"))
+        let unknown = ExcludedAppInfo.resolve(bundleID: "com.example.nonexistent.testapp")
+        XCTAssertEqual(unknown.name, "com.example.nonexistent.testapp")
+    }
+}

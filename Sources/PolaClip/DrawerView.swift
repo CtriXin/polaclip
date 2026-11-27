@@ -57,6 +57,7 @@ final class DrawerModel: ObservableObject {
     var onDropProviders: (([NSItemProvider], CrossSync.RemoteDevice?) -> Void)?
     var onPinChanged: ((Bool) -> Void)?
     var onOpenSettings: (() -> Void)?
+    var onCaptureScreenshot: (() -> Void)?
 
     private var lastShiftRange: Set<UUID> = []
 

@@ -195,6 +195,7 @@ final class DrawerController {
         model.onDropProviders = { [weak self] providers, dev in self?.ingest(providers, target: dev) }
         model.onPinChanged = { [weak self] pinned in self?.policy.pinned = pinned }
         model.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
+        model.onCaptureScreenshot = { [weak self] in self?.captureInteractiveScreenshot() }
         model.onToast = { [weak self] symbol, title, detail in self?.toast?(symbol, title, detail) }
 
         // Context menus run their own tracking loop: the tray must not fold
@@ -759,6 +760,21 @@ final class DrawerController {
     }
 
     // MARK: Actions
+
+    /// Dismisses the tray and invokes macOS native interactive crosshair screenshot
+    /// straight to the clipboard (`screencapture -i -c`, equivalent to ⌘⇧⌃4).
+    private func captureInteractiveScreenshot() {
+        close()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                p.arguments = ["-i", "-c"]
+                try? p.run()
+                p.waitUntilExit()
+            }
+        }
+    }
 
     private func copy(_ item: ClipItem, mode: CopyMode? = nil) {
         ClipboardWatcher.copy(item, mode: mode)

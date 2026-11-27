@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class SettingsTabState: ObservableObject {
@@ -387,6 +388,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            .controlSize(.large)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 640, height: 660)
@@ -678,6 +680,16 @@ struct GeneralTab: View {
     var body: some View {
         Form {
             SettingsUpdateBanner(tab: .general, settings: settings)
+            Section("外观") {
+                Picker("主题模式", selection: $settings.appearance) {
+                    ForEach(AppAppearance.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text("切换后立即作用于暗盒、侧边抽屉、悬浮预览与设置窗口。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("启动") {
                 Toggle("登录时启动 PolaClip", isOn: Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0 }))
                 if settings.advancedSettingsMode {
@@ -1992,6 +2004,12 @@ struct SyncTab: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 16)
                         Text(r.name).font(.callout.weight(isSelf ? .semibold : .regular))
+                        if let alias = settings.deviceAliases[r.deviceID]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !alias.isEmpty, alias != r.name {
+                            Text("(\(alias))")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
                         if r.role == "owner" {
                             SyncBadge(icon: "crown.fill", text: "组主机 · Hub", tint: Paper.accent)
                         }
@@ -2358,6 +2376,7 @@ struct PrivacyTab: View {
     @ObservedObject var settings: PolaSettings
     @ObservedObject var sync: CrossSync
     @State private var newApp = ""
+    @State private var appDropTargeted = false
 
     var body: some View {
         Form {
@@ -2433,24 +2452,81 @@ struct PrivacyTab: View {
                 }
             }
             if settings.advancedSettingsMode {
-                Section("不记录这些 App") {
+                Section {
                     ForEach(settings.excludedApps, id: \.self) { bid in
-                        HStack {
-                            Text(bid).font(.system(.body, design: .monospaced))
+                        let info = ExcludedAppInfo.resolve(bundleID: bid)
+                        HStack(spacing: 10) {
+                            if let icon = info.icon {
+                                Image(nsImage: icon)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .frame(width: 24, height: 24)
+                            } else {
+                                Image(systemName: "app.dashed")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 24, height: 24)
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(info.name)
+                                    .font(.callout.weight(.medium))
+                                Text(bid)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
                             Spacer()
                             Button(role: .destructive) { settings.excludedApps.removeAll { $0 == bid } } label: { Image(systemName: "minus.circle") }
                                 .buttonStyle(.borderless)
+                                .help("移出排除列表")
                         }
+                        .padding(.vertical, 1)
                     }
                     HStack(spacing: 8) {
-                        TextField("", text: $newApp, prompt: Text("Bundle ID，如 com.example.app"))
-                            .textFieldStyle(.roundedBorder)
+                        Button {
+                            pickExcludedApp()
+                        } label: {
+                            Label("选择 App…", systemImage: "plus.app")
+                        }
+                        .controlSize(.regular)
+
+                        TextField("", text: $newApp, prompt: Text("或拖入 .app / 手填 Bundle ID"))
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color(nsColor: .textBackgroundColor))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                            )
                             .labelsHidden()
                         Button("添加") {
                             let t = newApp.trimmingCharacters(in: .whitespaces)
                             if !t.isEmpty && !settings.excludedApps.contains(t) { settings.excludedApps.append(t) }
                             newApp = ""
                         }
+                        .disabled(newApp.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                } header: {
+                    HStack {
+                        Text("不记录这些 App")
+                        Spacer()
+                        Text("支持直接把 .app 拖入此处")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .onDrop(of: [.fileURL], isTargeted: $appDropTargeted) { providers in
+                    handleExcludedAppDrop(providers)
+                }
+                .overlay {
+                    if appDropTargeted {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Paper.accent, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                            .allowsHitTesting(false)
                     }
                 }
                 Section {
@@ -2480,6 +2556,73 @@ struct PrivacyTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func pickExcludedApp() {
+        let panel = NSOpenPanel()
+        panel.title = "选择不记录剪贴板的 App"
+        panel.prompt = "添加到排除列表"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            if let bid = Bundle(url: url)?.bundleIdentifier, !bid.isEmpty, !settings.excludedApps.contains(bid) {
+                settings.excludedApps.append(bid)
+            }
+        }
+    }
+
+    private func handleExcludedAppDrop(_ providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            accepted = true
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let url: URL?
+                if let data = item as? Data {
+                    url = URL(dataRepresentation: data, relativeTo: nil)
+                } else if let direct = item as? URL {
+                    url = direct
+                } else {
+                    url = nil
+                }
+                guard let appURL = url, let bid = Bundle(url: appURL)?.bundleIdentifier, !bid.isEmpty else { return }
+                DispatchQueue.main.async {
+                    if !settings.excludedApps.contains(bid) {
+                        settings.excludedApps.append(bid)
+                    }
+                }
+            }
+        }
+        return accepted
+    }
+}
+
+/// Resolves a macOS Bundle ID into its real localized App display name and icon.
+enum ExcludedAppInfo {
+    private static let fallbackNames: [String: String] = [
+        "com.agilebits.onepassword7": "1Password 7",
+        "com.1password.1password": "1Password",
+        "com.apple.keychainaccess": "钥匙串访问",
+        "com.bitwarden.desktop": "Bitwarden",
+        "org.keepassxc.keepassxc": "KeePassXC",
+        "com.dashlane.Dashlane": "Dashlane",
+        "com.apple.Passwords": "密码",
+    ]
+
+    static func resolve(bundleID: String) -> (name: String, icon: NSImage?) {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            let bundle = Bundle(url: url)
+            let display = (bundle?.localizedInfoDictionary?["CFBundleDisplayName"] as? String)
+                ?? (bundle?.infoDictionary?["CFBundleDisplayName"] as? String)
+                ?? (bundle?.localizedInfoDictionary?["CFBundleName"] as? String)
+                ?? FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            return (display.isEmpty ? bundleID : display, icon)
+        }
+        return (fallbackNames[bundleID] ?? bundleID, nil)
     }
 }
 

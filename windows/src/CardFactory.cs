@@ -289,10 +289,51 @@ namespace PolaClip
                 box.Child = new TextBlock { Text = "📷", FontSize = 26, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             }
             var wrap = new Grid(); wrap.Children.Add(box);
-            var ocr = new Border { Background = B(Color.FromArgb(0xB8, 0, 0, 0)), CornerRadius = new CornerRadius(9), Padding = new Thickness(7, 2, 7, 2), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6), Cursor = Cursors.Hand };
-            var ocrText = new TextBlock { Foreground = Brushes.White, FontSize = 10.5 };
-            ocrText.Text = isRecognizing != null && isRecognizing(item.Id) ? "识别中…" : "识别文字"; ocr.IsEnabled = !(isRecognizing != null && isRecognizing(item.Id));
-            ocr.Child = ocrText; ocr.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (onOcr != null) onOcr(item); };
+            bool rec = isRecognizing != null && isRecognizing(item.Id);
+            var ocr = new Border
+            {
+                Background = B(Color.FromArgb(rec ? (byte)0xD2 : (byte)0xB8, 0x10, 0x12, 0x16)),
+                BorderBrush = B(rec ? Color.FromArgb(0xB0, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x45, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(0.8),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8, 3, 8, 3),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(6),
+                Cursor = rec ? Cursors.Arrow : Cursors.Hand,
+                IsEnabled = !rec
+            };
+            if (rec)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                row.Children.Add(new TextBlock { Text = "识别中", Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+                for (int di = 0; di < 3; di++)
+                {
+                    var dot = new Ellipse
+                    {
+                        Width = 3.5, Height = 3.5,
+                        Fill = di == 1 ? B(Color.FromRgb(0xFF, 0x5A, 0x36)) : Brushes.White,
+                        Margin = new Thickness(1, 0, 1, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        RenderTransform = new TranslateTransform()
+                    };
+                    var bounce = new DoubleAnimation(0, -3, new Duration(TimeSpan.FromMilliseconds(360)))
+                    {
+                        AutoReverse = true,
+                        RepeatBehavior = RepeatBehavior.Forever,
+                        BeginTime = TimeSpan.FromMilliseconds(di * 120),
+                        EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                    };
+                    dot.RenderTransform.BeginAnimation(TranslateTransform.YProperty, bounce);
+                    row.Children.Add(dot);
+                }
+                ocr.Child = row;
+            }
+            else
+            {
+                ocr.Child = new TextBlock { Text = "识别文字", Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.SemiBold };
+            }
+            ocr.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (onOcr != null) onOcr(item); };
             wrap.Children.Add(ocr); return wrap;
         }
 

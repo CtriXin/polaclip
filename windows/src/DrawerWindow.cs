@@ -567,6 +567,7 @@ namespace PolaClip
                 });
             }
 
+            right.Children.Add(MakeShutterButton());
             right.Children.Add(MakeIconButton("📌", Pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开", Pinned, () => TogglePinned()));
             right.Children.Add(MakeSettingsIconButton());
             Grid.SetColumn(right, 2);
@@ -595,6 +596,7 @@ namespace PolaClip
             row1.Children.Add(brand);
 
             var tools = new StackPanel { Orientation = Orientation.Horizontal };
+            tools.Children.Add(MakeShutterButton());
             tools.Children.Add(MakeIconButton("📌", "锁钉常驻", Pinned, () => TogglePinned()));
             tools.Children.Add(MakeSettingsIconButton());
             Grid.SetColumn(tools, 1);
@@ -621,6 +623,49 @@ namespace PolaClip
             WireHorizontalWheel(portsScroll);
             stack.Children.Add(portsScroll);
             return stack;
+        }
+
+        /// Vermilion circular shutter button: closes the tray and invokes native Windows crosshair snip (Win+Shift+S).
+        FrameworkElement MakeShutterButton()
+        {
+            var outer = new Border
+            {
+                Width = 24, Height = 24,
+                CornerRadius = new CornerRadius(12),
+                Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)),
+                BorderBrush = ModernTheme.B(theme.Dark ? Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x24, 0x00, 0x00, 0x00)),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(4, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "快门截图（呼出系统框选截屏，松手自动入盒并同步）",
+                Child = new Ellipse
+                {
+                    Width = 14, Height = 14,
+                    Fill = ModernTheme.B(Color.FromRgb(0xFF, 0x5A, 0x36))
+                }
+            };
+            outer.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                CaptureInteractiveScreenshot();
+            };
+            return outer;
+        }
+
+        void CaptureInteractiveScreenshot()
+        {
+            Close(false);
+            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+            t.Tick += delegate
+            {
+                t.Stop();
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-screenclip:") { UseShellExecute = true });
+                }
+                catch (Exception) { }
+            };
+            t.Start();
         }
 
         /// Horizontal pill strips: let a plain mouse wheel pan them left/right.

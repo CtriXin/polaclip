@@ -75,6 +75,7 @@ final class PolaSettings: ObservableObject {
         static let seenUpdateBadges = "settings.seenUpdateBadges"
         static let advancedSettingsMode = "settings.advancedMode"
         static let acceptedPublicRelayTerms = "sync.acceptedPublicRelayTerms"
+        static let appearance = "ui.appearance"
     }
 
     // Edge trigger
@@ -251,6 +252,13 @@ final class PolaSettings: ObservableObject {
     @Published var acceptedPublicRelayTerms: Bool {
         didSet { d.set(acceptedPublicRelayTerms, forKey: K.acceptedPublicRelayTerms) }
     }
+    /// App-wide appearance override: 跟随系统 / 浅色 / 深色.
+    @Published var appearance: AppAppearance {
+        didSet {
+            d.set(appearance.rawValue, forKey: K.appearance)
+            if d === AppIdentity.defaults { applyAppearance() }
+        }
+    }
     @Published var shortcut: Shortcut {
         didSet {
             d.set(shortcut.keyCode, forKey: K.shortcutCode)
@@ -328,6 +336,7 @@ final class PolaSettings: ObservableObject {
         seenUpdateBadges = Set(d.stringArray(forKey: K.seenUpdateBadges) ?? [])
         advancedSettingsMode = bool(K.advancedSettingsMode, false)
         acceptedPublicRelayTerms = bool(K.acceptedPublicRelayTerms, false)
+        appearance = AppAppearance(rawValue: d.string(forKey: K.appearance) ?? "") ?? .system
         if let key = d.string(forKey: K.shortcutKey) {
             shortcut = Shortcut(keyCode: d.integer(forKey: K.shortcutCode), modifiers: d.integer(forKey: K.shortcutMods), key: key)
         } else {
@@ -359,6 +368,10 @@ final class PolaSettings: ObservableObject {
         let ids = SettingsCatalog.badgeIDs(for: tab)
         guard !ids.isEmpty else { return }
         seenUpdateBadges.formUnion(ids)
+    }
+
+    func applyAppearance() {
+        NSApp?.appearance = appearance.nsAppearance
     }
 
     func markAllUpdateBadgesSeen() {
@@ -516,6 +529,29 @@ enum FeedbackScreenScope: String, CaseIterable, Identifiable {
             if let p = pointerIndex, (0..<count).contains(p) { return [p] }
             if let f = fallbackIndex, (0..<count).contains(f) { return [f] }
             return []
+        }
+    }
+}
+
+/// App-wide light / dark / system appearance selector.
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
         }
     }
 }

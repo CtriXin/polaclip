@@ -621,18 +621,37 @@ struct PolaroidCardView: View {
                 Button {
                     model.recognizeText(item)
                 } label: {
-                    Label(recognizing ? "识别中…" : "识别文字", systemImage: "text.viewfinder")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .padding(.horizontal, 7).padding(.vertical, 3.5)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.3), lineWidth: 0.6))
-                        .foregroundStyle(.primary)
+                    HStack(spacing: 4.5) {
+                        Image(systemName: "text.viewfinder")
+                            .font(.system(size: 10, weight: .semibold))
+                        if recognizing {
+                            Text("识别中")
+                                .font(.system(size: 10, weight: .semibold))
+                            OcrWaveDots()
+                        } else {
+                            Text("识别文字")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 4.5)
+                    .background(
+                        Capsule().fill(Color.black.opacity(recognizing ? 0.80 : 0.68))
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            recognizing ? Paper.accent.opacity(0.65) : Color.white.opacity(0.24),
+                            lineWidth: 0.8
+                        )
+                    )
+                    .shadow(color: .black.opacity(0.22), radius: 4, y: 1.5)
                 }
                 .buttonStyle(.plain)
                 .disabled(recognizing)
                 .padding(6)
                 .help("离线识别图片中的文字并复制到剪贴板")
-                .transition(.opacity)
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
     }
@@ -1347,5 +1366,27 @@ struct SecretFilmCanisterCard: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// Three-dot wave loading indicator for the OCR "识别中" badge.
+struct OcrWaveDots: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 2.5) {
+                ForEach(0..<3, id: \.self) { i in
+                    let phase = sin(t * 5.2 - Double(i) * 0.72)
+                    let lift = CGFloat(max(0, phase)) * -2.6
+                    let alpha = 0.42 + 0.58 * ((phase + 1) * 0.5)
+                    Circle()
+                        .fill(i == 1 ? Paper.accent : Color.white)
+                        .frame(width: 3.4, height: 3.4)
+                        .opacity(alpha)
+                        .offset(y: lift)
+                }
+            }
+            .frame(height: 9)
+        }
     }
 }

@@ -20,6 +20,7 @@ struct TopTrayView: View {
     @State private var thumbDragStart: CGFloat?
     @State private var scrollBarPulse = false
     @State private var scrollFadeTask: Task<Void, Never>?
+    @State private var shutterFlashing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -76,6 +77,10 @@ struct TopTrayView: View {
             DevicePortsBar(model: model, sync: sync, store: store)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if model.shelf == .recent { KindSwitcher(model: model) }
+            if cardsCoverShutter {
+                CompactShutterButton(action: triggerShutter)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            }
             SyncDot(state: sync.state,
                     hasLan: sync.otherDevices.contains(where: \.isLanDirect),
                     hasWarning: !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty))
@@ -116,6 +121,24 @@ struct TopTrayView: View {
             + horizontalPadding * 2
     }
 
+    private var currentSlotCount: Int {
+        model.visibleItems(store).count + (model.shelf.groupName != nil ? 1 : 0)
+    }
+
+    /// True once cards extend into the right-hand camera shutter zone (so the large etched-body
+    /// shutter yields cleanly to the compact top-bar shutter button and never overlaps cards).
+    private var cardsCoverShutter: Bool {
+        Self.stripContentWidth(itemCount: currentSlotCount, cardWidth: cardSize.width) > size.width - 116
+    }
+
+    private func triggerShutter() {
+        withAnimation(.easeOut(duration: 0.08)) { shutterFlashing = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+            withAnimation(.easeOut(duration: 0.16)) { shutterFlashing = false }
+            model.onCaptureScreenshot?()
+        }
+    }
+
     private var stripView: some View {
         let items = model.visibleItems(store)
         let card = cardSize
@@ -127,6 +150,7 @@ struct TopTrayView: View {
             visibleWidth: size.width
         )
         let mouseControls = model.prefersMouseScrollControls
+        let showBodyShutter = !cardsCoverShutter && model.pinPrompt == nil
         return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .center, spacing: 18) {
@@ -174,6 +198,23 @@ struct TopTrayView: View {
                 })
             }
             .coordinateSpace(name: StripFrameKey.space)
+            .background {
+                PolaroidBodyEtch(
+                    itemCount: items.count,
+                    limit: store.limit,
+                    flashPulse: shutterFlashing
+                )
+                .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if showBodyShutter {
+                    PolaroidShutterButton(action: triggerShutter)
+                        .padding(.trailing, 24)
+                        .padding(.bottom, 22)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
+            }
+            .animation(.easeOut(duration: 0.18), value: showBodyShutter)
             .onPreferenceChange(StripFrameKey.self) { frame in
                 // Keep contentWidth updated from SwiftUI layout while preserving real AppKit scroll offset.
                 let realOffset = model.stripScroller.liveOffset ?? max(0, -frame.minX)
@@ -686,4 +727,210 @@ final class TopHandlePanel: NSPanel {
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+}
+
+// MARK: - Borderless full-body frosted Polaroid etch & interactive shutter
+
+/// Borderless translucent camera body etch integrated directly onto the frosted TopTray glass
+/// (no inner card box, no rainbow stripe). Adapts naturally to light/dark/colored backgrounds,
+/// and cards seamlessly float over it as the strip fills.
+struct PolaroidBodyEtch: View {
+    let itemCount: Int
+    let limit: Int
+    let flashPulse: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    private var strokeTint: Color { scheme == .dark ? Color.white : Color.black }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .trailing) {
+                // Subtle translucent Fresnel flash glass ribs + etched optical lens concentric rings
+                HStack(spacing: 22) {
+                    fresnelFlash
+                    etchedLens
+                }
+                .padding(.trailing, 128)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+
+                // Far right: viewfinder with live frame count + debossed PolaClip spec mark
+                VStack(alignment: .trailing, spacing: 0) {
+                    viewfinder
+                    Spacer(minLength: 6)
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("PolaClip")
+                            .font(.system(size: 12, weight: .heavy, design: .rounded))
+                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.16 : 0.14))
+                        Text(String(format: "I-TYPE · %02d/%02d", itemCount, limit))
+                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                            .tracking(0.8)
+                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.24 : 0.22))
+                    }
+                    .padding(.trailing, 62)
+                }
+                .padding(.top, 16)
+                .padding(.bottom, 18)
+                .padding(.trailing, 22)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+        }
+    }
+
+    private var fresnelFlash: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(flashPulse ? Color.white.opacity(0.75) : strokeTint.opacity(scheme == .dark ? 0.04 : 0.03))
+            HStack(spacing: 2.5) {
+                ForEach(0..<5, id: \.self) { _ in
+                    Capsule()
+                        .fill(scheme == .dark ? Color.white.opacity(flashPulse ? 0.85 : 0.11) : Color.black.opacity(flashPulse ? 0.05 : 0.06))
+                        .frame(width: 1.4)
+                }
+            }
+            .padding(.vertical, 5)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.14 : 0.10), lineWidth: 0.9)
+        }
+        .frame(width: 26, height: 64)
+        .shadow(color: flashPulse ? Color.white.opacity(0.65) : .clear, radius: 14)
+        .animation(.easeOut(duration: 0.14), value: flashPulse)
+    }
+
+    private var etchedLens: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.11 : 0.08), lineWidth: 1.4)
+                .frame(width: 112, height: 112)
+            Circle()
+                .strokeBorder(
+                    strokeTint.opacity(scheme == .dark ? 0.11 : 0.08),
+                    style: StrokeStyle(lineWidth: 0.9, dash: [3, 3])
+                )
+                .background(
+                    Circle().fill(
+                        RadialGradient(
+                            colors: [
+                                Color.white.opacity(scheme == .dark ? 0.08 : 0.26),
+                                strokeTint.opacity(scheme == .dark ? 0.12 : 0.03),
+                                .clear
+                            ],
+                            center: .topLeading, startRadius: 4, endRadius: 44
+                        )
+                    )
+                )
+                .frame(width: 80, height: 80)
+            Circle()
+                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.14 : 0.09), lineWidth: 1)
+                .background(
+                    Circle().fill(
+                        RadialGradient(
+                            colors: [
+                                Color.white.opacity(scheme == .dark ? 0.14 : 0.42),
+                                strokeTint.opacity(scheme == .dark ? 0.18 : 0.05)
+                            ],
+                            center: .topLeading, startRadius: 2, endRadius: 24
+                        )
+                    )
+                )
+                .frame(width: 44, height: 44)
+        }
+    }
+
+    private var viewfinder: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(strokeTint.opacity(scheme == .dark ? 0.22 : 0.06))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.16 : 0.11), lineWidth: 1.1)
+                )
+            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.18 : 0.12), lineWidth: 0.9)
+                .frame(width: 22, height: 22)
+                .overlay {
+                    Text(String(format: "%02d", itemCount))
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.48 : 0.40))
+                }
+        }
+        .frame(width: 38, height: 38)
+    }
+}
+
+/// Large tactile vermilion shutter button shown on the right camera body when space is open.
+struct PolaroidShutterButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+    @State private var pressed = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button {
+            pressed = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+                pressed = false
+                action()
+            }
+        } label: {
+            VStack(spacing: 4) {
+                ZStack {
+                    Circle()
+                        .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.45))
+                        .overlay(
+                            Circle().strokeBorder(
+                                (scheme == .dark ? Color.white : Color.black).opacity(hovering ? 0.22 : 0.11),
+                                lineWidth: 1.1
+                            )
+                        )
+                        .frame(width: 38, height: 38)
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.10), radius: 5, y: 2)
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [Color(red: 1.0, green: 0.48, blue: 0.35), Paper.vermilion, Color(red: 0.85, green: 0.25, blue: 0.12)],
+                                center: .topLeading, startRadius: 2, endRadius: 20
+                            )
+                        )
+                        .frame(width: 26, height: 26)
+                        .scaleEffect(pressed ? 0.88 : (hovering ? 1.05 : 1.0))
+                        .shadow(color: Paper.vermilion.opacity(hovering ? 0.45 : 0.28), radius: hovering ? 6 : 3, y: 1)
+                }
+                Text("截屏")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary.opacity(hovering ? 0.9 : 0.55))
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.spring(response: 0.2, dampingFraction: 0.65), value: hovering)
+        .animation(.spring(response: 0.16, dampingFraction: 0.6), value: pressed)
+        .help("快门截图：自动收起暗盒并呼出系统十字框选截屏，松手即入盒并同步")
+    }
+}
+
+/// Compact vermilion shutter circle shown in the top bar once cards fill the tray.
+struct CompactShutterButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(Color.primary.opacity(hovering ? 0.12 : 0.07))
+                    .frame(width: 20, height: 20)
+                Circle()
+                    .fill(Paper.vermilion)
+                    .frame(width: 11.5, height: 11.5)
+                    .scaleEffect(hovering ? 1.12 : 1.0)
+                    .shadow(color: Paper.vermilion.opacity(hovering ? 0.45 : 0.2), radius: 3)
+            }
+            .frame(width: 22, height: 22)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.14), value: hovering)
+        .help("快门截图：自动收起暗盒并呼出系统框选截屏，松手即入盒并同步")
+    }
 }
