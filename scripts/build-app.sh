@@ -11,7 +11,7 @@ APP="build/PolaClip.app"
 NAME="PolaClip"
 BUNDLE_ID="io.github.ctrixin.polaclip"
 VERSION="1.0.0"
-BUILD_NUMBER="${BUILD_NUMBER:-18}"
+BUILD_NUMBER="${BUILD_NUMBER:-19}"
 GIT_COMMIT="${GIT_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo dev)}"
 ICON="assets/brand/PolaClip.icns"
 

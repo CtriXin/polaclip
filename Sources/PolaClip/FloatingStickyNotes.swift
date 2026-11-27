@@ -10,7 +10,14 @@ import SwiftUI
 final class StickyDropDockController {
     static let shared = StickyDropDockController()
 
-    private static let dockSize = NSSize(width: 392, height: 66)
+    static func preferredDockSize(sideLayout: Bool, trayWidth: CGFloat, screenWidth: CGFloat) -> NSSize {
+        if sideLayout {
+            return NSSize(width: min(350, max(280, screenWidth * 0.28)).rounded(), height: 96)
+        }
+        let targetW = min(540, max(440, (trayWidth * 0.56).rounded()))
+        return NSSize(width: min(targetW, max(320, screenWidth - 40)).rounded(), height: 96)
+    }
+
     private var panel: NSPanel?
     private var dropView: StickyDropDockNSView?
     private var onDropHandler: (() -> Void)?
@@ -25,9 +32,14 @@ final class StickyDropDockController {
     /// Shows the dashed drop dock neatly anchored below `trayFrame` (or beside side drawer).
     func show(below trayFrame: NSRect, sideLayout: Bool, side: EdgeSide, onDrop: @escaping () -> Void) {
         self.onDropHandler = onDrop
+        let screen = NSScreen.screens.first { NSIntersectsRect($0.frame, trayFrame) }
+            ?? NSScreen.main ?? NSScreen.screens[0]
+        let vis = screen.visibleFrame
+        let dockSize = Self.preferredDockSize(sideLayout: sideLayout, trayWidth: trayFrame.width, screenWidth: vis.width)
+
         if panel == nil {
             let p = NSPanel(
-                contentRect: NSRect(origin: .zero, size: Self.dockSize),
+                contentRect: NSRect(origin: .zero, size: dockSize),
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
@@ -42,7 +54,8 @@ final class StickyDropDockController {
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
             p.sharingType = ScreenCaptureProtection.currentSharingType
 
-            let v = StickyDropDockNSView(frame: NSRect(origin: .zero, size: Self.dockSize))
+            let v = StickyDropDockNSView(frame: NSRect(origin: .zero, size: dockSize))
+            v.autoresizingMask = [.width, .height]
             v.onDropAccepted = { [weak self] in
                 guard let self else { return }
                 let handler = self.onDropHandler
@@ -56,20 +69,19 @@ final class StickyDropDockController {
 
         guard let p = panel, let v = dropView else { return }
         v.isTargeted = false
-        let screen = NSScreen.screens.first { NSIntersectsRect($0.frame, trayFrame) }
-            ?? NSScreen.main ?? NSScreen.screens[0]
-        let vis = screen.visibleFrame
+        v.frame = NSRect(origin: .zero, size: dockSize)
+        v.needsDisplay = true
         let targetFrame: NSRect
         if sideLayout {
             let x = side == .left
-                ? min(vis.maxX - Self.dockSize.width - 12, trayFrame.maxX + 12)
-                : max(vis.minX + 12, trayFrame.minX - 12 - Self.dockSize.width)
-            let y = min(max(vis.minY + 18, trayFrame.midY - Self.dockSize.height / 2), vis.maxY - Self.dockSize.height - 18)
-            targetFrame = NSRect(x: x.rounded(), y: y.rounded(), width: Self.dockSize.width, height: Self.dockSize.height)
+                ? min(vis.maxX - dockSize.width - 12, trayFrame.maxX + 12)
+                : max(vis.minX + 12, trayFrame.minX - 12 - dockSize.width)
+            let y = min(max(vis.minY + 18, trayFrame.midY - dockSize.height / 2), vis.maxY - dockSize.height - 18)
+            targetFrame = NSRect(x: x.rounded(), y: y.rounded(), width: dockSize.width, height: dockSize.height)
         } else {
-            let x = min(max(vis.minX + 12, trayFrame.midX - Self.dockSize.width / 2), vis.maxX - Self.dockSize.width - 12)
-            let y = max(vis.minY + 12, trayFrame.minY - 12 - Self.dockSize.height)
-            targetFrame = NSRect(x: x.rounded(), y: y.rounded(), width: Self.dockSize.width, height: Self.dockSize.height)
+            let x = min(max(vis.minX + 12, trayFrame.midX - dockSize.width / 2), vis.maxX - dockSize.width - 12)
+            let y = max(vis.minY + 12, trayFrame.minY - 10 - dockSize.height)
+            targetFrame = NSRect(x: x.rounded(), y: y.rounded(), width: dockSize.width, height: dockSize.height)
         }
 
         let startFrame = targetFrame.offsetBy(dx: 0, dy: 10)
@@ -152,18 +164,30 @@ private final class StickyDropDockNSView: NSView {
         Paper.accentNS.withAlphaComponent(isTargeted ? 0.95 : 0.62).setStroke()
         border.stroke()
 
-        // Centered instruction text
-        let text = (isTargeted
-            ? "✨ 松手即贴 · 置顶成可自由拖动的桌面便利贴"
+        // Two-line centered instruction text for generous drop ergonomics
+        let title = (isTargeted
+            ? "✨ 松手即贴 · 立即生成桌面置顶便利贴"
             : "📌 拖到这里松手 · 贴成桌面置顶便利贴") as NSString
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12.5, weight: isTargeted ? .bold : .semibold),
-            .foregroundColor: isTargeted ? Paper.accentNS : (isDark ? NSColor.white.withAlphaComponent(0.92) : NSColor.labelColor),
+        let subtitle = (isTargeted
+            ? "置顶于所有窗口之上 · 支持自由拖动、右下角缩放与逐行阅后即焚"
+            : "贴到桌面自由拖动与缩放 · 继续往下拖则正常发送到微信 / T3 / 访达") as NSString
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13.5, weight: isTargeted ? .bold : .semibold),
+            .foregroundColor: isTargeted ? Paper.accentNS : (isDark ? NSColor.white.withAlphaComponent(0.94) : NSColor.labelColor),
         ]
-        let sz = text.size(withAttributes: attrs)
-        let tx = (insetRect.minX + (insetRect.width - sz.width) / 2).rounded()
-        let ty = (insetRect.minY + (insetRect.height - sz.height) / 2).rounded()
-        text.draw(at: NSPoint(x: tx, y: ty), withAttributes: attrs)
+        let subAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+            .foregroundColor: isTargeted
+                ? Paper.accentNS.withAlphaComponent(0.82)
+                : (isDark ? NSColor.white.withAlphaComponent(0.56) : NSColor.secondaryLabelColor),
+        ]
+        let tSz = title.size(withAttributes: titleAttrs)
+        let sSz = subtitle.size(withAttributes: subAttrs)
+        let gap: CGFloat = 5
+        let totalH = tSz.height + gap + sSz.height
+        let baseY = (insetRect.minY + (insetRect.height - totalH) / 2).rounded()
+        subtitle.draw(at: NSPoint(x: (insetRect.minX + (insetRect.width - sSz.width) / 2).rounded(), y: baseY), withAttributes: subAttrs)
+        title.draw(at: NSPoint(x: (insetRect.minX + (insetRect.width - tSz.width) / 2).rounded(), y: baseY + sSz.height + gap), withAttributes: titleAttrs)
     }
 }
 
@@ -375,6 +399,23 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
         let needsScroll = idealTotalH > maxScreenH + 2
         return (NSSize(width: targetWidth, height: clampedH), needsScroll)
     }
+    enum StickyCopyBurnOutcome: Equatable {
+        case keep
+        case burnLineOnly
+        case burnWholeCard
+    }
+
+    /// Pure decision rule for sticky burn-after-copy:
+    /// - When `autoBurn` is off → keep.
+    /// - Copying all (`copiedAll`) or copying the last remaining line (`remainingVisibleLines <= 1`) → burn whole card.
+    /// - Copying one line while more lines remain → burn that line only.
+    static func copyBurnOutcome(remainingVisibleLines: Int, copiedAll: Bool, autoBurn: Bool) -> StickyCopyBurnOutcome {
+        guard autoBurn else { return .keep }
+        if copiedAll || remainingVisibleLines <= 1 {
+            return .burnWholeCard
+        }
+        return .burnLineOnly
+    }
 }
 
 /// Borderless Always-On-Top sticky panel that stays visible across apps and moves smoothly when dragged.
@@ -463,11 +504,17 @@ private struct FloatingStickyNoteView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var copiedLineID: Int?
     @State private var copiedAll = false
+    @State private var burningLineIDs: Set<Int> = []
+    @State private var burnedLineIDs: Set<Int> = []
     @State private var burning = false
     @State private var burnProgress: CGFloat = 0
 
     private var lines: [SecretLine] {
         SecretLineParser.parse(item.text ?? "")
+    }
+
+    private var visibleLines: [SecretLine] {
+        lines.filter { !burnedLineIDs.contains($0.id) }
     }
 
     private var headerTitle: String {
@@ -575,9 +622,9 @@ private struct FloatingStickyNoteView: View {
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         if settings.stickyAutoBurnOnCopy {
-                            Text("复制即焚")
+                            Text(lines.count > 1 ? "逐行即焚 · 剩 \(visibleLines.count) 项" : "复制即焚")
                                 .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(Paper.vermilion.opacity(0.85))
+                                .foregroundStyle(Paper.vermilion.opacity(0.88))
                         }
                     }
                     .allowsHitTesting(false)
@@ -652,7 +699,8 @@ private struct FloatingStickyNoteView: View {
     private var textLinesBody: some View {
         ScrollView(.vertical, showsIndicators: initiallyOverflowing) {
             VStack(alignment: .leading, spacing: 5) {
-                ForEach(lines) { line in
+                ForEach(visibleLines) { line in
+                    let isLineBurning = burningLineIDs.contains(line.id)
                     HStack(alignment: .top, spacing: 6) {
                         if let label = line.label {
                             Text(label)
@@ -675,31 +723,48 @@ private struct FloatingStickyNoteView: View {
                         Button {
                             handleTextCopy(line.copyValue, lineID: line.id)
                         } label: {
-                            Text(copiedLineID == line.id ? "✓" : "复制")
+                            Text(isLineBurning ? "🔥" : (copiedLineID == line.id ? "✓" : "复制"))
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(copiedLineID == line.id ? Color.white : Paper.vermilion)
                                 .padding(.horizontal, 7).padding(.vertical, 2.5)
                                 .background(
                                     Capsule().fill(
-                                        copiedLineID == line.id
-                                            ? Color.green
-                                            : Paper.vermilion.opacity(isSecret ? 0.20 : 0.12)
+                                        isLineBurning
+                                            ? Paper.vermilion.opacity(0.32)
+                                            : (copiedLineID == line.id
+                                                ? Color.green
+                                                : Paper.vermilion.opacity(isSecret ? 0.20 : 0.12))
                                     )
                                 )
                                 .fixedSize()
                         }
                         .buttonStyle(.plain)
+                        .disabled(isLineBurning)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(isSecret ? Color.white.opacity(0.055) : Color.black.opacity(scheme == .dark ? 0.18 : 0.04))
+                            .fill(
+                                isLineBurning
+                                    ? Paper.vermilion.opacity(0.28)
+                                    : (isSecret ? Color.white.opacity(0.055) : Color.black.opacity(scheme == .dark ? 0.18 : 0.04))
+                            )
                     )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Paper.vermilion.opacity(isLineBurning ? 0.9 : 0), lineWidth: 1.1)
+                    )
+                    .scaleEffect(isLineBurning ? 0.94 : 1.0)
+                    .offset(y: isLineBurning ? -4 : 0)
+                    .blur(radius: isLineBurning ? 1.8 : 0)
+                    .opacity(isLineBurning ? 0.08 : 1.0)
+                    .animation(.easeIn(duration: 0.28), value: isLineBurning)
                 }
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 8)
+            .animation(.easeOut(duration: 0.20), value: burnedLineIDs)
         }
         .frame(maxHeight: .infinity)
     }
@@ -720,7 +785,13 @@ private struct FloatingStickyNoteView: View {
 
     private func handleTextCopy(_ text: String, lineID: Int) {
         let autoBurn = settings.stickyAutoBurnOnCopy
-        onCopyLine(text, autoBurn)
+        let remainingNow = visibleLines.filter { !burningLineIDs.contains($0.id) }.count
+        let outcome = FloatingStickyNoteManager.copyBurnOutcome(
+            remainingVisibleLines: remainingNow,
+            copiedAll: lineID == -1,
+            autoBurn: autoBurn
+        )
+        onCopyLine(text, outcome == .burnWholeCard)
         if lineID == -1 {
             copiedAll = true
             copiedLineID = nil
@@ -728,9 +799,19 @@ private struct FloatingStickyNoteView: View {
             copiedLineID = lineID
             copiedAll = false
         }
-        if autoBurn {
+        switch outcome {
+        case .burnWholeCard:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { triggerBurn() }
-        } else {
+        case .burnLineOnly:
+            burningLineIDs.insert(lineID)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                burnedLineIDs.insert(lineID)
+                burningLineIDs.remove(lineID)
+                if visibleLines.isEmpty {
+                    triggerBurn()
+                }
+            }
+        case .keep:
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                 if copiedLineID == lineID { copiedLineID = nil }
                 if lineID == -1 { copiedAll = false }

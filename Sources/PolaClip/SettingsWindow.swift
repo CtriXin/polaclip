@@ -768,8 +768,8 @@ struct GeneralTab: View {
                 } message: {
                     Text("仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。")
                 }
-                Toggle("桌面便利贴复制一次后自动阅后即焚", isOn: $settings.stickyAutoBurnOnCopy)
-                Text("把卡片拖进暗盒下方虚线区（或右键）即可贴成可自由拖动的置顶便利贴；默认需手动点 🔥 销毁，开启后点一次复制即自动焚毁。")
+                Toggle("桌面便利贴复制后自动阅后即焚（多行逐行焚毁）", isOn: $settings.stickyAutoBurnOnCopy)
+                Text("把卡片拖进暗盒下方虚线区（或右键）即可贴成置顶便利贴；默认需手动点 🔥 销毁，开启后多行便利贴复制一行即燃毁一行，全部复制完自动销毁整张。")
                     .font(.caption).foregroundStyle(.secondary)
                 if settings.advancedSettingsMode {
                     HistoryLimitControl(settings: settings)

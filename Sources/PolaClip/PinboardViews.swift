@@ -264,21 +264,124 @@ struct SecretLine: Identifiable, Equatable {
 }
 
 enum SecretLineParser {
-    /// Splits a multi-line secret or credential block into copyable lines, intelligently
-    /// extracting `Value` from short `Key: Value` / `Key：Value` / `Key=Value` pairs while
-    /// leaving URLs (`https://...`) and plain lines intact.
+    /// Splits a multi-line secret or credential block into copyable lines, intelligently:
+    /// 1) splitting tab-separated spreadsheet rows (`\t`) and wide multi-space columns,
+    /// 2) peeling embedded URLs (`http://` / `https://` / `ssh://`) onto their own line,
+    /// 3) splitting compact single-line ASCII credential tuples (`user P@ssw0rd!`) into separate lines,
+    /// 4) extracting `Value` from short `Key: Value` / `Key：Value` / `Key=Value` pairs while
+    ///    leaving normal prose paragraphs and URLs intact.
     static func parse(_ text: String) -> [SecretLine] {
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-        let rawLines = normalized
+        let baseLines = normalized
             .components(separatedBy: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        return rawLines.enumerated().map { idx, line in
+        var expanded: [String] = []
+        for raw in baseLines {
+            expanded.append(contentsOf: expandLine(raw))
+        }
+        return expanded.enumerated().map { idx, line in
             if let (k, v) = splitKeyValue(line) {
                 return SecretLine(id: idx, label: k, rawLine: line, copyValue: v)
             }
             return SecretLine(id: idx, label: nil, rawLine: line, copyValue: line)
         }
+    }
+
+    private static func expandLine(_ line: String) -> [String] {
+        // 1) Spreadsheet / table cells separated by TAB (`\t`) always split cleanly.
+        if line.contains("\t") {
+            let cells = line
+                .components(separatedBy: "\t")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            if cells.count > 1 {
+                return cells.flatMap { expandChunk($0) }
+            }
+        }
+        return expandChunk(line)
+    }
+
+    private static func expandChunk(_ chunk: String) -> [String] {
+        let trimmed = chunk.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return [] }
+
+        // Keep explicit `Key: Value` pairs intact unless the chunk also has multi-space columns.
+        if splitKeyValue(trimmed) != nil && !trimmed.contains("  ") {
+            return [trimmed]
+        }
+
+        // Do not shatter Chinese/Markdown prose sentences.
+        let hasProsePunctuation = trimmed.contains { "，。！？；（）【】《》".contains($0) }
+        if hasProsePunctuation {
+            return [trimmed]
+        }
+
+        // 2) Split wide multi-space tabular columns (`  +`) on compact non-prose lines.
+        if trimmed.count <= 260, trimmed.contains("  ") {
+            let cols = trimmed
+                .replacingOccurrences(of: "\\s{2,}", with: "\t", options: .regularExpression)
+                .components(separatedBy: "\t")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            if cols.count > 1 {
+                return cols.flatMap { expandChunk($0) }
+            }
+        }
+
+        // 3) Peel embedded URLs (`http://`, `https://`, `ssh://`) preceded by whitespace onto their own row.
+        if !trimmed.contains("](http"),
+           let urlRange = trimmed.range(of: "\\s+(https?|ssh)://\\S+", options: [.regularExpression, .caseInsensitive]) {
+            let before = String(trimmed[..<urlRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+            let urlAndAfter = String(trimmed[urlRange.lowerBound...]).trimmingCharacters(in: .whitespaces)
+            if !before.isEmpty {
+                let parts = urlAndAfter.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+                let urlToken = String(parts[0])
+                let after = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : ""
+                var out = expandChunk(before)
+                out.append(urlToken)
+                if !after.isEmpty {
+                    out.append(contentsOf: expandChunk(after))
+                }
+                return out
+            }
+        }
+
+        // 4) Split compact 2–3 token ASCII credential tuples (e.g. `username P@ssw0rd!9` or `LDAP user P@ss9!`)
+        //    only when at least one token clearly looks like a high-entropy password/token.
+        if splitKeyValue(trimmed) == nil {
+            let tokens = trimmed.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            if (2...3).contains(tokens.count),
+               tokens.allSatisfy({ isCompactCredentialToken($0) }),
+               tokens.contains(where: { isLikelySecretToken($0) }) {
+                return tokens
+            }
+        }
+
+        return [trimmed]
+    }
+
+    private static func isCompactCredentialToken(_ s: String) -> Bool {
+        guard (2...72).contains(s.count) else { return false }
+        if s.hasSuffix(".") || s.hasSuffix(",") || s.hasSuffix(";") || s.hasSuffix("?") { return false }
+        return s.unicodeScalars.allSatisfy { $0.isASCII && $0.value >= 33 && $0.value <= 126 }
+    }
+
+    private static func isLikelySecretToken(_ s: String) -> Bool {
+        guard s.count >= 7 else { return false }
+        let lower = s.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("ssh://") {
+            return false
+        }
+        var hasLower = false, hasUpper = false, hasDigit = false, hasSymbol = false
+        for ch in s.unicodeScalars {
+            if CharacterSet.lowercaseLetters.contains(ch) { hasLower = true }
+            else if CharacterSet.uppercaseLetters.contains(ch) { hasUpper = true }
+            else if CharacterSet.decimalDigits.contains(ch) { hasDigit = true }
+            else { hasSymbol = true }
+        }
+        let classes = [hasLower, hasUpper, hasDigit, hasSymbol].filter { $0 }.count
+        return classes >= 3 || (s.count >= 12 && hasDigit && (hasLower || hasUpper) && hasSymbol)
     }
 
     private static func splitKeyValue(_ line: String) -> (String, String)? {

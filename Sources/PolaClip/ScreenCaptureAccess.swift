@@ -400,8 +400,8 @@ private struct ScreenCaptureCompanionBarView: View {
                         .font(.system(size: 12.5, weight: .bold))
                         .lineLimit(1)
                 }
-                Text("打开开关后自动实时生效 · 也可点列表左下角「+」选 PolaClip")
-                    .font(.system(size: 10.5))
+                Text("打开即生效 · 新系统若不支持直拖列表，点左下角「+」再把图标拖进选框")
+                    .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
 
@@ -521,11 +521,10 @@ struct DraggableAppBundleTile: NSViewRepresentable {
             downPoint = nil
 
             let resolved = appURL.standardizedFileURL
-            let pbItem = NSPasteboardItem()
-            pbItem.setString(resolved.absoluteString, forType: .fileURL)
-            pbItem.setPropertyList([resolved.path], forType: NSPasteboard.PasteboardType("NSFilenamesPboardType"))
-
-            let dragItem = NSDraggingItem(pasteboardWriter: pbItem)
+            // Pass NSURL directly as the pasteboardWriter so macOS Pasteboard Manager
+            // attaches a security-scoped sandbox file-read extension for sandboxed
+            // System Settings XPC panes and open-panel sheets (identical to Finder).
+            let dragItem = NSDraggingItem(pasteboardWriter: resolved as NSURL)
             let icon = NSWorkspace.shared.icon(forFile: resolved.path)
             icon.size = NSSize(width: 56, height: 56)
             dragItem.setDraggingFrame(NSRect(x: cur.x - 28, y: cur.y - 28, width: 56, height: 56), contents: icon)

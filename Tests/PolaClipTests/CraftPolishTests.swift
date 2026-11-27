@@ -494,5 +494,21 @@ final class ShiftMultiSelectTests: XCTestCase {
         s.stickyAutoBurnOnCopy = true
         XCTAssertTrue(PolaSettings(defaults: suite).stickyAutoBurnOnCopy)
         XCTAssertTrue(SettingsCatalog.search("阅后即焚").contains { $0.toggleKey == .stickyAutoBurnOnCopy })
+
+        // Enlarged drop dock size + per-line burn-after-copy progression.
+        let dockSz = StickyDropDockController.preferredDockSize(sideLayout: false, trayWidth: 1000, screenWidth: 1440)
+        XCTAssertGreaterThanOrEqual(dockSz.width, 500)
+        XCTAssertGreaterThanOrEqual(dockSz.height, 92)
+        XCTAssertEqual(FloatingStickyNoteManager.copyBurnOutcome(remainingVisibleLines: 3, copiedAll: false, autoBurn: false), .keep)
+        XCTAssertEqual(FloatingStickyNoteManager.copyBurnOutcome(remainingVisibleLines: 3, copiedAll: false, autoBurn: true), .burnLineOnly)
+        XCTAssertEqual(FloatingStickyNoteManager.copyBurnOutcome(remainingVisibleLines: 1, copiedAll: false, autoBurn: true), .burnWholeCard)
+        XCTAssertEqual(FloatingStickyNoteManager.copyBurnOutcome(remainingVisibleLines: 3, copiedAll: true, autoBurn: true), .burnWholeCard)
+
+        // Smart auto-line-splitting for spreadsheet/credential rows without breaking normal prose.
+        let tabular = "SVC\talice K9!mP2@xQ7\thttps://portal.example.org/app"
+        let splitLines = SecretLineParser.parse(tabular)
+        XCTAssertEqual(splitLines.map(\.copyValue), ["SVC", "alice", "K9!mP2@xQ7", "https://portal.example.org/app"])
+        let prose = SecretLineParser.parse("这是一段正常中文句子，包含 https://example.com 链接不应被拆散。")
+        XCTAssertEqual(prose.count, 1)
     }
 }

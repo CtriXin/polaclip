@@ -133,8 +133,8 @@ enum SettingsCatalog {
         SettingsSearchItem(
             id: "general.stickyAutoBurn",
             tab: .general,
-            title: "桌面便利贴复制一次后自动阅后即焚",
-            subtitle: "开启后点击置顶便利贴的复制按钮会自动焚毁贴纸；关闭时需手动点 🔥 销毁",
+            title: "桌面便利贴复制后自动阅后即焚（多行逐行焚毁）",
+            subtitle: "开启后多行便利贴复制一行焚毁一行，全部复制完销毁整张；关闭时需手动点 🔥 销毁",
             keywords: "便利贴 置顶 阅后即焚 自动消失 sticky pin burn",
             toggleKey: .stickyAutoBurnOnCopy
         ),

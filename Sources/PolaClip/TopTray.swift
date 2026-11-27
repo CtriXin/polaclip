@@ -810,13 +810,14 @@ struct PolaroidBodyEtch: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .bottomTrailing) {
-                // Subtle translucent Fresnel flash glass ribs (shifted comfortably left) +
-                // large architectural etched lens cleanly separated from the bottom-right mark.
-                HStack(spacing: 32) {
+                // Subtle translucent Fresnel flash glass ribs + oversized architectural etched lens
+                // bleeding ~1/5 past the bottom edge for dramatic Polaroid macro-lens depth.
+                HStack(spacing: 30) {
                     fresnelFlash
                     etchedLens
+                        .offset(y: 26)
                 }
-                .padding(.trailing, 78)
+                .padding(.trailing, 54)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
 
                 // Debossed PolaClip spec mark in the clear bottom-right corner of the strip.
@@ -852,7 +853,7 @@ struct PolaroidBodyEtch: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.15 : 0.11), lineWidth: 1.0)
         }
-        .frame(width: 34, height: 92)
+        .frame(width: 36, height: 104)
         .shadow(color: flashPulse ? Color.white.opacity(0.65) : .clear, radius: 16)
         .animation(.easeOut(duration: 0.14), value: flashPulse)
     }
@@ -860,12 +861,12 @@ struct PolaroidBodyEtch: View {
     private var etchedLens: some View {
         ZStack {
             Circle()
-                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.12 : 0.085), lineWidth: 1.6)
-                .frame(width: 196, height: 196)
+                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.12 : 0.085), lineWidth: 1.7)
+                .frame(width: 256, height: 256)
             Circle()
                 .strokeBorder(
                     strokeTint.opacity(scheme == .dark ? 0.12 : 0.085),
-                    style: StrokeStyle(lineWidth: 1.0, dash: [4, 4])
+                    style: StrokeStyle(lineWidth: 1.05, dash: [4.5, 4.5])
                 )
                 .background(
                     Circle().fill(
@@ -875,13 +876,13 @@ struct PolaroidBodyEtch: View {
                                 strokeTint.opacity(scheme == .dark ? 0.12 : 0.03),
                                 .clear
                             ],
-                            center: .topLeading, startRadius: 6, endRadius: 74
+                            center: .topLeading, startRadius: 8, endRadius: 96
                         )
                     )
                 )
-                .frame(width: 142, height: 142)
+                .frame(width: 186, height: 186)
             Circle()
-                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.15 : 0.10), lineWidth: 1.1)
+                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.15 : 0.10), lineWidth: 1.15)
                 .background(
                     Circle().fill(
                         RadialGradient(
@@ -889,13 +890,13 @@ struct PolaroidBodyEtch: View {
                                 Color.white.opacity(scheme == .dark ? 0.15 : 0.44),
                                 strokeTint.opacity(scheme == .dark ? 0.18 : 0.055)
                             ],
-                            center: .topLeading, startRadius: 3, endRadius: 40
+                            center: .topLeading, startRadius: 4, endRadius: 52
                         )
                     )
                 )
-                .frame(width: 76, height: 76)
+                .frame(width: 100, height: 100)
         }
-        .frame(width: 196, height: 196)
+        .frame(width: 256, height: 256)
     }
 
     private var viewfinder: some View {
