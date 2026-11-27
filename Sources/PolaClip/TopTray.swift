@@ -169,9 +169,9 @@ struct TopTrayView: View {
                             .background(DemoAnchor(key: DemoMode.cardAnchor(idx)))
                             .id(item.id)
                             .opacity(model.presented ? 1 : 0)
-                            .offset(y: model.presented ? 0 : -16)
-                            .scaleEffect(model.presented ? 1 : 0.94, anchor: .top)
-                            .animation(.spring(response: 0.32, dampingFraction: 0.74).delay(Double(min(idx, 10)) * 0.035),
+                            .offset(y: model.presented ? 0 : -6)
+                            .scaleEffect(model.presented ? 1 : 0.98, anchor: .top)
+                            .animation(.spring(response: 0.22, dampingFraction: 0.86).delay(Double(min(idx, 6)) * 0.014),
                                        value: model.presented)
                             .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity),
                                                     removal: .opacity))

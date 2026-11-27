@@ -88,6 +88,7 @@ final class DrawerController {
     private let sync: CrossSync
     private let settings: PolaSettings
     private let panel = DrawerPanel()
+    private let container = NSView()
     private let effect = NSVisualEffectView()
     private var hosting: NSHostingView<DrawerRootView>!
     private let previewPanel = FloatingPanel()
@@ -95,6 +96,7 @@ final class DrawerController {
 
     private(set) var isOpen = false
     private var closing = false
+    private var animGeneration = 0
     private var finalFrame: NSRect = .zero
     private var startFrame: NSRect = .zero
     private var morphTimer: Timer?
@@ -142,6 +144,10 @@ final class DrawerController {
         self.sync = sync
         self.settings = settings
 
+        container.wantsLayer = true
+        container.layer?.masksToBounds = false
+        container.layer?.backgroundColor = NSColor.clear.cgColor
+
         effect.material = .hudWindow
         effect.blendingMode = .behindWindow
         effect.state = .active
@@ -152,7 +158,8 @@ final class DrawerController {
         effect.layer?.borderWidth = 0
         effect.autoresizingMask = [.width, .height]
         setCornerRadius(TrayLayout.cornerRadius)
-        panel.contentView = effect
+        container.addSubview(effect)
+        panel.contentView = container
 
         hosting = NSHostingView(rootView: DrawerRootView(model: model, store: store, sync: sync,
                                                          size: CGSize(width: Self.width, height: 600)))
@@ -325,9 +332,15 @@ final class DrawerController {
     }
 
     private func presentPanel(duration: TimeInterval) {
+        let targetRadius = model.layout == .top ? TrayLayout.cornerRadius : DrawerView.cornerRadius
+        panel.setFrame(finalFrame, display: false)
+        container.frame = NSRect(origin: .zero, size: finalFrame.size)
+        effect.frame = container.bounds
+        setCornerRadius(targetRadius)
         hosting.rootView = rootView(size: finalFrame.size)
         hosting.frame = NSRect(origin: .zero, size: finalFrame.size)
-        apply(progress: 0, opening: true)
+        hosting.alphaValue = 1
+        panel.alphaValue = 1
         panel.orderFrontRegardless()
         // The Settings preview never steals key focus from the sliders.
         if !settingsPreviewMode { panel.makeKey() }
@@ -454,6 +467,7 @@ final class DrawerController {
     private func finishClose() {
         morphTimer?.invalidate()
         morphTimer = nil
+        effect.layer?.removeAllAnimations()
         panel.orderOut(nil)
         isOpen = false
         closing = false
@@ -469,40 +483,123 @@ final class DrawerController {
         onClosed?()
     }
 
-    /// Continuous morph: frame and corner radius interpolate together, with
-    /// a 3% overshoot on opening; content fades in and the cards land 40 ms
-    /// apart.
+    private func collapsedLayerTransform(closing: Bool) -> CATransform3D {
+        if model.layout == .top {
+            let sx: CGFloat = closing ? 0.95 : 0.92
+            let sy: CGFloat = closing ? 0.88 : 0.82
+            let ty: CGFloat = closing ? 14 : 20
+            return CATransform3DTranslate(CATransform3DMakeScale(sx, sy, 1), 0, ty, 0)
+        }
+        let sign: CGFloat = model.side == .left ? -1 : 1
+        let tx: CGFloat = sign * (closing ? 20 : 28)
+        let sx: CGFloat = closing ? 0.94 : 0.90
+        return CATransform3DTranslate(CATransform3DMakeScale(sx, 0.96, 1), tx, 0, 0)
+    }
+
+    private func configureEffectAnchor() {
+        guard let layer = effect.layer else { return }
+        let b = container.bounds
+        let anchor: CGPoint
+        let pos: CGPoint
+        if model.layout == .top {
+            anchor = CGPoint(x: 0.5, y: 1.0)
+            pos = CGPoint(x: b.midX, y: b.maxY)
+        } else if model.side == .left {
+            anchor = CGPoint(x: 0.0, y: 0.5)
+            pos = CGPoint(x: b.minX, y: b.midY)
+        } else {
+            anchor = CGPoint(x: 1.0, y: 0.5)
+            pos = CGPoint(x: b.maxX, y: b.midY)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.anchorPoint = anchor
+        layer.position = pos
+        layer.bounds = b
+        CATransaction.commit()
+    }
+
+    /// Pure GPU Core Animation spring open / crisp ease-in close (120Hz ProMotion smooth):
+    /// `panel.frame` and frosted `maskImage` are set once, never resized per frame.
     private func runMorph(duration: TimeInterval, opening: Bool) {
         morphTimer?.invalidate()
-        let start = CACurrentMediaTime()
-        var presentedSent = false
-        let t = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self else { timer.invalidate(); return }
-                let raw = min(1, (CACurrentMediaTime() - start) / duration)
-                if opening {
-                    self.apply(progress: Self.easeOutBack(raw), opening: true)
-                    if raw >= 0.3 && !presentedSent {
-                        presentedSent = true
-                        self.model.presented = true
-                    }
-                } else {
-                    self.apply(progress: 1 - raw * raw, opening: false)
-                }
-                if raw >= 1 {
-                    timer.invalidate()
-                    self.morphTimer = nil
-                    if opening {
-                        self.apply(progress: 1, opening: true)
-                        self.panel.invalidateShadow()
-                    } else {
-                        self.finishClose()
-                    }
+        morphTimer = nil
+        animGeneration += 1
+        let gen = animGeneration
+        guard let layer = effect.layer else {
+            if opening { model.presented = true } else { finishClose() }
+            return
+        }
+        layer.removeAllAnimations()
+        configureEffectAnchor()
+
+        if opening {
+            let fromTransform = collapsedLayerTransform(closing: false)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.transform = CATransform3DIdentity
+            layer.opacity = 1
+            CATransaction.commit()
+
+            let spring = CASpringAnimation(keyPath: "transform")
+            spring.fromValue = NSValue(caTransform3D: fromTransform)
+            spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            spring.mass = 1.0
+            spring.stiffness = 440
+            spring.damping = 31
+            spring.initialVelocity = 0
+            spring.duration = spring.settlingDuration
+
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.0
+            fade.toValue = 1.0
+            fade.duration = 0.11
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.animGeneration == gen, self.isOpen, !self.closing else { return }
+                    self.panel.invalidateShadow()
                 }
             }
+            layer.add(spring, forKey: "polaOpenTransform")
+            layer.add(fade, forKey: "polaOpenOpacity")
+            CATransaction.commit()
+            model.presented = true
+        } else {
+            let toTransform = collapsedLayerTransform(closing: true)
+            let closeDur = min(0.14, max(0.10, duration))
+
+            let shrink = CABasicAnimation(keyPath: "transform")
+            shrink.fromValue = NSValue(caTransform3D: layer.presentation()?.transform ?? layer.transform)
+            shrink.toValue = NSValue(caTransform3D: toTransform)
+            shrink.duration = closeDur
+            shrink.timingFunction = CAMediaTimingFunction(name: .easeIn)
+
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = layer.presentation()?.opacity ?? layer.opacity
+            fade.toValue = 0.0
+            fade.duration = closeDur
+            fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
+
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.transform = toTransform
+            layer.opacity = 0
+            CATransaction.commit()
+
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.animGeneration == gen else { return }
+                    self.finishClose()
+                }
+            }
+            layer.add(shrink, forKey: "polaCloseTransform")
+            layer.add(fade, forKey: "polaCloseOpacity")
+            CATransaction.commit()
         }
-        RunLoop.main.add(t, forMode: .common)
-        morphTimer = t
     }
 
     /// easeOutBack tuned for a ~3% overshoot.
@@ -513,31 +610,22 @@ final class DrawerController {
     }
 
     private func apply(progress f: Double, opening: Bool) {
-        let a = startFrame, b = finalFrame
-        func lerp(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * CGFloat(f) }
-        var w = lerp(a.width, b.width)
-        let h = lerp(a.height, b.height)
-        w = max(6, w)
-        // Grow away from the edge.
-        let x: CGFloat
-        let y: CGFloat
-        let top = model.layout == .top
-        if top {
-            // Grow down and out from the notch: top edge pinned, centred.
-            x = lerp(a.midX, b.midX) - w / 2
-            y = lerp(a.maxY, b.maxY) - h
-        } else {
-            x = model.side == .left ? lerp(a.minX, b.minX) : lerp(a.maxX, b.maxX) - w
-            y = lerp(a.midY, b.midY) - h / 2
+        let b = finalFrame
+        let targetRadius = model.layout == .top ? TrayLayout.cornerRadius : DrawerView.cornerRadius
+        panel.setFrame(b, display: true)
+        container.frame = NSRect(origin: .zero, size: b.size)
+        effect.frame = container.bounds
+        setCornerRadius(targetRadius)
+        configureEffectAnchor()
+        hosting.frame = NSRect(origin: .zero, size: b.size)
+        hosting.alphaValue = 1
+        if let layer = effect.layer {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.transform = CATransform3DIdentity
+            layer.opacity = Float(min(1, max(0, f)))
+            CATransaction.commit()
         }
-        let frame = NSRect(x: x, y: y, width: w, height: max(20, h)).integral
-        panel.setFrame(frame, display: true)
-        let clamped = min(1, max(0, f))
-        setCornerRadius(top ? min(frame.height / 2, 13 + (TrayLayout.cornerRadius - 13) * CGFloat(clamped))
-                            : 2 + (DrawerView.cornerRadius - 2) * CGFloat(clamped))
-        // Keep the content still on screen while the window reveals it.
-        hosting.frame.origin = NSPoint(x: b.minX - frame.minX, y: b.minY - frame.minY)
-        hosting.alphaValue = CGFloat(min(1, max(0, (clamped - 0.35) / 0.5)))
     }
 
     // MARK: Behaviour while open
