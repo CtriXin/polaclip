@@ -811,13 +811,13 @@ struct PolaroidBodyEtch: View {
         GeometryReader { geo in
             ZStack(alignment: .bottomTrailing) {
                 // Subtle translucent Fresnel flash glass ribs + oversized architectural etched lens
-                // bleeding ~1/5 past the bottom edge for dramatic Polaroid macro-lens depth.
-                HStack(spacing: 30) {
+                // bleeding ~1/5 past the top edge for dramatic Polaroid macro-lens depth.
+                HStack(spacing: 28) {
                     fresnelFlash
                     etchedLens
-                        .offset(y: 26)
+                        .offset(y: -24)
                 }
-                .padding(.trailing, 54)
+                .padding(.trailing, 108)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
 
                 // Debossed PolaClip spec mark in the clear bottom-right corner of the strip.
@@ -862,7 +862,7 @@ struct PolaroidBodyEtch: View {
         ZStack {
             Circle()
                 .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.12 : 0.085), lineWidth: 1.7)
-                .frame(width: 256, height: 256)
+                .frame(width: 264, height: 264)
             Circle()
                 .strokeBorder(
                     strokeTint.opacity(scheme == .dark ? 0.12 : 0.085),
@@ -880,7 +880,7 @@ struct PolaroidBodyEtch: View {
                         )
                     )
                 )
-                .frame(width: 186, height: 186)
+                .frame(width: 192, height: 192)
             Circle()
                 .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.15 : 0.10), lineWidth: 1.15)
                 .background(
@@ -894,9 +894,9 @@ struct PolaroidBodyEtch: View {
                         )
                     )
                 )
-                .frame(width: 100, height: 100)
+                .frame(width: 102, height: 102)
         }
-        .frame(width: 256, height: 256)
+        .frame(width: 264, height: 264)
     }
 
     private var viewfinder: some View {
