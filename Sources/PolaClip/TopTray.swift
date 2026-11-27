@@ -810,17 +810,20 @@ struct PolaroidBodyEtch: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .bottomTrailing) {
-                // Subtle translucent Fresnel flash glass ribs + oversized architectural etched lens
-                // bleeding ~1/5 past the top edge for dramatic Polaroid macro-lens depth.
-                HStack(spacing: 28) {
-                    fresnelFlash
-                    etchedLens
-                        .offset(y: -24)
-                }
-                .padding(.trailing, 108)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                // Keep layout bounds strictly locked to geo.size so the oversized 264pt lens
+                // (drawn in an overlay) never expands the ZStack and pushes bottom-right text off-frame.
+                Color.clear
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .overlay(alignment: .trailing) {
+                        HStack(spacing: 28) {
+                            fresnelFlash
+                            etchedLens
+                                .offset(y: -24)
+                        }
+                        .padding(.trailing, 108)
+                    }
 
-                // Debossed PolaClip spec mark in the clear bottom-right corner of the strip.
+                // Debossed PolaClip spec mark pinned strictly inside the visible bottom-right corner.
                 VStack(alignment: .trailing, spacing: 1) {
                     Text("PolaClip")
                         .font(.system(size: 11.5, weight: .heavy, design: .rounded))
@@ -830,7 +833,7 @@ struct PolaroidBodyEtch: View {
                         .tracking(0.7)
                         .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.24 : 0.22))
                 }
-                .padding(.trailing, 14)
+                .padding(.trailing, 16)
                 .padding(.bottom, 12)
             }
             .frame(width: geo.size.width, height: geo.size.height)
