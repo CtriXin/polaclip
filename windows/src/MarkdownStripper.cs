@@ -21,7 +21,9 @@ namespace PolaClip
             new Regex(@"`[^`\n]+`", RegexOptions.CultureInvariant),
             new Regex(@"!?\[[^\]\n]+\]\([^)\s]+(?:\s+""[^""]*"")?\)", RegexOptions.CultureInvariant),
             new Regex(@"\\[*_`#\[\]()>~|!+\-.{}]", RegexOptions.CultureInvariant),
-            new Regex(@"^[ \t]{0,3}>[ \t]", RegexOptions.Multiline | RegexOptions.CultureInvariant)
+            new Regex(@"^[ \t]{0,3}>[ \t]", RegexOptions.Multiline | RegexOptions.CultureInvariant),
+            new Regex(@"\|[ \t]*:?-{2,}:?[ \t]*\|", RegexOptions.CultureInvariant),
+            new Regex(@"\*\*(?=\S)[^*\n]+?(?:\.\.\.|…)[ \t]*$", RegexOptions.Multiline | RegexOptions.CultureInvariant)
         };
 
         const string Escapable = "\\`*_{}[]()#+-.!>~|<\"'";
@@ -29,6 +31,9 @@ namespace PolaClip
 
         static readonly Regex HorizontalRuleRe = new Regex(@"^[ \t]{0,3}([-*_])([ \t]*\1){2,}[ \t]*$", RegexOptions.CultureInvariant);
         static readonly Regex TableSepRe = new Regex(@"^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(\|[ \t]*:?-{3,}:?[ \t]*)+\|?[ \t]*$", RegexOptions.CultureInvariant);
+        static readonly Regex InlineTableMarkerRe = new Regex(@"\|[ \t]*:?-{2,}:?[ \t]*\|", RegexOptions.CultureInvariant);
+        static readonly Regex InlineTableSepRe = new Regex(@"[ \t]*\|[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)+\|?[ \t]*", RegexOptions.CultureInvariant);
+        static readonly Regex InlineRowBreakRe = new Regex(@"[ \t]*\|\|[ \t]*", RegexOptions.CultureInvariant);
         static readonly Regex QuotePrefixRe = new Regex(@"^[ \t]{0,3}>[ \t]?", RegexOptions.CultureInvariant);
         static readonly Regex HeadingPrefixRe = new Regex(@"^[ \t]{0,3}#{1,6}([ \t]+|$)", RegexOptions.CultureInvariant);
         static readonly Regex HeadingSuffixRe = new Regex(@"[ \t]+#+[ \t]*$", RegexOptions.CultureInvariant);
@@ -49,6 +54,7 @@ namespace PolaClip
             new InlineRule { Pattern = new Regex(@"\[\]\(([^)\s]+)\)", RegexOptions.CultureInvariant), Replacement = "$1" },
             new InlineRule { Pattern = new Regex(@"<((?:https?|mailto):[^>\s]+)>", RegexOptions.CultureInvariant), Replacement = "$1" },
             new InlineRule { Pattern = new Regex(@"\*\*(?=\S)(.+?)(?<=\S)\*\*", RegexOptions.CultureInvariant), Replacement = "$1" },
+            new InlineRule { Pattern = new Regex(@"\*\*(?=\S)([^*\n]+?(?:\.\.\.|…))", RegexOptions.CultureInvariant), Replacement = "$1" },
             new InlineRule { Pattern = new Regex(@"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)", RegexOptions.CultureInvariant), Replacement = "$1" },
             new InlineRule { Pattern = new Regex(@"~~(?=\S)(.+?)(?<=\S)~~", RegexOptions.CultureInvariant), Replacement = "$1" },
             new InlineRule { Pattern = new Regex(@"(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])", RegexOptions.CultureInvariant), Replacement = "$1" },
@@ -144,6 +150,9 @@ namespace PolaClip
                 line = indent + mark + line.Substring(bm.Length);
             }
 
+            if (InlineTableMarkerRe.IsMatch(line))
+                line = StripInlineTable(line);
+
             string t = line.Trim(' ', '\t');
             if (t.Length > 1 && t[0] == '|' && t[t.Length - 1] == '|')
             {
@@ -154,6 +163,47 @@ namespace PolaClip
             }
 
             return StripInline(line);
+        }
+
+        static string StripInlineTable(string line)
+        {
+            string s = InlineTableSepRe.Replace(line, "\n");
+            s = InlineRowBreakRe.Replace(s, "\n");
+            string[] segs = s.Split('\n');
+            var rows = new List<string>();
+            for (int i = 0; i < segs.Length; i++)
+            {
+                string t = segs[i].Trim(' ', '\t');
+                if (t.Length == 0) continue;
+                int firstPipe = t.IndexOf('|');
+                if (firstPipe < 0) { rows.Add(t); continue; }
+                if (i == 0 && firstPipe > 0 && t[t.Length - 1] == '|')
+                {
+                    string prefix = t.Substring(0, firstPipe).Trim(' ', '\t');
+                    string body = t.Substring(firstPipe + 1, t.Length - firstPipe - 2);
+                    string joined = JoinNonEmptyCells(body);
+                    if (prefix.Length > 0) rows.Add(prefix);
+                    if (joined.Length > 0) rows.Add(joined);
+                }
+                else
+                {
+                    string joined = JoinNonEmptyCells(t.Trim('|', ' ', '\t'));
+                    if (joined.Length > 0) rows.Add(joined);
+                }
+            }
+            return string.Join("\n", rows.ToArray());
+        }
+
+        static string JoinNonEmptyCells(string raw)
+        {
+            string[] parts = raw.Split('|');
+            var cells = new List<string>();
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string c = parts[i].Trim(' ', '\t');
+                if (c.Length > 0) cells.Add(c);
+            }
+            return string.Join("  ", cells.ToArray());
         }
 
         public static string StripInline(string line)

@@ -18,6 +18,8 @@ struct TopTrayView: View {
     @State private var strip = StripMetrics()
     @State private var hoveringStrip = false
     @State private var thumbDragStart: CGFloat?
+    @State private var scrollBarPulse = false
+    @State private var scrollFadeTask: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -158,11 +160,24 @@ struct TopTrayView: View {
                 .background(GeometryReader { g in
                     Color.clear.preference(key: StripFrameKey.self, value: g.frame(in: .named(StripFrameKey.space)))
                 })
-                .background(EnclosingScrollViewFinder { model.stripScroller.scrollView = $0 })
+                .background(EnclosingScrollViewFinder { sv in
+                    model.stripScroller.onMetricsChange = { offset, contentW, visibleW in
+                        let next = StripMetrics(
+                            offset: max(0, offset),
+                            contentWidth: max(contentW, Self.stripContentWidth(itemCount: model.visibleItems(store).count + (model.shelf.groupName != nil ? 1 : 0), cardWidth: cardSize.width)),
+                            visibleWidth: visibleW > 0 ? visibleW : size.width
+                        )
+                        if abs(next.offset - strip.offset) > 0.5 { pulseScrollBar() }
+                        if next != strip { strip = next }
+                    }
+                    model.stripScroller.attach(sv)
+                })
             }
             .coordinateSpace(name: StripFrameKey.space)
             .onPreferenceChange(StripFrameKey.self) { frame in
-                let m = StripMetrics(offset: max(0, -frame.minX), contentWidth: frame.width, visibleWidth: size.width)
+                // Keep contentWidth updated from SwiftUI layout while preserving real AppKit scroll offset.
+                let realOffset = model.stripScroller.liveOffset ?? max(0, -frame.minX)
+                let m = StripMetrics(offset: realOffset, contentWidth: frame.width, visibleWidth: size.width)
                 if m != strip { strip = m }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
@@ -186,10 +201,10 @@ struct TopTrayView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
             }
-            .overlay(alignment: .bottom) { scrollIndicator(metrics: effectiveStrip, alwaysVisible: mouseControls) }
+            .overlay(alignment: .bottom) { scrollIndicator(metrics: effectiveStrip) }
             .overlay(alignment: .bottom) {
                 if model.multiSelectedIDs.isEmpty && !items.isEmpty {
-                    let hideForScroll = effectiveStrip.overflows && (mouseControls || hoveringStrip || thumbDragStart != nil)
+                    let hideForScroll = effectiveStrip.overflows && (hoveringStrip || thumbDragStart != nil || scrollBarPulse)
                     Text("⌘ 点击多选 · ⇧ 连选 · 拖出可直接发多张")
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(.tertiary)
@@ -202,6 +217,7 @@ struct TopTrayView: View {
             .animation(.easeOut(duration: 0.16), value: effectiveStrip.canPageBack)
             .animation(.easeOut(duration: 0.16), value: effectiveStrip.canPageForward)
             .onHover { hoveringStrip = $0 }
+            .onDisappear { scrollFadeTask?.cancel(); scrollFadeTask = nil }
             .onChange(of: model.selectedID) { _, id in
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
@@ -212,33 +228,47 @@ struct TopTrayView: View {
 }
 
 extension TopTrayView {
+    fileprivate func pulseScrollBar() {
+        scrollBarPulse = true
+        scrollFadeTask?.cancel()
+        scrollFadeTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_100_000_000)
+            guard !Task.isCancelled else { return }
+            scrollBarPulse = false
+        }
+    }
+
     /// ‹ / ›: about 75% of the visible strip (3–4 prints), animated.
     fileprivate func page(_ direction: Int, items: [ClipItem], metrics: StripMetrics, proxy: ScrollViewProxy) {
-        if model.stripScroller.page(direction) { return }
+        if model.stripScroller.page(direction) {
+            pulseScrollBar()
+            return
+        }
         // Fallback without the AppKit scroll view: jump by whole cards.
         guard !items.isEmpty else { return }
         let target = StripScroller.pagedOffset(from: metrics.offset, direction: direction, metrics: metrics)
         let pitch = cardSize.width + 18
         let idx = min(max(0, Int((target / pitch).rounded())), items.count - 1)
+        pulseScrollBar()
         withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(items[idx].id, anchor: .leading) }
     }
 
-    /// A draggable capsule at the bottom of the strip that shows where you are.
-    /// Always visible and easier to grab on mouse-only Macs (e.g. Mac mini without a trackpad);
-    /// hover-revealed slim bar on trackpad Macs.
-    @ViewBuilder fileprivate func scrollIndicator(metrics: StripMetrics, alwaysVisible: Bool) -> some View {
+    /// A slim draggable capsule at the bottom of the strip. Auto-hides at rest on all Macs
+    /// (never forced permanent by macOS `AppleShowScrollBars = Always`) and smoothly reveals on hover or scroll.
+    @ViewBuilder fileprivate func scrollIndicator(metrics: StripMetrics) -> some View {
         if metrics.overflows {
-            let showBar = alwaysVisible || hoveringStrip || thumbDragStart != nil
-            let barHeight: CGFloat = thumbDragStart != nil ? (alwaysVisible ? 7 : 5) : (alwaysVisible ? 6 : 3.5)
+            let showBar = hoveringStrip || thumbDragStart != nil || scrollBarPulse
+            let barHeight: CGFloat = thumbDragStart != nil ? 5 : 3.5
             GeometryReader { g in
                 let track = max(1, g.size.width)
                 let thumb = metrics.thumbWidth(track: track)
                 let x = metrics.thumbOffset(track: track)
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(alwaysVisible ? 0.11 : 0.06))
-                    Capsule().fill(Color.primary.opacity(thumbDragStart != nil ? 0.55 : (alwaysVisible ? 0.40 : 0.28)))
+                    Capsule().fill(Color.primary.opacity(0.07))
+                    Capsule().fill(Color.primary.opacity(thumbDragStart != nil ? 0.52 : 0.32))
                         .frame(width: thumb)
                         .offset(x: x)
+                        .animation(thumbDragStart == nil ? .easeOut(duration: 0.16) : nil, value: x)
                         .gesture(DragGesture(minimumDistance: 0)
                             .onChanged { v in
                                 let start = thumbDragStart ?? metrics.offset
@@ -257,6 +287,7 @@ extension TopTrayView {
             .padding(.bottom, 3)
             .opacity(showBar ? 1 : 0)
             .animation(.easeOut(duration: 0.18), value: showBar)
+            .allowsHitTesting(showBar)
             .help("拖动滚动条横向浏览 · 鼠标滚轮也可左右翻看")
         }
     }
@@ -299,10 +330,45 @@ struct StripMetrics: Equatable {
 @MainActor
 final class StripScroller {
     weak var scrollView: NSScrollView?
+    /// Called with `(offset, contentWidth, visibleWidth)` whenever AppKit's clip view scrolls.
+    var onMetricsChange: ((CGFloat, CGFloat, CGFloat) -> Void)?
+    private var boundsObserver: NSObjectProtocol?
+    private weak var observedClipView: NSClipView?
     /// Where an in-flight animation is heading, so quick wheel ticks add up
     /// instead of restarting from wherever the animation happens to be.
     private var target: CGFloat?
     private var settlesAt: TimeInterval = 0
+
+    var liveOffset: CGFloat? {
+        guard let sv = scrollView else { return nil }
+        return max(0, sv.contentView.bounds.origin.x)
+    }
+
+    func attach(_ sv: NSScrollView?) {
+        scrollView = sv
+        let clip = sv?.contentView
+        if clip !== observedClipView {
+            if let obs = boundsObserver { NotificationCenter.default.removeObserver(obs); boundsObserver = nil }
+            observedClipView = clip
+            if let clip {
+                clip.postsBoundsChangedNotifications = true
+                boundsObserver = NotificationCenter.default.addObserver(
+                    forName: NSView.boundsDidChangeNotification, object: clip, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.emitMetrics() }
+                }
+            }
+        }
+        emitMetrics()
+    }
+
+    private func emitMetrics(overrideOffset: CGFloat? = nil) {
+        guard let sv = scrollView else { return }
+        let visible = sv.contentView.bounds.width
+        let content = sv.documentView?.frame.width ?? 0
+        let offset = overrideOffset ?? max(0, sv.contentView.bounds.origin.x)
+        onMetricsChange?(offset, content, visible)
+    }
 
     /// One page = 75% of the visible strip.
     nonisolated static let pageFraction: CGFloat = 0.75
@@ -369,17 +435,22 @@ final class StripScroller {
             target = nil
             clip.setBoundsOrigin(origin)
             sv.reflectScrolledClipView(clip)
+            emitMetrics(overrideOffset: goal)
             return
         }
         target = goal
         settlesAt = ProcessInfo.processInfo.systemUptime + duration
+        emitMetrics(overrideOffset: goal)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = duration
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             ctx.allowsImplicitAnimation = true
             clip.animator().setBoundsOrigin(origin)
         } completionHandler: {
-            MainActor.assumeIsolated { sv.reflectScrolledClipView(clip) }
+            MainActor.assumeIsolated {
+                sv.reflectScrolledClipView(clip)
+                self.emitMetrics()
+            }
         }
     }
 }

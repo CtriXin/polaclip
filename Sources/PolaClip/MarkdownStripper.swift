@@ -18,6 +18,8 @@ enum MarkdownStripper {
         #"!?\[[^\]\n]+\]\([^)\s]+(?:\s+"[^"]*")?\)"#, // [label](url)
         #"\\[*_`#\[\]()>~|!+\-.{}]"#,               // \* \_ \` escapes
         #"(?m)^[ \t]{0,3}>[ \t]"#,                  // > quote
+        #"\|[ \t]*:?-{2,}:?[ \t]*\|"#,              // |---|---| table separator (standalone or inline)
+        #"\*\*(?=\S)[^*\n]+?(?:\.\.\.|…)[ \t]*$"#,  // truncated unclosed **bold...
     ].map { try! NSRegularExpression(pattern: $0) }
 
     /// True when `text` carries Markdown formatting worth stripping. Plain
@@ -89,6 +91,10 @@ enum MarkdownStripper {
             let mark = box == nil ? "• " : (box == " " ? "☐ " : "☑ ")
             line = indent + mark + line[m.range(in: line).upperBound...]
         }
+        // Inline flattened Markdown tables (e.g. "自查：| 要素 | 状态 | |---|---| | CPA | ✅ || 预算 | ✅ |")
+        if line.range(of: #"\|[ \t]*:?-{2,}:?[ \t]*\|"#, options: .regularExpression) != nil {
+            line = stripInlineTable(line)
+        }
         // Table row: | a | b | → a  b
         let t = line.trimmingCharacters(in: .whitespaces)
         if t.hasPrefix("|") && t.hasSuffix("|") && t.count > 1 {
@@ -97,6 +103,32 @@ enum MarkdownStripper {
             line = cells.joined(separator: "  ")
         }
         return stripInline(line)
+    }
+
+    private static func stripInlineTable(_ line: String) -> String {
+        var s = line.replacingOccurrences(
+            of: #"[ \t]*\|[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)+\|?[ \t]*"#,
+            with: "\n",
+            options: .regularExpression
+        )
+        s = s.replacingOccurrences(of: #"[ \t]*\|\|[ \t]*"#, with: "\n", options: .regularExpression)
+        return s.components(separatedBy: "\n").enumerated().map { index, seg -> String in
+            let t = seg.trimmingCharacters(in: .whitespaces)
+            guard t.contains("|") else { return t }
+            if index == 0, let firstPipe = t.firstIndex(of: "|"), firstPipe > t.startIndex, t.hasSuffix("|") {
+                let prefix = String(t[..<firstPipe]).trimmingCharacters(in: .whitespaces)
+                let body = String(t[t.index(after: firstPipe)..<t.index(before: t.endIndex)])
+                let cells = body.split(separator: "|", omittingEmptySubsequences: false)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+                return prefix.isEmpty ? cells.joined(separator: "  ") : prefix + "\n" + cells.joined(separator: "  ")
+            }
+            let inner = t.trimmingCharacters(in: CharacterSet(charactersIn: "| "))
+            let cells = inner.split(separator: "|", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            return cells.joined(separator: "  ")
+        }.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     /// Inline markup: code spans are kept verbatim, everything else unwrapped.
@@ -141,6 +173,7 @@ enum MarkdownStripper {
         (#"\[\]\(([^)\s]+)\)"#, "$1"),                              // [](url) → url
         (#"<((?:https?|mailto):[^>\s]+)>"#, "$1"),                  // <https://…>
         (#"\*\*(?=\S)(.+?)(?<=\S)\*\*"#, "$1"),                      // **bold**
+        (#"\*\*(?=\S)([^*\n]+?(?:\.\.\.|…))"#, "$1"),               // truncated unclosed **bold...
         (#"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)"#, "$1"),             // __bold__
         (#"~~(?=\S)(.+?)(?<=\S)~~"#, "$1"),                          // ~~strike~~
         (#"(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])"#, "$1"), // *italic*

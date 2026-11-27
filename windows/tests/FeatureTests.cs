@@ -40,6 +40,11 @@ static class FeatureTests
         Check(clean.Contains("int x = 1;") && !clean.Contains("```"), "Markdown: unwraps code fences keeping code body");
         Check(clean.Contains("A  B") && clean.Contains("1  2") && !clean.Contains("|---|"), "Markdown: simplifies tables and drops separator row");
         Check(clean.Contains("Escaped *star*"), "Markdown: restores backslash-escaped punctuation");
+        string inlineTbl = "要素自查：| 要素 | 状态 | |---|---| | CPA ≤ 45 | ✅ > 45 复盘 || 预算 | 6 万 |";
+        Check(MarkdownStripper.LooksLikeMarkdown(inlineTbl), "Markdown: detects inline flattened table");
+        string cleanTbl = MarkdownStripper.Strip(inlineTbl);
+        Check(!cleanTbl.Contains("|---|") && cleanTbl.Contains("要素  状态") && cleanTbl.Contains("CPA ≤ 45  ✅ > 45 复盘") && cleanTbl.Contains("预算  6 万"), "Markdown: cleans inline flattened table preserving > operator");
+        Check(MarkdownStripper.LooksLikeMarkdown("3. **同步进度...") && MarkdownStripper.Strip("3. **同步进度...") == "3. 同步进度...", "Markdown: detects and strips truncated bold");
     }
 
     static void PinboardTests()

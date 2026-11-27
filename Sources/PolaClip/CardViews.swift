@@ -133,13 +133,8 @@ struct PolaroidCardView: View {
     private var ink: Color { scheme == .dark ? Paper.inkDark : Paper.inkLight }
     private var compact: Bool { width < 200 }
 
-    /// A natural ±1.6°, alternating and slightly varied per card; straight on hover.
-    private var tilt: Double {
-        if hovering || model.selectedID == item.id { return 0 }
-        let base = index.isMultiple(of: 2) ? -1.6 : 1.6
-        let wobble = Double(abs(item.id.hashValue) % 5) / 10.0 - 0.2
-        return base * (1 - abs(wobble) * 0.5)
-    }
+    /// Upright 0° Polaroid alignment so dense text/UI screenshots stay razor-sharp.
+    private var tilt: Double { 0 }
     private var effectiveSecret: Bool { item.isEffectiveSecret }
     private var isMultiSelected: Bool { model.multiSelectedIDs.contains(item.id) }
     private var revealed: Bool { model.revealedID == item.id }

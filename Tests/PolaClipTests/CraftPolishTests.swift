@@ -65,6 +65,14 @@ final class MarkdownStripperTests: XCTestCase {
     func testTables() {
         let md = "| 名称 | 值 |\n|---|---|\n| a | **1** |"
         XCTAssertEqual(strip(md), "名称  值\na  1")
+        let inlineTbl = "要素自查：| 要素 | 状态 | |---|---| | CPA ≤ 45 | ✅ > 45 复盘 || 预算 | 6 万 |"
+        XCTAssertTrue(MarkdownStripper.looksLikeMarkdown(inlineTbl))
+        let cleanTbl = strip(inlineTbl)
+        XCTAssertFalse(cleanTbl.contains("|---|"))
+        XCTAssertTrue(cleanTbl.contains("要素  状态") && cleanTbl.contains("CPA ≤ 45  ✅ > 45 复盘") && cleanTbl.contains("预算  6 万"))
+        let trunc = "3. **同步进度..."
+        XCTAssertTrue(MarkdownStripper.looksLikeMarkdown(trunc))
+        XCTAssertEqual(strip(trunc), "3. 同步进度...")
     }
 
     func testPlainTextUntouched() {
