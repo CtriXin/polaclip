@@ -473,6 +473,21 @@ final class ShiftMultiSelectTests: XCTestCase {
         XCTAssertEqual(sz.width, 348)
         XCTAssertGreaterThanOrEqual(sz.height, 148)
 
+        // Wrapped multi-line paragraph should widen and grow tall enough to display without scrolling.
+        let paragraph = "### Build 17 发布中\n- 已委托 Codex 执行测试、提交、Universal 签名公证、部署两台 Mini 及推送下载源（不触碰本机 MBP，发布完成后可直接点击右上角实测应用内自更新）：https://polaclip.evilsngx.ccwu.cc/downloads/updates.json"
+        let wrappedItem = ClipItem(kind: .text, text: paragraph, imageURL: nil, sender: sender, isRemote: false, contentHash: "t2")
+        let wrapped = FloatingStickyNoteManager.idealLayout(for: wrappedItem, screenVisibleSize: NSSize(width: 1440, height: 900))
+        XCTAssertGreaterThan(wrapped.size.width, 348)
+        XCTAssertGreaterThan(wrapped.size.height, 220)
+        XCTAssertFalse(wrapped.needsScroll)
+
+        // Very long essay should cap cleanly below 75% of screen height and enable scrolling.
+        let essay = Array(repeating: "这是一段非常长的测试文本用于验证超长文章会自动限高并开启滚动条显示完整内容。", count: 40).joined(separator: "\n")
+        let essayItem = ClipItem(kind: .text, text: essay, imageURL: nil, sender: sender, isRemote: false, contentHash: "t3")
+        let essayLayout = FloatingStickyNoteManager.idealLayout(for: essayItem, screenVisibleSize: NSSize(width: 1440, height: 900))
+        XCTAssertLessThanOrEqual(essayLayout.size.height, 680)
+        XCTAssertTrue(essayLayout.needsScroll)
+
         let suite = UserDefaults(suiteName: "polaclip.test.sticky.\(UUID().uuidString)")!
         let s = PolaSettings(defaults: suite)
         XCTAssertFalse(s.stickyAutoBurnOnCopy)

@@ -201,11 +201,17 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
     func pin(_ item: ClipItem, near anchorPoint: CGPoint? = nil) -> UUID {
         let noteID = UUID()
         let isSecret = item.isEffectiveSecret
-        let size = Self.idealSize(for: item)
+        let pt = anchorPoint ?? NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(pt, $0.frame, false) }
+            ?? NSScreen.main ?? NSScreen.screens[0]
+        let vis = screen.visibleFrame
+        let layout = Self.idealLayout(for: item, screenVisibleSize: vis.size)
+        let size = layout.size
 
         let view = FloatingStickyNoteView(
             item: item,
             isSecret: isSecret,
+            initiallyOverflowing: layout.needsScroll,
             onCopyLine: { [weak self] text, burnAfter in
                 if isSecret {
                     ClipboardWatcher.copyConcealedSecret(text)
@@ -230,7 +236,7 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
                 self?.remove(id: noteID)
             }
         )
-        .frame(width: size.width, height: size.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .polaTint()
 
         let hc = NSHostingController(rootView: view)
@@ -240,15 +246,14 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
         p.delegate = self
         p.sharingType = ScreenCaptureProtection.currentSharingType
         p.contentViewController = hc
-        p.minSize = size
-        p.maxSize = size
+        p.minSize = NSSize(width: 260, height: 140)
+        p.maxSize = NSSize(
+            width: max(size.width, min(860, vis.width - 32)),
+            height: max(size.height, min(860, vis.height - 32))
+        )
         p.setContentSize(size)
 
         // Position neatly near drop point (or cascaded near upper-right of active screen).
-        let pt = anchorPoint ?? NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(pt, $0.frame, false) }
-            ?? NSScreen.main ?? NSScreen.screens[0]
-        let vis = screen.visibleFrame
         let offset = CGFloat(cascadeIndex % 6) * 24
         cascadeIndex += 1
         let rawX = anchorPoint != nil ? (pt.x - size.width / 2) : (vis.maxX - size.width - 36 - offset)
@@ -301,25 +306,74 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Computes a comfortable floating sticky size including transparent shadow padding (`28 × 28`).
+    /// Computes a comfortable floating sticky size including transparent shadow padding (`28 × 28`),
+    /// measuring actual wrapped text bounds so non-essay notes display completely without scrolling.
     static func idealSize(for item: ClipItem) -> NSSize {
+        let vis = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
+        return idealLayout(for: item, screenVisibleSize: vis).size
+    }
+
+    static func idealLayout(for item: ClipItem, screenVisibleSize: NSSize) -> (size: NSSize, needsScroll: Bool) {
+        let maxScreenW = max(380, min(520, (screenVisibleSize.width * 0.40).rounded()))
+        let maxScreenH = max(420, min(680, (screenVisibleSize.height * 0.72).rounded()))
+
         if item.kind == .image {
-            let maxW: CGFloat = 330
-            let maxH: CGFloat = 280
+            let maxW = min(460, maxScreenW - 28)
+            let maxH = min(420, maxScreenH - 88)
             let img = item.imageSize
             if img.width > 0 && img.height > 0 {
                 let scale = min(maxW / img.width, maxH / img.height, 1.0)
-                let w = max(210, (img.width * scale).rounded())
-                let h = max(140, (img.height * scale).rounded())
-                return NSSize(width: w + 28, height: h + 68)
+                let w = max(240, (img.width * scale).rounded())
+                let h = max(160, (img.height * scale).rounded())
+                return (NSSize(width: w + 28, height: h + 88), false)
             }
-            return NSSize(width: 310, height: 260)
+            return (NSSize(width: 340, height: 280), false)
         }
+
         let lines = SecretLineParser.parse(item.text ?? "")
-        let rowCount = max(1, min(lines.count, 6))
-        let contentH = CGFloat(rowCount) * 34 + (lines.count > 6 ? 14 : 0)
-        let totalH = min(340, max(148, contentH + 104))
-        return NSSize(width: 348, height: totalH)
+        let bodyFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .medium)
+        let labelFont = NSFont.systemFont(ofSize: 9.5, weight: .semibold)
+        let bodyAttrs: [NSAttributedString.Key: Any] = [.font: bodyFont]
+        let labelAttrs: [NSAttributedString.Key: Any] = [.font: labelFont]
+
+        // Choose compact width (348pt) for short snippets, expanding up to ~468pt for wrapped paragraphs/code.
+        var maxSingleLineNeeded: CGFloat = 0
+        for line in lines {
+            let display = line.label != nil ? line.copyValue : line.rawLine
+            let textW = (display as NSString).size(withAttributes: bodyAttrs).width
+            let labelW = line.label.map { ($0 as NSString).size(withAttributes: labelAttrs).width + 18 } ?? 0
+            maxSingleLineNeeded = max(maxSingleLineNeeded, textW + labelW + 124)
+        }
+        let targetWidth: CGFloat
+        if maxSingleLineNeeded <= 348 {
+            targetWidth = 348
+        } else {
+            targetWidth = min(min(468, maxScreenW), ceil(maxSingleLineNeeded / 12) * 12)
+        }
+
+        // Measure actual wrapped height of every row at targetWidth (with CJK/Latin line-height margin).
+        var rowsTotalH: CGFloat = 0
+        for line in lines {
+            let display = line.label != nil ? line.copyValue : line.rawLine
+            let labelExtra = line.label.map { ($0 as NSString).size(withAttributes: labelAttrs).width + 18 } ?? 0
+            // 28 outer shadow + 18 list horiz padding + 16 row horiz padding + 54 copy pill & gap
+            let textColW = max(140, targetWidth - 116 - labelExtra)
+            let rect = (display as NSString).boundingRect(
+                with: NSSize(width: textColW, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: bodyAttrs
+            )
+            // SwiftUI monospaced mixed CJK/Latin text is slightly taller than raw NSAttributedString metrics.
+            let textH = max(16, ceil(rect.height * 1.18) + 4)
+            let rowH = max(28, textH + 10)
+            rowsTotalH += rowH
+        }
+        let interRowGaps = CGFloat(max(0, lines.count - 1)) * 5
+        // Chrome: 28 shadow + 38 header + 1 divider + 16 list vert padding + 26 footer + 10 cushion = 119
+        let idealTotalH = ceil(rowsTotalH + interRowGaps + 119)
+        let clampedH = min(maxScreenH, max(148, idealTotalH))
+        let needsScroll = idealTotalH > maxScreenH + 2
+        return (NSSize(width: targetWidth, height: clampedH), needsScroll)
     }
 }
 
@@ -359,11 +413,47 @@ private struct StickyWindowDragArea: NSViewRepresentable {
     }
 }
 
+/// Bottom-right corner drag handle that resizes the sticky panel while keeping its top-left corner anchored.
+private struct StickyWindowResizeHandle: NSViewRepresentable {
+    func makeNSView(context: Context) -> ResizeGripView { ResizeGripView() }
+    func updateNSView(_ nsView: ResizeGripView, context: Context) {}
+
+    final class ResizeGripView: NSView {
+        private var dragStartMouse: NSPoint = .zero
+        private var dragStartFrame: NSRect = .zero
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .crosshair)
+        }
+        override func mouseDown(with event: NSEvent) {
+            guard let w = window else { return }
+            dragStartMouse = NSEvent.mouseLocation
+            dragStartFrame = w.frame
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard let w = window else { return }
+            let cur = NSEvent.mouseLocation
+            let dx = cur.x - dragStartMouse.x
+            let dy = dragStartMouse.y - cur.y // dragging down increases height
+            let minS = w.minSize
+            let maxS = w.maxSize
+            let newW = min(max(minS.width, dragStartFrame.width + dx), maxS.width).rounded()
+            let newH = min(max(minS.height, dragStartFrame.height + dy), maxS.height).rounded()
+            // Anchor top-left corner: maxY stays fixed, so origin.y shifts by (oldH - newH)
+            let newOriginY = dragStartFrame.maxY - newH
+            w.setFrame(NSRect(x: dragStartFrame.origin.x, y: newOriginY, width: newW, height: newH), display: true)
+        }
+    }
+}
+
 // MARK: - Sticky Note View with Ember Burn-After-Reading Animation
 
 private struct FloatingStickyNoteView: View {
     let item: ClipItem
     let isSecret: Bool
+    let initiallyOverflowing: Bool
     let onCopyLine: (String, Bool) -> Void
     let onCopyImage: (Bool) -> Void
     let onOCR: (() -> Void)?
@@ -476,21 +566,36 @@ private struct FloatingStickyNoteView: View {
                     textLinesBody
                 }
 
-                // Subtle footer
+                // Subtle footer + bottom-right resize grip
                 HStack(spacing: 4) {
-                    Text(isSecret ? "密文复制不入「最近」· 拖顶部/底部可移动" : "拖顶部/底部可自由移动 · 置顶显示")
-                        .font(.system(size: 9))
-                        .foregroundStyle(cardSecondary)
-                    Spacer()
-                    if settings.stickyAutoBurnOnCopy {
-                        Text("复制即焚")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(Paper.vermilion.opacity(0.85))
+                    HStack(spacing: 4) {
+                        Text(isSecret ? "密文复制不入「最近」· 拖顶部/底部可移动" : "拖顶部/底部移动 · 右下角可调大小")
+                            .font(.system(size: 9))
+                            .foregroundStyle(cardSecondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if settings.stickyAutoBurnOnCopy {
+                            Text("复制即焚")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(Paper.vermilion.opacity(0.85))
+                        }
                     }
+                    .allowsHitTesting(false)
+
+                    // Subtle diagonal resize grip in the bottom-right corner
+                    ZStack {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(cardSecondary.opacity(0.75))
+                            .allowsHitTesting(false)
+                        StickyWindowResizeHandle()
+                    }
+                    .frame(width: 16, height: 14)
+                    .help("拖动可自由调整便利贴大小")
                 }
-                .allowsHitTesting(false)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5)
+                .padding(.leading, 11)
+                .padding(.trailing, 5)
+                .padding(.vertical, 4)
                 .background(StickyWindowDragArea())
             }
             .background(
@@ -545,10 +650,10 @@ private struct FloatingStickyNoteView: View {
     }
 
     private var textLinesBody: some View {
-        ScrollView(.vertical, showsIndicators: lines.count > 5) {
+        ScrollView(.vertical, showsIndicators: initiallyOverflowing) {
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(lines) { line in
-                    HStack(alignment: .center, spacing: 6) {
+                    HStack(alignment: .top, spacing: 6) {
                         if let label = line.label {
                             Text(label)
                                 .font(.system(size: 9.5, weight: .semibold))
@@ -559,11 +664,13 @@ private struct FloatingStickyNoteView: View {
                                         .fill(isSecret ? Color.white.opacity(0.08) : Color.primary.opacity(0.06))
                                 )
                                 .fixedSize()
+                                .padding(.top, 1)
                         }
                         Text(line.label != nil ? line.copyValue : line.rawLine)
                             .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(cardInk)
                             .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button {
                             handleTextCopy(line.copyValue, lineID: line.id)
@@ -584,7 +691,7 @@ private struct FloatingStickyNoteView: View {
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 4.5)
+                    .padding(.vertical, 5)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(isSecret ? Color.white.opacity(0.055) : Color.black.opacity(scheme == .dark ? 0.18 : 0.04))
