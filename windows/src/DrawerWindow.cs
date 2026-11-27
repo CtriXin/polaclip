@@ -179,6 +179,7 @@ namespace PolaClip
             var lens = BuildMacroLens();
             var lensCrop = new Grid { ClipToBounds = true, IsHitTestVisible = false };
             lensCrop.Children.Add(lens);
+            lensCrop.SizeChanged += delegate { UpdateMacroLensGeometry(lens, lensCrop.ActualHeight); };
             inner.Children.Add(lensCrop);
             inner.Children.Add(layout);
             inner.Children.Add(dropOverlay);
@@ -521,18 +522,42 @@ namespace PolaClip
             }
         }
 
-        static FrameworkElement BuildMacroLens()
+        static Grid BuildMacroLens()
         {
             var lens = new Grid
             {
-                Width = 224, Height = 224, HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 108, 0),
-                RenderTransform = new TranslateTransform(0, -44), Opacity = 0.28
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Opacity = 0.28
             };
             var etch = new SolidColorBrush(Color.FromArgb(125, 153, 116, 100));
-            foreach (int diameter in new[] { 224, 206, 166, 126, 84 })
-                lens.Children.Add(new Ellipse { Width = diameter, Height = diameter, Stroke = etch, StrokeThickness = 1 });
+            for (int i = 0; i < 5; i++)
+                lens.Children.Add(new Ellipse { Stroke = etch, StrokeThickness = 1 });
+            UpdateMacroLensGeometry(lens, 228);
             return lens;
+        }
+
+        static void UpdateMacroLensGeometry(Grid lens, double containerHeight)
+        {
+            double h = containerHeight > 120 ? containerHeight : 228;
+            double diam = Math.Round(h * 1.02);
+            double topCrop = -Math.Round(diam * 0.20);
+            double rightPad = Math.Max(96, Math.Round(h * 0.46));
+            lens.Width = diam;
+            lens.Height = diam;
+            lens.Margin = new Thickness(0, 0, rightPad, 0);
+            lens.RenderTransform = new TranslateTransform(0, topCrop);
+            double[] ratios = new[] { 1.0, 0.92, 0.74, 0.56, 0.375 };
+            for (int i = 0; i < ratios.Length && i < lens.Children.Count; i++)
+            {
+                var el = lens.Children[i] as Ellipse;
+                if (el != null)
+                {
+                    double d = Math.Round(diam * ratios[i]);
+                    el.Width = d;
+                    el.Height = d;
+                }
+            }
         }
 
         // ---- Top Tray Header Bar (mirrors macOS screenshot) ----

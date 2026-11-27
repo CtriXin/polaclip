@@ -809,18 +809,24 @@ struct PolaroidBodyEtch: View {
 
     var body: some View {
         GeometryReader { geo in
+            let h = max(140, geo.size.height)
+            let lensDiam = (h * 1.18).rounded()
+            let lensOffsetY = -(lensDiam * 0.10).rounded()
+            let trailingPad = max(96, (h * 0.48).rounded())
+            let spacing = max(20, (h * 0.125).rounded())
             ZStack(alignment: .bottomTrailing) {
-                // Keep layout bounds strictly locked to geo.size so the oversized 264pt lens
-                // (drawn in an overlay) never expands the ZStack and pushes bottom-right text off-frame.
+                // Keep layout bounds strictly locked to geo.size so the proportional oversized lens
+                // (drawn in an overlay) scales seamlessly across 小 / 中 / 大 card sizes while
+                // always cropping ~1/5 past the top edge and never clipping bottom-right text.
                 Color.clear
                     .frame(width: geo.size.width, height: geo.size.height)
                     .overlay(alignment: .trailing) {
-                        HStack(spacing: 28) {
-                            fresnelFlash
-                            etchedLens
-                                .offset(y: -24)
+                        HStack(spacing: spacing) {
+                            fresnelFlash(trayHeight: h)
+                            etchedLens(diameter: lensDiam)
+                                .offset(y: lensOffsetY)
                         }
-                        .padding(.trailing, 108)
+                        .padding(.trailing, trailingPad)
                     }
 
                 // Debossed PolaClip spec mark pinned strictly inside the visible bottom-right corner.
@@ -841,8 +847,10 @@ struct PolaroidBodyEtch: View {
         }
     }
 
-    private var fresnelFlash: some View {
-        ZStack {
+    private func fresnelFlash(trayHeight h: CGFloat) -> some View {
+        let fw = min(44, max(28, (h * 0.16).rounded()))
+        let fh = min(124, max(78, (h * 0.46).rounded()))
+        return ZStack {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(flashPulse ? Color.white.opacity(0.75) : strokeTint.opacity(scheme == .dark ? 0.045 : 0.035))
             HStack(spacing: 3) {
@@ -856,16 +864,18 @@ struct PolaroidBodyEtch: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.15 : 0.11), lineWidth: 1.0)
         }
-        .frame(width: 36, height: 104)
+        .frame(width: fw, height: fh)
         .shadow(color: flashPulse ? Color.white.opacity(0.65) : .clear, radius: 16)
         .animation(.easeOut(duration: 0.14), value: flashPulse)
     }
 
-    private var etchedLens: some View {
-        ZStack {
+    private func etchedLens(diameter d: CGFloat) -> some View {
+        let midD = (d * 0.727).rounded()
+        let coreD = (d * 0.386).rounded()
+        return ZStack {
             Circle()
                 .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.12 : 0.085), lineWidth: 1.7)
-                .frame(width: 264, height: 264)
+                .frame(width: d, height: d)
             Circle()
                 .strokeBorder(
                     strokeTint.opacity(scheme == .dark ? 0.12 : 0.085),
@@ -879,11 +889,11 @@ struct PolaroidBodyEtch: View {
                                 strokeTint.opacity(scheme == .dark ? 0.12 : 0.03),
                                 .clear
                             ],
-                            center: .topLeading, startRadius: 8, endRadius: 96
+                            center: .topLeading, startRadius: max(4, d * 0.03), endRadius: max(40, d * 0.365)
                         )
                     )
                 )
-                .frame(width: 192, height: 192)
+                .frame(width: midD, height: midD)
             Circle()
                 .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.15 : 0.10), lineWidth: 1.15)
                 .background(
@@ -893,13 +903,13 @@ struct PolaroidBodyEtch: View {
                                 Color.white.opacity(scheme == .dark ? 0.15 : 0.44),
                                 strokeTint.opacity(scheme == .dark ? 0.18 : 0.055)
                             ],
-                            center: .topLeading, startRadius: 4, endRadius: 52
+                            center: .topLeading, startRadius: max(2, d * 0.015), endRadius: max(24, d * 0.197)
                         )
                     )
                 )
-                .frame(width: 102, height: 102)
+                .frame(width: coreD, height: coreD)
         }
-        .frame(width: 264, height: 264)
+        .frame(width: d, height: d)
     }
 
     private var viewfinder: some View {
