@@ -1077,8 +1077,16 @@ struct SyncTab: View {
     @State private var confirmKick: CrossSync.RemoteDevice?
     @State private var confirmLeave = false
     @State private var advancedRelayOpen: Bool
+    @State private var setupScenario: SetupScenario = .lan
+    @State private var showPublicRelayTerms = false
+    @State private var selfHostRelayInput = ""
+    @State private var copiedSelfHostCmd = false
 
     private enum CreateMode { case cloudE2EE, lanOnly }
+    private enum SetupScenario: String, CaseIterable, Identifiable {
+        case lan, crossNet
+        var id: String { rawValue }
+    }
 
     /// 隐私与中继说明: the E2EE blind-relay disclaimer (§16.2).
     static let relayDisclaimer = "中继只转发端到端加密的密文：看不到剪贴内容、设备名或局域网地址，也无法判断两条内容是否相同；clip 只在中继内存中短暂停留。组密钥只保存在本机（Keychain），同一 Wi-Fi 下的设备优先局域网直连，不经中继。"
@@ -1238,20 +1246,15 @@ struct SyncTab: View {
                         }
                         Spacer(minLength: 0)
                     }
-                } else if !sync.effectiveRelay.isEmpty {
-                    // Unpaired: reassure user the built-in public E2EE relay domain is already live.
+                } else {
+                    // Unpaired: explain E2EE & guide LAN / self-host first instead of pushing public relay upfront.
                     HStack(spacing: 6) {
-                        Image(systemName: "checkmark.seal.fill")
+                        Image(systemName: "lock.shield.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(.green)
-                        Text("已内置 E2EE 公共中继：\(relayHostLabel(sync.effectiveRelay))")
+                        Text("全模式默认端到端加密（E2EE）· 推荐优先使用局域网直连、Tailscale 内网或自建中继")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        if let l = sync.relayLimits {
-                            Text("· \(l.profile) · 文本 ≤ \(CrossSync.formatSize(l.maxText)) · 图片 ≤ \(CrossSync.formatSize(l.maxImage))")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                        }
                         Spacer(minLength: 0)
                     }
                 }
@@ -1300,77 +1303,246 @@ struct SyncTab: View {
         return role + onlineText
     }
 
-    // MARK: Setup cards (unpaired)
+    // MARK: Guided setup wizard (unpaired)
 
     private var setupCardsSection: some View {
         Section {
-            HStack(alignment: .top, spacing: 10) {
-                SetupCard(
-                    symbol: "lock.icloud.fill",
-                    title: "云端 E2EE + 局域网",
-                    badge: "推荐",
-                    detail: "经内置 \(relayHostLabel(sync.effectiveRelay)) 转发密文，同 Wi-Fi 自动走本机局域网 Hub 直连，免配置。",
-                    highlighted: true
-                ) {
+            VStack(alignment: .leading, spacing: 12) {
+                // Step 1: Ask whether devices are on the same LAN or need cross-network sync
+                StepLabel(number: "1", title: "你的设备通常在什么网络环境下同步？")
+
+                HStack(alignment: .top, spacing: 10) {
                     Button {
-                        create(relay: sync.effectiveRelay, mode: .cloudE2EE)
+                        withAnimation(.easeInOut(duration: 0.16)) { setupScenario = .lan }
                     } label: {
-                        HStack(spacing: 6) {
-                            if creatingMode == .cloudE2EE {
-                                ProgressView().controlSize(.small)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "wifi")
+                                    .foregroundStyle(setupScenario == .lan ? Paper.accent : .secondary)
+                                Text("同一 Wi-Fi / 局域网")
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text("推荐")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(Capsule().fill(Paper.accent.opacity(0.16)))
+                                    .foregroundStyle(Paper.accent)
+                                Spacer(minLength: 0)
                             }
-                            Text(creatingMode == .cloudE2EE ? "创建中…" : "一键创建 E2EE 组")
-                                .lineLimit(1).minimumScaleFactor(0.85)
-                                .frame(maxWidth: .infinity)
+                            Text("零服务器、不限流量、极速直连；开一台主机，手机扫码或电脑点一下即可配对。")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(setupScenario == .lan ? Paper.accent.opacity(0.08) : Color.primary.opacity(0.03))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(setupScenario == .lan ? Paper.accent.opacity(0.55) : Color.primary.opacity(0.10), lineWidth: setupScenario == .lan ? 1.4 : 0.8)
+                        )
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.regular)
-                    .disabled(creatingMode != nil || sync.effectiveRelay.isEmpty)
+                    .buttonStyle(.plain)
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { setupScenario = .crossNet }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "globe")
+                                    .foregroundStyle(setupScenario == .crossNet ? Paper.accent : .secondary)
+                                Text("跨网络随时同步")
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Spacer(minLength: 0)
+                            }
+                            Text("出门、公司、家里任意网络互通；支持 Tailscale 内网、自建服务器或官方体验中继。")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(setupScenario == .crossNet ? Paper.accent.opacity(0.08) : Color.primary.opacity(0.03))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(setupScenario == .crossNet ? Paper.accent.opacity(0.55) : Color.primary.opacity(0.10), lineWidth: setupScenario == .crossNet ? 1.4 : 0.8)
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
 
-                SetupCard(
-                    symbol: "desktopcomputer",
-                    title: "纯局域网 Hub",
-                    detail: "仅由本机内置局域网 Hub 端到端加密同步，不连任何公网服务器，离线可用。"
-                ) {
-                    Button {
-                        create(relay: "", mode: .lanOnly)
-                    } label: {
-                        HStack(spacing: 6) {
-                            if creatingMode == .lanOnly {
-                                ProgressView().controlSize(.small)
+                Divider()
+
+                if setupScenario == .lan {
+                    // Step 2 (LAN): 1-click host creation + clear owner hint + member join shortcut
+                    VStack(alignment: .leading, spacing: 8) {
+                        StepLabel(number: "2", title: "开启本机局域网主机（建议用最常开机的主力电脑）")
+                        Text("开启后本机作为组主机（仅主机可添加/管理其他设备）。同 Wi-Fi 的 Mac 可在下方直接点击发现的主机，手机扫二维码即可加密入组。")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 10) {
+                            Button {
+                                create(relay: "", mode: .lanOnly)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if creatingMode == .lanOnly { ProgressView().controlSize(.small) }
+                                    Text(creatingMode == .lanOnly ? "开启中…" : "开启本机局域网主机")
+                                }
                             }
-                            Text(creatingMode == .lanOnly ? "开启中…" : "开启本机 Hub")
-                                .lineLimit(1).minimumScaleFactor(0.85)
-                                .frame(maxWidth: .infinity)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(creatingMode != nil)
+
+                            Button("本机是副机：从剪贴板导入链接") {
+                                importFromClipboard()
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(creatingMode != nil)
                         }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                    .disabled(creatingMode != nil)
-                }
+                } else {
+                    // Step 2 (Cross-Network): Guide Tailscale -> Self-Host -> Collapsed Official Public Relay + Terms
+                    VStack(alignment: .leading, spacing: 10) {
+                        StepLabel(number: "2", title: "选择你的跨网络连接方式")
 
-                SetupCard(
-                    symbol: "link.badge.plus",
-                    title: "加入已有同步组",
-                    detail: "已有主力设备建组？导入它的配对链接，或直接在下方点击同网主机加入。"
-                ) {
-                    Button {
-                        importFromClipboard()
-                    } label: {
-                        Text("从剪贴板导入链接")
-                            .lineLimit(1).minimumScaleFactor(0.85)
-                            .frame(maxWidth: .infinity)
+                        // Option A: Tailscale / ZeroTier virtual LAN
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "network").foregroundStyle(.green)
+                                Text("方式 A · 已有 Tailscale / ZeroTier 虚拟内网（推荐 · 零流量限制）")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            Text("开启纯局域网主机即可：在另一台已连入同一 Tailscale 网的设备上直接填本机 Tailscale 地址，全程端到端直连，不经任何第三方服务器。")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("开启主机（用于 Tailscale / 内网直连）") {
+                                create(relay: "", mode: .lanOnly)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(creatingMode != nil)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.03)))
+
+                        // Option B: Self-hosted private relay
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "server.rack").foregroundStyle(Paper.accent)
+                                Text("方式 B · 使用自己的云服务器自建中继（长期稳定 · 无公共配额限制）")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            Text("单二进制零依赖，服务器仅转发密文无法解密。在你的 VPS 上运行一条命令即可部署：")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 6) {
+                                Text("polaclip-relay -profile private -admin-token-file ./admin.token")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                                Button(copiedSelfHostCmd ? "已复制 ✓" : "复制命令") {
+                                    AppIdentity.pasteboard.clearContents()
+                                    AppIdentity.pasteboard.setString("polaclip-relay -profile private -admin-token-file ./admin.token -state-file ./state.json", forType: .string)
+                                    copiedSelfHostCmd = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedSelfHostCmd = false }
+                                }
+                                .controlSize(.mini)
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.05)))
+
+                            HStack(spacing: 8) {
+                                TextField("", text: $selfHostRelayInput, prompt: Text("填入你的中继地址，例如 https://relay.yourdomain.com"))
+                                    .textFieldStyle(.roundedBorder)
+                                    .labelsHidden()
+                                Button("用我的服务器建组") {
+                                    let url = selfHostRelayInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    guard !url.isEmpty else { return }
+                                    sync.relayURL = url
+                                    create(relay: url, mode: .cloudE2EE)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(creatingMode != nil || selfHostRelayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                            if settings.advancedSettingsMode || !selfHostRelayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                SecureField("私有中继管理口令（若中继启用 -rooms=token 请填写）", text: $adminToken)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.03)))
+
+                        // Option C: Collapsed fallback — Built-in Official Demo Public Relay + Explicit Terms Consent
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) { showPublicRelayTerms.toggle() }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: showPublicRelayTerms ? "chevron.down" : "chevron.right")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                    Text("我没有服务器也懒得折腾，先用官方预设体验中继")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if showPublicRelayTerms {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    Text("官方体验中继服务条款与免费边界")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text("1. 真·端到端加密：仅转发本机加密后的密文，服务器无法解密你的文字与图片；剪贴内容仅在内存中暂存最多 10 分钟、不写入硬盘。\n2. 免费体验配额：当前体验节点（\(relayHostLabel(sync.effectiveRelay))）单图 ≤ 5 MB、单组 ≤ 6 台、每日流量上限 200 MB；同 Wi-Fi 下仍会自动走局域网直连。\n3. 非永久免费承诺：官方公共中继为公益体验服务，不提供永久免费或高可用 SLA 承诺，未来用户增多时可能限流、下调免费配额或转为付费/自建。")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Toggle(isOn: $settings.acceptedPublicRelayTerms) {
+                                        Text("我已阅读并同意上述服务条款，了解官方体验中继的免费边界")
+                                            .font(.caption.weight(.medium))
+                                    }
+                                    .toggleStyle(.checkbox)
+
+                                    HStack(spacing: 8) {
+                                        Button {
+                                            create(relay: sync.effectiveRelay, mode: .cloudE2EE)
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                if creatingMode == .cloudE2EE { ProgressView().controlSize(.small) }
+                                                Text(creatingMode == .cloudE2EE ? "创建中…" : "同意条款并使用官方体验中继建组")
+                                            }
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .controlSize(.small)
+                                        .disabled(creatingMode != nil || !settings.acceptedPublicRelayTerms || sync.effectiveRelay.isEmpty)
+                                        Spacer()
+                                    }
+                                }
+                                .padding(10)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.orange.opacity(0.07)))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.orange.opacity(0.28), lineWidth: 0.8))
+                            }
+                        }
+                        .padding(.top, 2)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                    .disabled(creatingMode != nil)
                 }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 4)
         } header: {
-            Text("选择绑定方式")
+            Text("开启跨设备同步（三步引导）")
         }
     }
 
@@ -1541,7 +1713,36 @@ struct SyncTab: View {
     private var addDeviceSection: some View {
         Section("绑定新设备") {
             let w = sync.pairingWindow
-            if w.open, let exp = w.expiresAt {
+            // Always surface the allow/deny confirmation card at the very top whenever SAS matched,
+            // so buttons can never vanish even if the countdown ticks or the user scrolls.
+            if let c = w.sasConfirm {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.shield.fill").foregroundStyle(.green)
+                        Text("校验码一致：是否允许「\(c.deviceName)」加入同步组？")
+                            .font(.callout.weight(.semibold))
+                    }
+                    Text("仅当新设备上显示的 6 位数字与本机完全一致时才允许（倒计时已暂停等待你确认）。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Button {
+                            Task { await sync.confirmSASMatch(true) }
+                        } label: {
+                            Label("允许「\(c.deviceName)」加入", systemImage: "checkmark.circle.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+
+                        Button(role: .destructive) {
+                            Task { await sync.confirmSASMatch(false) }
+                        } label: { Text("拒绝") }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.green.opacity(0.10)))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.green.opacity(0.38), lineWidth: 1))
+            } else if w.open, let exp = w.expiresAt {
                 VStack(alignment: .leading, spacing: 12) {
                     // Window live header + countdown
                     HStack(spacing: 8) {
@@ -1562,11 +1763,11 @@ struct SyncTab: View {
 
                     // Step 1: QR + Link + LAN discovery hint
                     VStack(alignment: .leading, spacing: 8) {
-                        StepLabel(number: "1", title: "在新设备上发起加入（手机扫码 / 电脑贴链接或点附近主机）")
+                        StepLabel(number: "1", title: "在新设备上发起加入（同网电脑直接点附近主机，手机扫二维码）")
                         if !w.inviteURI.isEmpty {
                             PairingCard(sync: sync)
                         } else {
-                            Text("同一 Wi-Fi 下的 Mac / Windows 可直接在「加入附近局域网主机」列表中点击本机。")
+                            Text("同一 Wi-Fi 下的 Mac 可直接在「加入附近局域网主机」列表中点击本机，无需复制链接。")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -1576,30 +1777,6 @@ struct SyncTab: View {
                     // Step 2: Enter 6-digit SAS shown on the new device
                     VStack(alignment: .leading, spacing: 8) {
                         StepLabel(number: "2", title: "输入新设备上显示的 6 位校验码完成绑定")
-                        if let c = w.sasConfirm {
-                            // §7.3: the digits matched — the owner must still
-                            // explicitly allow or deny this device (audit #11).
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "checkmark.shield.fill").foregroundStyle(.green)
-                                    Text("校验码一致：是否允许「\(c.deviceName)」加入同步组？")
-                                        .font(.callout.weight(.semibold))
-                                }
-                                Text("仅当新设备上显示的 6 位数字与本机完全一致时才允许。")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                HStack(spacing: 10) {
-                                    Button {
-                                        Task { await sync.confirmSASMatch(true) }
-                                    } label: { Label("允许加入", systemImage: "checkmark.circle.fill") }
-                                        .buttonStyle(.borderedProminent)
-                                    Button(role: .destructive) {
-                                        Task { await sync.confirmSASMatch(false) }
-                                    } label: { Text("拒绝") }
-                                }
-                            }
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.green.opacity(0.08)))
-                        }
                         if !w.pending.isEmpty {
                             HStack(spacing: 6) {
                                 Image(systemName: "person.badge.clock.fill").foregroundStyle(Paper.accent)
@@ -1620,7 +1797,7 @@ struct SyncTab: View {
                                     if clean != v { sasInput = clean }
                                 }
                                 .onSubmit { submitSAS() }
-                            Button("确认加入") { submitSAS() }
+                            Button("核对校验码") { submitSAS() }
                                 .buttonStyle(.borderedProminent)
                                 .disabled(V3.normalizeSAS(sasInput) == nil)
                             Text("剩余 \(w.remainingAttempts) 次")
@@ -1636,7 +1813,7 @@ struct SyncTab: View {
                 .padding(.vertical, 4)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("点下方按钮打开 2 分钟配对窗口：手机扫二维码、Windows 粘贴链接、同一 Wi-Fi 下的设备也可自动发现本机；核对新设备的 6 位校验码即可加密入组。")
+                    Text("点下方按钮打开 2 分钟配对窗口：同一 Wi-Fi 下的电脑可直接自动发现本机免复制链接，手机扫码即可；核对新设备的 6 位校验码即加密入组。")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 10) {

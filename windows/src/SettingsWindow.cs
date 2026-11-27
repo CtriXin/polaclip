@@ -79,6 +79,9 @@ namespace PolaClip
         DispatcherTimer revealTimer;
         string probedRelay;
         bool sasFocusDone;
+        bool setupCrossNet;
+        bool showPublicRelayTerms;
+        TextBox selfHostRelayBox;
 
         public static void ShowSingleton(Controller ctl, int tab)
         {
@@ -1688,43 +1691,122 @@ namespace PolaClip
 
         void BuildUnpairedSection(StackPanel c1, string effectiveRelay)
         {
-            // —— 3-column Role Picker (Cloud E2EE + LAN Hub | Pure LAN Hub | Join existing)
-            c1.Children.Add(Caption("选择绑定方式（全模式默认端到端加密）"));
-            var roleGrid = new Grid { Margin = new Thickness(0, 2, 0, 10) };
-            roleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            roleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            roleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            roleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            roleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            // —— 3-Step Guided E2EE Setup Wizard (LAN first -> Tailscale / Self-Host -> Collapsed Official Demo Relay + Terms)
+            c1.Children.Add(Caption("① 你的设备通常在什么网络环境下同步？（全模式默认端到端加密）"));
+            var modeSeg = mt.SegmentedControl(new[] { "同一 Wi-Fi / 局域网（推荐 · 零服务器）", "跨网络随时同步（出门/公司/家里）" },
+                setupCrossNet ? 1 : 0, idx =>
+                {
+                    setupCrossNet = idx == 1;
+                    RebuildSyncCards();
+                });
+            modeSeg.Margin = new Thickness(0, 2, 0, 10);
+            c1.Children.Add(modeSeg);
 
-            var cloudBtn = mt.PrimaryButton("一键创建 E2EE 组", () => ConfirmCreate(effectiveRelay), 32);
-            cloudBtn.IsEnabled = !string.IsNullOrEmpty(effectiveRelay);
-            var card1 = RoleCard("云端 E2EE + 局域网", "推荐",
-                "经内置 " + RelayHostLabel(effectiveRelay) + " 转发密文，同 Wi-Fi 自动走本机局域网 Hub 直连。",
-                true, cloudBtn);
-            Grid.SetColumn(card1, 0);
-            roleGrid.Children.Add(card1);
-
-            var lanOnlyBtn = mt.SecondaryButton("开启本机 Hub", () => ConfirmCreate(""), 32);
-            var card2 = RoleCard("纯局域网 Hub", null,
-                "仅由本机内置局域网 Hub 加密同步，完全不连公网服务器，离线可用。",
-                false, lanOnlyBtn);
-            Grid.SetColumn(card2, 2);
-            roleGrid.Children.Add(card2);
-
-            var clipJoinBtn = mt.SecondaryButton("从剪贴板导入", () =>
+            if (!setupCrossNet)
             {
-                string clip = "";
-                try { clip = Clipboard.ContainsText() ? Clipboard.GetText() : ""; }
-                catch (Exception) { SetFeedback("读取剪贴板失败，请把链接粘贴到下方输入框。", true); return; }
-                ConfirmAndJoin(clip);
-            }, 32);
-            var card3 = RoleCard("加入已有同步组", null,
-                "已有主力设备建组？导入它的配对链接，或在下方输入主机局域网地址。",
-                false, clipJoinBtn);
-            Grid.SetColumn(card3, 4);
-            roleGrid.Children.Add(card3);
-            c1.Children.Add(roleGrid);
+                var lanBox = new StackPanel();
+                lanBox.Children.Add(new TextBlock { Text = "② 开启本机局域网主机（建议用最常开机的主力电脑）", FontSize = 12.2, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
+                lanBox.Children.Add(new TextBlock { Text = "零服务器、不限流量、极速直连。开启后本机作为组主机（仅主机可添加/移除其他设备）；同网电脑输入下方局域网地址、手机扫码即可加密入组。", FontSize = 11.2, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 8) });
+                var lanBtns = new WrapPanel();
+                var lanHostBtn = mt.PrimaryButton("开启本机局域网主机", () => ConfirmCreate(""), 32);
+                lanHostBtn.Margin = new Thickness(0, 0, 8, 4);
+                lanBtns.Children.Add(lanHostBtn);
+                var clipJoinBtn = mt.SecondaryButton("本机是副机：从剪贴板导入链接", () =>
+                {
+                    string clip = "";
+                    try { clip = Clipboard.ContainsText() ? Clipboard.GetText() : ""; }
+                    catch (Exception) { SetFeedback("读取剪贴板失败，请把链接粘贴到下方输入框。", true); return; }
+                    ConfirmAndJoin(clip);
+                }, 32);
+                clipJoinBtn.Margin = new Thickness(0, 0, 8, 4);
+                lanBtns.Children.Add(clipJoinBtn);
+                lanBox.Children.Add(lanBtns);
+                c1.Children.Add(Subtle(lanBox));
+            }
+            else
+            {
+                // Option A: Tailscale / ZeroTier virtual LAN
+                var tsBox = new StackPanel();
+                tsBox.Children.Add(new TextBlock { Text = "方式 A · 已有 Tailscale / ZeroTier 虚拟内网（推荐 · 零流量限制）", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
+                tsBox.Children.Add(new TextBlock { Text = "直接开启纯局域网主机即可：在另一台同 Tailscale 网的设备上填本机 Tailscale 地址，全程端到端直连，不经任何公网服务器。", FontSize = 11.1, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
+                var tsBtn = mt.SecondaryButton("开启主机（用于 Tailscale / 内网直连）", () => ConfirmCreate(""), 28);
+                tsBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                tsBox.Children.Add(tsBtn);
+                c1.Children.Add(Subtle(tsBox));
+
+                // Option B: Self-hosted private relay
+                var shBox = new StackPanel();
+                shBox.Children.Add(new TextBlock { Text = "方式 B · 使用自己的云服务器自建中继（长期稳定 · 无公共配额限制）", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
+                shBox.Children.Add(new TextBlock { Text = "单二进制零依赖，服务器仅转发密文无法解密。在你的 VPS 上运行：polaclip-relay -profile private -admin-token-file ./admin.token", FontSize = 11.1, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
+                var shRow = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+                shRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                shRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var shIn = mt.RoundedInput(out selfHostRelayBox, "填入你的中继地址，例如 https://relay.yourdomain.com", 30, true);
+                if (!string.IsNullOrEmpty(sync.RelayUrl)) selfHostRelayBox.Text = sync.RelayUrl;
+                shIn.Margin = new Thickness(0, 0, 8, 0);
+                shRow.Children.Add(shIn);
+                var shBtn = mt.PrimaryButton("用我的服务器建组", () =>
+                {
+                    string custom = (selfHostRelayBox.Text ?? "").Trim();
+                    if (custom.Length == 0 || V3.NormalizeBase(custom) == null) { SetFeedback("请输入有效的自建中继地址，例如 " + RelayConfig.ExampleRelayUrl, true); return; }
+                    sync.RelayUrl = custom;
+                    ConfirmCreate(custom);
+                }, 30);
+                Grid.SetColumn(shBtn, 1);
+                shRow.Children.Add(shBtn);
+                shBox.Children.Add(shRow);
+                c1.Children.Add(Subtle(shBox));
+
+                // Option C: Collapsed fallback — Built-in Official Demo Relay + Explicit Terms Consent
+                var pubBox = new StackPanel { Margin = new Thickness(0, 2, 0, 8) };
+                var toggleBtn = mt.SecondaryButton(showPublicRelayTerms ? "▾ 收起官方预设体验中继" : "▸ 我没有服务器也懒得折腾，先用官方预设体验中继", () =>
+                {
+                    showPublicRelayTerms = !showPublicRelayTerms;
+                    RebuildSyncCards();
+                }, 28);
+                toggleBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                pubBox.Children.Add(toggleBtn);
+
+                if (showPublicRelayTerms)
+                {
+                    var termsBox = new StackPanel();
+                    termsBox.Children.Add(new TextBlock { Text = "官方体验中继服务条款与免费边界", FontSize = 11.8, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), Margin = new Thickness(0, 0, 0, 4) });
+                    termsBox.Children.Add(new TextBlock
+                    {
+                        Text = "1. 真·端到端加密：仅转发本机加密后的密文，服务器无法解密内容；剪贴内容仅在内存暂存最多 10 分钟、不写入硬盘。\n" +
+                               "2. 免费体验配额：体验节点（" + RelayHostLabel(effectiveRelay) + "）单图 ≤ 5 MB、单组 ≤ 6 台、日流量上限 200 MB；同 Wi-Fi 下仍优先走局域网直连。\n" +
+                               "3. 非永久免费承诺：官方公共中继为公益体验服务，不承诺永久免费或高可用 SLA，未来用户增多时可能限流、下调额度或转为付费/自建。",
+                        FontSize = 11, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, LineHeight = 16.5, Margin = new Thickness(0, 0, 0, 8)
+                    });
+                    Button pubCreateBtn = null;
+                    var termsCheck = new CheckBox
+                    {
+                        Content = "我已阅读并同意上述服务条款，了解官方体验中继的免费边界",
+                        IsChecked = Privacy.AcceptedPublicRelayTerms,
+                        FontSize = 11.5,
+                        Foreground = ModernTheme.B(mt.TextPrimary),
+                        Margin = new Thickness(0, 0, 0, 8)
+                    };
+                    pubCreateBtn = mt.PrimaryButton("同意条款并使用官方体验中继建组", () => ConfirmCreate(effectiveRelay), 30);
+                    pubCreateBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                    pubCreateBtn.IsEnabled = Privacy.AcceptedPublicRelayTerms && !string.IsNullOrEmpty(effectiveRelay);
+                    termsCheck.Checked += delegate { Privacy.AcceptedPublicRelayTerms = true; pubCreateBtn.IsEnabled = !string.IsNullOrEmpty(effectiveRelay); };
+                    termsCheck.Unchecked += delegate { Privacy.AcceptedPublicRelayTerms = false; pubCreateBtn.IsEnabled = false; };
+                    termsBox.Children.Add(termsCheck);
+                    termsBox.Children.Add(pubCreateBtn);
+                    pubBox.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(9),
+                        Background = ModernTheme.B(Color.FromArgb(mt.Dark ? (byte)0x20 : (byte)0x12, 0xF5, 0x9E, 0x0B)),
+                        BorderBrush = ModernTheme.B(Color.FromArgb(0x55, 0xF5, 0x9E, 0x0B)),
+                        BorderThickness = new Thickness(1),
+                        Padding = new Thickness(12, 9, 12, 9),
+                        Margin = new Thickness(0, 6, 0, 0),
+                        Child = termsBox
+                    });
+                }
+                c1.Children.Add(pubBox);
+            }
 
             // —— join details (§7.3, §8.2)
             var join = new StackPanel();
@@ -1857,6 +1939,12 @@ namespace PolaClip
                 pairPanel.Children.Add(sasConfirmationCard);
                 pair.Children.Add(pairPanel);
                 c1.Children.Add(Subtle(pair));
+            }
+            else if (g != null)
+            {
+                string ownerName = "组主机";
+                foreach (var r in g.Roster) { if (r.DeviceId == g.OwnerDeviceId) { ownerName = r.Name; break; } }
+                c1.Children.Add(mt.SubText("当前已作为成员加入「" + ownerName + "」的同步组；如需新增或移除设备，请在组主机上点击「添加新设备」。", new Thickness(0, 2, 0, 8)));
             }
 
             var devHead = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -2062,7 +2150,8 @@ namespace PolaClip
             if (pairPanel != null)
             {
                 var pw = sync.PairingWindow;
-                pairPanel.Visibility = pw.Open ? Visibility.Visible : Visibility.Collapsed;
+                var pending = sync.PendingSasConfirm;
+                pairPanel.Visibility = (pw.Open || pending != null) ? Visibility.Visible : Visibility.Collapsed;
                 openPairBtn.Content = pw.Open ? "重新打开" : "添加设备（开放 2 分钟）";
                 if (!pw.Open) sasFocusDone = false;
                 if (pw.Open)
@@ -2075,14 +2164,15 @@ namespace PolaClip
                             if (sasBox != null) { sasBox.Focus(); Keyboard.Focus(sasBox); }
                         }));
                     }
-                    pairCountdown.Text = "配对窗口开放中 · 剩余 " + pw.SecondsLeft + " 秒 · 还可输入 " + pw.RemainingAttempts + " 次";
+                    pairCountdown.Text = pending != null
+                        ? "校验码已匹配 · 正在等待你确认"
+                        : "配对窗口开放中 · 剩余 " + pw.SecondsLeft + " 秒 · 还可输入 " + pw.RemainingAttempts + " 次";
                     string link = pw.InviteUri ?? "";
                     revealPairBtn.Content = pairingRevealed ? "隐藏" : "显示（30秒）";
                     maskedPairingText.Text = link.Length == 0 ? "（无可用链接：可在新设备上输入本机局域网地址）" : (pairingRevealed ? link : "polaclip://v3/pair?…&it=••••••••");
                     pendingText.Text = pw.Pending.Count == 0 ? "等待新设备连接…（新设备会显示 6 位校验码）" : "待确认：" + string.Join("、", pw.Pending.ToArray());
                 }
                 pairMessage.Text = pw.Message ?? "";
-                var pending = sync.PendingSasConfirm;
                 sasConfirmationCard.Visibility = pending == null ? Visibility.Collapsed : Visibility.Visible;
                 sasConfirmationText.Text = pending == null ? "" : "允许「" + pending.Name +
                     "」加入同步组？\n校验码 " + V3.FormatSas(pending.Sas);

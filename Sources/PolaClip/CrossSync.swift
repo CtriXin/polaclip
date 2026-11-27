@@ -1657,6 +1657,8 @@ final class CrossSync: ObservableObject {
         pairTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                // Pause expiry while the owner is looking at the matched-SAS allow/deny confirmation card.
+                if self.pairingWindow.sasConfirm != nil { return }
                 self.pairBox.with { $0?.tick(now: Date()) }
                 if self.pairBox.read({ $0?.isOpen != true }) { self.finishPairingWindow() }
             }
@@ -1673,6 +1675,10 @@ final class CrossSync: ObservableObject {
         pairTimer = nil
         pairingWindow.open = false
         pairingWindow.inviteURI = ""
+        pairingWindow.sasConfirm = nil
+        if approvedSession == nil, pairingWindow.message?.hasPrefix("校验码一致") == true {
+            pairingWindow.message = "配对窗口已关闭，请重新点击「添加新设备」"
+        }
         lanAdvertiser?.update(rt: lanDiscovery.ownTag, pairOpen: false)
         pendingSlotDeleteTask?.cancel()
         pendingSlotDeleteTask = nil
@@ -1727,6 +1733,9 @@ final class CrossSync: ObservableObject {
         }
         // §7.3: a matching SAS never enrolls by itself — the owner must
         // explicitly allow or deny the named device (audit #11).
+        // Pause the 1s expiry timer immediately so the confirmation buttons never disappear while deciding.
+        pairTimer?.invalidate()
+        pairTimer = nil
         let name = pairBox.read { $0?.sessions[sid]?.name } ?? "设备"
         pairingWindow.sasConfirm = .init(sessionID: sid, deviceName: name)
         pairingWindow.message = "校验码一致：是否允许「\(name)」加入？"

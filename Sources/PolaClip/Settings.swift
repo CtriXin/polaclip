@@ -74,6 +74,7 @@ final class PolaSettings: ObservableObject {
         static let shortcutKey = "shortcut.key"
         static let seenUpdateBadges = "settings.seenUpdateBadges"
         static let advancedSettingsMode = "settings.advancedMode"
+        static let acceptedPublicRelayTerms = "sync.acceptedPublicRelayTerms"
     }
 
     // Edge trigger
@@ -246,6 +247,10 @@ final class PolaSettings: ObservableObject {
     @Published var advancedSettingsMode: Bool {
         didSet { d.set(advancedSettingsMode, forKey: K.advancedSettingsMode) }
     }
+    /// Explicit consent to the built-in public demo relay's free-tier limits & terms.
+    @Published var acceptedPublicRelayTerms: Bool {
+        didSet { d.set(acceptedPublicRelayTerms, forKey: K.acceptedPublicRelayTerms) }
+    }
     @Published var shortcut: Shortcut {
         didSet {
             d.set(shortcut.keyCode, forKey: K.shortcutCode)
@@ -322,6 +327,7 @@ final class PolaSettings: ObservableObject {
         onboardingDone = d.bool(forKey: K.onboardingDone)
         seenUpdateBadges = Set(d.stringArray(forKey: K.seenUpdateBadges) ?? [])
         advancedSettingsMode = bool(K.advancedSettingsMode, false)
+        acceptedPublicRelayTerms = bool(K.acceptedPublicRelayTerms, false)
         if let key = d.string(forKey: K.shortcutKey) {
             shortcut = Shortcut(keyCode: d.integer(forKey: K.shortcutCode), modifiers: d.integer(forKey: K.shortcutMods), key: key)
         } else {

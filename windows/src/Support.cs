@@ -210,6 +210,13 @@ namespace PolaClip
             set { Settings.Set("settings.advancedMode", value); }
         }
 
+        /// Explicit user acceptance of the built-in official demo public relay terms & free-tier limits.
+        public static bool AcceptedPublicRelayTerms
+        {
+            get { return Settings.Get("sync.acceptedPublicRelayTerms", false); }
+            set { Settings.Set("sync.acceptedPublicRelayTerms", value); }
+        }
+
         public static int UnreadUpdateBadgeCount
         {
             get { return SettingsCatalog.UnreadEntries(SeenUpdateBadges, null).Count; }

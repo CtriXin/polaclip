@@ -309,3 +309,16 @@ final class PinboardKeyStorageTests: XCTestCase {
         XCTAssertEqual(Pinboard(vault: PinboardVault(directory: dir, keyBackend: backend)).items.first?.text, "in keychain")
     }
 }
+
+@MainActor
+final class PublicRelayConsentSettingsTests: XCTestCase {
+    func testAcceptedPublicRelayTermsDefaultsFalseAndPersists() throws {
+        let suite = "polaclip.tests.relayterms.\(UUID().uuidString)"
+        let d = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { d.removePersistentDomain(forName: suite) }
+        let s = PolaSettings(defaults: d)
+        XCTAssertFalse(s.acceptedPublicRelayTerms)
+        s.acceptedPublicRelayTerms = true
+        XCTAssertTrue(PolaSettings(defaults: d).acceptedPublicRelayTerms)
+    }
+}
