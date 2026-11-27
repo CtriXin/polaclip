@@ -390,4 +390,30 @@ final class ShiftMultiSelectTests: XCTestCase {
         XCTAssertTrue(PolaSettings(defaults: suite).hideMenuBarIcon)
         XCTAssertTrue(SettingsCatalog.search("隐藏菜单栏").contains { $0.toggleKey == .hideMenuBarIcon })
     }
+
+    func testPermissionGuidePlacementDocksBelowOrAvoidsEdgesAndOcclusion() {
+        let vis = CGRect(x: 0, y: 0, width: 1440, height: 875)
+        let panelSize = CGSize(width: 446, height: 112)
+
+        // Centered System Settings -> prefers .bottom directly under the window.
+        let centerAnchor = CGRect(x: 360, y: 260, width: 700, height: 520)
+        let r1 = PermissionGuidePlacement.bestPlacement(anchor: centerAnchor, panelSize: panelSize, visibleFrame: vis)
+        XCTAssertEqual(r1.edge, .bottom)
+        XCTAssertLessThan(r1.frame.maxY, centerAnchor.minY)
+
+        // System Settings touching bottom edge -> automatically moves to .right.
+        let bottomAnchor = CGRect(x: 120, y: 20, width: 700, height: 520)
+        let r2 = PermissionGuidePlacement.bestPlacement(anchor: bottomAnchor, panelSize: panelSize, visibleFrame: vis)
+        XCTAssertEqual(r2.edge, .right)
+        XCTAssertGreaterThan(r2.frame.minX, bottomAnchor.maxX)
+
+        // Bottom & right both occluded by another window -> picks .left cleanly.
+        let occluder = CGRect(x: 420, y: 0, width: 900, height: 875)
+        let midRightAnchor = CGRect(x: 500, y: 240, width: 620, height: 480)
+        let r3 = PermissionGuidePlacement.bestPlacement(
+            anchor: midRightAnchor, panelSize: panelSize, visibleFrame: vis, occludingRects: [occluder]
+        )
+        XCTAssertEqual(r3.edge, .left)
+        XCTAssertLessThan(r3.frame.maxX, midRightAnchor.minX)
+    }
 }
