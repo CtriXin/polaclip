@@ -98,6 +98,35 @@ namespace PolaClip
             watcher.OnText = text => Dispatch(() => HandleLocalText(text));
             watcher.OnImage = png => Dispatch(() => HandleLocalImage(png));
 
+            TempSession.Shared.IncomingText = (text, name, platform) => Dispatch(() =>
+            {
+                var item = new ClipItem
+                {
+                    Kind = ClipKind.Text,
+                    Text = text,
+                    Device = "🤝 临时 · " + name,
+                    Platform = platform,
+                    IsLocal = false,
+                    Secret = false
+                };
+                AddHistory(item);
+                FeedbackRemoteArrival(item.Device, false);
+            });
+            TempSession.Shared.IncomingImage = (png, name, platform, mime) => Dispatch(() =>
+            {
+                var item = new ClipItem
+                {
+                    Kind = ClipKind.Image,
+                    Png = png,
+                    Device = "🤝 临时 · " + name,
+                    Platform = platform,
+                    IsLocal = false,
+                    Secret = false
+                };
+                AddHistory(item);
+                FeedbackRemoteArrival(item.Device, true);
+            });
+
             SyncTemp.Store.Clean();
             sync.OnRemote = c => Dispatch(() => HandleRemote(c));
             sync.Changed += delegate { Dispatch(drawer.Refresh); };
@@ -507,6 +536,7 @@ namespace PolaClip
         {
             if (string.IsNullOrWhiteSpace(text)) return;
             bool isSecret = SecretDetector.LooksSecret(text) && !Privacy.IsNotSecret(text);
+            TempSession.Shared.SendText(text, false);
             string appName = Native.ForegroundProcessName();
             var top = history.FirstOrDefault();
             if (top == null || !(top.IsLocal && top.Kind == ClipKind.Text && top.Text == text))
@@ -533,6 +563,7 @@ namespace PolaClip
 
         void HandleLocalImage(byte[] png)
         {
+            TempSession.Shared.SendImage(png, "image/png", false);
             string appName = Native.ForegroundProcessName();
             AddHistory(new ClipItem
             {

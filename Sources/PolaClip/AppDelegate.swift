@@ -76,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsWindow.onEdgeSettingsChanged = { [weak self] in self?.edge.rebuild() }
         settingsWindow.onRerunOnboarding = { [weak self] in self?.onboarding.show() }
         settingsWindow.onTestShutter = { [weak self] in self?.playShutter(.shutter) }
+        setUpTempSession()
         shutter.geometryFor = { [weak self] screen in
             let style = self?.settings.topGlowStyle ?? .auto
             let zoneMidX = self?.edge.topZones.first(where: { $0.screenFrame == screen.frame })?.midX
@@ -149,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Task { await TempSessionManager.shared.leaveOrClose() }
         sync.stop()
         ClipStore.wipeCache()
         DemoMode.shutdown()
@@ -411,6 +413,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func pushLocal(text: String?, png: Data?, item: ClipItem?) {
+        if let text, item?.isPinned != true {
+            TempSessionManager.shared.sendText(text, manual: false)
+        } else if let png, item?.isPinned != true {
+            TempSessionManager.shared.sendImage(png, mime: "image/png", manual: false)
+        }
         guard sync.isEnabled, settings.outboundSyncEnabled else { return }
         if let item, item.isEffectiveSecret, !settings.syncSecrets { return }
         item?.syncing = true
@@ -419,6 +426,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let text { started = sync.pushText(text, completion: done) }
         else if let png { started = sync.pushImage(png, completion: done) }
         if !started { item?.syncing = false }
+    }
+
+    private func setUpTempSession() {
+        let manager = TempSessionManager.shared
+        manager.onIncomingText = { [weak self] text, name, platform in
+            guard let self else { return }
+            let sender = ClipSender(name: "🤝 临时 · \(name)", id: nil, platform: platform)
+            _ = self.store.addText(text, sender: sender, isRemote: true)
+        }
+        manager.onIncomingImage = { [weak self] data, name, platform, mime in
+            guard let self else { return }
+            let sender = ClipSender(name: "🤝 临时 · \(name)", id: nil, platform: platform)
+            let ext = mime.split(separator: "/").last.map(String.init) ?? "png"
+            _ = self.store.addImage(data: data, sender: sender, isRemote: true, ext: ext)
+        }
     }
 
     private func setUpScreenshots() {

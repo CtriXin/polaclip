@@ -145,6 +145,9 @@ func (s *server) closeAll() {
 			delete(rm.subs, id)
 		}
 	}
+	for _, sess := range s.tempSessions {
+		s.closeTempLocked(sess, "closed")
+	}
 }
 
 // ---------------------------------------------------------------- GET /events (§5.4, §10.4)

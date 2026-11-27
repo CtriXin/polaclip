@@ -122,6 +122,7 @@ static class ZipperTest
         failures += PrivacyTests.Run();
         failures += FeatureTests.Run();
         failures += SecurityAuditTests.Run();
+        failures += TempSessionTests.Run();
         string vectors = V3VectorsTests.FindVectors();
         if (vectors == null) { Console.WriteLine("FAIL  spec/v3/vectors.json not found"); failures++; }
         else

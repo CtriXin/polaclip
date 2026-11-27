@@ -40,6 +40,7 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/src/V3Crypto.cs" />
   <Compile Include="$PWD/src/V3Pairing.cs" />
   <Compile Include="$PWD/src/V3Net.cs" />
+  <Compile Include="$PWD/src/TempSession.cs" />
   <Compile Include="$PWD/src/CrossSync.cs" />
   <Compile Include="$PWD/src/MarkdownStripper.cs" />
   <Compile Include="$PWD/src/Secrets.cs" />
@@ -54,6 +55,7 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/tests/V3VectorsTests.cs" />
   <Compile Include="$PWD/tests/V3EngineTests.cs" />
   <Compile Include="$PWD/tests/V3RelayInteropTests.cs" />
+  <Compile Include="$PWD/tests/TempSessionTests.cs" />
   <Compile Include="$PWD/tests/PinboardVaultTests.cs" />
   <Compile Include="$PWD/tests/PinSyncVectorsTests.cs" />
   <Compile Include="$PWD/tests/FableRound2Tests.cs" />

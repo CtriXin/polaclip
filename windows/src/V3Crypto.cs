@@ -371,6 +371,8 @@ namespace PolaClip
 
         public static string Str(object v) { return v as string; }
 
+        public static string StrOf(object v) { return v as string; }
+
         public static string StrOf(Dictionary<string, object> o, string k) { return Get(o, k) as string; }
 
         public static bool OnlyKeys(Dictionary<string, object> o, params string[] allowed)

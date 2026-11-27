@@ -25,15 +25,19 @@ type server struct {
 	instanceID string // relay process instance (SSE ready)
 	nonces     *v3proto.NonceCache
 
-	mu          sync.Mutex
-	rooms       map[string]*room
-	pairCodes   map[string]*pairCodeEntry // normalized 8-char short code -> pair_uri (memory only, ≤120 s)
-	ipRooms     map[string][]time.Time    // rooms_per_ip_hour (accepted signed room/init)
-	ipCommits   map[string][]time.Time    // §7.1 per-IP commit limiter
-	ipCodes     map[string][]time.Time    // per-IP short-code lookup limiter
-	globalBytes int64
-	dirty       bool // lastActive changed since last persist
-	closed      bool
+	mu            sync.Mutex
+	rooms         map[string]*room
+	pairCodes     map[string]*pairCodeEntry // normalized 8-char short code -> pair_uri (memory only, ≤120 s)
+	tempSessions  map[string]*tempSession
+	tempCodes     map[string]*tempSession
+	ipRooms       map[string][]time.Time // rooms_per_ip_hour (accepted signed room/init)
+	ipCommits     map[string][]time.Time // §7.1 per-IP commit limiter
+	ipCodes       map[string][]time.Time // per-IP short-code lookup limiter
+	ipTempCreates map[string][]time.Time
+	ipTempJoins   map[string][]time.Time
+	globalBytes   int64
+	dirty         bool // lastActive changed since last persist
+	closed        bool
 
 	inflight atomic.Int64
 }
@@ -49,7 +53,9 @@ func randB64u(n int) string {
 func newServer(cfg Config, now func() time.Time) (*server, error) {
 	s := &server{cfg: cfg, now: now, bootID: randB64u(6), instanceID: randB64u(8), nonces: v3proto.NewNonceCache(),
 		rooms: map[string]*room{}, pairCodes: map[string]*pairCodeEntry{},
-		ipRooms: map[string][]time.Time{}, ipCommits: map[string][]time.Time{}, ipCodes: map[string][]time.Time{}}
+		tempSessions: map[string]*tempSession{}, tempCodes: map[string]*tempSession{},
+		ipRooms: map[string][]time.Time{}, ipCommits: map[string][]time.Time{}, ipCodes: map[string][]time.Time{},
+		ipTempCreates: map[string][]time.Time{}, ipTempJoins: map[string][]time.Time{}}
 	if err := s.loadState(); err != nil {
 		return nil, err
 	}
@@ -151,6 +157,10 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, adminOnly bool) {
 		s.handleHealth(w)
 		return
 	}
+	if strings.HasPrefix(path, "/api/temp") {
+		s.serveTemp(w, r, path)
+		return
+	}
 	if strings.HasPrefix(path, "/api/pair/code/") {
 		if r.Method != http.MethodGet {
 			writeErr(w, 405, "method")
@@ -227,7 +237,7 @@ type healthLimits struct {
 }
 
 var healthFeatures = []string{"rooms", "e2ee_only", "hmac_auth", "device_registry", "key_epoch", "mailbox",
-	"pair_slot", "member_invite", "pair_code", "lan_hint", "target_device_id", "ephemeral", "quota"}
+	"pair_slot", "member_invite", "pair_code", "lan_hint", "target_device_id", "ephemeral", "quota", "temp_session"}
 
 func (s *server) handleHealth(w http.ResponseWriter) {
 	l := s.cfg.Limits
