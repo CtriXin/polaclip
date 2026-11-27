@@ -38,8 +38,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * PolaClip "拍立得暗袋" Home — 1:1 aligned with iOS PolaroidFeedView:
@@ -67,6 +69,8 @@ public final class MainActivity extends Activity {
 
     private String filter = FILTER_ALL;
     private String deviceFilter = "";
+    private String deviceFilterLabel = "";
+    private String deviceFilterPlatform = "";
     private String query = "";
     private int shown = PAGE;
 
@@ -750,6 +754,74 @@ public final class MainActivity extends Activity {
                 .start();
     }
 
+    private static final class DeviceFilterChoice {
+        final String key;
+        final String label;
+        final String platform;
+        final boolean lan;
+        final int count;
+        DeviceFilterChoice(String key, String label, String platform, boolean lan, int count) {
+            this.key = key;
+            this.label = label;
+            this.platform = platform;
+            this.lan = lan;
+            this.count = count;
+        }
+    }
+
+    private List<DeviceFilterChoice> collectDeviceChoices(List<ClipItem> hist) {
+        List<DeviceFilterChoice> out = new ArrayList<>();
+        Set<String> seenKeys = new HashSet<>();
+        Set<String> seenNames = new HashSet<>();
+        String selfId = SyncPrefs.getDeviceId(this);
+        String selfName = SyncPrefs.getDeviceName(this);
+
+        // 1. Online peer devices first (exact device names like Macmini-24G-Home, Xin MacBook Pro 16, Macmini-M4, XIN-PC).
+        for (SyncEngine.DeviceInfo d : SyncEngine.get().getRemoteDevices(this)) {
+            String key = (d.id != null && !d.id.isEmpty()) ? d.id : d.name;
+            String label = (d.name != null && !d.name.isEmpty()) ? d.name : key;
+            if (key == null || key.isEmpty()) continue;
+            seenKeys.add(key);
+            seenNames.add(label.toLowerCase(Locale.US));
+            int count = countForDevice(hist, key, label);
+            out.add(new DeviceFilterChoice(key, label, d.platform, !d.lanUrl.isEmpty(), count));
+        }
+
+        // 2. Any other devices present in history (e.g. this phone itself or offline devices with clips).
+        for (ClipItem it : hist) {
+            String key = it.deviceKey();
+            if (key == null || key.isEmpty()) continue;
+            boolean isSelf = (!selfId.isEmpty() && selfId.equals(it.deviceId))
+                    || (!selfName.isEmpty() && selfName.equalsIgnoreCase(it.device));
+            String label = isSelf
+                    ? (selfName.isEmpty() ? "本机" : selfName + "（本机）")
+                    : (!it.device.isEmpty() ? it.device : key);
+            String nameKey = (!it.device.isEmpty() ? it.device : label).toLowerCase(Locale.US);
+            if (seenKeys.contains(key) || seenNames.contains(nameKey)) continue;
+            seenKeys.add(key);
+            seenNames.add(nameKey);
+            int count = countForDevice(hist, key, it.device);
+            out.add(new DeviceFilterChoice(key, label, it.platform, false, count));
+        }
+        return out;
+    }
+
+    private int countForDevice(List<ClipItem> hist, String key, String name) {
+        int n = 0;
+        for (ClipItem it : hist) {
+            if (matchesDevice(it, key, name)) n++;
+        }
+        return n;
+    }
+
+    private boolean matchesDevice(ClipItem it, String key, String name) {
+        if (key == null || key.isEmpty()) return true;
+        if (key.equals(it.deviceKey()) || (!it.deviceId.isEmpty() && key.equals(it.deviceId))) return true;
+        String cleanName = name == null ? "" : name.replace("（本机）", "").trim();
+        if (!cleanName.isEmpty() && !it.device.isEmpty() && cleanName.equalsIgnoreCase(it.device)) return true;
+        return false;
+    }
+
     private void showDeviceFilterDialog() {
         final PinboardStore st = SyncEngine.get().store();
         final List<ClipItem> hist = st.history();
@@ -758,40 +830,32 @@ public final class MainActivity extends Activity {
         boolean allSel = deviceFilter.isEmpty() && isMainTab(filter);
         opts.add(new PopoverOption(R.drawable.ic_laptop, ui.muted(), "所有设备", String.valueOf(hist.size()), allSel, false, () -> {
             deviceFilter = "";
+            deviceFilterLabel = "";
+            deviceFilterPlatform = "";
             if (!isMainTab(filter)) filter = FILTER_ALL;
             shown = PAGE;
             refreshAll();
         }));
 
-        int macCount = countPlatform(hist, "mac");
-        int winCount = countPlatform(hist, "win");
-        int andCount = countPlatform(hist, "android");
-        int iosCount = countPlatform(hist, "ios");
-
-        if (macCount > 0 || "mac".equals(deviceFilter)) {
-            opts.add(new PopoverOption(R.drawable.ic_laptop, Ui.platformColor("macos"), "Mac", String.valueOf(macCount),
-                    "mac".equals(deviceFilter), false, () -> selectDeviceFilter("mac")));
-        }
-        if (winCount > 0 || "win".equals(deviceFilter)) {
-            opts.add(new PopoverOption(R.drawable.ic_desktop, Ui.platformColor("windows"), "Windows", String.valueOf(winCount),
-                    "win".equals(deviceFilter), false, () -> selectDeviceFilter("win")));
-        }
-        if (andCount > 0 || "android".equals(deviceFilter)) {
-            opts.add(new PopoverOption(R.drawable.ic_phone, Ui.platformColor("android"), "Android", String.valueOf(andCount),
-                    "android".equals(deviceFilter), false, () -> selectDeviceFilter("android")));
-        }
-        if (iosCount > 0 || "ios".equals(deviceFilter)) {
-            opts.add(new PopoverOption(R.drawable.ic_phone, Ui.platformColor("ios"), "iPhone / iPad", String.valueOf(iosCount),
-                    "ios".equals(deviceFilter), false, () -> selectDeviceFilter("ios")));
+        for (final DeviceFilterChoice d : collectDeviceChoices(hist)) {
+            boolean sel = d.key.equals(deviceFilter);
+            int iconRes = d.lan ? R.drawable.ic_bolt : Ui.platformIconRes(d.platform);
+            int tint = d.lan ? Ui.EMERALD : Ui.platformColor(d.platform);
+            opts.add(new PopoverOption(iconRes, tint, d.label, String.valueOf(d.count), sel, false, () ->
+                    selectDeviceFilter(d.key, d.label, d.platform)));
         }
 
+        boolean hasCustomGroups = false;
         boolean firstGrp = true;
         for (final PinboardStore.Group g : st.groups()) {
             if (!g.builtin) {
+                hasCustomGroups = true;
                 opts.add(new PopoverOption(R.drawable.ic_thumbtack, ui.muted(), g.name,
                         String.valueOf(st.pinsIn(g.id).size()), g.id.equals(filter), firstGrp, () -> {
                     filter = g.id;
                     deviceFilter = "";
+                    deviceFilterLabel = "";
+                    deviceFilterPlatform = "";
                     shown = PAGE;
                     refreshAll();
                 }));
@@ -799,12 +863,17 @@ public final class MainActivity extends Activity {
             }
         }
 
-        opts.add(new PopoverOption(R.drawable.ic_target, Ui.CORAL, "定向发送与快捷操作", "", false, true, this::showDockMenu));
-        showAnchoredPopover(filterPillBtn, false, "按设备或分组筛选", opts);
+        showAnchoredPopover(filterPillBtn, false, hasCustomGroups ? "按设备或分组筛选" : "按设备筛选", opts);
     }
 
     private void selectDeviceFilter(String dev) {
-        deviceFilter = dev;
+        selectDeviceFilter(dev, dev, "");
+    }
+
+    private void selectDeviceFilter(String key, String label, String platform) {
+        deviceFilter = key == null ? "" : key;
+        deviceFilterLabel = label == null ? "" : label;
+        deviceFilterPlatform = platform == null ? "" : platform;
         if (!isMainTab(filter)) filter = FILTER_ALL;
         shown = PAGE;
         refreshAll();
@@ -975,18 +1044,9 @@ public final class MainActivity extends Activity {
             PinboardStore.Group g = st.group(filter);
             pillText = g != null ? g.name : "分组";
             iconRes = R.drawable.ic_thumbtack;
-        } else if ("mac".equals(deviceFilter)) {
-            pillText = "Mac";
-            iconRes = R.drawable.ic_laptop;
-        } else if ("win".equals(deviceFilter)) {
-            pillText = "Windows";
-            iconRes = R.drawable.ic_desktop;
-        } else if ("android".equals(deviceFilter)) {
-            pillText = "Android";
-            iconRes = R.drawable.ic_phone;
-        } else if ("ios".equals(deviceFilter)) {
-            pillText = "iPhone";
-            iconRes = R.drawable.ic_phone;
+        } else if (!deviceFilter.isEmpty()) {
+            pillText = !deviceFilterLabel.isEmpty() ? deviceFilterLabel : deviceFilter;
+            iconRes = Ui.platformIconRes(deviceFilterPlatform);
         }
         filterPillLabel.setText(pillText);
         filterPillLabel.setTextColor(filtered ? Ui.CORAL : ui.text());
@@ -1216,13 +1276,13 @@ public final class MainActivity extends Activity {
         if (FILTER_ALL.equals(filter)) {
             for (ClipItem it : PinboardStore.filter(st.history(), query, "")) {
                 if (dismissedKeys.contains(it.key())) continue;
-                if (!deviceFilter.isEmpty() && !matchesPlatform(it.platform, deviceFilter)) continue;
+                if (!deviceFilter.isEmpty() && !matchesDevice(it, deviceFilter, deviceFilterLabel)) continue;
                 out.add(new Entry(it, null));
             }
         } else {
             for (PinboardStore.Pin p : st.filterPins(filter, query, "")) {
                 if (dismissedKeys.contains(p.item.key())) continue;
-                if (!deviceFilter.isEmpty() && !matchesPlatform(p.item.platform, deviceFilter)) continue;
+                if (!deviceFilter.isEmpty() && !matchesDevice(p.item, deviceFilter, deviceFilterLabel)) continue;
                 out.add(new Entry(p.item, p));
             }
         }
@@ -1583,6 +1643,8 @@ public final class MainActivity extends Activity {
             reset.setOnClickListener(v -> {
                 filter = FILTER_ALL;
                 deviceFilter = "";
+                deviceFilterLabel = "";
+                deviceFilterPlatform = "";
                 query = "";
                 searchInput.setText("");
                 refreshAll();
