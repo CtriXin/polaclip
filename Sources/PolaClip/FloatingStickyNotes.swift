@@ -341,6 +341,24 @@ private final class StickyNotePanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// Explicit native AppKit window drag handle so borderless SwiftUI `NSHostingController`
+/// sticky notes move smoothly on the very first drag (bypassing SwiftUI's `mouseDownCanMoveWindow` swallow).
+private struct StickyWindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> DragSurfaceView { DragSurfaceView() }
+    func updateNSView(_ nsView: DragSurfaceView, context: Context) {}
+
+    final class DragSurfaceView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .openHand)
+        }
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
+    }
+}
+
 // MARK: - Sticky Note View with Ember Burn-After-Reading Animation
 
 private struct FloatingStickyNoteView: View {
@@ -392,13 +410,16 @@ private struct FloatingStickyNoteView: View {
             VStack(spacing: 0) {
                 // Draggable sticky header bar
                 HStack(spacing: 6) {
-                    Image(systemName: isSecret ? "key.fill" : (item.kind == .image ? "photo.fill" : "pin.fill"))
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(isSecret ? Color(red: 0.98, green: 0.68, blue: 0.22) : Paper.vermilion)
-                    Text(headerTitle)
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundStyle(cardInk)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Image(systemName: isSecret ? "key.fill" : (item.kind == .image ? "photo.fill" : "pin.fill"))
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(isSecret ? Color(red: 0.98, green: 0.68, blue: 0.22) : Paper.vermilion)
+                        Text(headerTitle)
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(cardInk)
+                            .lineLimit(1)
+                    }
+                    .allowsHitTesting(false)
                     Spacer(minLength: 4)
                     if item.kind == .image {
                         if let onOCR {
@@ -438,7 +459,10 @@ private struct FloatingStickyNoteView: View {
                 .padding(.horizontal, 11)
                 .padding(.vertical, 8)
                 .background(
-                    (isSecret ? Color.white.opacity(0.05) : Paper.vermilion.opacity(scheme == .dark ? 0.10 : 0.06))
+                    ZStack {
+                        (isSecret ? Color.white.opacity(0.05) : Paper.vermilion.opacity(scheme == .dark ? 0.10 : 0.06))
+                        StickyWindowDragArea()
+                    }
                 )
 
                 Divider().opacity(isSecret ? 0.18 : 0.12)
@@ -446,13 +470,15 @@ private struct FloatingStickyNoteView: View {
                 // Body content
                 if item.kind == .image {
                     imageBody
+                        .background(StickyWindowDragArea())
+                        .overlay { StickyWindowDragArea() }
                 } else {
                     textLinesBody
                 }
 
                 // Subtle footer
                 HStack(spacing: 4) {
-                    Text(isSecret ? "密文复制不入「最近」· 按顶部可拖动" : "按住顶部可自由拖动 · 置顶显示")
+                    Text(isSecret ? "密文复制不入「最近」· 拖顶部/底部可移动" : "拖顶部/底部可自由移动 · 置顶显示")
                         .font(.system(size: 9))
                         .foregroundStyle(cardSecondary)
                     Spacer()
@@ -462,10 +488,17 @@ private struct FloatingStickyNoteView: View {
                             .foregroundStyle(Paper.vermilion.opacity(0.85))
                     }
                 }
+                .allowsHitTesting(false)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 5)
+                .background(StickyWindowDragArea())
             }
-            .background(cardFill)
+            .background(
+                ZStack {
+                    cardFill
+                    StickyWindowDragArea()
+                }
+            )
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
