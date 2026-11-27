@@ -22,6 +22,7 @@ struct TopTrayView: View {
     @State private var scrollBarPulse = false
     @State private var scrollFadeTask: Task<Void, Never>?
     @State private var shutterFlashing = false
+    @State private var showTempSession = false
 
     /// Fixed width of the right-hand camera control grip (scrollable vertical shelves + permanent shutter).
     static let gripWidth: CGFloat = 98
@@ -142,6 +143,16 @@ struct TopTrayView: View {
                 .buttonStyle(.plain)
                 .help("清空「最近」全部 \(store.items.count) 项（二次确认，不影响常驻常用与密钥）")
             }
+            Button { showTempSession.toggle() } label: {
+                HStack(spacing: 3) {
+                    Text("🤝")
+                    if manager.isActive { Text("\(TempCrypto.formatCode(manager.code)) · \(manager.members.count)人").font(.system(size: 9, design: .monospaced)) }
+                }
+                .foregroundStyle(manager.isActive ? Color.green : .secondary)
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showTempSession) { TempSessionPopover() }
+            .help("临时互联")
             let syncHasAlert: Bool = {
                 if case .error = sync.state { return true }
                 return !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty)
@@ -181,6 +192,8 @@ struct TopTrayView: View {
         .padding(.bottom, 7)
         .frame(height: TrayLayout.topBarHeight - 0.5)
     }
+
+    private var manager: TempSessionManager { TempSessionManager.shared }
 
     /// Deterministic strip width from real item count so `LazyHStack` never hides overflow arrows/scrollbar.
     static func stripContentWidth(itemCount: Int, cardWidth: CGFloat,

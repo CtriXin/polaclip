@@ -17,7 +17,7 @@ $refs = @(
 )
 
 $sources = @(Get-ChildItem src\*.cs)
-foreach ($required in @('SecretLineParser.cs', 'FloatingStickyNotes.cs', 'CardActions.cs', 'HoverPreview.cs', 'PrivacySettingsRules.cs', 'WindowsOcr.cs')) {
+foreach ($required in @('SecretLineParser.cs', 'FloatingStickyNotes.cs', 'CardActions.cs', 'HoverPreview.cs', 'PrivacySettingsRules.cs', 'WindowsOcr.cs', 'TempSession.cs')) {
   if (-not ($sources.Name -contains $required)) { throw "Required source missing: $required" }
 }
 & $csc /nologo /warn:4 /target:winexe /optimize+ /codepage:65001 /out:build\PolaClip.exe /win32icon:assets\PolaClip.ico /win32manifest:src\app.manifest $refs $sources.FullName

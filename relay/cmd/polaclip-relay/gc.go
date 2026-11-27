@@ -29,6 +29,7 @@ func (s *server) gc() {
 	s.nonces.Purge(now)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.gcTempLocked(now)
 	changed := false
 	for _, rm := range s.rooms {
 		switch {
@@ -81,6 +82,20 @@ func (s *server) gc() {
 			delete(s.ipCommits, k)
 		} else {
 			s.ipCommits[k] = ts
+		}
+	}
+	for k, ts := range s.ipTempCreates {
+		if ts = pruneWindow(ts, now, time.Hour); len(ts) == 0 {
+			delete(s.ipTempCreates, k)
+		} else {
+			s.ipTempCreates[k] = ts
+		}
+	}
+	for k, ts := range s.ipTempJoins {
+		if ts = pruneWindow(ts, now, time.Minute); len(ts) == 0 {
+			delete(s.ipTempJoins, k)
+		} else {
+			s.ipTempJoins[k] = ts
 		}
 	}
 	if changed || s.dirty {

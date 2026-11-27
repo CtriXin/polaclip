@@ -624,6 +624,7 @@ namespace PolaClip
             WireHorizontalWheel(shelves);
             right.Children.Add(shelves);
             right.Children.Add(MakeShutterButton());
+            right.Children.Add(MakeIconButton("🤝", "临时互联", TempSession.Shared.Active, OpenTempSessionWindow));
             right.Children.Add(MakeIconButton("📌", Pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开", Pinned, () => TogglePinned()));
             right.Children.Add(MakeSettingsIconButton());
             Grid.SetColumn(right, 2);
@@ -653,6 +654,7 @@ namespace PolaClip
 
             var tools = new StackPanel { Orientation = Orientation.Horizontal };
             tools.Children.Add(MakeShutterButton());
+            tools.Children.Add(MakeIconButton("🤝", "临时互联", TempSession.Shared.Active, OpenTempSessionWindow));
             tools.Children.Add(MakeIconButton("📌", "锁钉常驻", Pinned, () => TogglePinned()));
             tools.Children.Add(MakeSettingsIconButton());
             Grid.SetColumn(tools, 1);
@@ -706,6 +708,13 @@ namespace PolaClip
                 CaptureInteractiveScreenshot();
             };
             return outer;
+        }
+
+        void OpenTempSessionWindow()
+        {
+            var window = new TempSessionWindow();
+            window.Owner = this;
+            window.ShowDialog();
         }
 
         void CaptureInteractiveScreenshot()
@@ -1619,6 +1628,17 @@ namespace PolaClip
                     remove.Click += delegate { pinboard.RemoveItem(item.PinnedId); Rebuild(); };
                     menu.Items.Add(remove);
                 }
+                menu.Items.Add(new Separator());
+            }
+
+            if (TempSession.Shared.Active && !item.IsPinnedEntry && !item.Secret)
+            {
+                var temp = new MenuItem { Header = "🤝 发送到临时房间" };
+                if (item.Kind == ClipKind.Image)
+                    temp.Click += delegate { TempSession.Shared.SendImage(item.Png, "image/png", true); };
+                else
+                    temp.Click += delegate { TempSession.Shared.SendText(item.Text, true); };
+                menu.Items.Add(temp);
                 menu.Items.Add(new Separator());
             }
 

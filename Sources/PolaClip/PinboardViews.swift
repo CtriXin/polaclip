@@ -623,6 +623,20 @@ struct CardPinMenu: View {
             Button("识别为 Markdown（离线排版）") { model.recognizeMarkdown(item) }
             Divider()
         }
+        if TempSessionManager.shared.isActive && !item.isPinned && !item.isEffectiveSecret {
+            if item.kind == .image, let url = item.imageURL {
+                Button("🤝 发送到临时房间") {
+                    if let data = try? Data(contentsOf: url) {
+                        TempSessionManager.shared.sendImage(data, mime: "image/png", manual: true)
+                    }
+                }
+            } else if let text = item.text, !text.isEmpty {
+                Button("🤝 发送到临时房间") {
+                    TempSessionManager.shared.sendText(text, manual: true)
+                }
+            }
+            Divider()
+        }
         Button("贴到桌面置顶（便利贴）") { model.pinToDesktop(item) }
         if item.kind != .image, let txt = item.text, !txt.isEmpty,
            (item.isEffectiveSecret || txt.contains("\n")) {
