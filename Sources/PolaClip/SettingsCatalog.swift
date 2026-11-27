@@ -3,6 +3,7 @@ import Foundation
 /// Identifies a boolean setting that can be toggled directly from Settings Search results.
 enum SettingsToggleKey: String, Equatable, Hashable {
     case launchAtLogin
+    case hideMenuBarIcon
     case watchClipboard
     case watchScreenshots
     case stripMarkdownOnDefaultCopy
@@ -92,6 +93,14 @@ enum SettingsCatalog {
             subtitle: "开机登录 macOS 后自动在后台运行",
             keywords: "开机 启动 登录 自动 launch login startup",
             toggleKey: .launchAtLogin
+        ),
+        SettingsSearchItem(
+            id: "general.hideMenuBarIcon",
+            tab: .general,
+            title: "隐藏菜单栏图标",
+            subtitle: "隐藏顶部状态栏图标，可随时从暗盒右上角 ⚙ 或聚焦搜索打开设置",
+            keywords: "菜单栏 状态栏 图标 隐藏 menubar status icon hide",
+            toggleKey: .hideMenuBarIcon
         ),
         SettingsSearchItem(
             id: "general.shortcut",

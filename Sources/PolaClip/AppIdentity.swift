@@ -28,13 +28,17 @@ enum AppIdentity {
         Bundle.main.object(forInfoDictionaryKey: "PolaClipGitCommit") as? String ?? ""
     }
 
+    static var shortGitCommit: String {
+        let c = gitCommit.trimmingCharacters(in: .whitespacesAndNewlines)
+        return c.count > 7 ? String(c.prefix(7)) : c
+    }
+
     static var versionDisplay: String {
-        let base = "v\(version) (Build \(build))"
-        return gitCommit.isEmpty ? base : "\(base) · \(gitCommit)"
+        "v\(version) (Build \(build))"
     }
 
     static var aboutCopyText: String {
-        "\(appName) \(versionDisplay) · Protocol v3 E2EE · macOS · \(bundleID)"
+        "\(appName) \(versionDisplay)\(shortGitCommit.isEmpty ? "" : " (\(shortGitCommit))") · Protocol v3 E2EE · macOS · \(bundleID)"
     }
 
     /// The app's own preferences domain. Inside the bundle that is simply

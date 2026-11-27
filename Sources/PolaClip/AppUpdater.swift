@@ -596,7 +596,7 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
                 await AppUpdater.shared.checkForUpdates(userInitiated: true)
             }
         }
-        present(title: "软件更新", size: NSSize(width: 500, height: 470)) {
+        present(title: "PolaClip 软件更新", size: NSSize(width: 500, height: 430)) {
             AppUpdateSheetView(updater: AppUpdater.shared) { [weak self] in
                 self?.close()
             }
@@ -604,7 +604,9 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
     }
 
     func showWhatsNew(_ pending: PendingWhatsNew) {
-        present(title: "已更新至 v\(pending.toVersion)", size: NSSize(width: 500, height: 460)) {
+        let totalBullets = pending.releases.reduce(0) { $0 + $1.features.count + $1.improvements.count + $1.fixes.count }
+        let h: CGFloat = totalBullets <= 4 ? 330 : 440
+        present(title: "PolaClip 更新记录", size: NSSize(width: 500, height: h)) {
             WhatsNewSheetView(pending: pending) { [weak self] in
                 self?.close()
             }
@@ -621,7 +623,10 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
     }
 
     private func present<V: View>(title: String, size: NSSize, @ViewBuilder content: () -> V) {
-        let root = content().frame(width: size.width, height: size.height).polaTint()
+        let root = content()
+            .frame(width: size.width, height: size.height)
+            .controlSize(.regular)
+            .polaTint()
         let hc = NSHostingController(rootView: root)
         hc.sizingOptions = []
         if let existing = window {
@@ -636,12 +641,11 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
         }
         let w = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .fullSizeContentView],
+            styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
         w.title = title
-        w.titlebarAppearsTransparent = true
         w.isMovableByWindowBackground = true
         w.isReleasedWhenClosed = false
         w.delegate = self
@@ -703,8 +707,8 @@ private struct AppUpdateSheetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, 22)
-                .padding(.top, 36)
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
                 .padding(.bottom, 14)
 
             Divider()
@@ -715,7 +719,7 @@ private struct AppUpdateSheetView: View {
             Divider()
 
             footer
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 20)
                 .padding(.vertical, 14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -921,8 +925,8 @@ private struct WhatsNewSheetView: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 36)
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
             .padding(.bottom, 14)
 
             Divider()
@@ -934,15 +938,16 @@ private struct WhatsNewSheetView: View {
 
             HStack {
                 Text(AppIdentity.versionDisplay)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Spacer()
                 Button("知道了", action: onClose)
                     .buttonStyle(.borderedProminent)
                     .tint(Paper.vermilion)
                     .keyboardShortcut(.defaultAction)
             }
-            .padding(.horizontal, 22)
+            .padding(.horizontal, 20)
             .padding(.vertical, 14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

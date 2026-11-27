@@ -159,22 +159,35 @@ struct PolaroidCardView: View {
                         model.toggleMultiSelect(item, shift: shift, store: ClipStore.shared)
                     } label: {
                         if isMultiSelected {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(.white, Paper.accent)
-                                .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                            ZStack {
+                                Circle()
+                                    .fill(Color.white)
+                                    .frame(width: 22, height: 22)
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundStyle(.white, Paper.accent)
+                            }
+                            .shadow(color: .black.opacity(0.32), radius: 3, y: 1)
                         } else {
-                            Circle()
-                                .fill(.ultraThinMaterial)
-                                .overlay(Circle().strokeBorder(Color.primary.opacity(hovering ? 0.45 : 0.25), lineWidth: 1.25))
-                                .frame(width: 16, height: 16)
-                                .shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5)
+                            ZStack {
+                                Circle()
+                                    .fill(Color.black.opacity(hovering ? 0.46 : 0.30))
+                                    .overlay(
+                                        Circle().strokeBorder(Color.white.opacity(hovering ? 0.95 : 0.78), lineWidth: 1.75)
+                                    )
+                                    .frame(width: 20, height: 20)
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(Color.white.opacity(hovering ? 0.72 : 0.32))
+                            }
+                            .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
                         }
                     }
                     .buttonStyle(.plain)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
-                    .padding(2)
+                    .padding(.top, 9)
+                    .padding(.leading, 9)
                     .help(isMultiSelected ? "取消勾选（按住 ⇧ 可连选）" : "勾选多选（不会收起暗盒，按住 ⇧ 可连选）")
                 }
             }

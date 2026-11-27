@@ -100,7 +100,7 @@ struct TopTrayView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if model.shelf == .recent { KindSwitcher(model: model) }
             UpdateHeaderPill(updater: updater) {
-                UpdateWindowController.shared.showUpdate(checkNow: false)
+                if let open = model.onOpenUpdater { open() } else { UpdateWindowController.shared.showUpdate(checkNow: false) }
             }
             SyncDot(state: sync.state,
                     hasLan: sync.otherDevices.contains(where: \.isLanDirect),

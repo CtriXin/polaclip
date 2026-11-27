@@ -381,5 +381,13 @@ final class ShiftMultiSelectTests: XCTestCase {
         let r10 = ReleaseNoteEntry(version: "1.0.1", build: 10, date: "2026-11-27", features: ["f10"], improvements: ["i10"], fixes: ["x10"])
         let agg = AppUpdater.releasesSince(currentBuild: 8, in: [r8, r9, r10])
         XCTAssertEqual(agg.map(\.build), [10, 9])
+
+        // Hide menu bar icon setting is searchable and persisted cleanly.
+        let suite = UserDefaults(suiteName: "polaclip.test.menubar.\(UUID().uuidString)")!
+        let s = PolaSettings(defaults: suite)
+        XCTAssertFalse(s.hideMenuBarIcon)
+        s.hideMenuBarIcon = true
+        XCTAssertTrue(PolaSettings(defaults: suite).hideMenuBarIcon)
+        XCTAssertTrue(SettingsCatalog.search("隐藏菜单栏").contains { $0.toggleKey == .hideMenuBarIcon })
     }
 }

@@ -200,6 +200,7 @@ struct SettingsView: View {
     @ObservedObject var settings: PolaSettings
     @ObservedObject var sync: CrossSync
     @ObservedObject var tabState: SettingsTabState
+    @ObservedObject private var updater = AppUpdater.shared
     let edge: EdgeTriggerController
     var onRerunOnboarding: () -> Void
     var onShortcutChanged: () -> Void
@@ -327,6 +328,10 @@ struct SettingsView: View {
                 )
                 .help(settings.advancedSettingsMode ? "当前：高级设置（已展开全部精细参数）" : "当前：常规设置（仅显示常用项；点击「高级」一键展开全部）")
 
+                UpdateHeaderPill(updater: updater) {
+                    UpdateWindowController.shared.showUpdate(checkNow: false)
+                }
+
                 if settings.unreadUpdateBadgeCount > 0 && !isSearching {
                     Button {
                         if let first = SettingsCatalog.unreadEntries(seen: settings.seenUpdateBadges).first {
@@ -388,7 +393,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            .controlSize(.large)
+            .controlSize(.regular)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 640, height: 660)
@@ -449,7 +454,6 @@ struct SettingsUpdateBanner: View {
                                     settings.markTabBadgesSeen(tab)
                                 }
                             }
-                            .controlSize(.small)
                         }
                     }
                     ForEach(items) { item in
@@ -481,7 +485,6 @@ struct SettingsUpdateBanner: View {
                                     }
                                 }
                             }
-                            .controlSize(.mini)
                         }
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -521,7 +524,6 @@ struct ExpandAdvancedSectionCard: View {
                             settings.advancedSettingsMode = true
                         }
                     }
-                    .controlSize(.small)
                 }
                 .padding(.vertical, 2)
             }
@@ -604,7 +606,6 @@ struct SettingsSearchResultsView: View {
                                 if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
                                 onJumpToTab(item.tab, item.isAdvanced)
                             }
-                            .controlSize(.small)
                         }
                         .padding(.vertical, 2)
                     }
@@ -621,6 +622,8 @@ struct SettingsSearchResultsView: View {
         switch key {
         case .launchAtLogin:
             return Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0; ack() })
+        case .hideMenuBarIcon:
+            return Binding(get: { settings.hideMenuBarIcon }, set: { settings.hideMenuBarIcon = $0; ack() })
         case .watchClipboard:
             return Binding(get: { settings.watchClipboard }, set: { settings.watchClipboard = $0; ack() })
         case .watchScreenshots:
@@ -693,6 +696,11 @@ struct GeneralTab: View {
             }
             Section("启动") {
                 Toggle("登录时启动 PolaClip", isOn: Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0 }))
+                Toggle("隐藏菜单栏图标", isOn: $settings.hideMenuBarIcon)
+                if settings.hideMenuBarIcon {
+                    Text("隐藏后可随时通过暗盒右上角 ⚙ 图标，或在聚焦搜索 / 访达中再次打开 PolaClip 进入设置。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if settings.advancedSettingsMode {
                     Button("重新运行新手引导…", action: onRerunOnboarding)
                 }
@@ -769,7 +777,6 @@ struct GeneralTab: View {
                     Button(updater.hasUpdate ? "发现新版本，查看更新…" : "检查更新…") {
                         UpdateWindowController.shared.showUpdate(checkNow: !updater.hasUpdate)
                     }
-                    .controlSize(.small)
                     Spacer()
                     Button(copiedVersion ? "已复制版本信息 ✓" : "复制版本信息") {
                         AppIdentity.pasteboard.clearContents()
@@ -777,7 +784,6 @@ struct GeneralTab: View {
                         copiedVersion = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copiedVersion = false }
                     }
-                    .controlSize(.small)
                 }
             }
         }
@@ -1460,7 +1466,6 @@ struct SyncTab: View {
                                 create(relay: "", mode: .lanOnly)
                             }
                             .buttonStyle(.bordered)
-                            .controlSize(.small)
                             .disabled(creatingMode != nil)
                         }
                         .padding(10)
@@ -1490,7 +1495,6 @@ struct SyncTab: View {
                                     copiedSelfHostCmd = true
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedSelfHostCmd = false }
                                 }
-                                .controlSize(.mini)
                             }
                             .padding(.horizontal, 8).padding(.vertical, 5)
                             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.05)))
@@ -1506,7 +1510,6 @@ struct SyncTab: View {
                                     create(relay: url, mode: .cloudE2EE)
                                 }
                                 .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
                                 .disabled(creatingMode != nil || selfHostRelayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                             if settings.advancedSettingsMode || !selfHostRelayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1561,7 +1564,6 @@ struct SyncTab: View {
                                             }
                                         }
                                         .buttonStyle(.borderedProminent)
-                                        .controlSize(.small)
                                         .disabled(creatingMode != nil || !settings.acceptedPublicRelayTerms || sync.effectiveRelay.isEmpty)
                                         Spacer()
                                     }
@@ -1624,7 +1626,6 @@ struct SyncTab: View {
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                     Button("取消配对") { sync.cancelJoin() }
-                        .controlSize(.small)
                 }
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity)
@@ -1665,7 +1666,6 @@ struct SyncTab: View {
                             Spacer()
                             Button("加入") { joinLan(host) }
                                 .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
                                 .disabled(sync.joinerSAS != nil || host.baseURLs.isEmpty)
                         }
                         .padding(.vertical, 3)
@@ -1834,7 +1834,6 @@ struct SyncTab: View {
                         }
                         Spacer()
                         Button("关闭窗口") { sync.closePairingWindow() }
-                            .controlSize(.small)
                     }
 
                     // Step 1: QR + Link + LAN discovery hint
@@ -1900,12 +1899,8 @@ struct SyncTab: View {
                             }
                         } label: {
                             Label("添加新设备", systemImage: "plus.circle.fill")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
                         }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
 
                         Spacer()
 
@@ -1913,7 +1908,6 @@ struct SyncTab: View {
                             Button(role: .destructive) { confirmLeave = true } label: {
                                 Text("解散同步组")
                             }
-                            .controlSize(.regular)
                         }
                     }
                     if let m = w.message {
@@ -2031,12 +2025,10 @@ struct SyncTab: View {
                         if g.isOwner && sync.relayReportedLeft.contains(r.deviceID) {
                             SyncBadge(icon: nil, text: "中继报告已退出", tint: .orange)
                             Button("移除") { Task { await sync.kick(deviceID: r.deviceID) } }
-                                .controlSize(.small)
                         } else if g.isOwner && r.role != "owner" {
                             Button("断开") {
                                 confirmKick = CrossSync.RemoteDevice(deviceID: r.deviceID, name: r.name, platform: r.platform)
                             }
-                            .controlSize(.small)
                         }
                     }
                     .padding(.vertical, 2)
@@ -2320,7 +2312,6 @@ struct PairingCard: View {
                                 } label: {
                                     Label("复制短码", systemImage: "doc.on.doc")
                                 }
-                                .controlSize(.small)
                             }
                         }
                         .padding(.horizontal, 10).padding(.vertical, 7)
@@ -2352,7 +2343,6 @@ struct PairingCard: View {
                         } label: {
                             Label("复制完整链接（60s 清除）", systemImage: "link")
                         }
-                        .controlSize(.small)
                         PairingRevealButton(reveal: reveal)
                     }
                 }
@@ -2670,7 +2660,6 @@ struct DeviceGroupRow: View {
                     if on { settings.blockedDevices.removeAll { $0 == key } } else if !settings.blockedDevices.contains(key) { settings.blockedDevices.append(key) }
                 }))
                 .toggleStyle(.switch)
-                .controlSize(.small)
                 .labelsHidden()
         }
     }

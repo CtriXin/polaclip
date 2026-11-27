@@ -58,6 +58,7 @@ final class DrawerModel: ObservableObject {
     var onDropProviders: (([NSItemProvider], CrossSync.RemoteDevice?) -> Void)?
     var onPinChanged: ((Bool) -> Void)?
     var onOpenSettings: (() -> Void)?
+    var onOpenUpdater: (() -> Void)?
     var onCaptureScreenshot: (() -> Void)?
 
     private var lastShiftRange: Set<UUID> = []
@@ -485,7 +486,7 @@ struct DrawerView: View {
             Text("拍立贴").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             Spacer()
             UpdateHeaderPill(updater: updater) {
-                UpdateWindowController.shared.showUpdate(checkNow: false)
+                if let open = model.onOpenUpdater { open() } else { UpdateWindowController.shared.showUpdate(checkNow: false) }
             }
             SyncDot(state: sync.state,
                     hasLan: sync.otherDevices.contains(where: \.isLanDirect),

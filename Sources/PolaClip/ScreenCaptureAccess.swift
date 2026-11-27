@@ -67,25 +67,28 @@ final class ScreenCapturePermissionGuideController: NSObject, NSWindowDelegate {
             onRelaunch: { ScreenCaptureAccess.relaunchApp() },
             onClose: { [weak self] in self?.dismiss() }
         )
-        let host = NSHostingView(rootView: content)
-        let size = NSSize(width: 372, height: 328)
-        host.frame = NSRect(origin: .zero, size: size)
+        let size = NSSize(width: 400, height: 296)
+        let host = NSHostingController(rootView: content)
+        host.sizingOptions = []
 
         let p = NSPanel(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .fullSizeContentView],
+            styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
         p.title = "开启快门截图权限"
-        p.titlebarAppearsTransparent = true
         p.isMovableByWindowBackground = true
         p.level = .floating
+        p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.sharingType = ScreenCaptureProtection.currentSharingType
         p.delegate = self
-        p.contentView = host
+        p.contentViewController = host
+        p.minSize = size
+        p.maxSize = size
+        p.setContentSize(size)
 
         // Position neatly to the right of screen center so System Settings stays unobstructed.
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
@@ -152,7 +155,7 @@ private struct ScreenCapturePermissionGuideView: View {
     let onClose: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "camera.aperture")
                     .font(.system(size: 20, weight: .semibold))
@@ -185,25 +188,19 @@ private struct ScreenCapturePermissionGuideView: View {
                 stepRow("2", "打开 PolaClip 开关后会自动检测生效，无需手动重启")
             }
 
-            Spacer(minLength: 2)
-
             HStack(spacing: 8) {
                 Button("在访达中定位", action: onRevealFinder)
-                    .controlSize(.small)
                 Button("打开系统设置", action: onOpenSettings)
-                    .controlSize(.small)
                 Spacer()
                 Button("重启生效", action: onRelaunch)
-                    .controlSize(.small)
                     .help("若开启开关后系统仍未立即放行，可一键重启 PolaClip")
                 Button("关闭", action: onClose)
-                    .controlSize(.small)
             }
         }
         .padding(.horizontal, 18)
-        .padding(.top, 36)
-        .padding(.bottom, 16)
-        .frame(width: 372, height: 328, alignment: .topLeading)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .controlSize(.regular)
         .polaTint()
     }
 

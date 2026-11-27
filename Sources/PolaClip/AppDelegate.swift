@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var sync = CrossSync.shared
 
     private var statusItem: NSStatusItem!
+    private var statusUpdateBadgeLayer: CALayer?
     private var edge: EdgeTriggerController!
     private var drawer: DrawerController!
     private var settingsWindow: SettingsWindowController!
@@ -105,6 +106,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self else { return }
                 self.edge.breathing = n > 0 && !self.drawer.isOpen
                 self.updateStatusIcon()
+            }
+            .store(in: &bag)
+        settings.$hideMenuBarIcon
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] hidden in
+                self?.statusItem?.isVisible = !hidden
+            }
+            .store(in: &bag)
+        AppUpdater.shared.$state
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateStatusIcon()
             }
             .store(in: &bag)
 
@@ -233,13 +247,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = MenuBarIcon.make()
         statusItem.button?.toolTip = "PolaClip 拍立贴 \(AppIdentity.versionDisplay)"
+        statusItem.isVisible = !settings.hideMenuBarIcon
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
+        updateStatusIcon()
     }
 
     private func updateStatusIcon() {
-        statusItem?.button?.image = MenuBarIcon.make(unread: store.unreadRemote > 0 && !drawer.isOpen)
+        let hasUpdate = AppUpdater.shared.hasUpdate
+        statusItem?.button?.image = MenuBarIcon.make(unread: !hasUpdate && store.unreadRemote > 0 && !drawer.isOpen)
+        guard let button = statusItem?.button else { return }
+        button.wantsLayer = true
+        if hasUpdate {
+            let dot: CALayer
+            if let existing = statusUpdateBadgeLayer {
+                dot = existing
+            } else {
+                let d = CALayer()
+                d.backgroundColor = Paper.accentNS.cgColor
+                d.cornerRadius = 3.25
+                d.borderWidth = 0.85
+                d.borderColor = NSColor.white.withAlphaComponent(0.92).cgColor
+                d.shadowColor = NSColor.black.cgColor
+                d.shadowOpacity = 0.35
+                d.shadowRadius = 1.2
+                d.shadowOffset = .zero
+                button.layer?.addSublayer(d)
+                statusUpdateBadgeLayer = d
+                dot = d
+            }
+            let b = button.bounds
+            dot.frame = CGRect(x: max(0, b.width - 8.5), y: max(0, b.height - 8.5), width: 6.5, height: 6.5)
+            dot.isHidden = false
+            button.toolTip = "PolaClip 拍立贴 \(AppIdentity.versionDisplay) · 有新版本可更新"
+        } else {
+            statusUpdateBadgeLayer?.isHidden = true
+            button.toolTip = "PolaClip 拍立贴 \(AppIdentity.versionDisplay)"
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

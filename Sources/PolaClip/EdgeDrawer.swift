@@ -203,6 +203,10 @@ final class DrawerController {
         model.onDropProviders = { [weak self] providers, dev in self?.ingest(providers, target: dev) }
         model.onPinChanged = { [weak self] pinned in self?.policy.pinned = pinned }
         model.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
+        model.onOpenUpdater = { [weak self] in
+            self?.close()
+            UpdateWindowController.shared.showUpdate(checkNow: false)
+        }
         model.onCaptureScreenshot = { [weak self] in self?.captureInteractiveScreenshot() }
         model.onToast = { [weak self] symbol, title, detail in self?.toast?(symbol, title, detail) }
 
