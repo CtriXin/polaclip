@@ -520,11 +520,12 @@ struct CardPinMenu: View {
             Button("识别为 Markdown（离线排版）") { model.recognizeMarkdown(item) }
             Divider()
         }
+        Button("贴到桌面置顶（便利贴）") { model.pinToDesktop(item) }
         if item.kind != .image, let txt = item.text, !txt.isEmpty,
            (item.isEffectiveSecret || txt.contains("\n")) {
             Button("逐行查看与复制…") { model.inspectSecret(item) }
-            Divider()
         }
+        Divider()
         if item.canMarkNotSecret {
             Button("这不是密码（显示原文）") { model.markNotSecret(item) }
             Divider()

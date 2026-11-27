@@ -4,6 +4,7 @@ import Foundation
 enum SettingsToggleKey: String, Equatable, Hashable {
     case launchAtLogin
     case hideMenuBarIcon
+    case stickyAutoBurnOnCopy
     case watchClipboard
     case watchScreenshots
     case stripMarkdownOnDefaultCopy
@@ -128,6 +129,14 @@ enum SettingsCatalog {
             subtitle: "一键清空本机「最近」临时记录，不影响常驻「常用」与「密钥」分组",
             keywords: "清空 清除 删除 历史 最近 clear delete recent",
             toggleKey: nil
+        ),
+        SettingsSearchItem(
+            id: "general.stickyAutoBurn",
+            tab: .general,
+            title: "桌面便利贴复制一次后自动阅后即焚",
+            subtitle: "开启后点击置顶便利贴的复制按钮会自动焚毁贴纸；关闭时需手动点 🔥 销毁",
+            keywords: "便利贴 置顶 阅后即焚 自动消失 sticky pin burn",
+            toggleKey: .stickyAutoBurnOnCopy
         ),
         SettingsSearchItem(
             id: "general.watchScreenshots",

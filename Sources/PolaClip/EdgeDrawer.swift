@@ -178,10 +178,28 @@ final class DrawerController {
             .store(in: &bag)
 
         model.onCopy = { [weak self] item, mode in self?.copy(item, mode: mode) }
-        model.onDragStart = { [weak self] _ in self?.dragOutActive = true; self?.policy.draggingOut = true; self?.hidePreview() }
+        model.onDragStart = { [weak self] item in
+            guard let self else { return }
+            self.dragOutActive = true
+            self.policy.draggingOut = true
+            self.hidePreview()
+            StickyDropDockController.shared.show(
+                below: self.panel.frame,
+                sideLayout: self.model.layout == .side,
+                side: self.model.side
+            ) { [weak self] in
+                guard let self else { return }
+                self.dragOutActive = false
+                self.policy.draggingOut = false
+                self.model.draggingItemID = nil
+                self.model.dropTargetKey = nil
+                self.pinToDesktop(item, near: NSEvent.mouseLocation)
+            }
+        }
         model.onBatchDragStart = { [weak self] in self?.dragOutActive = true; self?.policy.draggingOut = true; self?.hidePreview() }
         model.onBatchDragEnd = { [weak self] op in
             guard let self else { return }
+            StickyDropDockController.shared.hide()
             self.dragOutActive = false
             self.policy.draggingOut = false
             self.model.draggingItemID = nil
@@ -208,6 +226,7 @@ final class DrawerController {
             UpdateWindowController.shared.showUpdate(checkNow: checkNow)
         }
         model.onCaptureScreenshot = { [weak self] in self?.captureInteractiveScreenshot() }
+        model.onPinToDesktop = { [weak self] item, pt in self?.pinToDesktop(item, near: pt) }
         model.onToast = { [weak self] symbol, title, detail in self?.toast?(symbol, title, detail) }
 
         // Context menus run their own tracking loop: the tray must not fold
@@ -482,8 +501,10 @@ final class DrawerController {
         model.revealedID = nil
         model.draggingItemID = nil
         model.pinPrompt = nil
+        model.confirmClearRecent = false
         model.closeSecretInspector()
         model.shelfDropTarget = nil
+        StickyDropDockController.shared.hide()
         menuTracking = false
         policy.holding = false
         onClosed?()
@@ -729,6 +750,7 @@ final class DrawerController {
         // A drag that left the drawer keeps it open until it is dropped.
         if dragOutActive && !pressed {
             dragOutActive = false
+            StickyDropDockController.shared.hide()
             model.draggingItemID = nil
             model.dropTargetKey = nil
             // Dropped into another app: fold away cleanly.
@@ -739,7 +761,7 @@ final class DrawerController {
             }
         }
         policy.draggingOut = dragOutActive || pressed
-        policy.holding = model.pinPrompt != nil || model.inspectedSecretItem != nil || menuTracking
+        policy.holding = model.pinPrompt != nil || model.inspectedSecretItem != nil || model.confirmClearRecent || menuTracking
         // Holding ⇧ or ⌘ (e.g. clicking Card A then immediately pressing Shift to range-select)
         // or having active multi-selection cancels any pending post-copy auto-dismiss.
         let mods = NSEvent.modifierFlags
@@ -750,6 +772,7 @@ final class DrawerController {
 
         var safe = [panel.frame]
         if previewPanel.isVisible { safe.append(previewPanel.frame) }
+        if StickyDropDockController.shared.isVisible { safe.append(StickyDropDockController.shared.panelFrame) }
         if model.layout == .top, let screen = NSScreen.screens.first(where: { NSIntersectsRect($0.frame, panel.frame) }) {
             // The strip from the tray up to the top edge, where the pointer
             // rests right after the dwell, belongs to the tray.
@@ -789,6 +812,19 @@ final class DrawerController {
         // While previewing, keys typed in Settings stay in Settings.
         if settingsPreviewMode && !panel.isKeyWindow { return false }
         let flags = e.modifierFlags.intersection([.command, .shift, .option, .control])
+        if model.confirmClearRecent {
+            switch Int(e.keyCode) {
+            case kVK_Escape:
+                model.confirmClearRecent = false
+                return true
+            case kVK_Return, kVK_ANSI_KeypadEnter:
+                model.confirmClearRecent = false
+                model.clearRecent(store: store)
+                return true
+            default:
+                return true
+            }
+        }
         if model.inspectedSecretItem != nil {
             if Int(e.keyCode) == kVK_Escape {
                 model.closeSecretInspector()
@@ -987,6 +1023,15 @@ final class DrawerController {
         hidePreview()
         model.deleteItems(items, store: store)
         policy.cancelCopyDismiss()
+    }
+
+    private func pinToDesktop(_ item: ClipItem, near point: CGPoint?) {
+        StickyDropDockController.shared.hide()
+        close()
+        let mgr = FloatingStickyNoteManager.shared
+        mgr.onOCR = { [weak self] target in self?.recognizeText(target, asMarkdown: false) }
+        mgr.onToast = { [weak self] sym, title, detail in self?.toast?(sym, title, detail) }
+        _ = mgr.pin(item, near: point)
     }
 
     static func writeOCRText(_ text: String, concealed: Bool = true, to pb: NSPasteboard = AppIdentity.pasteboard) {

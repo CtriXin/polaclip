@@ -70,6 +70,7 @@ final class PolaSettings: ObservableObject {
         static let deviceAliases = "groups.deviceAliases"
         static let sound = "feedback.sound"
         static let hideMenuBarIcon = "ui.hideMenuBarIcon"
+        static let stickyAutoBurnOnCopy = "ui.stickyAutoBurnOnCopy"
         static let onboardingDone = "onboarding.done"
         static let shortcutCode = "shortcut.keyCode"
         static let shortcutMods = "shortcut.modifiers"
@@ -274,6 +275,7 @@ final class PolaSettings: ObservableObject {
 
     @Published var sound: Bool { didSet { d.set(sound, forKey: K.sound) } }
     @Published var hideMenuBarIcon: Bool { didSet { d.set(hideMenuBarIcon, forKey: K.hideMenuBarIcon) } }
+    @Published var stickyAutoBurnOnCopy: Bool { didSet { d.set(stickyAutoBurnOnCopy, forKey: K.stickyAutoBurnOnCopy) } }
     @Published var onboardingDone: Bool { didSet { d.set(onboardingDone, forKey: K.onboardingDone) } }
     /// Acknowledged Tesla-style per-item blue-dot setting badge IDs (persisted individually across upgrades).
     @Published var seenUpdateBadges: Set<String> {
@@ -369,6 +371,7 @@ final class PolaSettings: ObservableObject {
         deviceAliases = (d.dictionary(forKey: K.deviceAliases) as? [String: String]) ?? [:]
         sound = bool(K.sound, true)
         hideMenuBarIcon = bool(K.hideMenuBarIcon, false)
+        stickyAutoBurnOnCopy = bool(K.stickyAutoBurnOnCopy, false)
         onboardingDone = d.bool(forKey: K.onboardingDone)
         seenUpdateBadges = Set(d.stringArray(forKey: K.seenUpdateBadges) ?? [])
         advancedSettingsMode = bool(K.advancedSettingsMode, false)

@@ -76,7 +76,22 @@ struct TopTrayView: View {
             }
         }
         .overlay {
-            if model.pinPrompt != nil {
+            if model.confirmClearRecent {
+                ZStack {
+                    Color.black.opacity(0.32)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.confirmClearRecent = false }
+                    ClearRecentConfirmCard(count: store.items.count) {
+                        model.confirmClearRecent = false
+                    } onConfirm: {
+                        model.confirmClearRecent = false
+                        model.clearRecent(store: store)
+                    }
+                    .padding(.top, TrayLayout.topBarHeight + 4)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 10)
+                }
+            } else if model.pinPrompt != nil {
                 ZStack {
                     Color.black.opacity(0.30)
                         .contentShape(Rectangle())
@@ -98,6 +113,7 @@ struct TopTrayView: View {
                 }
             }
         }
+        .animation(.spring(response: 0.24, dampingFraction: 0.85), value: model.confirmClearRecent)
         .animation(.spring(response: 0.24, dampingFraction: 0.85), value: model.pinPrompt != nil)
         .animation(.spring(response: 0.24, dampingFraction: 0.85), value: model.inspectedSecretItem?.id)
         .onDrop(of: DrawerView.dropTypes, isTargeted: $model.drawerDropTargeted) { providers in
@@ -116,7 +132,7 @@ struct TopTrayView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if model.shelf == .recent { KindSwitcher(model: model) }
             if model.shelf == .recent && !store.items.isEmpty {
-                Button { model.clearRecent(store: store) } label: {
+                Button { model.confirmClearRecent = true } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(.secondary)
@@ -124,7 +140,7 @@ struct TopTrayView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("清空「最近」全部 \(store.items.count) 项（不影响常驻常用与密钥）")
+                .help("清空「最近」全部 \(store.items.count) 项（二次确认，不影响常驻常用与密钥）")
             }
             let syncHasAlert: Bool = {
                 if case .error = sync.state { return true }
@@ -199,11 +215,13 @@ struct TopTrayView: View {
         let visibleW = stripWidth
         let slotCount = items.count + (model.shelf.groupName != nil ? 1 : 0)
         let expectedWidth = Self.stripContentWidth(itemCount: slotCount, cardWidth: card.width)
-        let effectiveStrip = StripMetrics(
-            offset: strip.offset,
-            contentWidth: max(strip.contentWidth, expectedWidth),
-            visibleWidth: visibleW
-        )
+        let effectiveStrip: StripMetrics = items.isEmpty
+            ? StripMetrics(offset: 0, contentWidth: 0, visibleWidth: visibleW)
+            : StripMetrics(
+                offset: strip.offset,
+                contentWidth: max(strip.contentWidth, expectedWidth),
+                visibleWidth: visibleW
+            )
         let mouseControls = model.prefersMouseScrollControls
         return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
@@ -216,7 +234,7 @@ struct TopTrayView: View {
                                 .frame(height: card.height)
                         }
                     } else if items.isEmpty {
-                        EmptyDrawer().frame(width: max(200, visibleW - 40), height: card.height)
+                        EmptyDrawer().frame(width: max(200, visibleW - 52), height: card.height)
                     }
                     ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                         PolaroidCardView(item: item, model: model, index: idx, width: card.width, fixedHeight: card.height)
@@ -287,17 +305,19 @@ struct TopTrayView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
             }
-            .overlay(alignment: .bottom) { scrollIndicator(metrics: effectiveStrip) }
             .overlay(alignment: .bottom) {
                 if model.multiSelectedIDs.isEmpty && !items.isEmpty {
-                    let hideForScroll = effectiveStrip.overflows && (hoveringStrip || thumbDragStart != nil || scrollBarPulse)
-                    Text("⌘ 点击多选 · ⇧ 连选 · 拖到右侧分组可收藏")
+                    Text("⌘ 点击多选 · ⇧ 连选 · 拖出可贴桌面便利贴 · 拖到右侧分组可收藏")
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(.tertiary)
                         .padding(.bottom, 3.5)
-                        .opacity(hideForScroll ? 0 : 1)
-                        .animation(.easeOut(duration: 0.16), value: hideForScroll)
                         .allowsHitTesting(false)
+                }
+            }
+            .onChange(of: items.isEmpty) { _, empty in
+                if empty {
+                    strip = StripMetrics(offset: 0, contentWidth: 0, visibleWidth: visibleW)
+                    model.stripScroller.scroll(to: 0, duration: 0)
                 }
             }
             .animation(.easeOut(duration: 0.16), value: effectiveStrip.canPageBack)

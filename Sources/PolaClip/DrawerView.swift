@@ -29,6 +29,8 @@ final class DrawerModel: ObservableObject {
     @Published var shelf: Shelf = .recent
     /// The compact in-tray prompt (pin title / new group / rename / manual add).
     @Published var pinPrompt: PinPrompt?
+    /// In-tray confirmation prompt before clearing all 「最近」 items.
+    @Published var confirmClearRecent = false
     /// Temporary line-by-line plaintext inspector for secret/multi-line cards.
     /// Automatically suppresses 「最近」 clipboard capture while open so copied fields never leak.
     @Published var inspectedSecretItem: ClipItem? {
@@ -67,6 +69,7 @@ final class DrawerModel: ObservableObject {
     var onOpenSettings: (() -> Void)?
     var onOpenUpdater: ((Bool) -> Void)?
     var onCaptureScreenshot: (() -> Void)?
+    var onPinToDesktop: ((ClipItem, CGPoint?) -> Void)?
 
     private var lastShiftRange: Set<UUID> = []
 
@@ -203,6 +206,14 @@ final class DrawerModel: ObservableObject {
 
     func closeSecretInspector() {
         inspectedSecretItem = nil
+    }
+
+    func pinToDesktop(_ item: ClipItem, near point: CGPoint? = nil) {
+        if let onPinToDesktop {
+            onPinToDesktop(item, point)
+        } else {
+            _ = FloatingStickyNoteManager.shared.pin(item, near: point)
+        }
     }
 
     func visibleItems(_ store: ClipStore) -> [ClipItem] {
@@ -503,7 +514,20 @@ struct DrawerView: View {
             }
         }
         .overlay {
-            if model.pinPrompt != nil {
+            if model.confirmClearRecent {
+                ZStack {
+                    Color.black.opacity(0.32)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.confirmClearRecent = false }
+                    ClearRecentConfirmCard(count: store.items.count) {
+                        model.confirmClearRecent = false
+                    } onConfirm: {
+                        model.confirmClearRecent = false
+                        model.clearRecent(store: store)
+                    }
+                    .padding(12)
+                }
+            } else if model.pinPrompt != nil {
                 ZStack {
                     Color.black.opacity(0.30)
                         .contentShape(Rectangle())
@@ -541,14 +565,14 @@ struct DrawerView: View {
             Text("拍立贴").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             Spacer()
             if model.shelf == .recent && !store.items.isEmpty {
-                Button { model.clearRecent(store: store) } label: {
+                Button { model.confirmClearRecent = true } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
-                .help("清空「最近」全部 \(store.items.count) 项（不影响常驻常用与密钥）")
+                .help("清空「最近」全部 \(store.items.count) 项（二次确认，不影响常驻常用与密钥）")
             }
             let syncHasAlert: Bool = {
                 if case .error = sync.state { return true }
@@ -1214,5 +1238,51 @@ struct ToastView: View {
         .padding(.top, Self.shadowTopInset)
         .padding(.bottom, Self.shadowBottomInset)
         .fixedSize()
+    }
+}
+
+/// Compact in-tray secondary confirmation card before clearing all 「最近」 items.
+struct ClearRecentConfirmCard: View {
+    let count: Int
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "trash.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.red)
+                Text("清空「最近」全部 \(count) 项？")
+                    .font(.system(size: 13.5, weight: .bold))
+            }
+            Text("仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Text("Esc 取消 · Return 确认")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                Button("取消", action: onCancel)
+                Button("确认清空", role: .destructive, action: onConfirm)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: 340)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.red.opacity(0.32), lineWidth: 1.1)
+        )
+        .shadow(color: .black.opacity(0.32), radius: 18, y: 8)
+        .controlSize(.regular)
+        .transition(.scale(scale: 0.96).combined(with: .opacity))
     }
 }

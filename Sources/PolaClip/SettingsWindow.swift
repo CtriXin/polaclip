@@ -624,6 +624,8 @@ struct SettingsSearchResultsView: View {
             return Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0; ack() })
         case .hideMenuBarIcon:
             return Binding(get: { settings.hideMenuBarIcon }, set: { settings.hideMenuBarIcon = $0; ack() })
+        case .stickyAutoBurnOnCopy:
+            return Binding(get: { settings.stickyAutoBurnOnCopy }, set: { settings.stickyAutoBurnOnCopy = $0; ack() })
         case .watchClipboard:
             return Binding(get: { settings.watchClipboard }, set: { settings.watchClipboard = $0; ack() })
         case .watchScreenshots:
@@ -682,6 +684,7 @@ struct GeneralTab: View {
     var onShortcutChanged: () -> Void
     @State private var copiedVersion = false
     @State private var clearedRecent = false
+    @State private var showClearRecentConfirm = false
 
     var body: some View {
         Form {
@@ -745,9 +748,7 @@ struct GeneralTab: View {
                 Toggle("复制 Markdown 文本时默认去除标记", isOn: $settings.stripMarkdownOnDefaultCopy)
                 LabeledContent {
                     Button(clearedRecent ? "已清空 ✓" : "清空最近记录", role: .destructive) {
-                        store.clear()
-                        clearedRecent = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { clearedRecent = false }
+                        showClearRecentConfirm = true
                     }
                     .disabled(store.items.isEmpty && !clearedRecent)
                 } label: {
@@ -757,6 +758,19 @@ struct GeneralTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .alert("清空「最近」全部 \(store.items.count) 项？", isPresented: $showClearRecentConfirm) {
+                    Button("取消", role: .cancel) {}
+                    Button("确认清空", role: .destructive) {
+                        store.clear()
+                        clearedRecent = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { clearedRecent = false }
+                    }
+                } message: {
+                    Text("仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。")
+                }
+                Toggle("桌面便利贴复制一次后自动阅后即焚", isOn: $settings.stickyAutoBurnOnCopy)
+                Text("把卡片拖进暗盒下方虚线区（或右键）即可贴成可自由拖动的置顶便利贴；默认需手动点 🔥 销毁，开启后点一次复制即自动焚毁。")
+                    .font(.caption).foregroundStyle(.secondary)
                 if settings.advancedSettingsMode {
                     HistoryLimitControl(settings: settings)
                     Text("所有内容只在内存与临时目录中，退出即清空。文字卡片右键可选「复制原文（含原格式）」「仅复制纯文字」「去 Markdown 标记复制」。")

@@ -465,4 +465,19 @@ final class ShiftMultiSelectTests: XCTestCase {
         model.closeSecretInspector()
         XCTAssertFalse(ClipboardWatcher.suppressSecretInspectorCapture)
     }
+
+    func testFloatingStickySizeAndAutoBurnSetting() {
+        let sender = ClipSender(name: "Mac", id: nil, platform: "mac")
+        let textItem = ClipItem(kind: .text, text: "line1\nline2\nline3", imageURL: nil, sender: sender, isRemote: false, contentHash: "t1")
+        let sz = FloatingStickyNoteManager.idealSize(for: textItem)
+        XCTAssertEqual(sz.width, 348)
+        XCTAssertGreaterThanOrEqual(sz.height, 148)
+
+        let suite = UserDefaults(suiteName: "polaclip.test.sticky.\(UUID().uuidString)")!
+        let s = PolaSettings(defaults: suite)
+        XCTAssertFalse(s.stickyAutoBurnOnCopy)
+        s.stickyAutoBurnOnCopy = true
+        XCTAssertTrue(PolaSettings(defaults: suite).stickyAutoBurnOnCopy)
+        XCTAssertTrue(SettingsCatalog.search("阅后即焚").contains { $0.toggleKey == .stickyAutoBurnOnCopy })
+    }
 }

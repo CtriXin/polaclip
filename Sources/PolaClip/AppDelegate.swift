@@ -343,7 +343,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         drawer.model.onPinChanged?(drawer.model.pinned)
         if drawer.model.pinned && !drawer.isOpen { drawer.openAtPointer(reason: .menu) }
     }
-    @objc private func clearDrawer() { store.clear() }
+    @objc private func clearDrawer() {
+        let count = store.items.count
+        guard count > 0 else { return }
+        let alert = NSAlert()
+        alert.messageText = "清空「最近」全部 \(count) 项？"
+        alert.informativeText = "仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "确认清空")
+        alert.addButton(withTitle: "取消")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            store.clear()
+            toast.show(symbol: "trash", title: "已清空「最近」\(count) 项", detail: "常驻「常用」与「密钥」不受影响")
+        }
+    }
     @objc private func toggleOutboundSync() {
         settings.outboundSyncEnabled.toggle()
     }
@@ -363,6 +377,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toast.applyScreenCaptureProtection(hide)
         capsule.applyScreenCaptureProtection(hide)
         shutter.applyScreenCaptureProtection(hide)
+        FloatingStickyNoteManager.shared.applyScreenCaptureProtection(hide)
+        StickyDropDockController.shared.applyScreenCaptureProtection(hide)
     }
 
     @objc private func openSettings() { settingsWindow.show() }
