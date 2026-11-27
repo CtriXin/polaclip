@@ -13,6 +13,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,12 +26,14 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewOutlineProvider;
+import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -68,8 +71,18 @@ public final class MainActivity extends Activity {
     private int shown = PAGE;
 
     private View statusDot;
+    private ImageView statusBolt;
     private TextView statusText;
     private FrameLayout topCircleBtn;
+    private LinearLayout stickyTopBar;
+    private View stickyStatusDot;
+    private ImageView stickyStatusBolt;
+    private TextView stickyStatusText;
+    private FrameLayout stickySettingsBtn;
+    private boolean stickyTopVisible;
+    private int lastScrollY;
+    private int scrollDirAccum;
+    private PopupWindow activePopup;
     private LinearLayout alertBox;
     private LinearLayout otpBox;
     private String copiedOtpCode = "";
@@ -116,6 +129,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        dismissActivePopup();
         ui = new Ui(this);
         screenWidthDp = newConfig.screenWidthDp;
         wide = screenWidthDp >= 600;
@@ -141,9 +155,17 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        dismissActivePopup();
         SyncEngine.get().removeListener(syncListener);
         SyncEngine.get().flushStore();
         super.onPause();
+    }
+
+    private void dismissActivePopup() {
+        if (activePopup != null) {
+            try { activePopup.dismiss(); } catch (Exception ignored) {}
+            activePopup = null;
+        }
     }
 
     @Override
@@ -198,7 +220,8 @@ public final class MainActivity extends Activity {
         content.setClipChildren(false);
         content.setClipToPadding(false);
         int sidePad = ui.dp(wide ? 24 : 18);
-        content.setPadding(sidePad, ui.dp(12), sidePad, ui.dp(156));
+        // Tighter bottom clearance on Fold 8 cover / narrow phones so cards keep maximum viewport height
+        content.setPadding(sidePad, ui.dp(12), sidePad, ui.dp(wide ? 156 : 136));
 
         content.addView(buildHeader());
 
@@ -226,7 +249,21 @@ public final class MainActivity extends Activity {
         content.addView(feedBox, ui.fullWidth(14));
 
         feedScroll.addView(content);
+        stickyTopVisible = false;
+        lastScrollY = 0;
+        scrollDirAccum = 0;
+        feedScroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) ->
+                onFeedScrollChanged(scrollY, oldScrollY));
         root.addView(feedScroll, new FrameLayout.LayoutParams(-1, -1));
+
+        // Option A: Scroll-reveal ultra-compact floating top capsule (zero permanent squeeze on Fold 8 cover)
+        stickyTopBar = buildStickyTopBar();
+        FrameLayout.LayoutParams stlp = new FrameLayout.LayoutParams(
+                wide ? ui.dp(560) : FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        stlp.setMargins(ui.dp(wide ? 24 : 16), ui.dp(8), ui.dp(wide ? 24 : 16), 0);
+        root.addView(stickyTopBar, stlp);
 
         // Floating Undo pill tucked above the floating action row
         undoBar = new LinearLayout(this);
@@ -256,7 +293,7 @@ public final class MainActivity extends Activity {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        ulp.bottomMargin = ui.dp(150);
+        ulp.bottomMargin = ui.dp(wide ? 150 : 132);
         root.addView(undoBar, ulp);
 
         // Floating action row directly above bottom nav: [Device filter pill (left)] + [Large circular Send FAB (right)]
@@ -265,7 +302,7 @@ public final class MainActivity extends Activity {
                 wide ? ui.dp(500) : FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        flp.setMargins(ui.dp(18), 0, ui.dp(18), ui.dp(82));
+        flp.setMargins(ui.dp(18), 0, ui.dp(18), ui.dp(wide ? 82 : 70));
         root.addView(actionFloatRow, flp);
 
         // Fixed 3-tab bottom navigation bar (全部 / 常用 / 密钥 — zero horizontal clipping)
@@ -274,7 +311,7 @@ public final class MainActivity extends Activity {
                 wide ? ui.dp(500) : FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        blp.setMargins(ui.dp(16), 0, ui.dp(16), ui.dp(12));
+        blp.setMargins(ui.dp(16), 0, ui.dp(16), ui.dp(wide ? 12 : 10));
         root.addView(bottomTabBar, blp);
 
         setContentView(root);
@@ -313,6 +350,10 @@ public final class MainActivity extends Activity {
         statusDot = ui.dotView(ui.faint(), 7);
         ((LinearLayout.LayoutParams) statusDot.getLayoutParams()).rightMargin = ui.dp(6);
         pill.addView(statusDot);
+        statusBolt = ui.icon(R.drawable.ic_bolt, 12.5f, Ui.EMERALD);
+        ((LinearLayout.LayoutParams) statusBolt.getLayoutParams()).rightMargin = ui.dp(5);
+        statusBolt.setVisibility(View.GONE);
+        pill.addView(statusBolt);
         statusText = ui.label("未配对 · 拍立得式跨端剪贴板", 11.5f, ui.muted(), true);
         statusText.setSingleLine(true);
         statusText.setEllipsize(TextUtils.TruncateAt.END);
@@ -327,6 +368,108 @@ public final class MainActivity extends Activity {
         topCircleBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         header.addView(topCircleBtn);
         return header;
+    }
+
+    /** Ultra-slim scroll-reveal floating top bar: [status pill (tap = scroll to top)] ... [Settings button]. */
+    private LinearLayout buildStickyTopBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setClipChildren(false);
+        bar.setClipToPadding(false);
+
+        int glassFill = ui.dark ? Color.parseColor("#F0262522") : Color.parseColor("#F7FDFCF8");
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setClickable(true);
+        pill.setFocusable(true);
+        pill.setMinimumHeight(ui.dp(38));
+        pill.setPadding(ui.dp(12), ui.dp(7), ui.dp(13), ui.dp(7));
+        pill.setBackground(ui.round(glassFill, 20, ui.border(), 1));
+        ui.softCardShadow(pill, 6);
+        pill.setOnClickListener(v -> feedScroll.smoothScrollTo(0, 0));
+
+        stickyStatusDot = ui.dotView(ui.faint(), 7);
+        ((LinearLayout.LayoutParams) stickyStatusDot.getLayoutParams()).rightMargin = ui.dp(6);
+        pill.addView(stickyStatusDot);
+
+        stickyStatusBolt = ui.icon(R.drawable.ic_bolt, 12.5f, Ui.EMERALD);
+        ((LinearLayout.LayoutParams) stickyStatusBolt.getLayoutParams()).rightMargin = ui.dp(5);
+        stickyStatusBolt.setVisibility(View.GONE);
+        pill.addView(stickyStatusBolt);
+
+        stickyStatusText = ui.label("未配对", 12f, ui.text(), true);
+        stickyStatusText.setSingleLine(true);
+        stickyStatusText.setEllipsize(TextUtils.TruncateAt.END);
+        pill.addView(stickyStatusText);
+
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+        plp.rightMargin = ui.dp(8);
+        bar.addView(pill, plp);
+
+        bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        stickySettingsBtn = ui.floatingCircleBtn(R.drawable.ic_settings, 40, 17.5f, ui.text(), ui.faint(), "设置");
+        stickySettingsBtn.setBackground(ui.oval(glassFill, ui.border(), 1));
+        ui.softCardShadow(stickySettingsBtn, 6);
+        stickySettingsBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        bar.addView(stickySettingsBtn);
+
+        bar.setVisibility(View.GONE);
+        bar.setAlpha(0f);
+        bar.setTranslationY(-ui.dp(56));
+        return bar;
+    }
+
+    private void onFeedScrollChanged(int scrollY, int oldScrollY) {
+        int heroThreshold = ui.dp(72);
+        if (scrollY < heroThreshold) {
+            scrollDirAccum = 0;
+            lastScrollY = scrollY;
+            setStickyTopBarVisible(false);
+            return;
+        }
+        int dy = scrollY - oldScrollY;
+        if (dy == 0) return;
+        if ((dy > 0 && scrollDirAccum < 0) || (dy < 0 && scrollDirAccum > 0)) {
+            scrollDirAccum = 0;
+        }
+        scrollDirAccum += dy;
+        if (scrollDirAccum > ui.dp(12)) {
+            setStickyTopBarVisible(false);
+        } else if (scrollDirAccum < -ui.dp(18)) {
+            setStickyTopBarVisible(true);
+        }
+        lastScrollY = scrollY;
+    }
+
+    private void setStickyTopBarVisible(boolean show) {
+        if (stickyTopBar == null || stickyTopVisible == show) return;
+        stickyTopVisible = show;
+        stickyTopBar.animate().cancel();
+        if (show) {
+            stickyTopBar.setVisibility(View.VISIBLE);
+            stickyTopBar.animate()
+                    .translationY(0f)
+                    .alpha(1f)
+                    .setDuration(190)
+                    .setInterpolator(new DecelerateInterpolator(1.6f))
+                    .withEndAction(null)
+                    .start();
+        } else {
+            stickyTopBar.animate()
+                    .translationY(-ui.dp(56))
+                    .alpha(0f)
+                    .setDuration(150)
+                    .setInterpolator(new DecelerateInterpolator(1.4f))
+                    .withEndAction(() -> {
+                        if (!stickyTopVisible && stickyTopBar != null) {
+                            stickyTopBar.setVisibility(View.GONE);
+                        }
+                    })
+                    .start();
+        }
     }
 
     private LinearLayout buildSearchBar() {
@@ -382,8 +525,8 @@ public final class MainActivity extends Activity {
         filterPillBtn.setGravity(Gravity.CENTER_VERTICAL);
         filterPillBtn.setClickable(true);
         filterPillBtn.setFocusable(true);
-        filterPillBtn.setMinimumHeight(ui.dp(44));
-        filterPillBtn.setPadding(ui.dp(14), ui.dp(9), ui.dp(12), ui.dp(9));
+        filterPillBtn.setMinimumHeight(ui.dp(wide ? 44 : 40));
+        filterPillBtn.setPadding(ui.dp(14), ui.dp(wide ? 9 : 8), ui.dp(12), ui.dp(wide ? 9 : 8));
         int glassFill = ui.dark ? Color.parseColor("#EB262522") : Color.parseColor("#F5FDFCF8");
         filterPillBtn.setBackground(ui.round(glassFill, 22, ui.border(), 1));
         ui.softCardShadow(filterPillBtn, 6);
@@ -432,7 +575,8 @@ public final class MainActivity extends Activity {
             return true;
         });
 
-        row.addView(sendFab, new LinearLayout.LayoutParams(ui.dp(56), ui.dp(56)));
+        int fabSize = ui.dp(wide ? 56 : 52);
+        row.addView(sendFab, new LinearLayout.LayoutParams(fabSize, fabSize));
         return row;
     }
 
@@ -462,14 +606,162 @@ public final class MainActivity extends Activity {
         Toast.makeText(this, tn.isEmpty() ? "已发送当前剪贴板" : "已定向发送到 " + tn, Toast.LENGTH_SHORT).show();
     }
 
+    private static final class PopoverOption {
+        final int iconRes;
+        final int iconTint;
+        final String label;
+        final String badge;
+        final boolean selected;
+        final boolean dividerBefore;
+        final Runnable onSelect;
+
+        PopoverOption(int iconRes, int iconTint, String label, String badge, boolean selected,
+                      boolean dividerBefore, Runnable onSelect) {
+            this.iconRes = iconRes;
+            this.iconTint = iconTint;
+            this.label = label;
+            this.badge = badge;
+            this.selected = selected;
+            this.dividerBefore = dividerBefore;
+            this.onSelect = onSelect;
+        }
+    }
+
+    /**
+     * Tactile upward-popping floating menu anchored directly above the tapped button
+     * (replaces Samsung One UI bottom-anchored AlertDialog so the menu emerges from finger origin).
+     */
+    private void showAnchoredPopover(View anchor, boolean alignRight, String heading, List<PopoverOption> options) {
+        if (anchor == null || options.isEmpty()) return;
+        dismissActivePopup();
+
+        final LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(ui.dp(6), ui.dp(8), ui.dp(6), ui.dp(8));
+        card.setBackground(ui.round(ui.surface(), 18, ui.border(), 1));
+        ui.softCardShadow(card, 12);
+
+        if (heading != null && !heading.isEmpty()) {
+            TextView head = ui.label(heading, 11.5f, ui.muted(), true);
+            head.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(8));
+            card.addView(head);
+        }
+
+        ScrollView listScroll = new ScrollView(this);
+        listScroll.setVerticalScrollBarEnabled(false);
+        listScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        final PopupWindow[] holder = new PopupWindow[1];
+        for (int i = 0; i < options.size(); i++) {
+            final PopoverOption opt = options.get(i);
+            if (opt.dividerBefore) {
+                View div = new View(this);
+                div.setBackgroundColor(ui.border());
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.75f)));
+                dlp.setMargins(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+                list.addView(div, dlp);
+            }
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setMinimumHeight(ui.dp(42));
+            row.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
+            if (opt.selected) {
+                row.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, ui.dark ? 38 : 22), 12, 0, 0));
+            }
+            if (opt.iconRes != 0) {
+                ImageView ic = ui.icon(opt.iconRes, 15, opt.selected ? Ui.CORAL : opt.iconTint);
+                ((LinearLayout.LayoutParams) ic.getLayoutParams()).rightMargin = ui.dp(9);
+                row.addView(ic);
+            }
+            TextView tv = ui.label(opt.label, 13.5f, opt.selected ? Ui.CORAL : ui.text(), opt.selected);
+            tv.setSingleLine(true);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            if (opt.badge != null && !opt.badge.isEmpty()) {
+                TextView bg = ui.label(opt.badge, 11f, opt.selected ? Ui.CORAL : ui.muted(), true);
+                bg.setPadding(ui.dp(7), ui.dp(2), ui.dp(7), ui.dp(2));
+                bg.setBackground(ui.round(opt.selected ? Ui.withAlpha(Ui.CORAL, 32) : ui.subtleFill(), 10, 0, 0));
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+                blp.leftMargin = ui.dp(8);
+                row.addView(bg, blp);
+            }
+            if (opt.selected) {
+                ImageView ck = ui.icon(R.drawable.ic_check, 14, Ui.CORAL);
+                ((LinearLayout.LayoutParams) ck.getLayoutParams()).leftMargin = ui.dp(6);
+                row.addView(ck);
+            }
+            row.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                if (opt.onSelect != null) opt.onSelect.run();
+            });
+            list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        listScroll.addView(list);
+        card.addView(listScroll, new LinearLayout.LayoutParams(-1, -2));
+
+        int[] loc = new int[2];
+        anchor.getLocationInWindow(loc);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int popW = Math.min(screenW - ui.dp(32), ui.dp(248));
+        int maxH = Math.max(ui.dp(140), loc[1] - ui.dp(72));
+
+        card.measure(
+                View.MeasureSpec.makeMeasureSpec(popW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST));
+        int popH = Math.min(card.getMeasuredHeight(), maxH);
+
+        PopupWindow pop = new PopupWindow(card, popW, popH, true);
+        holder[0] = pop;
+        activePopup = pop;
+        pop.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        pop.setOutsideTouchable(true);
+        pop.setElevation(ui.dp(12));
+        pop.setOnDismissListener(() -> {
+            if (activePopup == pop) activePopup = null;
+        });
+
+        int x = alignRight
+                ? Math.max(ui.dp(12), loc[0] + anchor.getWidth() - popW)
+                : Math.min(screenW - popW - ui.dp(12), Math.max(ui.dp(12), loc[0]));
+        int y = Math.max(ui.dp(48), loc[1] - popH - ui.dp(8));
+
+        card.setPivotX(alignRight ? popW : 0f);
+        card.setPivotY(popH);
+        card.setScaleX(0.90f);
+        card.setScaleY(0.90f);
+        card.setTranslationY(ui.dp(10));
+        card.setAlpha(0f);
+
+        pop.showAtLocation(anchor, Gravity.NO_GRAVITY, x, y);
+        card.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(170)
+                .setInterpolator(new DecelerateInterpolator(1.8f))
+                .start();
+    }
+
     private void showDeviceFilterDialog() {
         final PinboardStore st = SyncEngine.get().store();
         final List<ClipItem> hist = st.history();
-        final List<String> labels = new ArrayList<>();
-        final List<String> actions = new ArrayList<>();
+        final List<PopoverOption> opts = new ArrayList<>();
 
-        labels.add("所有设备 · " + hist.size() + (deviceFilter.isEmpty() && isMainTab(filter) ? "  ✓" : ""));
-        actions.add("dev:");
+        boolean allSel = deviceFilter.isEmpty() && isMainTab(filter);
+        opts.add(new PopoverOption(R.drawable.ic_laptop, ui.muted(), "所有设备", String.valueOf(hist.size()), allSel, false, () -> {
+            deviceFilter = "";
+            if (!isMainTab(filter)) filter = FILTER_ALL;
+            shown = PAGE;
+            refreshAll();
+        }));
 
         int macCount = countPlatform(hist, "mac");
         int winCount = countPlatform(hist, "win");
@@ -477,50 +769,45 @@ public final class MainActivity extends Activity {
         int iosCount = countPlatform(hist, "ios");
 
         if (macCount > 0 || "mac".equals(deviceFilter)) {
-            labels.add("Mac · " + macCount + ("mac".equals(deviceFilter) ? "  ✓" : ""));
-            actions.add("dev:mac");
+            opts.add(new PopoverOption(R.drawable.ic_laptop, Ui.platformColor("macos"), "Mac", String.valueOf(macCount),
+                    "mac".equals(deviceFilter), false, () -> selectDeviceFilter("mac")));
         }
         if (winCount > 0 || "win".equals(deviceFilter)) {
-            labels.add("Windows · " + winCount + ("win".equals(deviceFilter) ? "  ✓" : ""));
-            actions.add("dev:win");
+            opts.add(new PopoverOption(R.drawable.ic_desktop, Ui.platformColor("windows"), "Windows", String.valueOf(winCount),
+                    "win".equals(deviceFilter), false, () -> selectDeviceFilter("win")));
         }
         if (andCount > 0 || "android".equals(deviceFilter)) {
-            labels.add("Android · " + andCount + ("android".equals(deviceFilter) ? "  ✓" : ""));
-            actions.add("dev:android");
+            opts.add(new PopoverOption(R.drawable.ic_phone, Ui.platformColor("android"), "Android", String.valueOf(andCount),
+                    "android".equals(deviceFilter), false, () -> selectDeviceFilter("android")));
         }
         if (iosCount > 0 || "ios".equals(deviceFilter)) {
-            labels.add("iPhone / iPad · " + iosCount + ("ios".equals(deviceFilter) ? "  ✓" : ""));
-            actions.add("dev:ios");
+            opts.add(new PopoverOption(R.drawable.ic_phone, Ui.platformColor("ios"), "iPhone / iPad", String.valueOf(iosCount),
+                    "ios".equals(deviceFilter), false, () -> selectDeviceFilter("ios")));
         }
 
-        for (PinboardStore.Group g : st.groups()) {
+        boolean firstGrp = true;
+        for (final PinboardStore.Group g : st.groups()) {
             if (!g.builtin) {
-                labels.add("分组：" + g.name + " · " + st.pinsIn(g.id).size() + (g.id.equals(filter) ? "  ✓" : ""));
-                actions.add("grp:" + g.id);
-            }
-        }
-        labels.add("定向发送与快捷操作…");
-        actions.add("dock:");
-
-        new AlertDialog.Builder(this)
-                .setTitle("按设备或分组筛选")
-                .setItems(labels.toArray(new String[0]), (d, which) -> {
-                    String act = actions.get(which);
-                    if ("dock:".equals(act)) {
-                        showDockMenu();
-                        return;
-                    }
-                    if (act.startsWith("dev:")) {
-                        deviceFilter = act.substring(4);
-                        if (!isMainTab(filter)) filter = FILTER_ALL;
-                    } else if (act.startsWith("grp:")) {
-                        filter = act.substring(4);
-                        deviceFilter = "";
-                    }
+                opts.add(new PopoverOption(R.drawable.ic_thumbtack, ui.muted(), g.name,
+                        String.valueOf(st.pinsIn(g.id).size()), g.id.equals(filter), firstGrp, () -> {
+                    filter = g.id;
+                    deviceFilter = "";
                     shown = PAGE;
                     refreshAll();
-                })
-                .show();
+                }));
+                firstGrp = false;
+            }
+        }
+
+        opts.add(new PopoverOption(R.drawable.ic_target, Ui.CORAL, "定向发送与快捷操作", "", false, true, this::showDockMenu));
+        showAnchoredPopover(filterPillBtn, false, "按设备或分组筛选", opts);
+    }
+
+    private void selectDeviceFilter(String dev) {
+        deviceFilter = dev;
+        if (!isMainTab(filter)) filter = FILTER_ALL;
+        shown = PAGE;
+        refreshAll();
     }
 
     private boolean isMainTab(String id) {
@@ -529,38 +816,31 @@ public final class MainActivity extends Activity {
 
     private void showDockMenu() {
         final List<SyncEngine.DeviceInfo> remotes = SyncEngine.get().getRemoteDevices(this);
-        List<String> labels = new ArrayList<>();
-        labels.add("发给所有在线设备" + (SyncPrefs.getTargetName(this).isEmpty() ? "  ✓" : ""));
-        for (SyncEngine.DeviceInfo d : remotes) {
+        final List<PopoverOption> opts = new ArrayList<>();
+        boolean allTargets = SyncPrefs.getTargetName(this).isEmpty();
+        opts.add(new PopoverOption(R.drawable.ic_send, ui.muted(), "发给所有在线设备", "", allTargets, false, () -> {
+            SyncPrefs.setTarget(this, "", "");
+            Toast.makeText(this, "已恢复发送给所有设备", Toast.LENGTH_SHORT).show();
+            refreshAll();
+        }));
+        for (final SyncEngine.DeviceInfo d : remotes) {
             boolean cur = isTarget(d);
-            String plat = Ui.platformName(d.platform);
-            labels.add("定向发给 " + d.name + (plat.isEmpty() ? "" : " · " + plat) + (cur ? "  ✓" : ""));
+            boolean lan = !d.lanUrl.isEmpty();
+            String badge = lan ? "⚡" : Ui.platformName(d.platform);
+            opts.add(new PopoverOption(lan ? R.drawable.ic_bolt : Ui.platformIconRes(d.platform),
+                    lan ? Ui.EMERALD : Ui.platformColor(d.platform),
+                    d.name, badge, cur, false, () -> {
+                SyncPrefs.setTarget(this, d.id, d.name);
+                Toast.makeText(this, "已设为定向发送：" + d.name, Toast.LENGTH_SHORT).show();
+                refreshAll();
+            }));
         }
-        labels.add("手动记录一条拍立贴…");
-        labels.add("刷新同步历史");
-
-        final int addIdx = remotes.size() + 1;
-        final int refreshIdx = remotes.size() + 2;
-        new AlertDialog.Builder(this)
-                .setTitle("发送目标与快捷操作")
-                .setItems(labels.toArray(new String[0]), (d, which) -> {
-                    if (which == 0) {
-                        SyncPrefs.setTarget(this, "", "");
-                        Toast.makeText(this, "已恢复发送给所有设备", Toast.LENGTH_SHORT).show();
-                        refreshAll();
-                    } else if (which <= remotes.size()) {
-                        SyncEngine.DeviceInfo dev = remotes.get(which - 1);
-                        SyncPrefs.setTarget(this, dev.id, dev.name);
-                        Toast.makeText(this, "已设为定向发送：" + dev.name, Toast.LENGTH_SHORT).show();
-                        refreshAll();
-                    } else if (which == addIdx) {
-                        showAddDialog();
-                    } else if (which == refreshIdx) {
-                        SyncEngine.get().refreshHistory(this, true);
-                        Toast.makeText(this, "正在刷新同步历史…", Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .show();
+        opts.add(new PopoverOption(R.drawable.ic_plus, ui.muted(), "手动记录一条拍立贴", "", false, true, this::showAddDialog));
+        opts.add(new PopoverOption(R.drawable.ic_refresh, ui.muted(), "刷新同步历史", "", false, false, () -> {
+            SyncEngine.get().refreshHistory(this, true);
+            Toast.makeText(this, "正在刷新同步历史…", Toast.LENGTH_SHORT).show();
+        }));
+        showAnchoredPopover(sendFab, true, "发送目标与快捷操作", opts);
     }
 
     // ------------------------------------------------------------------ refresh pipeline
@@ -597,28 +877,81 @@ public final class MainActivity extends Activity {
         boolean e2ee = SyncPrefs.isE2eeActive(this);
         boolean revoked = !SyncPrefs.getRevokedNote(this).isEmpty() && !SyncPrefs.isEnabled(this);
 
+        boolean hasLan = false;
+        boolean hasWarning = false;
+        for (SyncEngine.DeviceInfo d : eng.getRemoteDevices(this)) {
+            if (!d.lanUrl.isEmpty()) hasLan = true;
+            if (d.incompatiblePinSync || d.relayReportedLeft) hasWarning = true;
+        }
+        if (SyncEngine.ROUTE_LAN_DIRECT.equals(eng.getLastRoute())) hasLan = true;
+
         int dotColor;
+        boolean showBolt = false;
         String text;
+        String compactText;
         if (revoked) {
             dotColor = Ui.DANGER;
             text = "连接已停止 · 请重新配对";
+            compactText = "连接已停止";
+        } else if (connected && hasWarning) {
+            dotColor = Ui.OCHRE;
+            int n = Math.max(1, eng.getOnlineDevices().size());
+            text = "在线 · " + n + " 台设备（有版本提示）";
+            compactText = n + " 台在线 · 有提示";
+        } else if (connected && hasLan) {
+            dotColor = Ui.EMERALD;
+            showBolt = true;
+            int n = Math.max(1, eng.getOnlineDevices().size());
+            text = "局域网直连 · " + n + " 台设备已连通";
+            compactText = "局域网 · " + n + " 台在线";
         } else if (connected) {
             dotColor = Ui.EMERALD;
             int n = Math.max(1, eng.getOnlineDevices().size());
             text = (e2ee ? "E2EE 在线 · " : "在线 · ") + n + " 台设备已连通";
+            compactText = (e2ee ? "E2EE · " : "在线 · ") + n + " 台";
         } else if (paired && SyncPrefs.isEnabled(this)) {
             dotColor = Ui.OCHRE;
             text = eng.isCrossNetworkUnavailable() ? V3Sync.CROSS_NETWORK_UNAVAILABLE + " · 局域网继续同步" : "正在连接 E2EE 中继…";
+            compactText = eng.isCrossNetworkUnavailable() ? "局域网同步中" : "正在连接…";
         } else {
             dotColor = ui.faint();
             text = "未配对 · 拍立得式跨端剪贴板";
+            compactText = "未配对";
         }
-        statusDot.setBackground(ui.dot(dotColor));
-        statusText.setText(text);
-        statusText.setTextColor(revoked ? Ui.DANGER : ui.muted());
 
-        // Update floating circular settings button — only badge on actionable auth errors (never a misleading green dot)
-        Object[] refs = (Object[]) topCircleBtn.getTag();
+        if (showBolt) {
+            statusDot.setVisibility(View.GONE);
+            statusBolt.setVisibility(View.VISIBLE);
+            statusBolt.setColorFilter(Ui.EMERALD, PorterDuff.Mode.SRC_IN);
+        } else {
+            statusBolt.setVisibility(View.GONE);
+            statusDot.setVisibility(View.VISIBLE);
+            statusDot.setBackground(ui.dot(dotColor));
+        }
+        statusText.setText(text);
+        statusText.setTextColor(revoked ? Ui.DANGER : (showBolt ? Ui.EMERALD : ui.muted()));
+
+        if (stickyStatusDot != null && stickyStatusBolt != null && stickyStatusText != null) {
+            if (showBolt) {
+                stickyStatusDot.setVisibility(View.GONE);
+                stickyStatusBolt.setVisibility(View.VISIBLE);
+                stickyStatusBolt.setColorFilter(Ui.EMERALD, PorterDuff.Mode.SRC_IN);
+            } else {
+                stickyStatusBolt.setVisibility(View.GONE);
+                stickyStatusDot.setVisibility(View.VISIBLE);
+                stickyStatusDot.setBackground(ui.dot(dotColor));
+            }
+            stickyStatusText.setText(compactText);
+            stickyStatusText.setTextColor(revoked ? Ui.DANGER : (showBolt ? Ui.EMERALD : ui.text()));
+        }
+
+        updateSettingsCircleBadge(topCircleBtn, revoked);
+        updateSettingsCircleBadge(stickySettingsBtn, revoked);
+    }
+
+    private void updateSettingsCircleBadge(FrameLayout btn, boolean revoked) {
+        if (btn == null) return;
+        Object[] refs = (Object[]) btn.getTag();
         if (refs != null) {
             ImageView iv = (ImageView) refs[0];
             View dot = (View) refs[1];
@@ -809,8 +1142,8 @@ public final class MainActivity extends Activity {
         tab.setGravity(Gravity.CENTER);
         tab.setClickable(true);
         tab.setFocusable(true);
-        tab.setMinimumHeight(ui.dp(44));
-        tab.setPadding(ui.dp(8), ui.dp(9), ui.dp(8), ui.dp(9));
+        tab.setMinimumHeight(ui.dp(wide ? 44 : 40));
+        tab.setPadding(ui.dp(8), ui.dp(wide ? 9 : 7), ui.dp(8), ui.dp(wide ? 9 : 7));
         tab.setBackground(sel ? ui.round(Ui.CORAL, 20, 0, 0) : null);
 
         int fg = sel ? Color.WHITE : ui.muted();
