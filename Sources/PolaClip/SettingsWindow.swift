@@ -925,7 +925,7 @@ struct EdgeTriggerTab: View {
                     QuickPills(options: TopGlowTuning.wingPresets.map { ("\($0.title) \(Int($0.value))pt", $0.value) },
                                isOn: { abs($0 - settings.notchWingLength) < 0.5 },
                                pick: { v in settings.notchWingLength = v; onChanged() })
-                    Text("经典刘海轮廓沿屏幕顶边向两侧渐变延伸的长度：0pt 为纯 U 形渐细收尾，14pt 为细微唇边，最长 80pt。")
+                    Text("经典刘海轮廓沿屏幕顶边向两侧渐变延伸的长度：0pt 为纯 U 形渐细收尾，4pt 为细微唇边，最长 80pt。")
                         .font(.caption).foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -2421,6 +2421,11 @@ struct PrivacyTab: View {
                 .simultaneousGesture(TapGesture().onEnded {
                     settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets)
                 })
+                VStack(alignment: .leading, spacing: 3) {
+                    Toggle("同步常驻「密钥」分组", isOn: $settings.pinSyncSecrets)
+                    Text("同步「密钥」标签内收藏的密码底片，需发送与接收端均开启（与「收藏分组」页联动）。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     Toggle(isOn: Binding(
                         get: { settings.hideFromScreenCapture },

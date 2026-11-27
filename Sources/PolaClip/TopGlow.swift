@@ -79,9 +79,9 @@ struct TopGlowTuning: Equatable {
 
     static let wingRange: ClosedRange<Double> = 0...80
     static let wingStep: Double = 2
-    static let defaultWing: Double = 14
+    static let defaultWing: Double = 4
     /// 无翼 / 微翼 / 舒展 quick picks.
-    static let wingPresets: [(title: String, value: Double)] = [("无翼", 0), ("微翼", 14), ("舒展", 36)]
+    static let wingPresets: [(title: String, value: Double)] = [("无翼", 0), ("微翼", 4), ("舒展", 24)]
 
     static let barRange: ClosedRange<Double> = 80...360
     static let barStep: Double = 4

@@ -761,17 +761,59 @@ final class DrawerController {
 
     // MARK: Actions
 
-    /// Dismisses the tray and invokes macOS native interactive crosshair screenshot
-    /// straight to the clipboard (`screencapture -i -c`, equivalent to ⌘⇧⌃4).
+    /// Dismisses the tray and invokes macOS native interactive crosshair screenshot,
+    /// checking Screen Recording permission first so macOS never silently drops the capture.
     private func captureInteractiveScreenshot() {
         close()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+        if !CGPreflightScreenCaptureAccess() {
+            _ = CGRequestScreenCaptureAccess()
+            toast?("camera.aperture", "首次快门截图需授权「录屏与系统录音」", "请在系统设置中勾选 PolaClip 后重试")
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                NSWorkspace.shared.open(url)
+            }
+            return
+        }
+        let wantSound = settings.sound
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("polaclip-shutter-\(UUID().uuidString).png")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak self] in
             DispatchQueue.global(qos: .userInitiated).async {
                 let p = Process()
+                let errPipe = Pipe()
                 p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-                p.arguments = ["-i", "-c"]
-                try? p.run()
-                p.waitUntilExit()
+                p.arguments = wantSound ? ["-i", tmpURL.path] : ["-i", "-x", tmpURL.path]
+                p.standardError = errPipe
+                do {
+                    try p.run()
+                    p.waitUntilExit()
+                } catch {
+                    try? FileManager.default.removeItem(at: tmpURL)
+                    return
+                }
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                let errText = String(data: errData, encoding: .utf8) ?? ""
+                let png = try? Data(contentsOf: tmpURL)
+                try? FileManager.default.removeItem(at: tmpURL)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if let png, !png.isEmpty {
+                        let pb = AppIdentity.pasteboard
+                        pb.clearContents()
+                        pb.setData(png, forType: .png)
+                        if pb === AppIdentity.pasteboard {
+                            ClipboardWatcher.ownChangeCount = pb.changeCount
+                        }
+                        let me = ClipSender(name: self.sync.deviceName, id: self.sync.deviceID, platform: "macos")
+                        _ = self.store.addImage(data: png, sender: me, isRemote: false)
+                        if self.sync.isEnabled && self.settings.outboundSyncEnabled && self.sync.syncImages {
+                            self.sync.pushImage(png)
+                        }
+                        self.toast?("camera.aperture", "截图已收入暗盒并复制到剪贴板", nil)
+                    } else if p.terminationStatus != 0 && !errText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        _ = CGRequestScreenCaptureAccess()
+                        self.toast?("camera.aperture", "截图未获得屏幕录制权限", "请在系统设置 › 录屏与系统录音中允许 PolaClip")
+                    }
+                }
             }
         }
     }

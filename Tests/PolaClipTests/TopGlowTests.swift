@@ -89,7 +89,8 @@ final class TopGlowPathTests: XCTestCase {
     func testNotchUContourHugsTheNotch1_5ptOutside() {
         let g = TopGlowGeometry(shape: .notch, rect: notch, cornerRadius: 10, isPhysical: true)
         let box = TopGlowPath.full(for: g).boundingBoxOfPath
-        let sr = TopGlowPath.notchShoulderRadius, wing = TopGlowPath.notchWingLength
+        let wing = TopGlowPath.notchWingLength
+        let sr = min(TopGlowPath.notchShoulderRadius, wing)
         let topY = notch.maxY - TopGlowPath.notchTopWingInset
         XCTAssertEqual(box.minX, notch.minX - 1.5 - sr - wing, accuracy: 0.01)
         XCTAssertEqual(box.maxX, notch.maxX + 1.5 + sr + wing, accuracy: 0.01)
@@ -167,18 +168,20 @@ final class TopGlowPathTests: XCTestCase {
             }
         }
         let bottomCentre = CGPoint(x: n.midX, y: n.minY - 1.5)
-        let midWingOff = TopGlowPath.notchShoulderRadius + TopGlowPath.notchWingLength * 0.35
+        let sr = min(TopGlowPath.notchShoulderRadius, TopGlowPath.notchWingLength)
+        let midWingOff = sr + TopGlowPath.notchWingLength * 0.35
         let topY = n.maxY - TopGlowPath.notchTopWingInset
         let leftWing = CGPoint(x: n.minX - 1.5 - midWingOff, y: topY - 0.5)
         let rightWing = CGPoint(x: n.maxX + 1.5 + midWingOff, y: topY - 0.5)
         let early = try render(0.1)
         XCTAssertGreaterThan(early(bottomCentre), 130)
-        XCTAssertLessThan(early(leftWing), 40)
-        XCTAssertLessThan(early(rightWing), 40)
+        XCTAssertLessThan(early(leftWing), 10)
+        XCTAssertLessThan(early(rightWing), 10)
         let full = try render(1)
         XCTAssertGreaterThan(full(bottomCentre), 200)
-        XCTAssertGreaterThan(full(leftWing), 45)
-        XCTAssertGreaterThan(full(rightWing), 45)
+        // The tapered 4pt wings cover only part of a pixel at this scale.
+        XCTAssertGreaterThan(full(leftWing), 25)
+        XCTAssertGreaterThan(full(rightWing), 25)
         XCTAssertLessThan(full(leftWing), full(bottomCentre))
         XCTAssertEqual(Int(full(leftWing)), Int(full(rightWing)), accuracy: 10)
         // Nothing drawn inside the black notch itself.

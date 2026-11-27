@@ -745,12 +745,13 @@ struct PolaroidBodyEtch: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .trailing) {
-                // Subtle translucent Fresnel flash glass ribs + etched optical lens concentric rings
-                HStack(spacing: 22) {
+                // Subtle translucent Fresnel flash glass ribs + large architectural etched lens
+                // (outer barrel bleeds gracefully past the tray's top/bottom edges for full-body scale).
+                HStack(spacing: 26) {
                     fresnelFlash
                     etchedLens
                 }
-                .padding(.trailing, 128)
+                .padding(.trailing, 108)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
 
                 // Far right: viewfinder with live frame count + debossed PolaClip spec mark
@@ -779,62 +780,63 @@ struct PolaroidBodyEtch: View {
 
     private var fresnelFlash: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(flashPulse ? Color.white.opacity(0.75) : strokeTint.opacity(scheme == .dark ? 0.04 : 0.03))
-            HStack(spacing: 2.5) {
-                ForEach(0..<5, id: \.self) { _ in
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(flashPulse ? Color.white.opacity(0.75) : strokeTint.opacity(scheme == .dark ? 0.045 : 0.035))
+            HStack(spacing: 3) {
+                ForEach(0..<6, id: \.self) { _ in
                     Capsule()
-                        .fill(scheme == .dark ? Color.white.opacity(flashPulse ? 0.85 : 0.11) : Color.black.opacity(flashPulse ? 0.05 : 0.06))
-                        .frame(width: 1.4)
+                        .fill(scheme == .dark ? Color.white.opacity(flashPulse ? 0.85 : 0.12) : Color.black.opacity(flashPulse ? 0.05 : 0.065))
+                        .frame(width: 1.5)
                 }
             }
-            .padding(.vertical, 5)
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.14 : 0.10), lineWidth: 0.9)
+            .padding(.vertical, 6)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.15 : 0.11), lineWidth: 1.0)
         }
-        .frame(width: 26, height: 64)
-        .shadow(color: flashPulse ? Color.white.opacity(0.65) : .clear, radius: 14)
+        .frame(width: 34, height: 92)
+        .shadow(color: flashPulse ? Color.white.opacity(0.65) : .clear, radius: 16)
         .animation(.easeOut(duration: 0.14), value: flashPulse)
     }
 
     private var etchedLens: some View {
         ZStack {
             Circle()
-                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.11 : 0.08), lineWidth: 1.4)
-                .frame(width: 112, height: 112)
+                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.12 : 0.085), lineWidth: 1.6)
+                .frame(width: 196, height: 196)
             Circle()
                 .strokeBorder(
-                    strokeTint.opacity(scheme == .dark ? 0.11 : 0.08),
-                    style: StrokeStyle(lineWidth: 0.9, dash: [3, 3])
+                    strokeTint.opacity(scheme == .dark ? 0.12 : 0.085),
+                    style: StrokeStyle(lineWidth: 1.0, dash: [4, 4])
                 )
                 .background(
                     Circle().fill(
                         RadialGradient(
                             colors: [
-                                Color.white.opacity(scheme == .dark ? 0.08 : 0.26),
+                                Color.white.opacity(scheme == .dark ? 0.08 : 0.28),
                                 strokeTint.opacity(scheme == .dark ? 0.12 : 0.03),
                                 .clear
                             ],
-                            center: .topLeading, startRadius: 4, endRadius: 44
+                            center: .topLeading, startRadius: 6, endRadius: 74
                         )
                     )
                 )
-                .frame(width: 80, height: 80)
+                .frame(width: 142, height: 142)
             Circle()
-                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.14 : 0.09), lineWidth: 1)
+                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.15 : 0.10), lineWidth: 1.1)
                 .background(
                     Circle().fill(
                         RadialGradient(
                             colors: [
-                                Color.white.opacity(scheme == .dark ? 0.14 : 0.42),
-                                strokeTint.opacity(scheme == .dark ? 0.18 : 0.05)
+                                Color.white.opacity(scheme == .dark ? 0.15 : 0.44),
+                                strokeTint.opacity(scheme == .dark ? 0.18 : 0.055)
                             ],
-                            center: .topLeading, startRadius: 2, endRadius: 24
+                            center: .topLeading, startRadius: 3, endRadius: 40
                         )
                     )
                 )
-                .frame(width: 44, height: 44)
+                .frame(width: 76, height: 76)
         }
+        .frame(width: 196, height: 196)
     }
 
     private var viewfinder: some View {
@@ -909,7 +911,7 @@ struct PolaroidShutterButton: View {
     }
 }
 
-/// Compact vermilion shutter circle shown in the top bar once cards fill the tray.
+/// Compact vermilion shutter circle with crisp outer camera ring shown in the top bar once cards fill the tray.
 struct CompactShutterButton: View {
     let action: () -> Void
     @State private var hovering = false
@@ -918,13 +920,14 @@ struct CompactShutterButton: View {
         Button(action: action) {
             ZStack {
                 Circle()
-                    .fill(Color.primary.opacity(hovering ? 0.12 : 0.07))
-                    .frame(width: 20, height: 20)
+                    .strokeBorder(Color.primary.opacity(hovering ? 0.68 : 0.42), lineWidth: 1.5)
+                    .background(Circle().fill(Color.primary.opacity(hovering ? 0.08 : 0.02)))
+                    .frame(width: 19, height: 19)
                 Circle()
                     .fill(Paper.vermilion)
-                    .frame(width: 11.5, height: 11.5)
-                    .scaleEffect(hovering ? 1.12 : 1.0)
-                    .shadow(color: Paper.vermilion.opacity(hovering ? 0.45 : 0.2), radius: 3)
+                    .frame(width: 11, height: 11)
+                    .scaleEffect(hovering ? 1.1 : 1.0)
+                    .shadow(color: Paper.vermilion.opacity(hovering ? 0.45 : 0.2), radius: 2.5)
             }
             .frame(width: 22, height: 22)
         }

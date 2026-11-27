@@ -24,7 +24,7 @@ final class GlowTuningSettingsTests: XCTestCase {
 
     func testDefaults() {
         let s = PolaSettings(defaults: d)
-        XCTAssertEqual(s.notchWingLength, 14)
+        XCTAssertEqual(s.notchWingLength, 4)
         XCTAssertEqual(s.externalBarLength, 148)
         XCTAssertEqual(s.glowLineWidth, 2.2, accuracy: 0.0001)
         XCTAssertTrue(s.livePreview)
@@ -85,7 +85,7 @@ final class GlowTuningSettingsTests: XCTestCase {
         s.externalBarLength = 360
         s.glowLineWidth = 4.5
         s.resetEdgeDefaults()
-        XCTAssertEqual(s.notchWingLength, 14)
+        XCTAssertEqual(s.notchWingLength, 4)
         XCTAssertEqual(s.externalBarLength, 148)
         XCTAssertEqual(s.glowLineWidth, 2.2, accuracy: 0.0001)
         s.notchWingLength = 0

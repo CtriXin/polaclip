@@ -625,22 +625,22 @@ namespace PolaClip
             return stack;
         }
 
-        /// Vermilion circular shutter button: closes the tray and invokes native Windows crosshair snip (Win+Shift+S).
+        /// Vermilion circular shutter button with crisp outer camera ring: closes the tray and invokes native Windows crosshair snip (Win+Shift+S).
         FrameworkElement MakeShutterButton()
         {
             var outer = new Border
             {
-                Width = 24, Height = 24,
-                CornerRadius = new CornerRadius(12),
-                Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)),
-                BorderBrush = ModernTheme.B(theme.Dark ? Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x24, 0x00, 0x00, 0x00)),
-                BorderThickness = new Thickness(1),
+                Width = 22, Height = 22,
+                CornerRadius = new CornerRadius(11),
+                Background = Brushes.Transparent,
+                BorderBrush = ModernTheme.B(theme.Dark ? Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x7A, 0x1C, 0x1E, 0x24)),
+                BorderThickness = new Thickness(1.6),
                 Margin = new Thickness(4, 0, 4, 0),
                 Cursor = Cursors.Hand,
                 ToolTip = "快门截图（呼出系统框选截屏，松手自动入盒并同步）",
                 Child = new Ellipse
                 {
-                    Width = 14, Height = 14,
+                    Width = 12, Height = 12,
                     Fill = ModernTheme.B(Color.FromRgb(0xFF, 0x5A, 0x36))
                 }
             };
