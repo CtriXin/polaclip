@@ -203,7 +203,7 @@ private struct ScreenCapturePermissionGuideView: View {
         .padding(.horizontal, 18)
         .padding(.top, 36)
         .padding(.bottom, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(width: 372, height: 328, alignment: .topLeading)
         .polaTint()
     }
 

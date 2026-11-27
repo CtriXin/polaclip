@@ -70,6 +70,7 @@ final class AppUpdater: ObservableObject {
 
     @Published private(set) var state: State = .idle
     @Published private(set) var lastCheckedAt: Date?
+    @Published private(set) var currentReleaseNotes: [ReleaseNoteEntry] = []
 
     private var timer: Timer?
     private var activeDownloadTask: URLSessionDownloadTask?
@@ -231,6 +232,7 @@ final class AppUpdater: ObservableObject {
             }
             let manifest = try JSONDecoder().decode(UpdateManifest.self, from: data)
             lastCheckedAt = Date()
+            currentReleaseNotes = manifest.releases.sorted { $0.build > $1.build }
             guard let mac = manifest.macos else {
                 if userInitiated { state = .upToDate }
                 return
@@ -619,9 +621,15 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
     }
 
     private func present<V: View>(title: String, size: NSSize, @ViewBuilder content: () -> V) {
+        let root = content().frame(width: size.width, height: size.height).polaTint()
+        let hc = NSHostingController(rootView: root)
+        hc.sizingOptions = []
         if let existing = window {
             existing.title = title
-            existing.contentViewController = NSHostingController(rootView: content().polaTint())
+            existing.contentViewController = hc
+            existing.minSize = size
+            existing.maxSize = size
+            existing.setContentSize(size)
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -638,7 +646,10 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
         w.isReleasedWhenClosed = false
         w.delegate = self
         w.sharingType = ScreenCaptureProtection.currentSharingType
-        w.contentViewController = NSHostingController(rootView: content().polaTint())
+        w.contentViewController = hc
+        w.minSize = size
+        w.maxSize = size
+        w.setContentSize(size)
         w.center()
         self.window = w
         w.makeKeyAndOrderFront(nil)
@@ -753,14 +764,31 @@ private struct AppUpdateSheetView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 case .upToDate:
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 34))
-                        .foregroundStyle(.green)
-                    Text("已是最新版本")
-                        .font(.system(size: 15, weight: .semibold))
-                    Text("当前运行 PolaClip \(AppIdentity.versionDisplay)")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                    VStack(spacing: 0) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 28))
+                                .foregroundStyle(.green)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("已是最新版本")
+                                    .font(.system(size: 14.5, weight: .semibold))
+                                Text("当前运行 PolaClip \(AppIdentity.versionDisplay)")
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 14)
+                        .background(Color.green.opacity(0.06))
+                        if !updater.currentReleaseNotes.isEmpty {
+                            Divider()
+                            ReleaseNotesListView(releases: updater.currentReleaseNotes)
+                        } else {
+                            Spacer()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 case .error(let msg, _):
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 30))
