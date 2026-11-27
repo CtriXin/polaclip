@@ -1,8 +1,10 @@
 package io.github.ctrixin.polaclip;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -12,8 +14,10 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -26,10 +30,10 @@ import java.util.List;
 
 /**
  * Floating quick-history popup (notification / Quick Settings tile / app shortcut):
- * unified Dieter Rams ceramic-white / deep-obsidian bottom sheet with zero Emoji and Polaroid Vermilion accent.
+ * interactive 2-detent draggable bottom sheet (Half ↔ Full Screen, drag down or tap scrim to dismiss).
  */
 public final class QuickHistoryActivity extends Activity {
-    private static final int LATEST = 12;
+    private static final int LATEST = 16;
     private static final String TAB_RECENT = "recent";
 
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -40,17 +44,17 @@ public final class QuickHistoryActivity extends Activity {
     private LinearLayout list;
     private TextView statusText;
     private View statusDot;
+    private ImageView statusBolt;
+    private View scrim;
+    private LinearLayout sheet;
+    private FrameLayout.LayoutParams sheetLp;
+    private int halfHeightPx;
+    private int fullHeightPx;
+    private boolean expanded = false;
     private boolean closing = false;
+    private ValueAnimator heightAnim;
 
     private final SyncEngine.Listener syncListener = this::refresh;
-
-    private static final class Capped extends ScrollView {
-        private final int maxPx;
-        Capped(android.content.Context c, int maxPx) { super(c); this.maxPx = maxPx; }
-        @Override protected void onMeasure(int w, int hh) {
-            super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxPx, MeasureSpec.AT_MOST));
-        }
-    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -94,36 +98,80 @@ public final class QuickHistoryActivity extends Activity {
     private void dismiss() {
         if (closing) return;
         closing = true;
-        finish();
-        overridePendingTransition(0, android.R.anim.fade_out);
+        if (heightAnim != null) { heightAnim.cancel(); heightAnim = null; }
+        if (sheet != null && scrim != null) {
+            float targetY = Math.max(ui.dp(180), sheet.getHeight() * 0.65f);
+            scrim.animate().alpha(0f).setDuration(150).start();
+            sheet.animate()
+                    .translationY(targetY)
+                    .alpha(0f)
+                    .setDuration(160)
+                    .setInterpolator(new DecelerateInterpolator(1.5f))
+                    .withEndAction(() -> {
+                        finish();
+                        overridePendingTransition(0, 0);
+                    })
+                    .start();
+        } else {
+            finish();
+            overridePendingTransition(0, android.R.anim.fade_out);
+        }
+    }
+
+    private void animateSheetState(int targetHeight, boolean isExpanded) {
+        expanded = isExpanded;
+        if (heightAnim != null) heightAnim.cancel();
+        final int startH = sheetLp.height;
+        heightAnim = ValueAnimator.ofInt(startH, targetHeight);
+        heightAnim.setDuration(200);
+        heightAnim.setInterpolator(new DecelerateInterpolator(1.8f));
+        heightAnim.addUpdateListener(anim -> {
+            if (sheet == null || sheetLp == null) return;
+            sheetLp.height = (Integer) anim.getAnimatedValue();
+            sheet.setLayoutParams(sheetLp);
+        });
+        heightAnim.start();
+        sheet.animate().translationY(0f).setDuration(200).setInterpolator(new DecelerateInterpolator(1.8f)).start();
+        scrim.animate().alpha(1f).setDuration(180).start();
     }
 
     private void build() {
         DisplayMetrics dm = getResources().getDisplayMetrics();
+        halfHeightPx = Math.round(dm.heightPixels * 0.64f);
+        fullHeightPx = Math.round(dm.heightPixels * 0.92f);
+        expanded = false;
+
         FrameLayout root = new FrameLayout(this);
 
-        View scrim = new View(this);
-        scrim.setBackgroundColor(Color.parseColor("#78000000"));
+        scrim = new View(this);
+        scrim.setBackgroundColor(Color.parseColor("#88000000"));
+        scrim.setClickable(true);
+        scrim.setFocusable(true);
         scrim.setOnClickListener(v -> dismiss());
         root.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
 
-        LinearLayout sheet = new LinearLayout(this);
+        sheet = new LinearLayout(this);
         sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(14));
+        sheet.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(14));
         float r = ui.dp(22);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(ui.bg());
         bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         sheet.setBackground(bg);
-        sheet.setElevation(ui.dp(12));
+        sheet.setElevation(ui.dp(14));
         sheet.setClickable(true);
 
+        // Generous draggable top handle + header zone (drag UP -> full screen, drag DOWN -> half / dismiss, tap -> toggle)
+        LinearLayout dragZone = new LinearLayout(this);
+        dragZone.setOrientation(LinearLayout.VERTICAL);
+        dragZone.setPadding(0, ui.dp(4), 0, ui.dp(2));
+
+        FrameLayout grabWrap = new FrameLayout(this);
+        grabWrap.setPadding(0, ui.dp(4), 0, ui.dp(10));
         View grab = new View(this);
-        grab.setBackground(ui.round(ui.border(), 3, 0, 0));
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(4));
-        glp.gravity = Gravity.CENTER_HORIZONTAL;
-        glp.bottomMargin = ui.dp(10);
-        sheet.addView(grab, glp);
+        grab.setBackground(ui.round(ui.dark ? Color.parseColor("#44FFFFFF") : Color.parseColor("#33191816"), 3, 0, 0));
+        grabWrap.addView(grab, new FrameLayout.LayoutParams(ui.dp(42), ui.dp(4.5f), Gravity.CENTER));
+        dragZone.addView(grabWrap, new LinearLayout.LayoutParams(-1, -2));
 
         // Title row
         LinearLayout title = new LinearLayout(this);
@@ -135,7 +183,11 @@ public final class QuickHistoryActivity extends Activity {
         statusDot = ui.dotView(ui.muted(), 7);
         ((LinearLayout.LayoutParams) statusDot.getLayoutParams()).setMargins(ui.dp(10), 0, ui.dp(5), 0);
         title.addView(statusDot);
-        statusText = ui.label("", 12f, ui.muted(), false);
+        statusBolt = ui.icon(R.drawable.ic_bolt, 12.5f, Ui.EMERALD);
+        ((LinearLayout.LayoutParams) statusBolt.getLayoutParams()).setMargins(ui.dp(8), 0, ui.dp(4), 0);
+        statusBolt.setVisibility(View.GONE);
+        title.addView(statusBolt);
+        statusText = ui.label("", 12f, ui.muted(), true);
         statusText.setSingleLine(true);
         title.addView(statusText, new LinearLayout.LayoutParams(0, -2, 1f));
 
@@ -150,7 +202,10 @@ public final class QuickHistoryActivity extends Activity {
         LinearLayout close = ui.iconBtn(R.drawable.ic_close, 32, 15, ui.muted(), ui.surface(), ui.border(), "关闭");
         close.setOnClickListener(v -> dismiss());
         title.addView(close);
-        sheet.addView(title);
+        dragZone.addView(title);
+
+        attachSheetDragGesture(dragZone, grabWrap);
+        sheet.addView(dragZone, new LinearLayout.LayoutParams(-1, -2));
 
         // Search
         LinearLayout sr = new LinearLayout(this);
@@ -189,36 +244,128 @@ public final class QuickHistoryActivity extends Activity {
         ts.addView(tabsRow);
         sheet.addView(ts, ui.fullWidth(8));
 
-        // List
-        Capped scroll = new Capped(this, (int) (dm.heightPixels * 0.56f));
+        // Flexible ScrollView fills remaining height smoothly as user drags between half & full screen
+        ScrollView scroll = new ScrollView(this);
         scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setClipChildren(false);
-        list.setPadding(ui.dp(2), ui.dp(8), ui.dp(2), ui.dp(4));
+        list.setClipToPadding(false);
+        list.setPadding(ui.dp(2), ui.dp(10), ui.dp(2), ui.dp(12));
         scroll.addView(list);
-        sheet.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        slp.topMargin = ui.dp(6);
+        sheet.addView(scroll, slp);
 
-        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(Math.min(dm.widthPixels, ui.dp(560)), -2,
+        sheetLp = new FrameLayout.LayoutParams(Math.min(dm.widthPixels, ui.dp(560)), halfHeightPx,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        root.addView(sheet, flp);
+        root.addView(sheet, sheetLp);
         setContentView(root);
 
-        sheet.setTranslationY(ui.dp(70));
+        scrim.setAlpha(0f);
+        scrim.animate().alpha(1f).setDuration(180).start();
+        sheet.setTranslationY(ui.dp(90));
         sheet.setAlpha(0f);
-        sheet.animate().translationY(0).alpha(1f).setDuration(180).start();
+        sheet.animate().translationY(0f).alpha(1f).setDuration(200)
+                .setInterpolator(new DecelerateInterpolator(1.6f)).start();
         rebuildTabs();
         rebuildList();
+    }
+
+    private void attachSheetDragGesture(View dragZone, View grabWrap) {
+        final float[] downY = new float[1];
+        final float[] lastY = new float[1];
+        final float[] lastDy = new float[1];
+        final int[] startH = new int[1];
+        final boolean[] moved = new boolean[1];
+
+        View.OnTouchListener listener = (v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (heightAnim != null) { heightAnim.cancel(); heightAnim = null; }
+                    downY[0] = ev.getRawY();
+                    lastY[0] = downY[0];
+                    lastDy[0] = 0f;
+                    startH[0] = sheetLp.height;
+                    moved[0] = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float rawY = ev.getRawY();
+                    float totalDy = rawY - downY[0];
+                    lastDy[0] = rawY - lastY[0];
+                    lastY[0] = rawY;
+                    if (Math.abs(totalDy) > ui.dp(6)) moved[0] = true;
+
+                    float desiredH = startH[0] - totalDy;
+                    if (desiredH >= halfHeightPx) {
+                        int clampedH = Math.min(fullHeightPx, Math.round(desiredH));
+                        sheetLp.height = clampedH;
+                        sheet.setLayoutParams(sheetLp);
+                        sheet.setTranslationY(0f);
+                        scrim.setAlpha(1f);
+                    } else {
+                        if (sheetLp.height != halfHeightPx) {
+                            sheetLp.height = halfHeightPx;
+                            sheet.setLayoutParams(sheetLp);
+                        }
+                        float extraDown = halfHeightPx - desiredH;
+                        sheet.setTranslationY(Math.max(0f, extraDown));
+                        float fade = Math.max(0.15f, 1f - extraDown / Math.max(1f, halfHeightPx * 0.75f));
+                        scrim.setAlpha(fade);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (!moved[0]) {
+                        // Tapping the grab handle toggles between half-sheet and full-screen smoothly
+                        animateSheetState(expanded ? halfHeightPx : fullHeightPx, !expanded);
+                        return true;
+                    }
+                    float transY = sheet.getTranslationY();
+                    float endDy = ev.getRawY() - downY[0];
+                    if (transY > ui.dp(72) || (transY > ui.dp(24) && lastDy[0] > ui.dp(8))) {
+                        dismiss();
+                    } else if (sheetLp.height > (halfHeightPx + fullHeightPx) / 2 || (endDy < -ui.dp(42) && lastDy[0] < 0)) {
+                        animateSheetState(fullHeightPx, true);
+                    } else {
+                        animateSheetState(halfHeightPx, false);
+                    }
+                    return true;
+                default:
+                    return false;
+            }
+        };
+        dragZone.setOnTouchListener(listener);
+        grabWrap.setOnTouchListener(listener);
     }
 
     private void refresh() {
         SyncEngine eng = SyncEngine.get();
         if (eng.isConnected()) {
             boolean e2ee = SyncPrefs.isE2eeActive(this);
-            statusDot.setBackground(ui.dot(ui.green()));
-            statusText.setText((e2ee ? "E2EE · " : "已连接 · ") + Math.max(1, eng.getOnlineDevices().size()) + "台");
+            boolean hasLan = SyncEngine.ROUTE_LAN_DIRECT.equals(eng.getLastRoute());
+            if (!hasLan) {
+                for (SyncEngine.DeviceInfo d : eng.getRemoteDevices(this)) {
+                    if (!d.lanUrl.isEmpty()) { hasLan = true; break; }
+                }
+            }
+            int n = Math.max(1, eng.getOnlineDevices().size());
+            if (hasLan) {
+                statusDot.setVisibility(View.GONE);
+                statusBolt.setVisibility(View.VISIBLE);
+                statusBolt.setColorFilter(Ui.EMERALD, PorterDuff.Mode.SRC_IN);
+                statusText.setText("局域网 · " + n + "台");
+            } else {
+                statusBolt.setVisibility(View.GONE);
+                statusDot.setVisibility(View.VISIBLE);
+                statusDot.setBackground(ui.dot(ui.green()));
+                statusText.setText((e2ee ? "E2EE · " : "已连接 · ") + n + "台");
+            }
             statusText.setTextColor(ui.green());
         } else {
+            statusBolt.setVisibility(View.GONE);
+            statusDot.setVisibility(View.VISIBLE);
             statusDot.setBackground(ui.dot(ui.faint()));
             statusText.setText("未连接 · 本机历史");
             statusText.setTextColor(ui.muted());

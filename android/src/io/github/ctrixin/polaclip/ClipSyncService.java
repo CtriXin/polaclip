@@ -24,6 +24,7 @@ import java.io.InputStream;
 
 public final class ClipSyncService extends Service {
     public static final String ACTION_PUSH_NOW = "io.github.ctrixin.polaclip.PUSH_NOW";
+    public static final String ACTION_COPY_LATEST = "io.github.ctrixin.polaclip.COPY_LATEST";
     /** §4.7 / §11.1 oversize prompt actions ({@code op} = compress | lan | ignore). */
     public static final String ACTION_OVERSIZE = "io.github.ctrixin.polaclip.OVERSIZE";
     private static final String NOTICE_CHANNEL_ID = "polaclip_notice";
@@ -176,6 +177,10 @@ public final class ClipSyncService extends Service {
             OverlayClipboardReader.triggerReadAndPush(this);
             return START_STICKY;
         }
+        if (intent != null && ACTION_COPY_LATEST.equals(intent.getAction())) {
+            copyLatestFromNotification();
+            return SyncPrefs.isEnabled(this) ? START_STICKY : START_NOT_STICKY;
+        }
         if (intent != null && ACTION_OVERSIZE.equals(intent.getAction())) {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) nm.cancel(OVERSIZE_NOTIF_ID);
@@ -247,6 +252,30 @@ public final class ClipSyncService extends Service {
         if (nm != null) nm.notify(NOTIF_ID, buildNotification(SyncEngine.get().getStatus()));
     }
 
+    private void copyLatestFromNotification() {
+        mainHandler.post(() -> {
+            java.util.List<ClipItem> hist = SyncEngine.get().store().history();
+            if (hist.isEmpty()) {
+                android.widget.Toast.makeText(this, "暂无可复制的历史记录", android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            ClipItem latest = hist.get(0);
+            if (SyncEngine.isEffectiveSecret(this, latest)) {
+                Intent quick = new Intent(this, QuickHistoryActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                startActivity(quick);
+                android.widget.Toast.makeText(this, "密钥需在快速历史中验证后复制", android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            ClipActions.copyItem(this, latest, ok -> {
+                if (ok) android.widget.Toast.makeText(this, "已复制最近一条", android.widget.Toast.LENGTH_SHORT).show();
+            });
+            if (!latest.isImage()) {
+                android.widget.Toast.makeText(this, "已复制最近一条", android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
     private Notification buildNotification(String text) {
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         // Tapping the notification pops the quick-history sheet over whatever app is in front.
@@ -257,18 +286,62 @@ public final class ClipSyncService extends Service {
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), piFlags);
         Intent pushIntent = new Intent(this, ClipSyncService.class).setAction(ACTION_PUSH_NOW);
         PendingIntent pushPi = PendingIntent.getService(this, 1, pushIntent, piFlags);
+        Intent copyIntent = new Intent(this, ClipSyncService.class).setAction(ACTION_COPY_LATEST);
+        PendingIntent copyPi = PendingIntent.getService(this, 3, copyIntent, piFlags);
+
+        SyncEngine eng = SyncEngine.get();
+        boolean connected = eng.isConnected();
+        boolean hasLan = SyncEngine.ROUTE_LAN_DIRECT.equals(eng.getLastRoute());
+        if (!hasLan) {
+            for (SyncEngine.DeviceInfo d : eng.getRemoteDevices(this)) {
+                if (!d.lanUrl.isEmpty()) { hasLan = true; break; }
+            }
+        }
+        String title;
+        if (connected) {
+            int n = Math.max(1, eng.getOnlineDevices().size());
+            boolean e2ee = SyncPrefs.isE2eeActive(this);
+            title = hasLan
+                    ? "PolaClip · ⚡ 局域网直连（" + n + " 台）"
+                    : "PolaClip · " + (e2ee ? "E2EE 在线" : "在线") + "（" + n + " 台）";
+        } else {
+            title = "PolaClip 跨设备同步";
+        }
+
+        // Privacy-safe latest arrival summary (zero plaintext / secret exposure on lock screen).
+        java.util.List<ClipItem> hist = eng.store().history();
+        String body = text;
+        if (connected) {
+            if (!hist.isEmpty()) {
+                ClipItem latest = hist.get(0);
+                String who = (latest.device != null && !latest.device.isEmpty()) ? latest.device : "本机";
+                String rel = ClipFormat.relativeTime(System.currentTimeMillis(), latest.timeMs);
+                String kindLabel;
+                if (SyncEngine.isEffectiveSecret(this, latest)) kindLabel = "密钥（已隐匿）";
+                else if (latest.isImage()) kindLabel = "图片";
+                else if (latest.isLink()) kindLabel = "链接";
+                else kindLabel = "文本";
+                body = "最近：来自 " + who + " 的" + kindLabel + (rel.isEmpty() ? "" : " · " + rel);
+            } else {
+                body = "点击呼出快速历史，或展开一键发送本机剪贴板";
+            }
+        }
 
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
-        return b.setContentTitle("PolaClip 跨设备同步")
-                .setContentText(text)
+        b.setContentTitle(title)
+                .setContentText(body)
                 .setSmallIcon(android.R.drawable.ic_menu_share)
                 .setOngoing(true)
-                .setContentIntent(openPi)
-                .addAction(new Notification.Action.Builder(null, "发送剪贴板", pushPi).build())
-                .addAction(new Notification.Action.Builder(null, "打开 PolaClip", homePi).build())
-                .build();
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setContentIntent(openPi);
+        if (!hist.isEmpty()) {
+            b.addAction(new Notification.Action.Builder(null, "复制最近一条", copyPi).build());
+        }
+        b.addAction(new Notification.Action.Builder(null, "发送剪贴板", pushPi).build());
+        b.addAction(new Notification.Action.Builder(null, "打开主页", homePi).build());
+        return b.build();
     }
 
     private void createChannel() {
