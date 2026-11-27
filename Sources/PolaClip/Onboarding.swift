@@ -32,7 +32,7 @@ final class OnboardingController: NSObject, NSWindowDelegate {
             let root = OnboardingView(practice: practice, sync: .shared, settings: .shared) { [weak self] in
                 self?.finish()
             }
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 520),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 576),
                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             w.titlebarAppearsTransparent = true
             w.title = "欢迎使用 PolaClip"
@@ -246,7 +246,7 @@ struct OnboardingView: View {
             .padding(.horizontal, 28)
             .padding(.vertical, 14)
         }
-        .frame(width: 640, height: 520)
+        .frame(width: 640, height: 576)
     }
 }
 
@@ -268,12 +268,14 @@ struct StepDots: View {
 struct EnvironmentStep: View {
     @ObservedObject var settings: PolaSettings
     @State private var accessibility = AXIsProcessTrusted()
+    @State private var screenCaptureOK = CGPreflightScreenCaptureAccess()
+    @State private var checkingScreenCapture = false
     @State private var screenshotsOK: Bool?
     @State private var loginOn = PolaSettings.shared.launchAtLogin
     let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 11) {
             Text("1 · 一键检查权限与环境").font(.system(size: 15, weight: .semibold))
             CheckRow(ok: accessibility, title: "辅助功能",
                      detail: "可选。用于后续的回车直贴等增强功能；边缘触发、快捷键和复制都无需此权限。",
@@ -282,6 +284,15 @@ struct EnvironmentStep: View {
                          _ = AXIsProcessTrustedWithOptions(opts)
                          if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
                              NSWorkspace.shared.open(url)
+                         }
+                     }))
+            CheckRow(ok: screenCaptureOK, title: "录屏与截图权限",
+                     detail: "用于暗盒右侧红色「截屏快门」直接框选截屏与 OCR 识字，打开开关后实时生效、无需重启。",
+                     action: screenCaptureOK ? nil : ("去授权", {
+                         _ = CGRequestScreenCaptureAccess()
+                         ScreenCaptureAccess.openSystemSettings()
+                         ScreenCapturePermissionGuideController.shared.present {
+                             screenCaptureOK = true
                          }
                      }))
             CheckRow(ok: screenshotsOK ?? false, title: "截图文件夹",
@@ -303,12 +314,30 @@ struct EnvironmentStep: View {
                              NSWorkspace.shared.open(url)
                          }
                      }))
-            Spacer()
-            Text("快捷键 \(settings.shortcut.display) 随时打开抽屉。")
+            Spacer(minLength: 4)
+            Text("快捷键 \(settings.shortcut.display) 随时打开暗盒。")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .onAppear { checkScreenshots() }
-        .onReceive(timer) { _ in accessibility = AXIsProcessTrusted() }
+        .onAppear {
+            checkScreenshots()
+            refreshScreenCapture()
+        }
+        .onReceive(timer) { _ in
+            accessibility = AXIsProcessTrusted()
+            if !screenCaptureOK {
+                refreshScreenCapture()
+            }
+        }
+    }
+
+    private func refreshScreenCapture() {
+        guard !checkingScreenCapture else { return }
+        checkingScreenCapture = true
+        Task { @MainActor in
+            let ok = await ScreenCaptureAccess.checkLive()
+            screenCaptureOK = ok
+            checkingScreenCapture = false
+        }
     }
 
     private func checkScreenshots() {

@@ -27,35 +27,62 @@ tiffutil -cathidpicheck "$WORK/bg1x.png" "$WORK/bg2x.png" -out "$STAGE/.backgrou
 RW="$WORK/rw.dmg"
 hdiutil create -quiet -srcfolder "$STAGE" -volname "$NAME" -fs HFS+ -format UDRW -size 80m "$RW"
 MOUNT="$(hdiutil attach -readwrite -noverify -noautoopen "$RW" | awk -F'\t' '/\/Volumes\//{print $NF}')"
+VOL_NAME="$(basename "$MOUNT")"
 
 if command -v aerospace >/dev/null && pgrep -qx AeroSpace; then
   aerospace enable off
   trap 'aerospace enable on' EXIT
 fi
 
-# Finder layout needs Automation permission; without it the image still works.
-osascript <<OSA || echo "Finder layout skipped"
+# Configure Finder icon view + custom PolaClip background and wait until .DS_Store is flushed.
+# Never silently ship a white default window if Finder layout fails.
+osascript <<OSA
 tell application "Finder"
-  tell disk "$NAME"
+  repeat 20 times
+    if exists disk "$VOL_NAME" then exit repeat
+    delay 0.25
+  end repeat
+  tell disk "$VOL_NAME"
     open
     set current view of container window to icon view
     set toolbar visible of container window to false
     set statusbar visible of container window to false
+    try
+      set sidebar width of container window to 0
+    end try
     set the bounds of container window to {200, 120, 800, 528}
     set opts to the icon view options of container window
     set arrangement of opts to not arranged
     set icon size of opts to 112
     set text size of opts to 13
-    set background picture of opts to file ".background:background.tiff"
-    set position of item "$NAME.app" of container window to {160, 190}
-    set position of item "Applications" of container window to {440, 190}
+    set background picture of opts to (POSIX file "$MOUNT/.background/background.tiff" as alias)
+    set position of item "$NAME.app" of container window to {160, 198}
+    set position of item "Applications" of container window to {440, 198}
     set the bounds of container window to {200, 120, 800, 528}
     update without registering applications
+    delay 2
+    close
+    open
     delay 1
     close
   end tell
 end tell
 OSA
+
+# Ensure hidden .background directory stays invisible and .DS_Store is written before detach.
+if command -v SetFile >/dev/null 2>&1; then
+  SetFile -a V "$MOUNT/.background" || true
+fi
+for _ in $(seq 1 20); do
+  [ -s "$MOUNT/.DS_Store" ] && break
+  sleep 0.3
+done
+if [ ! -s "$MOUNT/.DS_Store" ]; then
+  echo "ERROR: Finder did not write $MOUNT/.DS_Store; refusing to ship an unstyled DMG." >&2
+  hdiutil detach -quiet "$MOUNT" || true
+  exit 1
+fi
+echo "Verified styled Finder .DS_Store ($(wc -c < "$MOUNT/.DS_Store" | tr -d ' ') bytes)"
 
 chmod -Rf go-w "$MOUNT" || true
 sync
