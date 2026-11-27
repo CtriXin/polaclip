@@ -727,13 +727,26 @@ final class DrawerController {
             guard !items.isEmpty else { return true }
             let back = e.keyCode == UInt16(kVK_UpArrow) || e.keyCode == UInt16(kVK_LeftArrow)
             let idx = items.firstIndex { $0.id == model.selectedID }
-            let next: Int
-            if let idx { next = (idx + (back ? -1 : 1) + items.count) % items.count } else { next = back ? items.count - 1 : 0 }
-            model.selectedID = items[next].id
+            if flags.contains(.shift) {
+                let startIdx = idx ?? 0
+                if model.multiSelectedIDs.isEmpty {
+                    model.toggleMultiSelect(items[startIdx], shift: true, store: store)
+                }
+                let next = min(max(0, startIdx + (back ? -1 : 1)), items.count - 1)
+                model.toggleMultiSelect(items[next], shift: true, store: store)
+            } else {
+                let next: Int
+                if let idx { next = (idx + (back ? -1 : 1) + items.count) % items.count } else { next = back ? items.count - 1 : 0 }
+                model.selectedID = items[next].id
+            }
             pointerHasEntered = true
             return true
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            if let id = model.selectedID, let item = model.item(id: id, store: store) { copy(item) }
+            if !model.multiSelectedIDs.isEmpty {
+                model.batchCopy(store: store)
+            } else if let id = model.selectedID, let item = model.item(id: id, store: store) {
+                copy(item)
+            }
             return true
         default:
             break

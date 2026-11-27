@@ -58,19 +58,36 @@ final class DrawerModel: ObservableObject {
     var onPinChanged: ((Bool) -> Void)?
     var onOpenSettings: (() -> Void)?
 
+    private var lastShiftRange: Set<UUID> = []
+
     func toggleMultiSelect(_ item: ClipItem, shift: Bool, store: ClipStore) {
         let items = visibleItems(store)
-        if shift, let anchorID = lastMultiSelectID,
-           let a = items.firstIndex(where: { $0.id == anchorID }),
-           let b = items.firstIndex(where: { $0.id == item.id }) {
-            let lo = min(a, b), hi = max(a, b)
-            for idx in lo...hi { multiSelectedIDs.insert(items[idx].id) }
-        } else if multiSelectedIDs.contains(item.id) {
-            multiSelectedIDs.remove(item.id)
+        if shift {
+            let anchorID = lastMultiSelectID ?? (selectedID.flatMap { id in multiSelectedIDs.contains(id) ? id : nil })
+            if let anchorID,
+               let a = items.firstIndex(where: { $0.id == anchorID }),
+               let b = items.firstIndex(where: { $0.id == item.id }) {
+                let lo = min(a, b), hi = max(a, b)
+                let range = Set(items[lo...hi].map(\.id))
+                multiSelectedIDs.subtract(lastShiftRange)
+                multiSelectedIDs.formUnion(range)
+                lastShiftRange = range
+                // Keep anchor fixed so subsequent ⇧-clicks expand or shrink cleanly like Finder.
+                lastMultiSelectID = anchorID
+            } else {
+                multiSelectedIDs.insert(item.id)
+                lastShiftRange = [item.id]
+                lastMultiSelectID = item.id
+            }
         } else {
-            multiSelectedIDs.insert(item.id)
+            lastShiftRange.removeAll()
+            if multiSelectedIDs.contains(item.id) {
+                multiSelectedIDs.remove(item.id)
+            } else {
+                multiSelectedIDs.insert(item.id)
+            }
+            lastMultiSelectID = item.id
         }
-        lastMultiSelectID = item.id
         selectedID = item.id
     }
 
@@ -80,6 +97,7 @@ final class DrawerModel: ObservableObject {
 
     func clearMultiSelect() {
         multiSelectedIDs.removeAll()
+        lastShiftRange.removeAll()
         lastMultiSelectID = nil
     }
 
@@ -724,7 +742,7 @@ struct MultiDragHandle: NSViewRepresentable {
 /// passing hover, scroll wheel, and right-click context menus straight through to SwiftUI.
 struct MultiCardDragOverlay: NSViewRepresentable {
     let items: [ClipItem]
-    let onTap: () -> Void
+    let onTap: (NSEvent.ModifierFlags) -> Void
     let onStart: () -> Void
     let onEnd: (NSDragOperation) -> Void
 
@@ -746,10 +764,11 @@ struct MultiCardDragOverlay: NSViewRepresentable {
 
     final class OverlayView: NSView, NSDraggingSource {
         var items: [ClipItem] = []
-        var onTap: (() -> Void)?
+        var onTap: ((NSEvent.ModifierFlags) -> Void)?
         var onStart: (() -> Void)?
         var onEnd: ((NSDragOperation) -> Void)?
         private var downPoint: NSPoint?
+        private var downModifiers: NSEvent.ModifierFlags = []
         private var didDrag = false
 
         override var isFlipped: Bool { true }
@@ -768,6 +787,7 @@ struct MultiCardDragOverlay: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             downPoint = convert(event.locationInWindow, from: nil)
+            downModifiers = event.modifierFlags
             didDrag = false
         }
 
@@ -785,10 +805,12 @@ struct MultiCardDragOverlay: NSViewRepresentable {
 
         override func mouseUp(with event: NSEvent) {
             let wasClick = downPoint != nil && !didDrag
+            let mods = downModifiers.union(event.modifierFlags)
             downPoint = nil
+            downModifiers = []
             didDrag = false
             if wasClick {
-                onTap?()
+                onTap?(mods)
             }
         }
 

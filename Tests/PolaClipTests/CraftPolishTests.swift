@@ -271,3 +271,35 @@ final class StrongShortPasswordTests: XCTestCase {
         XCTAssertFalse(Secrets.isSecret("https://a.b/1"))
     }
 }
+
+@MainActor
+final class ShiftMultiSelectTests: XCTestCase {
+    func testShiftSelectStartsFromEmptyExpandsAndShrinksWithFixedAnchor() {
+        let store = ClipStore(limit: 10)
+        let sender = ClipSender(name: "Mac", id: nil, platform: "mac")
+        for i in 1...5 {
+            store.addText("item-\(i)", sender: sender, isRemote: false)
+        }
+        let items = store.items
+        XCTAssertEqual(items.count, 5)
+        let model = DrawerModel()
+
+        // First Shift-click when nothing is selected starts selection at item 0.
+        model.toggleMultiSelect(items[0], shift: true, store: store)
+        XCTAssertEqual(model.multiSelectedIDs, [items[0].id])
+
+        // Holding Shift and clicking item 3 selects 0...3.
+        model.toggleMultiSelect(items[3], shift: true, store: store)
+        XCTAssertEqual(model.multiSelectedIDs, Set(items[0...3].map(\.id)))
+
+        // Still holding Shift, clicking back to item 1 shrinks cleanly to 0...1 (anchor stays at 0).
+        model.toggleMultiSelect(items[1], shift: true, store: store)
+        XCTAssertEqual(model.multiSelectedIDs, Set(items[0...1].map(\.id)))
+
+        // Cmd-click item 4 adds item 4 and moves anchor to 4; Shift-click item 2 adds 2...4 while preserving 0...1.
+        model.toggleMultiSelect(items[4], shift: false, store: store)
+        XCTAssertEqual(model.multiSelectedIDs, Set([items[0].id, items[1].id, items[4].id]))
+        model.toggleMultiSelect(items[2], shift: true, store: store)
+        XCTAssertEqual(model.multiSelectedIDs, Set(items[0...4].map(\.id)))
+    }
+}

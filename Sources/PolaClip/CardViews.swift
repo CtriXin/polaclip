@@ -204,11 +204,11 @@ struct PolaroidCardView: View {
             .help(helpText)
     }
 
-    private func handleCardTap() {
-        let flags = NSEvent.modifierFlags
+    private func handleCardTap(modifiers: NSEvent.ModifierFlags? = nil) {
+        let flags = modifiers ?? NSEvent.modifierFlags
         if flags.contains(.command) {
             model.toggleMultiSelect(item, shift: false, store: ClipStore.shared)
-        } else if flags.contains(.shift) && !model.multiSelectedIDs.isEmpty {
+        } else if flags.contains(.shift) {
             model.toggleMultiSelect(item, shift: true, store: ClipStore.shared)
         } else {
             model.copy(item)
@@ -226,7 +226,7 @@ struct PolaroidCardView: View {
                 shortcutLabel: index < 9 ? "⌘\(index + 1)" : nil,
                 optionRevealed: revealed,
                 showNotSecret: hovering && item.canMarkNotSecret,
-                onCopy: handleCardTap,
+                onCopy: { handleCardTap() },
                 onNotSecret: { model.markNotSecret(item) },
                 onDragProvider: { model.beginDrag(item) }
             )
@@ -239,7 +239,7 @@ struct PolaroidCardView: View {
                         let batch = model.selectedItems(in: ClipStore.shared)
                         MultiCardDragOverlay(
                             items: batch,
-                            onTap: handleCardTap,
+                            onTap: { flags in handleCardTap(modifiers: flags) },
                             onStart: {
                                 model.draggingItemID = item.id
                                 model.onBatchDragStart?()
