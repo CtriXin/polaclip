@@ -37,9 +37,9 @@ enum ScreenshotCollector {
         guard let fetched = await fetchLatestScreenshotData(maxAgeSeconds: foregroundWindowSeconds, skipSeen: true, maxBytes: maxBytes) else {
             return nil
         }
-        markSeen(fetched.id)
         do {
             try await sync.send(text: "", kind: "image", data: fetched.data)
+            markSeen(fetched.id)
             return "已自动发送最新截图"
         } catch {
             return nil

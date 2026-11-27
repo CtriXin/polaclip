@@ -44,10 +44,12 @@ final class PolaClipSyncClient: ObservableObject {
         let device_id: String?
         let platform: String?
         let receivedAt: Date
+        let isSelfSent: Bool
         let remoteURL: URL?
 
         init(id: Int64, kind: String, text: String?, mime: String?, imageData: Data?, hash: String?,
-             device: String, device_id: String?, platform: String?, receivedAt: Date = Date(), remoteURL: URL? = nil) {
+             device: String, device_id: String?, platform: String?, receivedAt: Date = Date(), remoteURL: URL? = nil,
+             isSelfSent: Bool = false) {
             self.id = id
             self.kind = kind
             self.text = text
@@ -59,6 +61,7 @@ final class PolaClipSyncClient: ObservableObject {
             self.platform = platform
             self.receivedAt = receivedAt
             self.remoteURL = remoteURL
+            self.isSelfSent = isSelfSent
         }
 
         var isOneTime: Bool { kind.lowercased() == "otp" }
@@ -112,6 +115,7 @@ final class PolaClipSyncClient: ObservableObject {
     private var nextClipID: Int64 = 1
     private var bag: Set<AnyCancellable> = []
     private var pathMonitor: NWPathMonitor?
+    private var lastPathSignature: String?
 
     init(store: V3CredentialStore = V3KeychainStore(), defaults: UserDefaults = PolaClipSharedStore.defaults) {
         self.defaults = defaults
@@ -121,6 +125,7 @@ final class PolaClipSyncClient: ObservableObject {
         authProblem = engine.stopReason
         wire()
         restoreCachedImagesOnLaunch()
+        importShareOutbox()
     }
 
     private func wire() {
@@ -227,14 +232,33 @@ final class PolaClipSyncClient: ObservableObject {
         engine.start()
         guard pathMonitor == nil else { return }
         let m = NWPathMonitor()
-        m.pathUpdateHandler = { [weak self] _ in
-            Task { @MainActor in self?.engine.networkChanged() }   // §9.3-3: re-probe LAN peers
+        m.pathUpdateHandler = { [weak self] path in
+            let interfaces = [
+                path.usesInterfaceType(.wifi) ? "wifi" : nil,
+                path.usesInterfaceType(.cellular) ? "cellular" : nil,
+                path.usesInterfaceType(.wiredEthernet) ? "wiredEthernet" : nil,
+                path.usesInterfaceType(.other) ? "other" : nil,
+            ].compactMap { $0 }.joined(separator: ",")
+            let signature = "\(String(describing: path.status))|\(interfaces)|\(path.isExpensive)|\(path.isConstrained)"
+            Task { @MainActor in
+                guard let self else { return }
+                if let previous = self.lastPathSignature, previous != signature {
+                    self.engine.networkChanged(pathSatisfied: path.status == .satisfied)
+                }
+                self.lastPathSignature = signature
+            }
         }
         m.start(queue: DispatchQueue(label: "polaclip.path"))
         pathMonitor = m
     }
 
     func stop() { engine.stop() }
+
+    func handleForegroundResume() {
+        importShareOutbox()
+        _ = pruneExpiredImages()
+        engine.foregrounded()
+    }
 
     // MARK: - Pairing (§7, §8) — always behind the confirmation alert
 
@@ -281,7 +305,8 @@ final class PolaClipSyncClient: ObservableObject {
                 device: entry.device,
                 device_id: entry.deviceID,
                 platform: entry.platform,
-                receivedAt: entry.receivedAt
+                receivedAt: entry.receivedAt,
+                isSelfSent: entry.isSelfSent ?? false
             )
             nextClipID += 1
             restored.append(clip)
@@ -289,7 +314,8 @@ final class PolaClipSyncClient: ObservableObject {
         clips = restored
     }
 
-    private func ingest(kind: String, text: String?, image: Data?, mime: String?, sender: V3SyncEngine.Sender) {
+    private func ingest(kind: String, text: String?, image: Data?, mime: String?, sender: V3SyncEngine.Sender,
+                        isSelfSent: Bool = false) {
         let now = Date()
         let hash = V3.b64u(V3.sha256(image ?? Data((text ?? "").utf8)))
         let linkish = text.map { t in
@@ -304,12 +330,13 @@ final class PolaClipSyncClient: ObservableObject {
                 device: sender.name,
                 deviceID: sender.deviceID,
                 platform: sender.platform,
-                receivedAt: now
+                receivedAt: now,
+                isSelfSent: isSelfSent
             )
         }
         let clip = Clip(id: nextClipID, kind: image != nil ? "image" : (linkish ? "link" : kind), text: text, mime: mime,
                         imageData: image, hash: hash, device: sender.name, device_id: sender.deviceID, platform: sender.platform,
-                        receivedAt: now)
+                        receivedAt: now, isSelfSent: isSelfSent)
         nextClipID += 1
         clips.insert(clip, at: 0)
         clips = Array(clips.prefix(80))
@@ -364,7 +391,11 @@ final class PolaClipSyncClient: ObservableObject {
             r = await engine.send(kind: "text", mime: nil, raw: Data(text.utf8), target: targetDevice?.id, lanOnly: lanOnly)
         }
         switch r {
-        case .sent: return
+        case .sent:
+            recordSelfSent(kind: kind, text: kind == "image" ? nil : text,
+                           image: kind == "image" ? data : nil,
+                           mime: kind == "image" ? (mime ?? "image/png") : nil)
+            return
         case .notPaired: throw SyncError.notPaired
         case .quota(let limit):
             throw SyncError.rejected(engine.lastActionMessage ?? V3SyncEngine.quotaMessage(limit, limits: engine.relayLimits))
@@ -372,6 +403,29 @@ final class PolaClipSyncClient: ObservableObject {
             throw SyncError.rejected(engine.lastActionMessage ?? "内容超过中继上限，\(V3SyncEngine.lanAdvice)")
         case .stale, .failed:
             throw SyncError.rejected(engine.crossNetworkUnavailable ? RelayConfig.crossNetworkUnavailableNotice : (engine.lastActionMessage ?? "发送失败"))
+        }
+    }
+
+    private func recordSelfSent(kind: String, text: String?, image: Data?, mime: String?) {
+        let raw = image ?? Data((text ?? "").utf8)
+        let hash = V3.b64u(V3.sha256(raw))
+        guard clips.first?.hash != hash else { return }
+        ingest(kind: kind, text: text, image: image, mime: mime,
+               sender: .init(deviceID: deviceID, name: displayDeviceName, platform: "ios"), isSelfSent: true)
+    }
+
+    func importShareOutbox() {
+        let items = PolaClipSharedStore.drainShareOutbox(defaults: defaults)
+        for entry in items {
+            guard !clips.contains(where: { $0.hash == entry.item.hash }) else { continue }
+            if entry.item.kind == "image" {
+                guard let data = entry.imageData, !data.isEmpty else { continue }
+                ingest(kind: "image", text: nil, image: data, mime: entry.item.mime ?? "image/png",
+                       sender: .init(deviceID: deviceID, name: entry.item.device, platform: "ios"), isSelfSent: true)
+            } else if let text = entry.item.text, !PolaClipSecurity.looksSecret(text) {
+                ingest(kind: entry.item.kind, text: text, image: nil, mime: entry.item.mime,
+                       sender: .init(deviceID: deviceID, name: entry.item.device, platform: "ios"), isSelfSent: true)
+            }
         }
     }
 
@@ -451,7 +505,13 @@ final class PolaClipSyncClient: ObservableObject {
             let outText = (!raw && stripMarkdown && !isSecret) ? PolaClipMarkdownStripper.strip(text) : text
             Self.writePasteboard(text: outText, expiresAfter: isSecret ? PolaClipSecurity.sensitivePasteboardTTL : nil)
         } else if clip.isImage, let data = await imageData(for: clip) {
-            UIPasteboard.general.setItems([[clip.mime ?? UTType.png.identifier: data]], options: [.localOnly: true])
+            var uti = UTType(mimeType: clip.mime ?? "image/png")?.identifier ?? UTType.png.identifier
+            var pasteData = data
+            if let image = UIImage(data: data), uti != UTType.png.identifier && uti != UTType.jpeg.identifier {
+                uti = UTType.png.identifier
+                pasteData = image.pngData() ?? data
+            }
+            UIPasteboard.general.setItems([[uti: pasteData]], options: [.localOnly: true])
         }
     }
 
@@ -511,6 +571,7 @@ private final class PrivateImageLRUCache {
         let deviceID: String?
         let platform: String?
         let receivedAt: Date
+        let isSelfSent: Bool?
         var lastAccessAt: Date
         let byteSize: Int
     }
@@ -551,7 +612,8 @@ private final class PrivateImageLRUCache {
         return entries
     }
 
-    func store(hash: String, data: Data, mime: String?, device: String, deviceID: String?, platform: String?, receivedAt: Date) {
+    func store(hash: String, data: Data, mime: String?, device: String, deviceID: String?, platform: String?, receivedAt: Date,
+               isSelfSent: Bool = false) {
         guard !data.isEmpty, data.count <= maxTotalBytes else { return }
         ensureDirectory()
         let fileName = safeFileName(for: hash)
@@ -571,6 +633,7 @@ private final class PrivateImageLRUCache {
             deviceID: deviceID,
             platform: platform,
             receivedAt: receivedAt,
+            isSelfSent: isSelfSent,
             lastAccessAt: Date(),
             byteSize: data.count
         ), at: 0)

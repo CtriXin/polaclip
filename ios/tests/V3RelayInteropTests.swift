@@ -151,6 +151,12 @@ final class V3RelayInteropTests {
         s.eq(phone.group?.roster.count, 2, "roster has owner + iPhone")
         s.eq(phone.group?.roster.first { $0.deviceID == phone.group?.deviceID }?.platform, "ios", "iPhone enrolled as platform ios")
         s.check(phone.relayLimits?.profile == "private", "limits cached from /api/health")
+        phone.networkChanged(pathSatisfied: true)
+        try await Task.sleep(for: .milliseconds(350))
+        phone.foregrounded()
+        try await until("network/foreground reconnect remains healthy") { phone.isConnected }
+        s.check(phone.isConnected && !phone.crossNetworkUnavailable,
+                "networkChanged(pathSatisfied:) and foregrounded reconnect against the real relay")
         try testAuthenticatedTimestampExtremesAreRejected(phone, owner: owner)
         s.check(phoneTexts.isEmpty, "testAuthenticatedTimestampExtremesAreRejected: neither extreme reaches the clipboard")
 

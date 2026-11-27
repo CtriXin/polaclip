@@ -79,6 +79,35 @@ struct SharedLogicTests {
         s.check(hm.contains("由局域网广播提供，未验证") && hm.contains("http://10.0.0.5:8766"), "LAN host confirmation copy")
         s.eq(V3SyncEngine.quotaMessage("max_image_bytes", limits: nil), "图片超过中继大小上限，请在同一 Wi-Fi 下发送或自建中继", "§11.1 429 copy")
         s.eq(V3SyncEngine.quotaMessage("whatever", limits: nil), "中继拒绝了本次发送（超出使用限制）", "unknown quota limit copy")
+
+        // ---- Share Extension handoff stays outside the keyboard's recent-text store
+        let outboxSuite = "polaclip.share-outbox.\(UUID().uuidString)"
+        let outboxDefaults = UserDefaults(suiteName: outboxSuite)!
+        let outboxContainer = FileManager.default.temporaryDirectory.appendingPathComponent(outboxSuite, isDirectory: true)
+        defer {
+            outboxDefaults.removePersistentDomain(forName: outboxSuite)
+            try? FileManager.default.removeItem(at: outboxContainer)
+        }
+        let image = Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01])
+        PolaClipSharedStore.enqueueShareOutboxText("share text", kind: "text", device: "iPhone", defaults: outboxDefaults)
+        PolaClipSharedStore.enqueueShareOutboxText("password: PolaClip", kind: "text", device: "iPhone", defaults: outboxDefaults)
+        PolaClipSharedStore.enqueueShareOutboxImage(image, mime: "image/png", device: "iPhone",
+                                                    defaults: outboxDefaults, containerURL: outboxContainer)
+        let drained = PolaClipSharedStore.drainShareOutbox(defaults: outboxDefaults, containerURL: outboxContainer)
+        s.check(drained.count == 2 && drained.contains { $0.item.kind == "text" && $0.item.text == "share text" }
+                && drained.contains { $0.item.kind == "image" && $0.imageData == image },
+                "share outbox text/image round-trip and secret rejection")
+        s.check(drained.first(where: { $0.item.kind == "image" })?.item.hash == V3.b64u(V3.sha256(image)),
+                "share outbox hash matches Clip SHA-256 encoding")
+        if let imageItem = drained.first(where: { $0.item.kind == "image" }),
+           let fileName = imageItem.item.imageFileName {
+            s.check(!FileManager.default.fileExists(atPath: outboxContainer.appendingPathComponent("ShareOutbox").appendingPathComponent(fileName).path),
+                    "share outbox drains and deletes temporary image file")
+        } else {
+            s.check(false, "share outbox image item carries a temporary file name")
+        }
+        s.check(PolaClipSharedStore.drainShareOutbox(defaults: outboxDefaults, containerURL: outboxContainer).isEmpty,
+                "share outbox clears queued records immediately")
         return s
     }
 

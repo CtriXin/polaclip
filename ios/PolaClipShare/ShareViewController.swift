@@ -177,16 +177,20 @@ final class ShareViewController: UIViewController {
                 if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                     let encoded = try await loadImage(from: provider)
                     try await client.send(text: "", kind: "image", data: encoded.data, mime: encoded.mime)
+                    PolaClipSharedStore.enqueueShareOutboxImage(encoded.data, mime: encoded.mime, device: client.displayDeviceName)
                     sent += 1
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                     let item = try await provider.loadItem(forTypeIdentifier: UTType.url.identifier)
                     let url = (item as? URL) ?? (item as? String).flatMap(URL.init(string:))
                     guard let url else { throw SharePayloadValidation.Rejection.nonWebURL }
-                    try await client.send(text: SharePayloadValidation.webURL(url).absoluteString, kind: "link")
+                    let text = try SharePayloadValidation.webURL(url).absoluteString
+                    try await client.send(text: text, kind: "link")
+                    PolaClipSharedStore.enqueueShareOutboxText(text, kind: "link", device: client.displayDeviceName)
                     sent += 1
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
                           let text = try await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String {
                     try await client.send(text: text)
+                    PolaClipSharedStore.enqueueShareOutboxText(text, kind: "text", device: client.displayDeviceName)
                     sent += 1
                 }
             } catch {

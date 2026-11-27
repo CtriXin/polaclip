@@ -376,6 +376,7 @@ struct PolaroidFeedView: View {
                 }
             }
             .onAppear {
+                sync.importShareOutbox()
                 _ = sync.pruneExpiredImages()
                 pip.update(snapshot: currentPiPSnapshot())
                 #if DEBUG
@@ -386,8 +387,8 @@ struct PolaroidFeedView: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
-                _ = sync.pruneExpiredImages()
                 Task {
+                    sync.handleForegroundResume()
                     if let msg = await ScreenshotCollector.collectRecentScreenshotIfNeeded(sync: sync) {
                         showToast(msg, isError: false)
                     }
@@ -1127,6 +1128,15 @@ struct PolaroidFeedView: View {
 
                 typeBadge(clip: clip, isSecret: secret)
 
+                if clip.isSelfSent {
+                    Text("已发出")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(PolaTheme.emerald)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(PolaTheme.emerald.opacity(0.10), in: Capsule())
+                }
+
                 Spacer(minLength: 4)
 
                 if copied == clip.id {
@@ -1364,6 +1374,9 @@ struct PolaroidFeedView: View {
                             .accessibilityLabel("取消定向发送到 \(chosen.name)")
                         }
 
+                        if sync.isPaired && sync.connected {
+                            sendLatestScreenshotFAB
+                        }
                         floatingSendFAB
                     } else if let gid = activePinGroup, !pinboard.isLocked {
                         Button {
@@ -1511,6 +1524,22 @@ struct PolaroidFeedView: View {
             }
         }
         .accessibilityLabel(target == nil ? "发送当前剪贴板（长按选设备）" : "发送当前剪贴板到 \(target!.name)")
+    }
+
+    private var sendLatestScreenshotFAB: some View {
+        Button {
+            sendLatestScreenshotFromFAB()
+        } label: {
+            Image(systemName: "camera.viewfinder")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(PolaTheme.coral)
+                .frame(width: 46, height: 46)
+                .background(PolaTheme.card, in: Circle())
+                .overlay(Circle().strokeBorder(PolaTheme.coral.opacity(0.35), lineWidth: 1))
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+        }
+        .buttonStyle(PolaroidPressStyle())
+        .accessibilityLabel("发送最新截图")
     }
 
     /// Fixed 3-equal-width Bottom Navigation Bar: 全部 / 常用 / 密钥 (zero horizontal clipping).
@@ -1678,13 +1707,13 @@ struct PolaroidFeedView: View {
                 return
             }
             let maxBytes = sync.relayLimits?.maxImage ?? V3.maxRawBytes
-            guard let latest = await ScreenshotCollector.fetchLatestScreenshotData(maxAgeSeconds: 300, skipSeen: false, maxBytes: maxBytes) else {
-                showToast("最近 5 分钟内没有新截图", isError: true)
+            guard let latest = await ScreenshotCollector.fetchLatestScreenshotData(maxAgeSeconds: 86_400, skipSeen: false, maxBytes: maxBytes) else {
+                showToast("相册最近 24 小时内没有新截图", isError: true)
                 return
             }
-            ScreenshotCollector.markSeen(latest.id)
             do {
                 try await sync.send(text: "", kind: "image", targetDevice: target, data: latest.data)
+                ScreenshotCollector.markSeen(latest.id)
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 showToast("已发送最新截图到 \(target?.name ?? "所有设备")", isError: false)
             } catch {

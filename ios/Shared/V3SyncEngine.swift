@@ -101,8 +101,10 @@ final class V3SyncEngine: ObservableObject {
     var deviceName: String
     private var streamTask: Task<Void, Never>?
     private var joinTask: Task<Void, Never>?
+    private var networkRestartTask: Task<Void, Never>?
     private var generation = 0
     private var lastStreamID: String?
+    private var lastStreamActivityAt: Date = .distantPast
     private var reconnectImmediately = false
     private var authFailures = 0
     private var rawDevices: [(id: String, online: Bool, hint: String)] = []
@@ -134,6 +136,8 @@ final class V3SyncEngine: ObservableObject {
 
     func start() {
         guard let g = group else { return }
+        networkRestartTask?.cancel()
+        networkRestartTask = nil
         generation += 1
         let gen = generation
         streamTask?.cancel()
@@ -143,10 +147,27 @@ final class V3SyncEngine: ObservableObject {
     }
 
     func stop() {
+        networkRestartTask?.cancel()
+        networkRestartTask = nil
         generation += 1
         streamTask?.cancel()
         streamTask = nil
         if state != .idle { state = .idle }
+    }
+
+    /// Cancels a potentially hanging event stream and opens a fresh one with
+    /// the low initial backoff used for mobile network transitions.
+    func reconnectNow(clearCrossNetworkFlag: Bool = true) {
+        guard group != nil, stopReason == nil else { return }
+        probeCache.removeAll()
+        networkRestartTask?.cancel()
+        networkRestartTask = nil
+        if clearCrossNetworkFlag { crossNetworkUnavailable = false }
+        streamTask?.cancel()
+        generation += 1
+        let gen = generation
+        state = .connecting
+        streamTask = Task { [weak self] in await self?.runStream(gen) }
     }
 
     /// §6.4 / §12: delete every key, roster and relay/hub config.
@@ -228,7 +249,7 @@ final class V3SyncEngine: ObservableObject {
     // MARK: Event stream (§5.4, §10.4)
 
     private func runStream(_ gen: Int) async {
-        var backoff: Double = 5
+        var backoff: Double = 1.5
         while !Task.isCancelled, generation == gen, let g = group {
             let useRelay = !g.relay.isEmpty && !g.relayClosed
             guard let ep = useRelay ? relayEndpoint(g) : hubEndpoint(g) else {
@@ -277,11 +298,12 @@ final class V3SyncEngine: ObservableObject {
                     if useRelay { crossNetworkUnavailable = true }
                     state = .error("HTTP \(code)")
                     try? await Task.sleep(nanoseconds: UInt64(backoff * 1e9))
-                    backoff = min(backoff * 2, 300)
+                    backoff = min(backoff * 2, 30)
                     continue
                 }
                 authFailures = 0
-                backoff = 5
+                lastStreamActivityAt = Date()
+                backoff = 1.5
                 if useRelay { crossNetworkUnavailable = false }
                 try await V3HTTP.readEvents(bytes) { [weak self] ev in
                     guard let self, self.generation == gen else { return false }
@@ -297,7 +319,7 @@ final class V3SyncEngine: ObservableObject {
             }
             if Task.isCancelled || generation != gen { return }
             try? await Task.sleep(nanoseconds: UInt64(backoff * 1e9))
-            backoff = min(backoff * 2, 300)
+            backoff = min(backoff * 2, 30)
         }
     }
 
@@ -306,6 +328,7 @@ final class V3SyncEngine: ObservableObject {
 
     /// Returns false to end this stream.
     private func handleStreamEvent(_ ev: V3SSEEvent, endpoint ep: V3Endpoint, viaRelay: Bool) async -> Bool {
+        lastStreamActivityAt = Date()
         guard let g = group else { return false }
         let o = V3.parseObject(ev.data)
         switch ev.type {
@@ -567,6 +590,7 @@ final class V3SyncEngine: ObservableObject {
                     r = await postClip(env2, ep2)
                 }
             }
+            if case .sent(.relay) = r { crossNetworkUnavailable = false }
             if control { return r }
             switch r {
             case .sent(let route):
@@ -645,8 +669,28 @@ final class V3SyncEngine: ObservableObject {
         peers.filter { $0.lanURL != nil && (target == nil || $0.deviceID == target) }
     }
 
-    /// Clears the probe cache (network change, §9.3-3).
-    func networkChanged() { probeCache.removeAll() }
+    /// Clears the probe cache and quickly replaces the current stream after a
+    /// satisfied network-path transition.
+    func networkChanged(pathSatisfied: Bool = true) {
+        probeCache.removeAll()
+        guard pathSatisfied, group != nil, stopReason == nil, streamTask != nil else { return }
+        networkRestartTask?.cancel()
+        networkRestartTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            self?.reconnectNow(clearCrossNetworkFlag: true)
+        }
+    }
+
+    /// Revalidates the stream when the app returns to the foreground.
+    func foregrounded() {
+        guard group != nil, stopReason == nil else { return }
+        probeCache.removeAll()
+        let stale = Date().timeIntervalSince(lastStreamActivityAt) > 15
+        if streamTask == nil || state != .connected || crossNetworkUnavailable || stale {
+            reconnectNow(clearCrossNetworkFlag: true)
+        }
+    }
 
     private func probedPeers(target: String?) async -> [V3Endpoint] {
         guard lanDirectEnabled, let g = group, let k = try? g.groupKeys() else { return [] }

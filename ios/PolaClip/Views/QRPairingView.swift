@@ -231,6 +231,19 @@ struct QRPairingView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background((sync.connected ? PolaTheme.emerald : PolaTheme.ochre).opacity(0.12), in: Capsule())
+
+                if !sync.connected || sync.crossNetworkUnavailable {
+                    Button("立即重连") {
+                        sync.engine.reconnectNow()
+                    }
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(PolaTheme.coral)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(PolaTheme.coral.opacity(0.10), in: Capsule())
+                    .overlay(Capsule().strokeBorder(PolaTheme.coral.opacity(0.28), lineWidth: 0.8))
+                    .buttonStyle(.plain)
+                }
             }
 
             if let g = sync.group {
