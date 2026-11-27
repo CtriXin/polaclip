@@ -255,9 +255,27 @@ final class SettingsLivePreviewLayoutTests: XCTestCase {
 
     func testPreviewRunsOnlyOnVisibleEdgeTabWithToggleOn() {
         XCTAssertTrue(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .edge, livePreview: true))
+        XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .edge, livePreview: true, appActive: false))
         XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .general, livePreview: true))
         XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .edge, livePreview: false))
         XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: false, tab: .edge, livePreview: true))
+    }
+
+    func testTopGlowStyleControlsConditionalVisibility() {
+        // Explicit bar hides notch wing length; explicit notch hides bar length; island hides both.
+        XCTAssertEqual(TopGlowStyle.bar.visibleControls(resolvedShapes: [.notch]),
+                       .init(showsWingLength: false, showsBarLength: true, showsLineWidth: true))
+        XCTAssertEqual(TopGlowStyle.notch.visibleControls(resolvedShapes: [.bar]),
+                       .init(showsWingLength: true, showsBarLength: false, showsLineWidth: true))
+        XCTAssertEqual(TopGlowStyle.island.visibleControls(resolvedShapes: [.notch, .bar]),
+                       .init(showsWingLength: false, showsBarLength: false, showsLineWidth: true))
+        // Auto adapts to the actual connected screens.
+        XCTAssertEqual(TopGlowStyle.auto.visibleControls(resolvedShapes: [.bar]),
+                       .init(showsWingLength: false, showsBarLength: true, showsLineWidth: true))
+        XCTAssertEqual(TopGlowStyle.auto.visibleControls(resolvedShapes: [.notch]),
+                       .init(showsWingLength: true, showsBarLength: false, showsLineWidth: true))
+        XCTAssertEqual(TopGlowStyle.auto.visibleControls(resolvedShapes: [.notch, .bar]),
+                       .init(showsWingLength: true, showsBarLength: true, showsLineWidth: true))
     }
 
     func testTopTrayNudgesSettingsDown() {

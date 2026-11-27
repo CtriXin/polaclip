@@ -26,6 +26,33 @@ enum TopGlowStyle: String, CaseIterable, Identifiable, Codable {
     static func resolve(_ raw: String?) -> TopGlowStyle {
         raw.flatMap(TopGlowStyle.init(rawValue:)) ?? .default
     }
+
+    /// Which tuning sliders apply to this style given the currently connected screens.
+    struct VisibleControls: Equatable {
+        let showsWingLength: Bool
+        let showsBarLength: Bool
+        let showsLineWidth: Bool
+    }
+
+    func visibleControls(resolvedShapes: [TopGlowShape]) -> VisibleControls {
+        switch self {
+        case .notch:
+            return VisibleControls(showsWingLength: true, showsBarLength: false, showsLineWidth: true)
+        case .bar:
+            return VisibleControls(showsWingLength: false, showsBarLength: true, showsLineWidth: true)
+        case .island:
+            return VisibleControls(showsWingLength: false, showsBarLength: false, showsLineWidth: true)
+        case .auto:
+            guard !resolvedShapes.isEmpty else {
+                return VisibleControls(showsWingLength: true, showsBarLength: true, showsLineWidth: true)
+            }
+            return VisibleControls(
+                showsWingLength: resolvedShapes.contains(.notch),
+                showsBarLength: resolvedShapes.contains(.bar),
+                showsLineWidth: true
+            )
+        }
+    }
 }
 
 /// The concrete shape a screen ends up with.
@@ -308,6 +335,120 @@ enum TopGlowPath {
     /// Length of each half drawn at `progress`.
     static func tracedLength(halfLength: CGFloat, progress: Double) -> CGFloat {
         halfLength * CGFloat(min(max(progress, 0), 1))
+    }
+
+    // MARK: - Tapered notch ribbon (constant bottom, smooth taper on vertical sides / wings)
+
+    struct NotchSample {
+        let distance: CGFloat
+        let point: CGPoint
+        let normal: CGPoint
+        /// 1.0 along the bottom edge and bottom corner, smoothly tapering toward 0.10 at the upper/wing tip.
+        let widthFactor: CGFloat
+    }
+
+    /// Pure width taper factor (0.10...1.0) at arc length `s` along one half of the notch contour.
+    /// The bottom edge + bottom rounded corner (`s <= cornerEnd`) stay full thickness (1.0);
+    /// ascending walls and any horizontal wing taper smoothly so neither a pure U nor a long wing looks abruptly cut off.
+    static func notchWidthFactor(at s: CGFloat, cornerEnd: CGFloat, wallLength: CGFloat,
+                                 halfLength: CGFloat, wing: CGFloat) -> CGFloat {
+        guard halfLength > cornerEnd + 0.5 else { return 1.0 }
+        let taperStart: CGFloat = wing <= 0.01 ? cornerEnd : (cornerEnd + wallLength * 0.30)
+        guard s > taperStart else { return 1.0 }
+        let span = max(1, halfLength - taperStart)
+        let u = min(max((s - taperStart) / span, 0), 1)
+        let smooth = u * u * (3 - 2 * u)
+        // Ease down to a delicate hair-fine tip (0.10× of base width)
+        return max(0.10, 1.0 - 0.90 * pow(smooth, 0.92))
+    }
+
+    /// Analytic samples along one half (`dir = -1` left, `dir = +1` right) of the notch contour up to `maxLength`.
+    static func notchSamples(_ notch: CGRect, radius: CGFloat = notchCornerRadius,
+                             wing: CGFloat = notchWingLength, dir: CGFloat,
+                             maxLength: CGFloat? = nil, steps: Int = 56) -> [NotchSample] {
+        let wing = max(0, wing)
+        let o = notchOutset
+        let minX = notch.minX - o, maxX = notch.maxX + o
+        let minY = notch.minY - o, topY = notch.maxY - notchTopWingInset
+        let r = max(0, min(radius, (maxX - minX) / 2, topY - minY))
+        let sr = max(0, min(notchShoulderRadius, wing, topY - minY - r))
+        let mid = (minX + maxX) / 2
+        let wallX = dir < 0 ? minX : maxX
+
+        let l1 = max(0, (maxX - minX) / 2 - r)          // bottom horizontal
+        let l2 = CGFloat.pi * r / 2                      // bottom corner quarter arc
+        let l3 = max(0, (topY - sr) - (minY + r))        // vertical side wall
+        let l4 = sr > 0 ? CGFloat.pi * sr / 2 : 0        // concave top shoulder quarter arc
+        let l5 = wing                                    // horizontal wing along top edge
+        let total = l1 + l2 + l3 + l4 + l5
+        let limit = min(total, max(0, maxLength ?? total))
+        guard limit > 0.01 else { return [] }
+        let cornerEnd = l1 + l2
+
+        func sample(at s: CGFloat) -> NotchSample {
+            let pt: CGPoint
+            let tangent: CGPoint
+            if s <= l1 {
+                pt = CGPoint(x: mid + dir * s, y: minY)
+                tangent = CGPoint(x: dir, y: 0)
+            } else if s <= l1 + l2, r > 0 {
+                let t = (s - l1) / r // 0..pi/2
+                let cx = wallX - dir * r
+                let cy = minY + r
+                pt = CGPoint(x: cx + dir * r * sin(t), y: cy - r * cos(t))
+                tangent = CGPoint(x: dir * cos(t), y: sin(t))
+            } else if s <= l1 + l2 + l3 {
+                let d = s - l1 - l2
+                pt = CGPoint(x: wallX, y: minY + r + d)
+                tangent = CGPoint(x: 0, y: 1)
+            } else if s <= l1 + l2 + l3 + l4, sr > 0 {
+                let t = (s - l1 - l2 - l3) / sr // 0..pi/2
+                let cx = wallX + dir * sr
+                let cy = topY - sr
+                pt = CGPoint(x: cx - dir * sr * cos(t), y: cy + sr * sin(t))
+                tangent = CGPoint(x: dir * sin(t), y: cos(t))
+            } else {
+                let d = s - l1 - l2 - l3 - l4
+                pt = CGPoint(x: wallX + dir * (sr + d), y: topY)
+                tangent = CGPoint(x: dir, y: 0)
+            }
+            // Outward unit normal
+            let normal = CGPoint(x: -tangent.y, y: tangent.x)
+            let factor = notchWidthFactor(at: s, cornerEnd: cornerEnd, wallLength: l3, halfLength: total, wing: wing)
+            return NotchSample(distance: s, point: pt, normal: normal, widthFactor: factor)
+        }
+
+        let n = max(12, steps)
+        var out: [NotchSample] = []
+        out.reserveCapacity(n + 1)
+        for i in 0...n {
+            let s = limit * CGFloat(i) / CGFloat(n)
+            out.append(sample(at: s))
+        }
+        return out
+    }
+
+    /// Builds a single closed variable-width ribbon path for one half of the notch contour.
+    static func taperedNotchRibbon(samples: [NotchSample], baseWidth: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        guard samples.count >= 2 else { return path }
+        let leftPts = samples.map { s -> CGPoint in
+            let hw = max(0.12, baseWidth * s.widthFactor * 0.5)
+            return CGPoint(x: s.point.x + s.normal.x * hw, y: s.point.y + s.normal.y * hw)
+        }
+        let rightPts = samples.map { s -> CGPoint in
+            let hw = max(0.12, baseWidth * s.widthFactor * 0.5)
+            return CGPoint(x: s.point.x - s.normal.x * hw, y: s.point.y - s.normal.y * hw)
+        }
+        path.move(to: leftPts[0])
+        for p in leftPts.dropFirst() { path.addLine(to: p) }
+        // Tapered tip point at the end
+        if let last = samples.last {
+            path.addLine(to: last.point)
+        }
+        for p in rightPts.reversed() { path.addLine(to: p) }
+        path.closeSubpath()
+        return path
     }
 }
 

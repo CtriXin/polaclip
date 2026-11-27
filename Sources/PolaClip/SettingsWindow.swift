@@ -53,11 +53,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.syncLivePreview() }
             .store(in: &bag)
+        // Switching away to another app (e.g. T3 Code) immediately dismisses the top live preview
+        // so the red trigger strip and preview tray never linger over other apps.
+        let nc = NotificationCenter.default
+        nc.publisher(for: NSApplication.didResignActiveNotification)
+            .merge(with: nc.publisher(for: NSApplication.didBecomeActiveNotification))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.syncLivePreview() }
+            .store(in: &bag)
     }
 
     /// Whether 触发区域's live dual preview (control bar + real tray) should run.
-    static func wantsLivePreview(windowVisible: Bool, tab: SettingsTab, livePreview: Bool) -> Bool {
-        windowVisible && tab == .edge && livePreview
+    static func wantsLivePreview(windowVisible: Bool, tab: SettingsTab, livePreview: Bool, appActive: Bool = true) -> Bool {
+        windowVisible && appActive && tab == .edge && livePreview
     }
 
     /// Re-applies 防投屏隐身 to the open Settings window at once.
@@ -67,7 +75,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func syncLivePreview() {
         let visible = window.map { $0.isVisible && !$0.isMiniaturized } ?? false
-        if Self.wantsLivePreview(windowVisible: visible, tab: tabState.selected, livePreview: settings.livePreview) {
+        let active = NSApp?.isActive ?? true
+        if Self.wantsLivePreview(windowVisible: visible, tab: tabState.selected, livePreview: settings.livePreview, appActive: active) {
             enterLivePreview()
         } else {
             exitLivePreview()
@@ -122,9 +131,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// Opens (or re-opens) Settings centred on `screen`, by default the
     /// screen under the pointer, never blindly on the first display.
-    func show(tab: SettingsTab = .general, screen: NSScreen? = nil) {
+    /// Passing `tab: nil` keeps the user's current tab when the window is already open.
+    func show(tab: SettingsTab? = nil, screen: NSScreen? = nil) {
         let isNew = window == nil
-        tabState.selected = tab
+        if let tab {
+            tabState.selected = tab
+        } else if isNew {
+            tabState.selected = .general
+        }
         if window == nil {
             let root = SettingsView(settings: .shared, sync: .shared, tabState: tabState, edge: edge,
                                     onRerunOnboarding: { [weak self] in self?.onRerunOnboarding?() },
@@ -146,6 +160,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func windowDidMiniaturize(_ notification: Notification) { syncLivePreview() }
     func windowDidDeminiaturize(_ notification: Notification) { syncLivePreview() }
+    func windowDidBecomeKey(_ notification: Notification) { syncLivePreview() }
+    func windowDidResignKey(_ notification: Notification) { syncLivePreview() }
 
     func windowWillClose(_ notification: Notification) {
         exitLivePreview()
@@ -868,7 +884,9 @@ struct EdgeTriggerTab: View {
     }
 
     private var topSection: some View {
-        Section("顶部正中触发带") {
+        let resolvedShapes = NSScreen.screens.map { TopGlowGeometry.resolve(style: settings.topGlowStyle, screen: $0).shape }
+        let controls = settings.topGlowStyle.visibleControls(resolvedShapes: resolvedShapes)
+        return Section("顶部正中触发带") {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("顶部发光形态")
@@ -889,20 +907,25 @@ struct EdgeTriggerTab: View {
                        text: { let s = settings.topConfig.span; return "\(Int(s.left * 100))% – \(Int(s.right * 100))%" })
             liveSlider("触发宽度", value: $settings.topWidth, range: TopTriggerConfig.widthRange,
                        text: { "\(Int(settings.topWidth * 100))% 屏宽" })
-            liveSlider("刘海两翼长度", value: $settings.notchWingLength, range: TopGlowTuning.wingRange,
-                       step: TopGlowTuning.wingStep, text: { "\(Int(settings.notchWingLength.rounded()))pt" }) {
-                QuickPills(options: TopGlowTuning.wingPresets.map { ("\($0.title) \(Int($0.value))pt", $0.value) },
-                           isOn: { abs($0 - settings.notchWingLength) < 0.5 },
-                           pick: { v in settings.notchWingLength = v; onChanged() })
-                Text("经典刘海轮廓沿屏幕顶边向两侧延伸的长度：0pt 为纯 U 形，14pt 为细微唇边，最长 80pt。")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            if controls.showsWingLength {
+                liveSlider("刘海两翼长度", value: $settings.notchWingLength, range: TopGlowTuning.wingRange,
+                           step: TopGlowTuning.wingStep, text: { "\(Int(settings.notchWingLength.rounded()))pt" }) {
+                    QuickPills(options: TopGlowTuning.wingPresets.map { ("\($0.title) \(Int($0.value))pt", $0.value) },
+                               isOn: { abs($0 - settings.notchWingLength) < 0.5 },
+                               pick: { v in settings.notchWingLength = v; onChanged() })
+                    Text("经典刘海轮廓沿屏幕顶边向两侧渐变延伸的长度：0pt 为纯 U 形渐细收尾，14pt 为细微唇边，最长 80pt。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            liveSlider("外接屏光条长度", value: $settings.externalBarLength, range: TopGlowTuning.barRange,
-                       step: TopGlowTuning.barStep, text: { "\(Int(settings.externalBarLength.rounded()))pt" }) {
-                Text("无刘海的外接显示器（以及「顶部光条」形态）顶边光条的固定宽度。")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            if controls.showsBarLength {
+                let barTitle = settings.topGlowStyle == .bar ? "顶部光条长度" : "外接屏光条长度"
+                liveSlider(barTitle, value: $settings.externalBarLength, range: TopGlowTuning.barRange,
+                           step: TopGlowTuning.barStep, text: { "\(Int(settings.externalBarLength.rounded()))pt" }) {
+                    Text("无刘海屏幕（以及「顶部光条」形态）顶边光条的固定宽度。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             liveSlider("光带粗细", value: $settings.glowLineWidth, range: TopGlowTuning.lineWidthRange,
                        step: TopGlowTuning.lineWidthStep, text: { String(format: "%.1fpt", settings.glowLineWidth) }) {

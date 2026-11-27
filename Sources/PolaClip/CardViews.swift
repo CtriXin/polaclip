@@ -239,15 +239,31 @@ struct PolaroidCardView: View {
             front
                 .onTapGesture { handleCardTap() }
                 .onDrag { model.beginDrag(item) }
+                .overlay {
+                    if isMultiSelected && model.multiSelectedIDs.count > 1 {
+                        let batch = model.selectedItems(in: ClipStore.shared)
+                        MultiCardDragOverlay(
+                            items: batch,
+                            onTap: handleCardTap,
+                            onStart: {
+                                model.draggingItemID = item.id
+                                model.onBatchDragStart?()
+                            },
+                            onEnd: { op in
+                                model.onBatchDragEnd?(op)
+                            }
+                        )
+                    }
+                }
         }
     }
 
     private var helpText: String {
         let n = index < 9 ? "⌘\(index + 1) · " : ""
         if item.isPinned {
-            return n + "「\(item.title ?? "")」· 点击复制 · 拖到其他分组标签移动 · 右键重命名 / 移动 / 移出常驻"
+            return n + "「\(item.title ?? "")」· 点击复制 · ⌘ 点击多选 · 拖到其他分组标签移动 · 右键重命名 / 移动 / 移出常驻"
         }
-        return n + "点击复制（按住 ⇧ 连续复制）· 拖出到任意 App · 拖到分组标签收入常驻 · 向上拖到设备口定向发送"
+        return n + "点击复制 · ⌘ 点击多选（多选后可直接拖出多张）· 拖出到任意 App · 拖到分组标签收入常驻 · 向上拖到设备口定向发送"
     }
 
     /// The 常驻分组 colour, for pinned cards.

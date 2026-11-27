@@ -40,12 +40,15 @@ final class DrawerModel: ObservableObject {
     var pinboard: Pinboard { Pinboard.shared }
     /// Drives the top tray's film strip for the ‹ › buttons and the mouse wheel.
     let stripScroller = StripScroller()
+    /// True when the Mac has no trackpad/Magic Mouse (`.legacy` scroller style) or a notched wheel mouse was used.
+    @Published var prefersMouseScrollControls: Bool = (NSScroller.preferredScrollerStyle == .legacy)
     var onToast: ((String, String, String?) -> Void)?
 
     /// nil mode = the left-click default.
     var onCopy: ((ClipItem, CopyMode?) -> Void)?
     var onDragStart: ((ClipItem) -> Void)?
     var onBatchDragStart: (() -> Void)?
+    var onBatchDragEnd: ((NSDragOperation) -> Void)?
     var onBatchCopy: (([ClipItem]) -> Void)?
     var onOCR: ((ClipItem) -> Void)?
     var onOCRMarkdown: ((ClipItem) -> Void)?
@@ -470,7 +473,7 @@ struct DrawerView: View {
     }
 
     private var footer: some View {
-        Text("⌘1–9 复制 · ↑↓ 选择 · Tab 切换分组 · ⌥ 翻看密钥 · Esc 收起")
+        Text("⌘ 点击多选 · ⌘1–9 复制 · ↑↓ 选择 · Tab 切换分组 · ⌥ 翻看密钥 · Esc 收起")
             .font(.system(size: 9.5, weight: .medium))
             .foregroundStyle(.tertiary)
             .padding(.vertical, 8)
@@ -489,6 +492,93 @@ struct EmptyDrawer: View {
     }
 }
 
+/// Shared native AppKit multi-item dragging builder used by both the `拖出 N 项` pill
+/// and directly dragging any multi-selected card. Exports standardized file URLs +
+/// fanned thumbnail previews so Electron (T3 Code), WeChat, Slack, and Finder receive all items.
+@MainActor
+enum MultiItemDragBuilder {
+    static func dragItems(for items: [ClipItem], anchor: NSPoint) -> [NSDraggingItem] {
+        var result: [NSDraggingItem] = []
+        let total = items.count
+        for (idx, item) in items.enumerated() {
+            let writer: NSPasteboardWriting?
+            if item.kind == .image, let url = item.imageURL {
+                writer = url.standardizedFileURL as NSURL
+            } else if let text = item.text, !text.isEmpty {
+                writer = text as NSString
+            } else {
+                writer = nil
+            }
+            guard let w = writer else { continue }
+            let di = NSDraggingItem(pasteboardWriter: w)
+            let offset = CGFloat(min(idx, 4)) * 7
+            let preview = previewImage(for: item, index: idx, total: total)
+            let sz = preview.size
+            di.setDraggingFrame(
+                NSRect(x: anchor.x - sz.width * 0.5 + offset,
+                       y: anchor.y - sz.height * 0.5 + offset,
+                       width: sz.width,
+                       height: sz.height),
+                contents: preview
+            )
+            result.append(di)
+        }
+        return result
+    }
+
+    private static func previewImage(for item: ClipItem, index: Int, total: Int) -> NSImage {
+        if item.kind == .image, let url = item.imageURL, let thumb = Thumbnails.image(for: url, maxPixel: 240) {
+            let w: CGFloat = 78, h: CGFloat = 78
+            return NSImage(size: NSSize(width: w, height: h), flipped: true) { r in
+                let card = r.insetBy(dx: 2, dy: 2)
+                NSColor.white.setFill()
+                NSBezierPath(roundedRect: card, xRadius: 5, yRadius: 5).fill()
+                NSColor.black.withAlphaComponent(0.18).setStroke()
+                let border = NSBezierPath(roundedRect: card, xRadius: 5, yRadius: 5)
+                border.lineWidth = 0.8
+                border.stroke()
+
+                let inner = card.insetBy(dx: 4, dy: 4)
+                NSGraphicsContext.current?.saveGraphicsState()
+                NSBezierPath(roundedRect: inner, xRadius: 3, yRadius: 3).addClip()
+                let imgSize = thumb.size
+                let scale = max(inner.width / max(1, imgSize.width), inner.height / max(1, imgSize.height))
+                let drawW = imgSize.width * scale
+                let drawH = imgSize.height * scale
+                let drawRect = NSRect(x: inner.midX - drawW * 0.5, y: inner.midY - drawH * 0.5, width: drawW, height: drawH)
+                thumb.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
+                NSGraphicsContext.current?.restoreGraphicsState()
+
+                if index == 0 && total > 1 {
+                    let badgeRect = NSRect(x: r.maxX - 24, y: 2, width: 22, height: 18)
+                    Paper.accentNS.setFill()
+                    NSBezierPath(roundedRect: badgeRect, xRadius: 9, yRadius: 9).fill()
+                    let s = "\(total)" as NSString
+                    let a: [NSAttributedString.Key: Any] = [
+                        .font: NSFont.systemFont(ofSize: 10.5, weight: .bold),
+                        .foregroundColor: NSColor.white,
+                    ]
+                    let ssz = s.size(withAttributes: a)
+                    s.draw(at: NSPoint(x: badgeRect.midX - ssz.width * 0.5, y: badgeRect.midY - ssz.height * 0.5), withAttributes: a)
+                }
+                return true
+            }
+        }
+        return NSImage(size: NSSize(width: 96, height: 28), flipped: true) { r in
+            Paper.accentNS.withAlphaComponent(0.92).setFill()
+            NSBezierPath(roundedRect: r, xRadius: 14, yRadius: 14).fill()
+            let s = "\(total) 项内容" as NSString
+            let a: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                .foregroundColor: NSColor.white,
+            ]
+            let sz = s.size(withAttributes: a)
+            s.draw(at: NSPoint(x: (r.width - sz.width) / 2, y: (r.height - sz.height) / 2), withAttributes: a)
+            return true
+        }
+    }
+}
+
 /// Floating pill bar shown when cards are multi-selected via ⌘+click / ⇧+click.
 /// Includes a native AppKit multi-file/multi-text `NSDraggingSession` handle.
 struct BatchActionBar: View {
@@ -501,8 +591,21 @@ struct BatchActionBar: View {
             Text("已选 \(items.count) 项")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.primary)
-            MultiDragHandle(items: items, onStart: { model.onBatchDragStart?() })
-                .frame(width: 82, height: 22)
+            MultiDragHandle(
+                items: items,
+                onStart: {
+                    model.draggingItemID = items.first?.id
+                    model.onBatchDragStart?()
+                },
+                onEnd: { op in
+                    model.onBatchDragEnd?(op)
+                },
+                onClick: {
+                    model.batchCopy(store: store)
+                }
+            )
+            .frame(width: 86, height: 22)
+            .help("按住拖出全部 \(items.count) 项到 T3 / 微信 / 访达（或直接拖任意已选卡片）；轻点可批量复制")
             Button {
                 model.batchCopy(store: store)
             } label: {
@@ -532,30 +635,40 @@ struct BatchActionBar: View {
 }
 
 /// Native AppKit dragging source that exports multiple selected cards (file URLs and/or text)
-/// in a single `NSDraggingSession` so WeChat, Finder, and Slack receive all items at once.
+/// in a single `NSDraggingSession` so T3 Code, WeChat, Finder, and Slack receive all items at once.
 struct MultiDragHandle: NSViewRepresentable {
     let items: [ClipItem]
     let onStart: () -> Void
+    let onEnd: (NSDragOperation) -> Void
+    let onClick: () -> Void
 
     func makeNSView(context: Context) -> MultiDragView {
         let v = MultiDragView()
         v.items = items
         v.onStart = onStart
+        v.onEnd = onEnd
+        v.onClick = onClick
         return v
     }
 
     func updateNSView(_ nsView: MultiDragView, context: Context) {
         nsView.items = items
         nsView.onStart = onStart
+        nsView.onEnd = onEnd
+        nsView.onClick = onClick
         nsView.needsDisplay = true
     }
 
     final class MultiDragView: NSView, NSDraggingSource {
         var items: [ClipItem] = []
         var onStart: (() -> Void)?
+        var onEnd: ((NSDragOperation) -> Void)?
+        var onClick: (() -> Void)?
         private var downPoint: NSPoint?
+        private var didDrag = false
 
         override var isFlipped: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func draw(_ dirtyRect: NSRect) {
             let path = NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
@@ -572,6 +685,7 @@ struct MultiDragHandle: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             downPoint = convert(event.locationInWindow, from: nil)
+            didDrag = false
         }
 
         override func mouseDragged(with event: NSEvent) {
@@ -579,41 +693,111 @@ struct MultiDragHandle: NSViewRepresentable {
             let cur = convert(event.locationInWindow, from: nil)
             guard hypot(cur.x - start.x, cur.y - start.y) >= 3 else { return }
             downPoint = nil
-            var dragItems: [NSDraggingItem] = []
-            for (idx, item) in items.enumerated() {
-                let writer: NSPasteboardWriting?
-                if item.kind == .image, let url = item.imageURL {
-                    writer = url as NSURL
-                } else if let text = item.text, !text.isEmpty {
-                    writer = text as NSString
-                } else {
-                    writer = nil
-                }
-                guard let w = writer else { continue }
-                let di = NSDraggingItem(pasteboardWriter: w)
-                let offset = CGFloat(min(idx, 5)) * 4
-                let img = NSImage(size: NSSize(width: 84, height: 24), flipped: true) { r in
-                    Paper.accentNS.withAlphaComponent(0.9).setFill()
-                    NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12).fill()
-                    let s = "拖出 \(self.items.count) 项" as NSString
-                    let a: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
-                        .foregroundColor: NSColor.white,
-                    ]
-                    let sz = s.size(withAttributes: a)
-                    s.draw(at: NSPoint(x: (r.width - sz.width) / 2, y: (r.height - sz.height) / 2), withAttributes: a)
-                    return true
-                }
-                di.setDraggingFrame(NSRect(x: cur.x - 42 + offset, y: cur.y - 12 + offset, width: 84, height: 24), contents: img)
-                dragItems.append(di)
-            }
+            didDrag = true
+            let dragItems = MultiItemDragBuilder.dragItems(for: items, anchor: cur)
             guard !dragItems.isEmpty else { return }
             onStart?()
             beginDraggingSession(with: dragItems, event: event, source: self)
         }
 
+        override func mouseUp(with event: NSEvent) {
+            let wasClick = downPoint != nil && !didDrag
+            downPoint = nil
+            didDrag = false
+            if wasClick {
+                onClick?()
+            }
+        }
+
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
             .copy
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            onEnd?(operation)
+        }
+    }
+}
+
+/// Transparent AppKit drag interceptor attached to multi-selected cards so dragging ANY
+/// selected card pulls out ALL selected items via a single `NSDraggingSession`, while
+/// passing hover, scroll wheel, and right-click context menus straight through to SwiftUI.
+struct MultiCardDragOverlay: NSViewRepresentable {
+    let items: [ClipItem]
+    let onTap: () -> Void
+    let onStart: () -> Void
+    let onEnd: (NSDragOperation) -> Void
+
+    func makeNSView(context: Context) -> OverlayView {
+        let v = OverlayView()
+        v.items = items
+        v.onTap = onTap
+        v.onStart = onStart
+        v.onEnd = onEnd
+        return v
+    }
+
+    func updateNSView(_ nsView: OverlayView, context: Context) {
+        nsView.items = items
+        nsView.onTap = onTap
+        nsView.onStart = onStart
+        nsView.onEnd = onEnd
+    }
+
+    final class OverlayView: NSView, NSDraggingSource {
+        var items: [ClipItem] = []
+        var onTap: (() -> Void)?
+        var onStart: (() -> Void)?
+        var onEnd: ((NSDragOperation) -> Void)?
+        private var downPoint: NSPoint?
+        private var didDrag = false
+
+        override var isFlipped: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard bounds.contains(convert(point, from: superview)) else { return nil }
+            guard let ev = NSApp.currentEvent else { return nil }
+            switch ev.type {
+            case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
+                return self
+            default:
+                return nil
+            }
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            downPoint = convert(event.locationInWindow, from: nil)
+            didDrag = false
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let start = downPoint else { return }
+            let cur = convert(event.locationInWindow, from: nil)
+            guard hypot(cur.x - start.x, cur.y - start.y) >= 4 else { return }
+            downPoint = nil
+            didDrag = true
+            let dragItems = MultiItemDragBuilder.dragItems(for: items, anchor: cur)
+            guard !dragItems.isEmpty else { return }
+            onStart?()
+            beginDraggingSession(with: dragItems, event: event, source: self)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            let wasClick = downPoint != nil && !didDrag
+            downPoint = nil
+            didDrag = false
+            if wasClick {
+                onTap?()
+            }
+        }
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            .copy
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            onEnd?(operation)
         }
     }
 }

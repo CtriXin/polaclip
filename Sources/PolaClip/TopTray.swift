@@ -105,9 +105,26 @@ struct TopTrayView: View {
         .frame(height: TrayLayout.topBarHeight - 0.5)
     }
 
+    /// Deterministic strip width from real item count so `LazyHStack` never hides overflow arrows/scrollbar.
+    static func stripContentWidth(itemCount: Int, cardWidth: CGFloat,
+                                  spacing: CGFloat = 18, horizontalPadding: CGFloat = 22) -> CGFloat {
+        guard itemCount > 0 else { return 0 }
+        return CGFloat(itemCount) * cardWidth
+            + CGFloat(max(0, itemCount - 1)) * spacing
+            + horizontalPadding * 2
+    }
+
     private var stripView: some View {
         let items = model.visibleItems(store)
         let card = cardSize
+        let slotCount = items.count + (model.shelf.groupName != nil ? 1 : 0)
+        let expectedWidth = Self.stripContentWidth(itemCount: slotCount, cardWidth: card.width)
+        let effectiveStrip = StripMetrics(
+            offset: strip.offset,
+            contentWidth: max(strip.contentWidth, expectedWidth),
+            visibleWidth: size.width
+        )
+        let mouseControls = model.prefersMouseScrollControls
         return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .center, spacing: 18) {
@@ -148,76 +165,98 @@ struct TopTrayView: View {
                 let m = StripMetrics(offset: max(0, -frame.minX), contentWidth: frame.width, visibleWidth: size.width)
                 if m != strip { strip = m }
             }
+            .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+                model.prefersMouseScrollControls = (NSScroller.preferredScrollerStyle == .legacy)
+            }
             .overlay(alignment: .leading) {
-                if strip.canPageBack {
-                    TrayPageButton(systemName: "chevron.left", help: "向左翻页") { page(-1, items: items, proxy: proxy) }
-                        .padding(.leading, 8)
-                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                if effectiveStrip.canPageBack {
+                    TrayPageButton(systemName: "chevron.left", help: "向左翻页（鼠标滚轮也可左右滚动）", prominent: mouseControls) {
+                        page(-1, items: items, metrics: effectiveStrip, proxy: proxy)
+                    }
+                    .padding(.leading, 8)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
             }
             .overlay(alignment: .trailing) {
-                if strip.canPageForward {
-                    TrayPageButton(systemName: "chevron.right", help: "向右翻页") { page(1, items: items, proxy: proxy) }
-                        .padding(.trailing, 8)
-                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                if effectiveStrip.canPageForward {
+                    TrayPageButton(systemName: "chevron.right", help: "向右翻页（鼠标滚轮也可左右滚动）", prominent: mouseControls) {
+                        page(1, items: items, metrics: effectiveStrip, proxy: proxy)
+                    }
+                    .padding(.trailing, 8)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
             }
-            .overlay(alignment: .bottom) { scrollIndicator }
-            .animation(.easeOut(duration: 0.16), value: strip.canPageBack)
-            .animation(.easeOut(duration: 0.16), value: strip.canPageForward)
+            .overlay(alignment: .bottom) { scrollIndicator(metrics: effectiveStrip, alwaysVisible: mouseControls) }
+            .overlay(alignment: .bottom) {
+                if model.multiSelectedIDs.isEmpty && !items.isEmpty {
+                    let hideForScroll = effectiveStrip.overflows && (mouseControls || hoveringStrip || thumbDragStart != nil)
+                    Text("⌘ 点击多选 · ⇧ 连选 · 拖出可直接发多张")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                        .padding(.bottom, 3.5)
+                        .opacity(hideForScroll ? 0 : 1)
+                        .animation(.easeOut(duration: 0.16), value: hideForScroll)
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(.easeOut(duration: 0.16), value: effectiveStrip.canPageBack)
+            .animation(.easeOut(duration: 0.16), value: effectiveStrip.canPageForward)
             .onHover { hoveringStrip = $0 }
             .onChange(of: model.selectedID) { _, id in
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
             }
         }
-        .help("⌘1–9 复制 · ←→ 选择 · Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组 · ⇧ 点击连续复制 · ⌥ 翻看密钥 · 右键收入常驻 · Esc 收起")
+        .help("⌘ 点击多选 · ⇧ 连选 · 鼠标滚轮左右滚动 · ⌘1–9 复制 · ←→ 选择 · Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组 · ⌥ 翻看密钥 · 右键收入常驻 · Esc 收起")
     }
 }
 
 extension TopTrayView {
     /// ‹ / ›: about 75% of the visible strip (3–4 prints), animated.
-    fileprivate func page(_ direction: Int, items: [ClipItem], proxy: ScrollViewProxy) {
+    fileprivate func page(_ direction: Int, items: [ClipItem], metrics: StripMetrics, proxy: ScrollViewProxy) {
         if model.stripScroller.page(direction) { return }
         // Fallback without the AppKit scroll view: jump by whole cards.
         guard !items.isEmpty else { return }
-        let target = StripScroller.pagedOffset(from: strip.offset, direction: direction, metrics: strip)
+        let target = StripScroller.pagedOffset(from: metrics.offset, direction: direction, metrics: metrics)
         let pitch = cardSize.width + 18
         let idx = min(max(0, Int((target / pitch).rounded())), items.count - 1)
         withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(items[idx].id, anchor: .leading) }
     }
 
-    /// A thin capsule at the bottom of the strip that shows where you are;
-    /// visible while hovering, draggable for mouse users.
-    @ViewBuilder fileprivate var scrollIndicator: some View {
-        if strip.overflows {
+    /// A draggable capsule at the bottom of the strip that shows where you are.
+    /// Always visible and easier to grab on mouse-only Macs (e.g. Mac mini without a trackpad);
+    /// hover-revealed slim bar on trackpad Macs.
+    @ViewBuilder fileprivate func scrollIndicator(metrics: StripMetrics, alwaysVisible: Bool) -> some View {
+        if metrics.overflows {
+            let showBar = alwaysVisible || hoveringStrip || thumbDragStart != nil
+            let barHeight: CGFloat = thumbDragStart != nil ? (alwaysVisible ? 7 : 5) : (alwaysVisible ? 6 : 3.5)
             GeometryReader { g in
                 let track = max(1, g.size.width)
-                let thumb = strip.thumbWidth(track: track)
-                let x = strip.thumbOffset(track: track)
+                let thumb = metrics.thumbWidth(track: track)
+                let x = metrics.thumbOffset(track: track)
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.06))
-                    Capsule().fill(Color.primary.opacity(thumbDragStart == nil ? 0.28 : 0.42))
+                    Capsule().fill(Color.primary.opacity(alwaysVisible ? 0.11 : 0.06))
+                    Capsule().fill(Color.primary.opacity(thumbDragStart != nil ? 0.55 : (alwaysVisible ? 0.40 : 0.28)))
                         .frame(width: thumb)
                         .offset(x: x)
                         .gesture(DragGesture(minimumDistance: 0)
                             .onChanged { v in
-                                let start = thumbDragStart ?? strip.offset
+                                let start = thumbDragStart ?? metrics.offset
                                 if thumbDragStart == nil { thumbDragStart = start }
                                 let travel = max(1, track - thumb)
-                                let perPoint = strip.maxOffset / travel
+                                let perPoint = metrics.maxOffset / travel
                                 model.stripScroller.scroll(to: start + v.translation.width * perPoint, duration: 0)
                             }
                             .onEnded { _ in thumbDragStart = nil })
                 }
-                .frame(height: thumbDragStart == nil ? 3 : 4)
+                .frame(height: barHeight)
                 .frame(maxHeight: .infinity, alignment: .center)
             }
-            .frame(height: 10)
+            .frame(height: 12)
             .padding(.horizontal, 48)
-            .padding(.bottom, 4)
-            .opacity(hoveringStrip || thumbDragStart != nil ? 1 : 0)
-            .animation(.easeOut(duration: 0.18), value: hoveringStrip)
+            .padding(.bottom, 3)
+            .opacity(showBar ? 1 : 0)
+            .animation(.easeOut(duration: 0.18), value: showBar)
             .help("拖动滚动条横向浏览 · 鼠标滚轮也可左右翻看")
         }
     }
@@ -377,6 +416,7 @@ struct EnclosingScrollViewFinder: NSViewRepresentable {
 struct TrayPageButton: View {
     let systemName: String
     let help: String
+    var prominent: Bool = false
     let action: () -> Void
     @State private var hovering = false
 
@@ -384,11 +424,11 @@ struct TrayPageButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Color.primary.opacity(hovering ? 0.85 : 0.62))
-                .frame(width: 30, height: 30)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6))
-                .shadow(color: .black.opacity(hovering ? 0.22 : 0.14), radius: hovering ? 6 : 3, y: 1.5)
+                .foregroundStyle(Color.primary.opacity(hovering ? 0.92 : (prominent ? 0.82 : 0.62)))
+                .frame(width: prominent ? 32 : 30, height: prominent ? 32 : 30)
+                .background(.regularMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(Color.primary.opacity(prominent ? 0.22 : 0.14), lineWidth: 0.8))
+                .shadow(color: .black.opacity(hovering ? 0.24 : (prominent ? 0.18 : 0.14)), radius: hovering ? 6 : 3.5, y: 1.5)
                 .scaleEffect(hovering ? 1.06 : 1)
                 .contentShape(Circle())
         }

@@ -26,6 +26,8 @@ static class WindowsUxAlignmentTests
         Check(HoverPreviewGeometry.VisibleFrame(new PointD(2200, 200), left, screens).Equals(right), "preview selects hovered monitor");
         var top = HoverPreviewGeometry.TopFrame(new SizeD(500, 300), 2100, 900, right);
         Check(top.Left >= right.Left && top.Right <= right.Right && top.Top >= right.Top && top.Bottom <= right.Bottom, "top preview clamps inside monitor");
+        var wideRight = HoverPreviewGeometry.TopFrame(new SizeD(460, 360), 1860, 260, left);
+        Check(wideRight.Right <= left.Right - HoverPreviewGeometry.Inset && wideRight.Left >= left.Left + HoverPreviewGeometry.Inset && wideRight.Top == 270, "wide preview near right edge shifts left cleanly");
         var side = HoverPreviewGeometry.SideFrame(new SizeD(500, 300), new RectD(1900, 300, 100, 500), false, 20, right);
         Check(side.Left >= right.Left && side.Right <= right.Right && side.Top >= right.Top && side.Bottom <= right.Bottom, "side preview clamps vertical overflow");
         var tiny = HoverPreviewGeometry.Clamp(new RectD(-100, -100, 500, 500), new RectD(0, 0, 200, 100));

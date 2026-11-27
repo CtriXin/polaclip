@@ -15,7 +15,10 @@ enum TopGlowRenderer {
         let k = min(max(progress, 0), 1)
         guard k > 0 else { return }
         let strength = CGFloat(0.55 + 0.45 * k)
-        if let h = TopGlowPath.halves(for: g) {
+        if g.shape == .notch, let h = TopGlowPath.halves(for: g) {
+            let len = TopGlowPath.tracedLength(halfLength: h.halfLength, progress: k)
+            drawTaperedNotch(ctx, g, maxLength: len, core: traceCore, bloom: traceBloom, alpha: strength)
+        } else if let h = TopGlowPath.halves(for: g) {
             let len = TopGlowPath.tracedLength(halfLength: h.halfLength, progress: k)
             for half in [h.left, h.right] {
                 stroke(ctx, half, dash: len, total: h.halfLength, lineWidth: g.lineWidth,
@@ -31,7 +34,9 @@ enum TopGlowRenderer {
     /// warm halo at `level` (0…1).
     static func drawPulse(_ ctx: CGContext, _ g: TopGlowGeometry, level: CGFloat) {
         guard level > 0.01 else { return }
-        if let h = TopGlowPath.halves(for: g) {
+        if g.shape == .notch {
+            drawTaperedNotch(ctx, g, maxLength: nil, core: .shutterVermilion, bloom: pulseHalo, alpha: level)
+        } else if let h = TopGlowPath.halves(for: g) {
             for half in [h.left, h.right] {
                 stroke(ctx, half, dash: nil, total: h.halfLength, lineWidth: g.lineWidth,
                        core: .shutterVermilion, bloom: pulseHalo, alpha: level)
@@ -45,6 +50,11 @@ enum TopGlowRenderer {
     /// Settings preview on the real screen: the resolved shape at the
     /// user's live 光带粗细, its bloom scaled to match.
     static func drawOutline(_ ctx: CGContext, _ g: TopGlowGeometry, color: NSColor, alpha: CGFloat) {
+        if g.shape == .notch {
+            drawTaperedNotch(ctx, g, maxLength: nil, core: color, bloom: color, alpha: alpha,
+                             bloomBlurScale: 0.6, bloomExtraWidth: 1.4, bloomAlpha: 0.45)
+            return
+        }
         ctx.saveGState()
         ctx.setAlpha(alpha)
         ctx.setShadow(offset: .zero, blur: TopGlowPath.bloomBlur(lineWidth: g.lineWidth) * 0.6,
@@ -61,6 +71,100 @@ enum TopGlowRenderer {
             ctx.setLineJoin(.round)
             ctx.strokePath()
         }
+        ctx.restoreGState()
+    }
+
+    /// Draws the classic notch contour as a tapered variable-width light ribbon:
+    /// constant thickness along the bottom edge and corners, smoothly tapering down
+    /// both in width and brightness along the upper walls and wings.
+    private static func drawTaperedNotch(_ ctx: CGContext, _ g: TopGlowGeometry, maxLength: CGFloat?,
+                                         core: NSColor, bloom: NSColor, alpha: CGFloat,
+                                         bloomBlurScale: CGFloat = 1.0, bloomExtraWidth: CGFloat = 2.6,
+                                         bloomAlpha: CGFloat = 0.55) {
+        if let maxLength, maxLength <= 0.01 { return }
+        let leftSamples = TopGlowPath.notchSamples(g.rect, radius: g.cornerRadius, wing: g.wingLength, dir: -1, maxLength: maxLength)
+        let rightSamples = TopGlowPath.notchSamples(g.rect, radius: g.cornerRadius, wing: g.wingLength, dir: 1, maxLength: maxLength)
+        guard leftSamples.count >= 2, rightSamples.count >= 2 else { return }
+
+        let combinedBloom = CGMutablePath()
+        combinedBloom.addPath(TopGlowPath.taperedNotchRibbon(samples: leftSamples, baseWidth: g.lineWidth + bloomExtraWidth))
+        combinedBloom.addPath(TopGlowPath.taperedNotchRibbon(samples: rightSamples, baseWidth: g.lineWidth + bloomExtraWidth))
+
+        let combinedCore = CGMutablePath()
+        combinedCore.addPath(TopGlowPath.taperedNotchRibbon(samples: leftSamples, baseWidth: g.lineWidth))
+        combinedCore.addPath(TopGlowPath.taperedNotchRibbon(samples: rightSamples, baseWidth: g.lineWidth))
+
+        let paint: () -> Void = {
+            // Soft tapered outer bloom
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: TopGlowPath.bloomBlur(lineWidth: g.lineWidth) * bloomBlurScale,
+                          color: bloom.withAlphaComponent(0.95).cgColor)
+            ctx.addPath(combinedBloom)
+            ctx.setFillColor(bloom.withAlphaComponent(bloomAlpha).cgColor)
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            // Crisp tapered inner core
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: 3 * bloomBlurScale, color: bloom.cgColor)
+            ctx.addPath(combinedCore)
+            ctx.setFillColor(core.cgColor)
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+
+        // Apply a gentle alpha fade toward the outer wing / upper tips so the glow dissolves into the bezel
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        paint()
+
+        // Horizontal tip fade for wings, or vertical top fade for wingless U, using destinationIn mask
+        if let cs = CGColorSpace(name: CGColorSpace.sRGB) {
+            ctx.saveGState()
+            ctx.setBlendMode(.destinationIn)
+            let box = combinedBloom.boundingBoxOfPath.insetBy(dx: -TopGlowPath.bloomMargin(lineWidth: g.lineWidth),
+                                                              dy: -TopGlowPath.bloomMargin(lineWidth: g.lineWidth))
+            if g.wingLength > 0.01 {
+                let halfSpan = max(1, (g.rect.width * 0.5) + TopGlowPath.notchOutset + min(TopGlowPath.notchShoulderRadius, g.wingLength) + g.wingLength)
+                let midX = g.rect.midX
+                let innerRatio = min(0.88, max(0.35, (g.rect.width * 0.5 + TopGlowPath.notchOutset) / halfSpan))
+                let colors = [
+                    CGColor(colorSpace: cs, components: [1, 1, 1, 0.08])!,
+                    CGColor(colorSpace: cs, components: [1, 1, 1, 1.0])!,
+                    CGColor(colorSpace: cs, components: [1, 1, 1, 1.0])!,
+                    CGColor(colorSpace: cs, components: [1, 1, 1, 0.08])!,
+                ] as CFArray
+                let locs: [CGFloat] = [0.0, (1.0 - innerRatio) * 0.5, 0.5 + innerRatio * 0.5, 1.0]
+                if let grad = CGGradient(colorsSpace: cs, colors: colors, locations: locs) {
+                    ctx.clip(to: box)
+                    ctx.drawLinearGradient(grad,
+                                           start: CGPoint(x: midX - halfSpan, y: g.rect.midY),
+                                           end: CGPoint(x: midX + halfSpan, y: g.rect.midY),
+                                           options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                }
+            } else {
+                // Wingless U: keep bottom + corner at 100%, fade cleanly up into the top bezel
+                let minY = g.rect.minY - TopGlowPath.notchOutset
+                let topY = g.rect.maxY - TopGlowPath.notchTopWingInset
+                let colors = [
+                    CGColor(colorSpace: cs, components: [1, 1, 1, 1.0])!,
+                    CGColor(colorSpace: cs, components: [1, 1, 1, 1.0])!,
+                    CGColor(colorSpace: cs, components: [1, 1, 1, 0.10])!,
+                ] as CFArray
+                let locs: [CGFloat] = [0.0, 0.42, 1.0]
+                if let grad = CGGradient(colorsSpace: cs, colors: colors, locations: locs) {
+                    ctx.clip(to: box)
+                    ctx.drawLinearGradient(grad,
+                                           start: CGPoint(x: g.rect.midX, y: minY),
+                                           end: CGPoint(x: g.rect.midX, y: topY),
+                                           options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                }
+            }
+            ctx.restoreGState()
+        }
+
+        ctx.endTransparencyLayer()
         ctx.restoreGState()
     }
 

@@ -167,20 +167,38 @@ final class TopGlowPathTests: XCTestCase {
             }
         }
         let bottomCentre = CGPoint(x: n.midX, y: n.minY - 1.5)
-        let tipOff = TopGlowPath.notchShoulderRadius + TopGlowPath.notchWingLength - 2
+        let midWingOff = TopGlowPath.notchShoulderRadius + TopGlowPath.notchWingLength * 0.35
         let topY = n.maxY - TopGlowPath.notchTopWingInset
-        let leftTop = CGPoint(x: n.minX - 1.5 - tipOff, y: topY - 0.5)
-        let rightTop = CGPoint(x: n.maxX + 1.5 + tipOff, y: topY - 0.5)
+        let leftWing = CGPoint(x: n.minX - 1.5 - midWingOff, y: topY - 0.5)
+        let rightWing = CGPoint(x: n.maxX + 1.5 + midWingOff, y: topY - 0.5)
         let early = try render(0.1)
-        XCTAssertGreaterThan(early(bottomCentre), 200)
-        XCTAssertLessThan(early(leftTop), 40)
-        XCTAssertLessThan(early(rightTop), 40)
+        XCTAssertGreaterThan(early(bottomCentre), 130)
+        XCTAssertLessThan(early(leftWing), 40)
+        XCTAssertLessThan(early(rightWing), 40)
         let full = try render(1)
-        XCTAssertGreaterThan(full(leftTop), 200)
-        XCTAssertGreaterThan(full(rightTop), 200)
-        XCTAssertEqual(Int(full(leftTop)), Int(full(rightTop)), accuracy: 8)
+        XCTAssertGreaterThan(full(bottomCentre), 200)
+        XCTAssertGreaterThan(full(leftWing), 45)
+        XCTAssertGreaterThan(full(rightWing), 45)
+        XCTAssertLessThan(full(leftWing), full(bottomCentre))
+        XCTAssertEqual(Int(full(leftWing)), Int(full(rightWing)), accuracy: 10)
         // Nothing drawn inside the black notch itself.
         XCTAssertLessThan(full(CGPoint(x: n.midX, y: n.midY)), 40)
+    }
+
+    func testNotchWingTaperProfileStaysConstantOnBottomAndTapersToTip() {
+        for wing in [CGFloat(0), CGFloat(14), CGFloat(36), CGFloat(80)] {
+            let samples = TopGlowPath.notchSamples(notch, wing: wing, dir: 1)
+            XCTAssertGreaterThan(samples.count, 20)
+            // Bottom edge stays at full width (1.0)
+            XCTAssertEqual(samples[0].widthFactor, 1.0, accuracy: 0.001)
+            XCTAssertEqual(samples[5].widthFactor, 1.0, accuracy: 0.001)
+            // Upper/wing tip tapers cleanly down below 20% of base width
+            XCTAssertLessThanOrEqual(samples.last!.widthFactor, 0.16)
+            // Monotonically non-increasing from bottom center to outer tip
+            for i in 1..<samples.count {
+                XCTAssertLessThanOrEqual(samples[i].widthFactor, samples[i - 1].widthFactor + 0.0001)
+            }
+        }
     }
 
     func testCapturePulseIsASingleSmooth0_6sBloom() {

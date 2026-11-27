@@ -28,15 +28,50 @@ namespace PolaClip
             body.Padding = new Thickness(12); body.CornerRadius = new CornerRadius(8); body.Child = stack; Content = body;
         }
         protected override void OnSourceInitialized(EventArgs e) { base.OnSourceInitialized(e); Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle); }
-        public void Present(ClipItem item, Point screenDip)
+        public SizeD PrepareAndMeasure(ClipItem item)
         {
-            stack.Children.Clear(); Theme t = Theme.Current(); body.Background = new SolidColorBrush(t.Paper); body.BorderBrush = new SolidColorBrush(t.PaperEdge); body.BorderThickness = new Thickness(1);
+            stack.Children.Clear();
+            Theme t = Theme.Current();
+            body.Background = new SolidColorBrush(t.Paper);
+            body.BorderBrush = new SolidColorBrush(t.PaperEdge);
+            body.BorderThickness = new Thickness(1);
             if (item != null && item.Kind == ClipKind.Image && item.Png != null)
             {
-                try { var bi = new BitmapImage(); bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.StreamSource = new MemoryStream(item.Png); bi.EndInit(); bi.Freeze(); stack.Children.Add(new Image { Source = bi, MaxWidth = 420, MaxHeight = 300, Stretch = Stretch.Uniform }); } catch (Exception) { }
+                try
+                {
+                    var bi = new BitmapImage();
+                    bi.BeginInit();
+                    bi.CacheOption = BitmapCacheOption.OnLoad;
+                    bi.StreamSource = new MemoryStream(item.Png);
+                    bi.EndInit();
+                    bi.Freeze();
+                    stack.Children.Add(new Image { Source = bi, MaxWidth = 420, MaxHeight = 300, Stretch = Stretch.Uniform });
+                }
+                catch (Exception) { }
             }
-            else { string text = item == null ? "" : (item.Secret ? "CONFIDENTIAL · ••••••••" : (item.Text ?? "")); if (text.Length > 1200) text = text.Substring(0, 1200) + "…"; stack.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 420, Foreground = new SolidColorBrush(t.Ink), FontSize = 13 }); }
-            UpdateLayout(); Left = screenDip.X; Top = screenDip.Y; if (!IsVisible) Show(); Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle);
+            else
+            {
+                string text = item == null ? "" : (item.Secret ? "CONFIDENTIAL · ••••••••" : (item.Text ?? ""));
+                if (text.Length > 1200) text = text.Substring(0, 1200) + "…";
+                stack.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 420, Foreground = new SolidColorBrush(t.Ink), FontSize = 13 });
+            }
+            body.Measure(new Size(MaxWidth, MaxHeight));
+            double w = Math.Max(120, Math.Min(MaxWidth, Math.Ceiling(body.DesiredSize.Width)));
+            double h = Math.Max(48, Math.Min(MaxHeight, Math.Ceiling(body.DesiredSize.Height)));
+            return new SizeD(w, h);
+        }
+        public void PresentAtDip(Point screenDip)
+        {
+            UpdateLayout();
+            Left = screenDip.X;
+            Top = screenDip.Y;
+            if (!IsVisible) Show();
+            Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle);
+        }
+        public void Present(ClipItem item, Point screenDip)
+        {
+            PrepareAndMeasure(item);
+            PresentAtDip(screenDip);
         }
         public void Dismiss() { Hide(); }
         public void RefreshCaptureProtection() { if (IsVisible) Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle); }
@@ -147,6 +182,29 @@ namespace PolaClip
             scroller.ScrollChanged += delegate { UpdatePageButtons(); };
 
             closeTimer.Tick += delegate { closeTimer.Stop(); if (!Pinned && !dragging && !menuOpen) Close(false); };
+            hoverTimer.Tick += delegate
+            {
+                hoverTimer.Stop();
+                if (hoverItem != null && hoverCard != null && IsOpen && !dragging && !menuOpen)
+                {
+                    Point p = hoverCard.PointToScreen(new Point(hoverCard.ActualWidth / 2, hoverCard.ActualHeight));
+                    double scale = (Zone == null || Zone.Scale <= 0) ? 1.0 : Zone.Scale;
+                    var wa = Zone == null
+                        ? new RectD(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight)
+                        : new RectD(Zone.Screen.WorkingArea.Left / scale, Zone.Screen.WorkingArea.Top / scale,
+                                    Zone.Screen.WorkingArea.Width / scale, Zone.Screen.WorkingArea.Height / scale);
+                    var panelFrame = new RectD(Left + ShadowPad, Top + ShadowPad,
+                        Math.Max(0, ActualWidth - ShadowPad * 2), Math.Max(0, ActualHeight - ShadowPad * 2));
+                    SizeD previewSize = hoverPreview.PrepareAndMeasure(hoverItem);
+                    double rawMidX = p.X / scale;
+                    double cardMidX = Math.Max(panelFrame.Left, Math.Min(rawMidX, panelFrame.Right));
+                    double pointerY = p.Y / scale;
+                    RectD frame = IsTopMode
+                        ? HoverPreviewGeometry.TopFrame(previewSize, cardMidX, panelFrame.Bottom, wa)
+                        : HoverPreviewGeometry.SideFrame(previewSize, panelFrame, Zone.Side == EdgeSide.Left, pointerY, wa);
+                    hoverPreview.PresentAtDip(new Point(frame.X, frame.Y));
+                }
+            };
 
             DragEnter += OnWindowDrag;
             DragOver += OnWindowDrag;
@@ -201,19 +259,6 @@ namespace PolaClip
                 Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 90);
 
             shadow.Opacity = theme.Dark ? 0.62 : 0.24;
-            hoverTimer.Tick += delegate
-            {
-                hoverTimer.Stop();
-                if (hoverItem != null && hoverCard != null && IsOpen && !dragging && !menuOpen)
-                {
-                    Point p = hoverCard.PointToScreen(new Point(hoverCard.ActualWidth / 2, hoverCard.ActualHeight));
-                    double scale = Zone == null ? 1 : Zone.Scale;
-                    var wa = Zone == null ? new RectD(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight) : new RectD(Zone.Screen.WorkingArea.Left / scale, Zone.Screen.WorkingArea.Top / scale, Zone.Screen.WorkingArea.Width / scale, Zone.Screen.WorkingArea.Height / scale);
-                    var panelFrame = new RectD(Left, Top, ActualWidth, ActualHeight);
-                    RectD frame = IsTopMode ? HoverPreviewGeometry.TopFrame(new SizeD(320, 180), p.X / scale, p.Y / scale, wa) : HoverPreviewGeometry.SideFrame(new SizeD(320, 180), panelFrame, Zone.Side == EdgeSide.Left, p.Y / scale, wa);
-                    hoverPreview.Present(hoverItem, new Point(frame.X * scale, frame.Y * scale));
-                }
-            };
             cards = new CardFactory(theme, OnCopyCard, OnCardContextMenu, OnDragState, OnCardHover, OnOcrClick, id => recognizingIds.Contains(id), item => selection.Contains(item.Id), OnCardSelect);
             cards.OnNotSecret = Rebuild;
         }

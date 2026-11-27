@@ -259,6 +259,13 @@ final class TopCenterTriggerTests: XCTestCase {
         XCTAssertEqual(PolaroidCardView.traySize.height / PolaroidCardView.traySize.width, 1.2, accuracy: 0.03)
         XCTAssertEqual(PolaroidCardView.border, 7)
         XCTAssertEqual(PolaroidCardView.chinHeight, 32)
+        // Deterministic strip width guarantees overflow arrows/scrollbar appear even with LazyHStack.
+        let w8 = TopTrayView.stripContentWidth(itemCount: 8, cardWidth: 164)
+        XCTAssertEqual(w8, 8 * 164 + 7 * 18 + 44, accuracy: 0.01)
+        let metrics = StripMetrics(offset: 0, contentWidth: w8, visibleWidth: 900)
+        XCTAssertTrue(metrics.overflows)
+        XCTAssertTrue(metrics.canPageForward)
+        XCTAssertFalse(metrics.canPageBack)
     }
 }
 

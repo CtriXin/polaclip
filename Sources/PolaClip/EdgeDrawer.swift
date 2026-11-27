@@ -173,6 +173,20 @@ final class DrawerController {
         model.onCopy = { [weak self] item, mode in self?.copy(item, mode: mode) }
         model.onDragStart = { [weak self] _ in self?.dragOutActive = true; self?.policy.draggingOut = true; self?.hidePreview() }
         model.onBatchDragStart = { [weak self] in self?.dragOutActive = true; self?.policy.draggingOut = true; self?.hidePreview() }
+        model.onBatchDragEnd = { [weak self] op in
+            guard let self else { return }
+            self.dragOutActive = false
+            self.policy.draggingOut = false
+            self.model.draggingItemID = nil
+            self.model.dropTargetKey = nil
+            if op != [] {
+                self.model.clearMultiSelect()
+                if self.model.layout == .top, !self.model.pinned, !self.settingsPreviewMode,
+                   !self.panel.frame.insetBy(dx: -self.policy.exitBuffer, dy: -self.policy.exitBuffer).contains(NSEvent.mouseLocation) {
+                    self.close()
+                }
+            }
+        }
         model.onBatchCopy = { [weak self] items in self?.batchCopy(items) }
         model.onOCR = { [weak self] item in self?.recognizeText(item, asMarkdown: false) }
         model.onOCRMarkdown = { [weak self] item in self?.recognizeText(item, asMarkdown: true) }
@@ -552,9 +566,12 @@ final class DrawerController {
             let lines = abs(e.scrollingDeltaY) >= abs(e.scrollingDeltaX) ? e.scrollingDeltaY : e.scrollingDeltaX
             let action: WheelAction = MainActor.assumeIsolated {
                 guard let self, self.model.layout == .top, num == self.panel.windowNumber else { return .pass }
-                // A notched mouse wheel: glide the strip smoothly, a third of a print per notch.
-                if !precise, self.model.stripScroller.contains(windowPoint: point) {
-                    if lines == 0 || self.model.stripScroller.wheel(lines: lines) { return .consumed }
+                // A notched mouse wheel: remember mouse-only ergonomics and glide the strip smoothly.
+                if !precise {
+                    if !self.model.prefersMouseScrollControls { self.model.prefersMouseScrollControls = true }
+                    if self.model.stripScroller.contains(windowPoint: point) {
+                        if lines == 0 || self.model.stripScroller.wheel(lines: lines) { return .consumed }
+                    }
                 }
                 return .convert
             }
@@ -923,7 +940,8 @@ final class DrawerController {
         let size = host.fittingSize
         host.frame = NSRect(origin: .zero, size: size)
         previewPanel.contentView = host
-        let cardMidX = cardFrame.width > 0 ? panel.frame.minX + hosting.frame.minX + cardFrame.midX : NSEvent.mouseLocation.x
+        let rawMidX = cardFrame.width > 0 ? panel.frame.minX + hosting.frame.minX + cardFrame.midX : NSEvent.mouseLocation.x
+        let cardMidX = min(max(rawMidX, panel.frame.minX), panel.frame.maxX)
         let anchor = CGPoint(x: cardMidX, y: model.layout == .top ? panel.frame.minY : NSEvent.mouseLocation.y)
         // The display the hovered card is on, never blindly the first one.
         let vis = HoverPreviewGeometry.visibleFrame(for: anchor, panelFrame: panel.frame,
