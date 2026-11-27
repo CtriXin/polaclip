@@ -423,6 +423,7 @@ struct DrawerView: View {
     @ObservedObject var store: ClipStore
     @ObservedObject var sync: CrossSync
     @ObservedObject private var settings = PolaSettings.shared
+    @ObservedObject private var updater = AppUpdater.shared
     let width: CGFloat
     @ObservedObject var pinboard: Pinboard = .shared
 
@@ -483,6 +484,9 @@ struct DrawerView: View {
             Text("PolaClip").font(.system(size: 13, weight: .bold, design: .rounded))
             Text("拍立贴").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             Spacer()
+            UpdateHeaderPill(updater: updater) {
+                UpdateWindowController.shared.showUpdate(checkNow: false)
+            }
             SyncDot(state: sync.state,
                     hasLan: sync.otherDevices.contains(where: \.isLanDirect),
                     hasWarning: !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty))

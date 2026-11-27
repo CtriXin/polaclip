@@ -121,6 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setUpClipboard()
         setUpScreenshots()
         setUpSync()
+        AppUpdater.shared.checkPendingWhatsNewOnLaunch()
+        AppUpdater.shared.startBackgroundChecks()
 
         if !settings.onboardingDone {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.onboarding.show() }
@@ -273,6 +275,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.target = self
             menu.addItem(item)
         }
+        let updateTitle: String
+        if let info = AppUpdater.shared.currentInfo {
+            updateTitle = "↑ 发现新版本 v\(info.artifact.latestVersion) (Build \(info.artifact.latestBuild))…"
+        } else {
+            updateTitle = "检查更新…"
+        }
+        let checkUpdate = NSMenuItem(title: updateTitle, action: #selector(openUpdater), keyEquivalent: "")
+        checkUpdate.target = self
+        menu.addItem(checkUpdate)
         menu.addItem(.separator())
         let ver = NSMenuItem(title: "PolaClip \(AppIdentity.versionDisplay)", action: nil, keyEquivalent: "")
         ver.isEnabled = false
@@ -311,6 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openSettings() { settingsWindow.show() }
     @objc private func openOnboarding() { onboarding.show() }
+    @objc private func openUpdater() { UpdateWindowController.shared.showUpdate(checkNow: !AppUpdater.shared.hasUpdate) }
 
     private func registerHotKey() {
         hotKey = nil

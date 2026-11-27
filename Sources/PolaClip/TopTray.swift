@@ -11,6 +11,7 @@ struct TopTrayView: View {
     @ObservedObject var store: ClipStore
     @ObservedObject var sync: CrossSync
     @ObservedObject private var settings = PolaSettings.shared
+    @ObservedObject private var updater = AppUpdater.shared
     let size: CGSize
     var cardSize: CGSize = PolaroidCardView.traySize
     @ObservedObject var pinboard: Pinboard = .shared
@@ -98,6 +99,9 @@ struct TopTrayView: View {
             DevicePortsBar(model: model, sync: sync, store: store)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if model.shelf == .recent { KindSwitcher(model: model) }
+            UpdateHeaderPill(updater: updater) {
+                UpdateWindowController.shared.showUpdate(checkNow: false)
+            }
             SyncDot(state: sync.state,
                     hasLan: sync.otherDevices.contains(where: \.isLanDirect),
                     hasWarning: !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty))

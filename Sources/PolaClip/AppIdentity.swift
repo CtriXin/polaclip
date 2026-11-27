@@ -20,6 +20,10 @@ enum AppIdentity {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
     }
 
+    static var buildNumber: Int {
+        Int(build) ?? 0
+    }
+
     static var gitCommit: String {
         Bundle.main.object(forInfoDictionaryKey: "PolaClipGitCommit") as? String ?? ""
     }

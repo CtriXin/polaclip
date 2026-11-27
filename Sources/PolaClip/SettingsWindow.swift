@@ -673,6 +673,7 @@ struct SettingsSearchResultsView: View {
 
 struct GeneralTab: View {
     @ObservedObject var settings: PolaSettings
+    @ObservedObject private var updater = AppUpdater.shared
     var onRerunOnboarding: () -> Void
     var onShortcutChanged: () -> Void
     @State private var copiedVersion = false
@@ -765,6 +766,10 @@ struct GeneralTab: View {
                     }
                 }
                 HStack {
+                    Button(updater.hasUpdate ? "发现新版本，查看更新…" : "检查更新…") {
+                        UpdateWindowController.shared.showUpdate(checkNow: !updater.hasUpdate)
+                    }
+                    .controlSize(.small)
                     Spacer()
                     Button(copiedVersion ? "已复制版本信息 ✓" : "复制版本信息") {
                         AppIdentity.pasteboard.clearContents()

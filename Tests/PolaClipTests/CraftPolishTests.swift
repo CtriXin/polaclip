@@ -369,4 +369,17 @@ final class ShiftMultiSelectTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(ToastView.shadowBottomInset, 14)
         XCTAssertEqual(TopTrayView.gripWidth, 98)
     }
+
+    func testAppUpdaterSemverBuildComparisonAndReleaseAggregation() {
+        XCTAssertTrue(AppUpdater.isNewer(remoteVersion: "1.0.1", remoteBuild: 10, currentVersion: "1.0.0", currentBuild: 9))
+        XCTAssertTrue(AppUpdater.isNewer(remoteVersion: "1.0.0", remoteBuild: 10, currentVersion: "1.0.0", currentBuild: 9))
+        XCTAssertFalse(AppUpdater.isNewer(remoteVersion: "1.0.0", remoteBuild: 9, currentVersion: "1.0.0", currentBuild: 9))
+        XCTAssertFalse(AppUpdater.isNewer(remoteVersion: "0.9.9", remoteBuild: 99, currentVersion: "1.0.0", currentBuild: 9))
+
+        let r8 = ReleaseNoteEntry(version: "1.0.0", build: 8, date: "2026-11-26", features: ["old"], improvements: [], fixes: [])
+        let r9 = ReleaseNoteEntry(version: "1.0.0", build: 9, date: "2026-11-27", features: ["f9"], improvements: [], fixes: [])
+        let r10 = ReleaseNoteEntry(version: "1.0.1", build: 10, date: "2026-11-27", features: ["f10"], improvements: ["i10"], fixes: ["x10"])
+        let agg = AppUpdater.releasesSince(currentBuild: 8, in: [r8, r9, r10])
+        XCTAssertEqual(agg.map(\.build), [10, 9])
+    }
 }
