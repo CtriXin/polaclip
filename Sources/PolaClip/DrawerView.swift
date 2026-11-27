@@ -727,8 +727,8 @@ struct DevicePortsBar: View {
         .background(
             Capsule().fill(selected ? Paper.accent : Color.primary.opacity(0.07))
         )
-        .overlay(Capsule().strokeBorder(targeted ? Paper.accent : (device != nil ? color.opacity(0.6) : .clear),
-                                        lineWidth: targeted ? 2 : 1))
+        .overlay(Capsule().strokeBorder(targeted ? Paper.accent : (device != nil && !selected ? Color.primary.opacity(0.14) : .clear),
+                                        lineWidth: targeted ? 2 : 0.9))
         .scaleEffect(targeted ? 1.12 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: targeted)
         .background(DemoAnchor(key: DemoMode.portAnchor(device?.name ?? "")))

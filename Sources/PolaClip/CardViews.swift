@@ -32,6 +32,24 @@ enum Paper {
     static func indexCard(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(red: 0.20, green: 0.21, blue: 0.25) : Color(red: 1.0, green: 0.992, blue: 0.965)
     }
+
+    /// Photo-lab work slip warm cotton paper (#F3EDE0 light / #26231F dark).
+    static func ticketBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0x26 / 255, green: 0x23 / 255, blue: 0x1F / 255)
+                        : Color(red: 0xF3 / 255, green: 0xED / 255, blue: 0xE0 / 255)
+    }
+
+    /// Ticket stub header slightly deeper warm stock (#ECE6D8 light / #1B1A17 dark).
+    static func ticketStub(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0x1B / 255, green: 0x1A / 255, blue: 0x17 / 255)
+                        : Color(red: 0xEC / 255, green: 0xE6 / 255, blue: 0xD8 / 255)
+    }
+
+    /// Cool archival slate paper for link index cards.
+    static func linkBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0x1D / 255, green: 0x22 / 255, blue: 0x2B / 255)
+                        : Color(red: 0xF4 / 255, green: 0xF6 / 255, blue: 0xFA / 255)
+    }
 }
 
 /// Downsampled thumbnails, so a drawer full of 5K screenshots stays light.
@@ -130,85 +148,98 @@ struct PolaroidCardView: View {
 
     var body: some View {
         let _ = settings.notSecretTags.count
-        ZStack {
-            if effectiveSecret {
-                // Face down until ⌥ flips it; flips back by itself after 3 s.
-                front
-                    .opacity(revealed ? 1 : 0)
-                    .rotation3DEffect(.degrees(revealed ? 0 : -180), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-                SecretBackFace(width: width, height: frontHeight, title: item.title, tint: pinTint,
-                               showNotSecret: hovering && item.canMarkNotSecret,
-                               onNotSecret: { model.markNotSecret(item) })
-                    .opacity(revealed ? 0 : 1)
-                    .rotation3DEffect(.degrees(revealed ? 180 : 0), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-            } else {
-                front
+        cardBody
+            // The vermilion corner: the paper is cut along the fold and
+            // the flap lifts up-left, its ink side showing (photo / ticket / link; secret canister keeps clean film chassis).
+            .mask(PeeledCardShape(peel: effectiveSecret ? 0 : peel))
+            .overlay {
+                if !effectiveSecret {
+                    PeelFlap(peel: peel, lifted: hovering).allowsHitTesting(false)
+                }
             }
-        }
-        .animation(.spring(response: 0.42, dampingFraction: 0.8), value: revealed)
-        // The vermilion corner: the paper is cut along the fold and
-        // the flap lifts up-left, its ink side showing.
-        .mask(PeeledCardShape(peel: peel))
-        .overlay(PeelFlap(peel: peel, lifted: hovering).allowsHitTesting(false))
-        .overlay(alignment: .topLeading) {
-            if isMultiSelected {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.white, Paper.accent)
-                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-                    .padding(5)
-                    .allowsHitTesting(false)
+            .overlay(alignment: .topLeading) {
+                if isMultiSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white, Paper.accent)
+                        .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                        .padding(5)
+                        .allowsHitTesting(false)
+                }
             }
-        }
-        .overlay(alignment: .topTrailing) {
-            if stampVisible {
-                CopiedStamp(compact: compact)
-                    .padding(.top, compact ? 14 : 12)
-                    .padding(.trailing, compact ? 8 : 14)
-                    .transition(.scale(scale: 1.7).combined(with: .opacity))
+            .overlay(alignment: .topTrailing) {
+                if stampVisible {
+                    CopiedStamp(compact: compact)
+                        .padding(.top, compact ? 14 : 12)
+                        .padding(.trailing, compact ? 8 : 14)
+                        .transition(.scale(scale: 1.7).combined(with: .opacity))
+                }
             }
-        }
-        .overlay {
-            if model.selectedID == item.id || isMultiSelected {
-                RoundedRectangle(cornerRadius: 3).strokeBorder(Paper.accent, lineWidth: isMultiSelected ? 2.4 : 2)
+            .overlay {
+                if model.selectedID == item.id || isMultiSelected {
+                    RoundedRectangle(cornerRadius: effectiveSecret ? 7 : 4)
+                        .strokeBorder(Paper.accent, lineWidth: isMultiSelected ? 2.4 : 2)
+                        .allowsHitTesting(false)
+                }
             }
-        }
-        .background(GeometryReader { g in
-            let _ = { frameBox.rect = g.frame(in: .global) }()
-            Color.clear
-        })
-        .rotationEffect(.degrees(tilt))
-        .offset(y: hovering ? -5 : 0)
-        // Layered shadow: a tight contact shadow plus a soft ambient one that deepens on lift.
-        .shadow(color: .black.opacity(hovering ? 0.22 : 0.16), radius: 1.2, y: hovering ? 1.5 : 1)
-        .shadow(color: .black.opacity(hovering ? 0.30 : 0.14), radius: hovering ? 12 : 5, y: hovering ? 9 : 3)
-        .animation(.spring(response: 0.28, dampingFraction: 0.72), value: hovering)
-        .animation(.spring(response: 0.28, dampingFraction: 0.72), value: model.selectedID)
-        .contentShape(Rectangle())
-        .onHover { inside in
-            hovering = inside
-            model.hover(item, inside: inside, frame: frameBox.rect)
-        }
-        .onTapGesture {
-            let flags = NSEvent.modifierFlags
-            if flags.contains(.command) {
-                model.toggleMultiSelect(item, shift: false, store: ClipStore.shared)
-            } else if flags.contains(.shift) && !model.multiSelectedIDs.isEmpty {
-                model.toggleMultiSelect(item, shift: true, store: ClipStore.shared)
-            } else {
-                model.copy(item)
+            .background(GeometryReader { g in
+                let _ = { frameBox.rect = g.frame(in: .global) }()
+                Color.clear
+            })
+            .rotationEffect(.degrees(tilt))
+            .offset(y: hovering ? -5 : 0)
+            // Layered shadow: a tight contact shadow plus a soft ambient one that deepens on lift.
+            .shadow(color: .black.opacity(hovering ? 0.22 : 0.16), radius: 1.2, y: hovering ? 1.5 : 1)
+            .shadow(color: .black.opacity(hovering ? 0.30 : 0.14), radius: hovering ? 12 : 5, y: hovering ? 9 : 3)
+            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: hovering)
+            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: model.selectedID)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                hovering = inside
+                model.hover(item, inside: inside, frame: frameBox.rect)
             }
-        }
-        .onDrag { model.beginDrag(item) }
-        .contextMenu { CardPinMenu(item: item, model: model) }
-        .onChange(of: item.copiedAt) { _, newValue in
-            guard newValue != nil else { return }
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.5)) { stampVisible = true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
-                withAnimation(.easeOut(duration: 0.3)) { stampVisible = false }
+            .contextMenu { CardPinMenu(item: item, model: model) }
+            .onChange(of: item.copiedAt) { _, newValue in
+                guard newValue != nil else { return }
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.5)) { stampVisible = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+                    withAnimation(.easeOut(duration: 0.3)) { stampVisible = false }
+                }
             }
+            .help(helpText)
+    }
+
+    private func handleCardTap() {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command) {
+            model.toggleMultiSelect(item, shift: false, store: ClipStore.shared)
+        } else if flags.contains(.shift) && !model.multiSelectedIDs.isEmpty {
+            model.toggleMultiSelect(item, shift: true, store: ClipStore.shared)
+        } else {
+            model.copy(item)
         }
-        .help(helpText)
+    }
+
+    @ViewBuilder private var cardBody: some View {
+        if effectiveSecret {
+            SecretFilmCanisterCard(
+                width: width,
+                height: frontHeight,
+                title: item.title,
+                secretText: item.text ?? "",
+                dateText: Self.time(item.date),
+                shortcutLabel: index < 9 ? "⌘\(index + 1)" : nil,
+                optionRevealed: revealed,
+                showNotSecret: hovering && item.canMarkNotSecret,
+                onCopy: handleCardTap,
+                onNotSecret: { model.markNotSecret(item) },
+                onDragProvider: { model.beginDrag(item) }
+            )
+        } else {
+            front
+                .onTapGesture { handleCardTap() }
+                .onDrag { model.beginDrag(item) }
+        }
     }
 
     private var helpText: String {
@@ -232,23 +263,283 @@ struct PolaroidCardView: View {
         }
     }
 
-    // MARK: Chassis
+    // MARK: Chassis — Photo Lab Studio System (Polaroid Print / Work Ticket / Index Tag)
 
     @ViewBuilder private var front: some View {
+        switch item.kind {
+        case .image:
+            photoCardFront
+        case .link:
+            linkCardFront
+        case .text, .secret:
+            ticketCardFront
+        }
+    }
+
+    /// 1. IMAGE: Authentic Leica / Polaroid matte cotton gallery photo print (zero boxy black frames).
+    private var photoCardFront: some View {
         ZStack(alignment: .topLeading) {
-            paperBackground
+            photoPaperBackground
             VStack(spacing: 0) {
                 photoWindow
                     .padding(.top, Self.border)
                     .padding(.horizontal, Self.border)
-                chin
+                photoWatermarkChin
                     .frame(width: innerWidth, height: Self.chinHeight)
                     .padding(.horizontal, Self.border)
             }
         }
         .frame(width: width, height: frontHeight, alignment: .topLeading)
         .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(Color.black.opacity(scheme == .dark ? 0.48 : 0.14), lineWidth: 1))
+        .overlay(
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .strokeBorder(Color.black.opacity(scheme == .dark ? 0.36 : 0.08), lineWidth: 0.7)
+        )
+    }
+
+    private var photoPaperBackground: some View {
+        // Real archival white cotton photo paper stays warm white even on a dark desk
+        let base = scheme == .dark
+            ? Color(red: 0xF4 / 255, green: 0xF1 / 255, blue: 0xEA / 255)
+            : Color(red: 0xFD / 255, green: 0xFC / 255, blue: 0xFA / 255)
+        return ZStack {
+            base
+            LinearGradient(
+                colors: [.white.opacity(0.42), .clear, .black.opacity(0.03)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+        }
+    }
+
+    /// Minimalist Xiaomi Leica / Hasselblad watermark on the wide white Polaroid chin.
+    private var photoWatermarkChin: some View {
+        let darkInk = Color(red: 0.10, green: 0.10, blue: 0.09)
+        let mutedInk = Color(red: 0.54, green: 0.52, blue: 0.49)
+        let extLabel = (item.imageURL?.pathExtension.uppercased()).flatMap { $0.isEmpty ? nil : $0 } ?? "IMG"
+
+        return HStack(alignment: .center, spacing: 5) {
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(item.title ?? "PolaClip")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .tracking(0.2)
+                    .foregroundStyle(darkInk)
+                    .lineLimit(1).truncationMode(.tail)
+                HStack(spacing: 3.5) {
+                    PlatformDot(color: item.sender.sourcePlatform.sprocketColor, syncing: item.syncing)
+                    Text("\(photoSourceLabel) · \(Self.time(item.date))")
+                        .font(.system(size: 7.2, weight: .medium, design: .monospaced))
+                        .foregroundStyle(mutedInk)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+            }
+            Spacer(minLength: 2)
+            HStack(alignment: .center, spacing: 4.5) {
+                // Iconic crimson red seal
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [Color(red: 0.94, green: 0.27, blue: 0.16), Color(red: 0.79, green: 0.15, blue: 0.09)],
+                            center: .init(x: 0.35, y: 0.3), startRadius: 1, endRadius: 8
+                        )
+                    )
+                    .frame(width: 12.5, height: 12.5)
+                    .overlay(
+                        Text("P")
+                            .font(.system(size: 6.2, weight: .heavy, design: .serif))
+                            .italic()
+                            .foregroundStyle(.white)
+                    )
+                Rectangle()
+                    .fill(darkInk.opacity(0.16))
+                    .frame(width: 0.7, height: 15)
+                VStack(alignment: .leading, spacing: 1) {
+                    if item.imageSize.width > 0 && item.imageSize.height > 0 {
+                        Text("\(Int(item.imageSize.width))×\(Int(item.imageSize.height))")
+                            .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(darkInk.opacity(0.84))
+                            .fixedSize()
+                    } else {
+                        Text("PHOTO")
+                            .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(darkInk.opacity(0.84))
+                    }
+                    Text(index < 9 ? "\(extLabel) · ⌘\(index + 1)" : extLabel)
+                        .font(.system(size: 6.8, weight: .medium, design: .monospaced))
+                        .foregroundStyle(mutedInk)
+                        .fixedSize()
+                }
+            }
+            .padding(.trailing, Self.peelRest + 2)
+        }
+        .padding(.horizontal, 1)
+    }
+
+    private var photoSourceLabel: String {
+        if !item.isRemote { return item.sourceApp ?? "本机" }
+        return PolaSettings.shared.deviceAliases[item.sender.key] ?? item.sender.name
+    }
+
+    /// 2. TEXT / OCR (Style A): Airy warm cotton photo-lab work slip — same 1:1.2 archival rhythm,
+    /// understated vermilion stamp + serial, single delicate dashed tear line, zero wireframe clutter.
+    private var ticketCardFront: some View {
+        let stubHeight: CGFloat = 25
+        let footHeight: CGFloat = 22
+        let bodyHeight = max(36, frontHeight - stubHeight - footHeight)
+        let dashColor = Color(red: 0.53, green: 0.49, blue: 0.43).opacity(scheme == .dark ? 0.34 : 0.36)
+        let stampTint = pinTint ?? Color(red: 0.79, green: 0.27, blue: 0.14)
+
+        return ZStack(alignment: .topLeading) {
+            Paper.ticketBg(scheme)
+            VStack(spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    PlatformDot(color: item.sender.sourcePlatform.sprocketColor, syncing: item.syncing)
+                    Text(deviceLabel)
+                        .font(.system(size: 8.8, weight: .bold, design: .monospaced))
+                        .tracking(0.3)
+                        .foregroundStyle(stampTint)
+                        .lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 2)
+                    Text(String(format: "NO.%02d", min(99, index + 1)))
+                        .font(.system(size: 7.6, weight: .medium, design: .monospaced))
+                        .foregroundStyle(ink.opacity(0.46))
+                        .fixedSize()
+                }
+                .padding(.horizontal, 10)
+                .frame(width: width, height: stubHeight)
+
+                DashedHairline(color: dashColor)
+                    .frame(width: width, height: 1)
+
+                ZStack(alignment: .topLeading) {
+                    Text(item.displayText.replacingOccurrences(of: "\t", with: "  "))
+                        .font(.system(size: compact ? 10.2 : 10.8, weight: .regular))
+                        .foregroundStyle(ink.opacity(0.90))
+                        .lineSpacing(2.6)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(max(2, Int((bodyHeight - 10) / 15.5)))
+                        .padding(.horizontal, 10)
+                        .padding(.top, 8)
+                        .padding(.bottom, 5)
+                }
+                .frame(width: width, height: bodyHeight, alignment: .topLeading)
+                .clipped()
+
+                HStack(spacing: 4) {
+                    if let t = item.text {
+                        Text((item.looksLikeMarkdown ? "MD · " : "") + "\(t.count) 字")
+                            .font(.system(size: 7.8, weight: .medium, design: .monospaced))
+                            .foregroundStyle(ink.opacity(0.50))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 2)
+                    Text(Self.time(item.date))
+                        .font(.system(size: 8, weight: .medium, design: .monospaced))
+                        .foregroundStyle(ink.opacity(0.52))
+                        .fixedSize()
+                    if index < 9 {
+                        Text("⌘\(index + 1)")
+                            .font(.system(size: 7.4, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(ink.opacity(0.38))
+                            .fixedSize()
+                    }
+                }
+                .padding(.leading, 10)
+                .padding(.trailing, Self.peelRest + 7)
+                .frame(width: width, height: footHeight)
+            }
+        }
+        .frame(width: width, height: frontHeight, alignment: .topLeading)
+        .developing(since: item.arrivedAt)
+        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .strokeBorder(Color.black.opacity(scheme == .dark ? 0.36 : 0.09), lineWidth: 0.7)
+        )
+    }
+
+    /// 3. LINK: Clean darkroom cobalt index tag card.
+    private var linkCardFront: some View {
+        let url = item.link
+        let host = url?.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? ""
+        let path = url.map { String($0.absoluteString.dropFirst(($0.scheme?.count ?? 0) + 3 + ($0.host?.count ?? 0))) } ?? ""
+        let tint = Color(red: 0.23, green: 0.51, blue: 0.96)
+        let headerH: CGFloat = 24
+        let footH: CGFloat = 22
+        let bodyH = max(36, frontHeight - headerH - footH)
+
+        return ZStack(alignment: .topLeading) {
+            Paper.linkBg(scheme)
+            VStack(spacing: 0) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(tint)
+                    Text(item.title ?? (host.isEmpty ? "链接" : host))
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(tint)
+                        .lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 2)
+                    Text("LINK")
+                        .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(tint.opacity(0.75))
+                }
+                .padding(.horizontal, 9)
+                .frame(width: width, height: headerH)
+                .background(tint.opacity(scheme == .dark ? 0.14 : 0.08))
+
+                Rectangle().fill(tint.opacity(0.22)).frame(height: 0.7)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 7) {
+                        Favicon(host: url?.host ?? "", tint: linkTint ?? tint, load: PolaSettings.shared.loadFavicons)
+                            .frame(width: 24, height: 24)
+                        Text(host.isEmpty ? (item.text ?? "") : host)
+                            .font(.system(size: compact ? 12 : 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(ink)
+                            .lineLimit(2)
+                    }
+                    Text(path.isEmpty ? (item.text ?? "/") : path)
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(ink.opacity(0.55))
+                        .lineLimit(compact ? 3 : 2)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 9)
+                .padding(.top, 9)
+                .padding(.bottom, 6)
+                .frame(width: width, height: bodyH, alignment: .topLeading)
+
+                Rectangle().fill(tint.opacity(0.16)).frame(height: 0.6)
+
+                HStack(spacing: 4) {
+                    PlatformDot(color: item.sender.sourcePlatform.sprocketColor, syncing: item.syncing)
+                    Text(deviceLabel)
+                        .font(.system(size: 8.5, weight: .medium))
+                        .foregroundStyle(ink.opacity(0.58))
+                        .lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 2)
+                    Text(Self.time(item.date))
+                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(ink.opacity(0.55))
+                    if index < 9 {
+                        Text("⌘\(index + 1)")
+                            .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(ink.opacity(0.38))
+                    }
+                }
+                .padding(.leading, 9)
+                .padding(.trailing, Self.peelRest + 7)
+                .frame(width: width, height: footH)
+            }
+        }
+        .frame(width: width, height: frontHeight, alignment: .topLeading)
+        .developing(since: item.arrivedAt)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(tint.opacity(scheme == .dark ? 0.30 : 0.24), lineWidth: 0.9)
+        )
     }
 
     private var paperBackground: some View {
@@ -260,8 +551,9 @@ struct PolaroidCardView: View {
         }
     }
 
-    /// The photo window: recessed by a 1 pt inner shadow, glazed by a
-    /// diagonal specular sheen, developing from sepia on fresh arrivals.
+    /// The photo window: whisper-clean 1 pt graphite hairline + delicate emulsion recess
+    /// so white-background screenshots have a crisp boundary without feeling boxy,
+    /// plus diagonal specular sheen and developing effect.
     private var photoWindow: some View {
         content
             .frame(width: innerWidth, height: contentHeight)
@@ -269,6 +561,11 @@ struct PolaroidCardView: View {
             .developing(since: item.arrivedAt)
             .overlay(alignment: .top) { titleHeader }
             .overlay(PhotoSheen().allowsHitTesting(false))
+            .overlay(
+                Rectangle()
+                    .strokeBorder(Color(red: 0.10, green: 0.09, blue: 0.08).opacity(0.16), lineWidth: 1)
+                    .allowsHitTesting(false)
+            )
             .overlay(RecessedInset().allowsHitTesting(false))
     }
 
@@ -279,9 +576,9 @@ struct PolaroidCardView: View {
             let s = item.imageSize
             let ratio = s.width > 0 ? s.height / s.width : 0.75
             return innerWidth * min(max(ratio, 0.5), 1.1)
-        case .text: return 74
-        case .link: return 66
-        case .secret: return 66
+        case .text: return 86
+        case .link: return 74
+        case .secret: return 92
         }
     }
     private var frontHeight: CGFloat { Self.border + contentHeight + Self.chinHeight }
@@ -753,5 +1050,291 @@ struct PinTitleHeader: View {
         .frame(width: width, height: PolaroidCardView.headerHeight)
         .background(LinearGradient(colors: [tint.opacity(0.95), tint.opacity(0.78)], startPoint: .leading, endPoint: .trailing))
         .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Photo Lab Ticket Shapes & 35mm Film Canister Secret Card
+
+/// Horizontal dashed perforation rule used on Photo Lab work ticket cards.
+struct DashedHairline: View {
+    let color: Color
+    var body: some View {
+        Canvas { ctx, size in
+            var p = Path()
+            p.move(to: CGPoint(x: 5, y: size.height / 2))
+            p.addLine(to: CGPoint(x: max(5, size.width - 5), y: size.height / 2))
+            ctx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: 0.9, dash: [3, 2.5]))
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Ticket silhouette with subtle semicircular punch notches on left and right edges at `notchY`.
+struct TicketNotchShape: Shape {
+    let notchY: CGFloat
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(radius, rect.height / 8)
+        let ny = min(max(r + 4, notchY), rect.height - r - 4)
+        let cr: CGFloat = 3
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + cr, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX - cr, y: rect.minY))
+        p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + cr), control: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: ny - r))
+        p.addArc(center: CGPoint(x: rect.maxX, y: ny), radius: r, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: true)
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - cr))
+        p.addQuadCurve(to: CGPoint(x: rect.maxX - cr, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX + cr, y: rect.maxY))
+        p.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - cr), control: CGPoint(x: rect.minX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: ny + r))
+        p.addArc(center: CGPoint(x: rect.minX, y: ny), radius: r, startAngle: .degrees(90), endAngle: .degrees(-90), clockwise: true)
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + cr))
+        p.addQuadCurve(to: CGPoint(x: rect.minX + cr, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Unified 1:1.2 Darkroom Negative Sleeve with Pull-DOWN 35mm Celluloid Film Strip:
+/// - Matches the exact calm archival card silhouette of Leica photo prints & lab slips.
+/// - Upper matte-black archival pocket holds the remark label + click-to-copy (concealed, 60s burn) + drag-out.
+/// - Lower backlit darkroom bay reveals a translucent brown 35mm C-41 celluloid strip with vertical KS-1870 sprocket holes;
+///   dragging the curved bottom leader tongue DOWNWARDS (natural top-tray motion, zero neighbor collision) illuminates the
+///   secret in amber darkroom glow, and releasing snaps it straight back up into the dark pocket. Holding ⌥ also slides it out.
+struct SecretFilmCanisterCard: View {
+    let width: CGFloat
+    let height: CGFloat
+    var title: String? = nil
+    let secretText: String
+    let dateText: String
+    var shortcutLabel: String? = nil
+    let optionRevealed: Bool
+    var showNotSecret: Bool = false
+    let onCopy: () -> Void
+    var onNotSecret: (() -> Void)? = nil
+    let onDragProvider: () -> NSItemProvider
+
+    @State private var dragPull: CGFloat = 0
+    @State private var isDraggingFilm = false
+
+    private var pocketHeight: CGFloat { min(72, max(54, height * 0.37)) }
+    private var bayHeight: CGFloat { max(60, height - pocketHeight) }
+    private var tonguePeek: CGFloat { min(34, max(26, bayHeight * 0.30)) }
+    private var stripHeight: CGFloat { max(64, bayHeight - 10) }
+    private var maxPull: CGFloat { max(34, stripHeight - tonguePeek) }
+    private var effectivePull: CGFloat {
+        optionRevealed ? maxPull : dragPull
+    }
+    private var pullRatio: CGFloat {
+        maxPull > 0 ? min(1, max(0, effectivePull / maxPull)) : 0
+    }
+    private var isPeeking: Bool { pullRatio > 0.28 }
+
+    var body: some View {
+        let cream = Color(red: 0.96, green: 0.94, blue: 0.89)
+        let amber = Color(red: 0.96, green: 0.65, blue: 0.14)
+
+        VStack(spacing: 0) {
+            // Upper darkroom archival negative sleeve pocket (click to copy, draggable as card)
+            ZStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Paper.vermilion)
+                            .frame(width: 5, height: 5)
+                        Text("POLA 400")
+                            .font(.system(size: 7.4, weight: .heavy, design: .monospaced))
+                            .tracking(0.6)
+                            .foregroundStyle(Color(red: 1.0, green: 0.47, blue: 0.34))
+                        Spacer(minLength: 4)
+                        if showNotSecret, let onNotSecret {
+                            Button(action: onNotSecret) {
+                                Text("非密码")
+                                    .font(.system(size: 7.5, weight: .semibold))
+                                    .foregroundStyle(Paper.accent)
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(Capsule().fill(Paper.accent.opacity(0.22)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("这不是密码：永久解除隐藏并显示原文")
+                        } else {
+                            Text("35MM")
+                                .font(.system(size: 7.4, weight: .bold, design: .monospaced))
+                                .foregroundStyle(Color(red: 0.83, green: 0.61, blue: 0.29))
+                        }
+                    }
+
+                    Spacer(minLength: 2)
+
+                    Text(title ?? "密钥底片")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(cream)
+                        .lineLimit(1).truncationMode(.tail)
+
+                    Spacer(minLength: 2)
+
+                    HStack(spacing: 3) {
+                        Text("点击此处复制")
+                            .font(.system(size: 7.3, weight: .medium))
+                            .foregroundStyle(cream.opacity(0.48))
+                        Spacer(minLength: 2)
+                        Text(dateText)
+                            .font(.system(size: 7.4, weight: .medium, design: .monospaced))
+                            .foregroundStyle(cream.opacity(0.48))
+                        if let shortcutLabel {
+                            Text(shortcutLabel)
+                                .font(.system(size: 7.2, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(cream.opacity(0.36))
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+                .padding(.bottom, 8)
+                .frame(width: width, height: pocketHeight)
+                .background(
+                    LinearGradient(
+                        colors: [Color(red: 0x27 / 255, green: 0x25 / 255, blue: 0x22 / 255),
+                                 Color(red: 0x1B / 255, green: 0x1A / 255, blue: 0x18 / 255)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
+                .shadow(color: .black.opacity(0.55), radius: 5, y: 3)
+
+                // Plush velvet light-trap slot along the bottom lip
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Color.black.opacity(0.92))
+                    .frame(width: max(40, width - 16), height: 3.5)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(Color.white.opacity(0.10)).frame(height: 0.6)
+                    }
+                    .offset(y: 1.5)
+            }
+            .zIndex(6)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onCopy)
+            .onDrag(onDragProvider)
+
+            // Lower backlit light-table bay: pull 35mm translucent brown celluloid strip DOWNWARDS
+            filmBayView(amber: amber, cream: cream)
+                .frame(width: width, height: bayHeight)
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+        .background(Color(red: 0x1C / 255, green: 0x1B / 255, blue: 0x19 / 255))
+        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8)
+        )
+        .animation(.spring(response: 0.34, dampingFraction: 0.74), value: optionRevealed)
+    }
+
+    private func filmBayView(amber: Color, cream: Color) -> some View {
+        let stripW = max(60, width - 20)
+        let baseOffset = -(stripHeight - tonguePeek)
+
+        return ZStack(alignment: .top) {
+            // Subtle warm backlit darkroom light-table glow
+            RadialGradient(
+                colors: [amber.opacity(0.10 + pullRatio * 0.08), Color(red: 0x15 / 255, green: 0x14 / 255, blue: 0x12 / 255)],
+                center: .init(x: 0.5, y: 0.62), startRadius: 4, endRadius: max(width, bayHeight) * 0.72
+            )
+
+            // Subtle bottom hint when wound
+            VStack {
+                Spacer(minLength: 0)
+                Text("向下拉出底片显影")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(cream.opacity(0.34))
+                    .opacity(max(0, 1 - pullRatio * 1.6))
+                    .padding(.bottom, 7)
+            }
+            .allowsHitTesting(false)
+
+            // Translucent warm brown C-41 35mm negative strip pulling DOWNWARDS
+            VStack(spacing: 4) {
+                HStack(alignment: .center, spacing: 4) {
+                    verticalSprockets(amber: amber)
+                    // Backlit negative exposure frame carrying the secret
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("▸ 24A · SECRET")
+                            .font(.system(size: 6.5, weight: .bold, design: .monospaced))
+                            .tracking(0.5)
+                            .foregroundStyle(amber.opacity(0.75))
+                        Text(secretText)
+                            .font(.system(size: 9.2, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color(red: 1.0, green: 0.88, blue: 0.66))
+                            .lineLimit(3)
+                            .truncationMode(.tail)
+                            .opacity(0.05 + pullRatio * 0.95)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .background(Color(red: 0.08, green: 0.04, blue: 0.02).opacity(0.55), in: RoundedRectangle(cornerRadius: 2))
+                    .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(amber.opacity(0.24), lineWidth: 0.6))
+                    verticalSprockets(amber: amber)
+                }
+                .padding(.horizontal, 4)
+
+                // Curved 35mm leader bottom pull-tab
+                Text(isPeeking ? "松手自动回卷" : "▾ 下拉显影")
+                    .font(.system(size: 7.8, weight: .bold, design: .monospaced))
+                    .tracking(0.4)
+                    .foregroundStyle(Color(red: 1.0, green: 0.79, blue: 0.48))
+                    .padding(.bottom, 5)
+            }
+            .padding(.top, 5)
+            .frame(width: stripW, height: stripHeight)
+            .background(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.20, green: 0.11, blue: 0.05).opacity(0.96),
+                        Color(red: 0.36, green: 0.20, blue: 0.08).opacity(0.92),
+                        Color(red: 0.41, green: 0.23, blue: 0.09).opacity(0.90),
+                        Color(red: 0.28, green: 0.16, blue: 0.06).opacity(0.93),
+                        Color(red: 0.18, green: 0.10, blue: 0.04).opacity(0.96)
+                    ],
+                    startPoint: .leading, endPoint: .trailing
+                ),
+                in: UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 6, bottomTrailingRadius: 16, topTrailingRadius: 0)
+            )
+            .overlay(
+                UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 6, bottomTrailingRadius: 16, topTrailingRadius: 0)
+                    .strokeBorder(amber.opacity(isDraggingFilm || optionRevealed ? 0.60 : 0.34), lineWidth: 0.8)
+            )
+            .shadow(color: .black.opacity(0.52), radius: 7, y: 4)
+            .offset(y: baseOffset + effectivePull)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .named("filmBay"))
+                    .onChanged { value in
+                        isDraggingFilm = true
+                        dragPull = min(maxPull, max(0, value.translation.height))
+                    }
+                    .onEnded { _ in
+                        isDraggingFilm = false
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.74)) {
+                            dragPull = 0
+                        }
+                    }
+            )
+        }
+        .coordinateSpace(name: "filmBay")
+        .clipped()
+    }
+
+    private func verticalSprockets(amber: Color) -> some View {
+        VStack(spacing: 5) {
+            ForEach(0..<6, id: \.self) { _ in
+                RoundedRectangle(cornerRadius: 1.2)
+                    .fill(Color(red: 0.08, green: 0.07, blue: 0.06))
+                    .overlay(RoundedRectangle(cornerRadius: 1.2).strokeBorder(amber.opacity(0.24), lineWidth: 0.45))
+                    .frame(width: 5.5, height: 6.5)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
