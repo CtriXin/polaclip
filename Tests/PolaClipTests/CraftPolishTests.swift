@@ -302,4 +302,33 @@ final class ShiftMultiSelectTests: XCTestCase {
         model.toggleMultiSelect(items[2], shift: true, store: store)
         XCTAssertEqual(model.multiSelectedIDs, Set(items[0...4].map(\.id)))
     }
+
+    func testShiftSelectAnchorsFromSingleClickedCardAndBatchDeletesCleanly() {
+        let store = ClipStore(limit: 10)
+        let sender = ClipSender(name: "Mac", id: nil, platform: "mac")
+        for i in 1...5 {
+            store.addText("card-\(i)", sender: sender, isRemote: false)
+        }
+        let items = store.items
+        let model = DrawerModel()
+
+        // Plain click sets selectedID without multiSelectedIDs; Shift-clicking item 3 selects 1...3.
+        model.selectedID = items[1].id
+        model.toggleMultiSelect(items[3], shift: true, store: store)
+        XCTAssertEqual(model.multiSelectedIDs, Set(items[1...3].map(\.id)))
+
+        // Batch delete removes the 3 selected items and leaves 0 and 4 intact.
+        model.batchDelete(store: store)
+        XCTAssertTrue(model.multiSelectedIDs.isEmpty)
+        XCTAssertEqual(store.items.map(\.id), [items[0].id, items[4].id])
+    }
+
+    func testCancelCopyDismissStopsPendingAutoClose() {
+        var policy = DrawerDismissPolicy.topTray
+        policy.cardCopied(at: 10.0, keepOpen: false)
+        XCTAssertTrue(policy.shouldDismiss(at: 10.4))
+        policy.cancelCopyDismiss()
+        XCTAssertFalse(policy.shouldDismiss(at: 10.4))
+        XCTAssertFalse(policy.shouldDismiss(at: 15.0))
+    }
 }

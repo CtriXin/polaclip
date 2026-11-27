@@ -176,6 +176,12 @@ struct DrawerDismissPolicy {
         copyDeadline = t + copyDelay
     }
 
+    /// Cancels a pending post-copy auto-dismiss (e.g. when the user presses ⇧ / ⌘
+    /// or enters multi-select immediately after clicking a card).
+    mutating func cancelCopyDismiss() {
+        copyDeadline = nil
+    }
+
     /// A mouse button went down outside the drawer and everything that
     /// belongs to it: 0 ms, unless pinned or a card is being dragged out.
     /// `draggingCard` is a card actually on its way out (a held button

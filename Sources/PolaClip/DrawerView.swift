@@ -50,6 +50,7 @@ final class DrawerModel: ObservableObject {
     var onBatchDragStart: (() -> Void)?
     var onBatchDragEnd: ((NSDragOperation) -> Void)?
     var onBatchCopy: (([ClipItem]) -> Void)?
+    var onBatchDelete: (([ClipItem]) -> Void)?
     var onOCR: ((ClipItem) -> Void)?
     var onOCRMarkdown: ((ClipItem) -> Void)?
     var onHover: ((ClipItem, Bool, CGRect) -> Void)?
@@ -64,7 +65,9 @@ final class DrawerModel: ObservableObject {
     func toggleMultiSelect(_ item: ClipItem, shift: Bool, store: ClipStore) {
         let items = visibleItems(store)
         if shift {
-            let anchorID = lastMultiSelectID ?? (selectedID.flatMap { id in multiSelectedIDs.contains(id) ? id : nil })
+            // Allow Shift-clicking right after a normal single click (which sets selectedID)
+            // so users can click Card A, hold Shift, and click Card E cleanly like Finder.
+            let anchorID = lastMultiSelectID ?? selectedID
             if let anchorID,
                let a = items.firstIndex(where: { $0.id == anchorID }),
                let b = items.firstIndex(where: { $0.id == item.id }) {
@@ -124,6 +127,41 @@ final class DrawerModel: ObservableObject {
         let items = selectedItems(in: store)
         guard !items.isEmpty else { return }
         onBatchCopy?(items)
+    }
+
+    func batchDelete(store: ClipStore) {
+        let items = selectedItems(in: store)
+        guard !items.isEmpty else { return }
+        if let onBatchDelete {
+            onBatchDelete(items)
+        } else {
+            deleteItems(items, store: store)
+        }
+    }
+
+    func deleteItems(_ items: [ClipItem], store: ClipStore) {
+        guard !items.isEmpty else { return }
+        var removedPinned = 0
+        var removedRecent = 0
+        for item in items {
+            if item.isPinned {
+                pinboard.remove(item.id)
+                removedPinned += 1
+            } else {
+                store.remove(item)
+                removedRecent += 1
+            }
+            multiSelectedIDs.remove(item.id)
+            if selectedID == item.id { selectedID = nil }
+            if hoveredID == item.id { hoveredID = nil }
+        }
+        clearMultiSelect()
+        let total = removedPinned + removedRecent
+        if removedPinned > 0 && removedRecent == 0 {
+            onToast?("pin.slash", "已从常驻移出 \(total) 项", nil)
+        } else {
+            onToast?("trash", "已删除 \(total) 项", nil)
+        }
     }
 
     func visibleItems(_ store: ClipStore) -> [ClipItem] {
@@ -606,10 +644,12 @@ struct BatchActionBar: View {
 
     var body: some View {
         let items = model.selectedItems(in: store)
-        HStack(spacing: 8) {
+        let isPinnedShelf = model.shelf != .recent
+        HStack(spacing: 6) {
             Text("已选 \(items.count) 项")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.primary)
+                .fixedSize()
             MultiDragHandle(
                 items: items,
                 onStart: {
@@ -623,17 +663,39 @@ struct BatchActionBar: View {
                     model.batchCopy(store: store)
                 }
             )
-            .frame(width: 86, height: 22)
+            .frame(width: 78, height: 22)
             .help("按住拖出全部 \(items.count) 项到 T3 / 微信 / 访达（或直接拖任意已选卡片）；轻点可批量复制")
             Button {
                 model.batchCopy(store: store)
             } label: {
-                Label("复制", systemImage: "doc.on.doc")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .padding(.horizontal, 8).padding(.vertical, 3.5)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                HStack(spacing: 3.5) {
+                    Image(systemName: "doc.on.doc")
+                    Text("复制")
+                }
+                .font(.system(size: 10.5, weight: .semibold))
+                .fixedSize()
+                .padding(.horizontal, 8.5).padding(.vertical, 4)
+                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .help("批量复制已选 \(items.count) 项 (Return)")
+            Button {
+                model.batchDelete(store: store)
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "trash")
+                    Text(isPinnedShelf ? "移出" : "删除")
+                }
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Color.red)
+                .fixedSize()
+                .padding(.horizontal, 8.5).padding(.vertical, 4)
+                .background(Capsule().fill(Color.red.opacity(0.11)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(isPinnedShelf ? "从常驻分组移出已选 \(items.count) 项 (⌫)" : "删除已选 \(items.count) 项 (⌫)")
             Button {
                 model.clearMultiSelect()
             } label: {
@@ -641,12 +703,14 @@ struct BatchActionBar: View {
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .help("取消多选 (Esc)")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5.5)
         .background(.regularMaterial, in: Capsule())
         .overlay(Capsule().strokeBorder(Paper.accent.opacity(0.35), lineWidth: 1))
         .shadow(color: .black.opacity(0.22), radius: 10, y: 4)

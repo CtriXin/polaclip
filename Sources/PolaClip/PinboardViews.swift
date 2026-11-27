@@ -304,7 +304,11 @@ struct CardPinMenu: View {
     var body: some View {
         let pinboard = model.pinboard
         if model.multiSelectedIDs.count > 1 && model.multiSelectedIDs.contains(item.id) {
+            let isPinnedShelf = model.shelf != .recent
             Button("批量复制已选 \(model.multiSelectedIDs.count) 项") { model.batchCopy(store: ClipStore.shared) }
+            Button(isPinnedShelf ? "批量移出常驻 \(model.multiSelectedIDs.count) 项" : "批量删除已选 \(model.multiSelectedIDs.count) 项", role: .destructive) {
+                model.batchDelete(store: ClipStore.shared)
+            }
             Button("取消多选") { model.clearMultiSelect() }
             Divider()
         }
@@ -348,6 +352,10 @@ struct CardPinMenu: View {
             TextCopyMenuItems(item: item, model: model)
         } else {
             Button("复制") { model.copy(item) }
+        }
+        if !item.isPinned {
+            Divider()
+            Button("删除", role: .destructive) { model.deleteItems([item], store: ClipStore.shared) }
         }
     }
 }

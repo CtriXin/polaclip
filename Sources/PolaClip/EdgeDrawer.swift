@@ -195,6 +195,7 @@ final class DrawerController {
             }
         }
         model.onBatchCopy = { [weak self] items in self?.batchCopy(items) }
+        model.onBatchDelete = { [weak self] items in self?.batchDelete(items) }
         model.onOCR = { [weak self] item in self?.recognizeText(item, asMarkdown: false) }
         model.onOCRMarkdown = { [weak self] item in self?.recognizeText(item, asMarkdown: true) }
         model.onHover = { [weak self] item, inside, frame in self?.hoverChanged(item, inside: inside, cardFrame: frame) }
@@ -733,6 +734,12 @@ final class DrawerController {
         }
         policy.draggingOut = dragOutActive || pressed
         policy.holding = model.pinPrompt != nil || menuTracking
+        // Holding ⇧ or ⌘ (e.g. clicking Card A then immediately pressing Shift to range-select)
+        // or having active multi-selection cancels any pending post-copy auto-dismiss.
+        let mods = NSEvent.modifierFlags
+        if mods.contains(.shift) || mods.contains(.command) || !model.multiSelectedIDs.isEmpty {
+            policy.cancelCopyDismiss()
+        }
         if let g = model.shelf.groupName, model.pinboard.group(named: g) == nil { model.shelf = .recent }
 
         var safe = [panel.frame]
@@ -837,6 +844,13 @@ final class DrawerController {
                 copy(item)
             }
             return true
+        case kVK_Delete, kVK_ForwardDelete:
+            if !model.multiSelectedIDs.isEmpty {
+                model.batchDelete(store: store)
+                pointerHasEntered = true
+                return true
+            }
+            return false
         default:
             break
         }
@@ -930,6 +944,12 @@ final class DrawerController {
         toast?("doc.on.doc", "已批量复制 \(items.count) 项", nil)
         model.clearMultiSelect()
         policy.cardCopied(at: ProcessInfo.processInfo.systemUptime, keepOpen: false)
+    }
+
+    private func batchDelete(_ items: [ClipItem]) {
+        hidePreview()
+        model.deleteItems(items, store: store)
+        policy.cancelCopyDismiss()
     }
 
     static func writeOCRText(_ text: String, concealed: Bool = true, to pb: NSPasteboard = AppIdentity.pasteboard) {
