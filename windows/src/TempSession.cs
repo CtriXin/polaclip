@@ -126,6 +126,8 @@ namespace PolaClip
         string token = "";
         string code = "";
         string hostId = "";
+        string hostPub = "";
+        string statusMessage = "";
         byte[] roomKey;
         V3EcdhKey privateKey;
         bool host;
@@ -136,13 +138,21 @@ namespace PolaClip
 
         public Action<string, string, string> IncomingText;
         public Action<byte[], string, string, string> IncomingImage;
+        public event Action Changed;
 
         public bool Active { get { lock (gate) return active; } }
         public bool IsHost { get { lock (gate) return host; } }
-        public bool AutoBidirectional { get { lock (gate) return autoBidirectional; } set { lock (gate) autoBidirectional = value; } }
+        public bool AutoBidirectional { get { lock (gate) return autoBidirectional; } set { lock (gate) autoBidirectional = value; NotifyChanged(); } }
         public string Code { get { lock (gate) return code; } }
+        public string StatusMessage { get { lock (gate) return statusMessage; } }
         public string InviteLink { get { lock (gate) return roomKey == null ? "" : TempSessionCrypto.BuildInvite(relay, sessionId, roomKey); } }
         public IList<TempMemberInfo> Members { get { lock (gate) return new List<TempMemberInfo>(members); } }
+
+        void NotifyChanged()
+        {
+            Action handler = Changed;
+            if (handler != null) { try { handler(); } catch (Exception) { } }
+        }
 
         TempSession() { }
 
@@ -267,12 +277,15 @@ namespace PolaClip
                 token = V3.StrOf(V3.Get(o, "token"));
                 code = TempSessionCrypto.NormalizeCode(V3.StrOf(V3.Get(o, "code")));
                 hostId = V3.StrOf(V3.Get(o, "host_id"));
+                hostPub = V3.StrOf(V3.Get(o, "host_pub"));
                 privateKey = key;
                 roomKey = rk;
                 host = isHost;
                 active = !string.IsNullOrEmpty(sessionId) && !string.IsNullOrEmpty(memberId) && !string.IsNullOrEmpty(token);
+                statusMessage = isHost ? "临时房间已创建" : (rk != null ? "已加入临时房间" : "已加入，等待房主发送密钥");
                 ParseMembers(V3.Get(o, "members"));
             }
+            NotifyChanged();
         }
 
         void StartEvents()
@@ -289,7 +302,7 @@ namespace PolaClip
                 try
                 {
                     HttpWebRequest request = V3Http.Make("GET", url, Headers(member, auth), 0);
-                    request.ReadWriteTimeout = 30000;
+                    request.ReadWriteTimeout = 45000;
                     using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
                     using (Stream stream = response.GetResponseStream())
                     {
@@ -323,6 +336,7 @@ namespace PolaClip
             else if (type == "members")
             {
                 lock (gate) ParseMembers(V3.Get(o, "members"));
+                NotifyChanged();
             }
             else if (type == "member_joined" && IsHost)
             {
@@ -335,6 +349,7 @@ namespace PolaClip
             else if (type == "closed")
             {
                 lock (gate) ClearLocked();
+                NotifyChanged();
             }
         }
 
@@ -370,19 +385,25 @@ namespace PolaClip
             string target = V3.StrOf(V3.Get(o, "target_member_id"));
             V3EcdhKey key;
             string sid;
-            string hostPub = "";
+            string peerHostPub = "";
             lock (gate)
             {
                 key = privateKey;
                 sid = sessionId;
-                foreach (TempMemberInfo m in members) if (m.IsHost) hostPub = m.Pub;
+                foreach (TempMemberInfo m in members) if (m.IsHost && !string.IsNullOrEmpty(m.Pub)) peerHostPub = m.Pub;
+                if (string.IsNullOrEmpty(peerHostPub)) peerHostPub = hostPub;
             }
-            if (target != memberId || key == null || string.IsNullOrEmpty(hostPub)) return;
+            if (target != memberId || key == null || string.IsNullOrEmpty(peerHostPub)) return;
             try
             {
-                byte[] shared = key.DeriveDh(V3.B64uDecode(hostPub, 65));
+                byte[] shared = key.DeriveDh(V3.B64uDecode(peerHostPub, 65));
                 byte[] rk = TempSessionCrypto.OpenRoomKey(nonce, sealedKey, shared, sid, memberId);
-                lock (gate) roomKey = rk;
+                lock (gate)
+                {
+                    roomKey = rk;
+                    statusMessage = "临时房间密钥已就绪";
+                }
+                NotifyChanged();
             }
             catch (Exception) { }
         }
@@ -499,6 +520,8 @@ namespace PolaClip
             token = "";
             code = "";
             hostId = "";
+            hostPub = "";
+            statusMessage = "";
             host = false;
             active = false;
             autoBidirectional = false;

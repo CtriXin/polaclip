@@ -123,11 +123,17 @@ final class TempSessionManager: ObservableObject {
     private var memberID = ""
     private var token = ""
     private var hostID = ""
+    private var hostPub = ""
     private var roomKey: Data?
     private var privateKey: P256.KeyAgreement.PrivateKey?
     private var eventTask: Task<Void, Never>?
     private var seenClipIDs = Set<String>()
     private var terminateObserver: NSObjectProtocol?
+
+    private func preferredRelay() -> String {
+        let configured = CrossSync.shared.effectiveRelay.trimmingCharacters(in: .whitespacesAndNewlines)
+        return configured.isEmpty ? RelayConfig.effectiveRelay(grant: nil, user: nil) : configured
+    }
 
     private init() {
         terminateObserver = NotificationCenter.default.addObserver(
@@ -181,7 +187,7 @@ final class TempSessionManager: ObservableObject {
         guard !isActive else { return }
         isConnecting = true
         lastError = nil
-        relay = RelayConfig.effectiveRelay(grant: nil, user: nil)
+        relay = preferredRelay()
         let key = P256.KeyAgreement.PrivateKey()
         privateKey = key
         roomKey = V3.random(32)
@@ -207,7 +213,7 @@ final class TempSessionManager: ObservableObject {
         guard normalized.count == 6 else { lastError = "请输入 6 位临时互联代码"; return }
         isConnecting = true
         lastError = nil
-        relay = RelayConfig.effectiveRelay(grant: nil, user: nil)
+        relay = preferredRelay()
         let key = P256.KeyAgreement.PrivateKey()
         privateKey = key
         do {
@@ -254,6 +260,7 @@ final class TempSessionManager: ObservableObject {
         memberID = object["member_id"] as? String ?? ""
         token = object["token"] as? String ?? ""
         hostID = object["host_id"] as? String ?? ""
+        hostPub = object["host_pub"] as? String ?? ""
         if let expiry = V3.int(object["expires_at"]) { expiresAt = Date(timeIntervalSince1970: TimeInterval(expiry)) }
         self.roomKey = roomKey
         isHost = host
@@ -266,24 +273,32 @@ final class TempSessionManager: ObservableObject {
     private func startEvents() {
         eventTask?.cancel()
         eventTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let request = try self.makeRequest("GET", "/api/temp/\(self.sessionID)/events", body: nil)
-                let (bytes, response) = try await URLSession.shared.bytes(for: request)
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw V3.Failure.format }
-                var event = ""
-                var data = ""
-                for try await line in bytes.lines {
-                    if line.hasPrefix("event: ") { event = String(line.dropFirst(7)) }
-                    else if line.hasPrefix("data: ") { data = String(line.dropFirst(6)) }
-                    else if line.isEmpty {
-                        if !event.isEmpty { await self.handleEvent(event, data: Data(data.utf8)) }
-                        event = ""
-                        data = ""
+            var backoff: Double = 1.5
+            while let self, !Task.isCancelled, self.isActive {
+                do {
+                    var request = try self.makeRequest("GET", "/api/temp/\(self.sessionID)/events", body: nil, timeout: 45)
+                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    let (bytes, response) = try await V3HTTP.session(for: self.relay, sse: true).bytes(for: request)
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    if status == 404 || status == 401 || status == 403 {
+                        self.clearState()
+                        self.statusMessage = "临时房间已结束或失效"
+                        return
                     }
+                    guard status == 200 else { throw V3.Failure.format }
+                    backoff = 1.5
+                    try await V3HTTP.readEvents(bytes) { [weak self] ev in
+                        guard let self, self.isActive else { return false }
+                        await self.handleEvent(ev.type, data: ev.data)
+                        return self.isActive
+                    }
+                } catch {
+                    if Task.isCancelled || !self.isActive { return }
+                    self.statusMessage = "临时互联重连中…"
                 }
-            } catch {
-                if self.isActive { self.statusMessage = "临时互联连接已断开" }
+                if Task.isCancelled || !self.isActive { return }
+                try? await Task.sleep(nanoseconds: UInt64(backoff * 1_000_000_000))
+                backoff = min(backoff * 2, 15)
             }
         }
     }
@@ -330,9 +345,12 @@ final class TempSessionManager: ObservableObject {
     }
 
     private func openGrant(_ object: V3.JSONObject) {
+        let peerPub = members.first(where: { $0.isHost })?.pub.isEmpty == false
+            ? (members.first(where: { $0.isHost })?.pub ?? "")
+            : hostPub
         guard let privateKey, let nonce = object["nonce"] as? String, let sealed = object["sealed_key"] as? String,
               let target = object["target_member_id"] as? String, target == memberID,
-              let host = members.first(where: { $0.isHost }), let peer = V3.b64uDecode(host.pub, length: 65),
+              let peer = V3.b64uDecode(peerPub, length: 65),
               let (_, shared) = try? V3.ecdh(privateKey, peer: peer),
               let roomKey = try? TempCrypto.openRoomKey(nonce: nonce, sealed: sealed, sharedSecret: shared, sessionID: sessionID, targetMemberID: memberID) else { return }
         self.roomKey = roomKey
@@ -378,11 +396,11 @@ final class TempSessionManager: ObservableObject {
         return V3Response(status: http?.statusCode ?? 0, body: data, headers: headers)
     }
 
-    private func makeRequest(_ method: String, _ path: String, body: Data?) throws -> URLRequest {
+    private func makeRequest(_ method: String, _ path: String, body: Data?, timeout: TimeInterval = 20) throws -> URLRequest {
         guard let url = URL(string: relay + path) else { throw V3.Failure.format }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 20
+        request.timeoutInterval = timeout
         request.assumesHTTP3Capable = false
         if let body {
             request.httpBody = body
@@ -425,6 +443,7 @@ final class TempSessionManager: ObservableObject {
         memberID = ""
         token = ""
         hostID = ""
+        hostPub = ""
         sessionID = ""
         code = ""
         inviteLink = ""
@@ -448,8 +467,21 @@ struct TempSessionPopover: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("🤝 临时互联").font(.headline)
             if manager.isActive {
-                Text(TempCrypto.formatCode(manager.code))
-                    .font(.system(.largeTitle, design: .monospaced)).bold()
+                HStack(alignment: .center, spacing: 8) {
+                    Text(TempCrypto.formatCode(manager.code))
+                        .font(.system(.title, design: .monospaced)).bold()
+                    Spacer()
+                    Button("复制码") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(TempCrypto.formatCode(manager.code), forType: .string)
+                    }
+                    .controlSize(.small)
+                }
+                if let exp = manager.expiresAt {
+                    let mins = max(1, Int(ceil(exp.timeIntervalSinceNow / 60)))
+                    Text("剩余约 \(mins) 分钟 · 纯内存 E2EE · 不影响永久组")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
                 if !manager.inviteLink.isEmpty {
                     HStack {
                         Button("复制链接") {
@@ -472,9 +504,16 @@ struct TempSessionPopover: View {
                         Text(member.platform).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Toggle("双向自动互传", isOn: $manager.autoBidirectional)
-                Button("发当前剪贴板") {
-                    if let text = NSPasteboard.general.string(forType: .string) { manager.sendText(text, manual: true) }
+                Toggle("双向自动互传（自动拦截密钥）", isOn: $manager.autoBidirectional)
+                Button("发当前剪贴板（文本 / 图片）") {
+                    if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
+                        manager.sendText(text, manual: true)
+                    } else if let img = NSImage(pasteboard: .general),
+                              let tiff = img.tiffRepresentation,
+                              let rep = NSBitmapImageRep(data: tiff),
+                              let png = rep.representation(using: .png, properties: [:]) {
+                        manager.sendImage(png, mime: "image/png", manual: true)
+                    }
                 }
                 Button("结束/退出临时互联", role: .destructive) { Task { await manager.leaveOrClose() } }
             } else {
