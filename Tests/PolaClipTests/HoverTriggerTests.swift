@@ -186,4 +186,10 @@ final class HoverTriggerTests: XCTestCase {
         XCTAssertEqual(o.x, vis.midX - 320, accuracy: 1)
         XCTAssertEqual(o.y, vis.midY - 330, accuracy: 1)
     }
+
+    func testAlreadyVisibleSettingsWindowDoesNotJumpScreens() {
+        XCTAssertTrue(WindowPlacement.shouldReposition(isNew: true, isVisible: false))
+        XCTAssertTrue(WindowPlacement.shouldReposition(isNew: false, isVisible: false))
+        XCTAssertFalse(WindowPlacement.shouldReposition(isNew: false, isVisible: true))
+    }
 }

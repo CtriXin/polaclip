@@ -1131,8 +1131,23 @@ struct SyncTab: View {
             if sync.isPaired { devicesSection }
             Section("偏好") {
                 if settings.advancedSettingsMode {
-                    TextField("本机名称", text: $sync.deviceName)
-                        .textFieldStyle(.roundedBorder)
+                    LabeledContent("本机名称") {
+                        TextField("", text: $sync.deviceName, prompt: Text("输入本机设备名"))
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .multilineTextAlignment(.leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5.5)
+                            .frame(width: 220)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color(nsColor: .textBackgroundColor))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                            )
+                    }
                 }
                 Toggle("将本机复制同步到其他设备", isOn: $settings.outboundSyncEnabled)
                 if settings.advancedSettingsMode {
@@ -1860,7 +1875,7 @@ struct SyncTab: View {
                     Text("点下方按钮打开 2 分钟配对窗口：同一 Wi-Fi 下的电脑可直接自动发现本机免复制链接，手机扫码即可；核对新设备的 6 位校验码即加密入组。")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         Button {
                             Task {
                                 await sync.openPairingWindow()
@@ -1868,8 +1883,12 @@ struct SyncTab: View {
                             }
                         } label: {
                             Label("添加新设备", systemImage: "plus.circle.fill")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
                         }
                         .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
 
                         Spacer()
 
@@ -1877,7 +1896,7 @@ struct SyncTab: View {
                             Button(role: .destructive) { confirmLeave = true } label: {
                                 Text("解散同步组")
                             }
-                            .controlSize(.small)
+                            .controlSize(.regular)
                         }
                     }
                     if let m = w.message {
@@ -1918,7 +1937,7 @@ struct SyncTab: View {
                     }
                     Spacer()
                     Button(role: .destructive) { confirmLeave = true } label: { Text("退出同步组") }
-                        .controlSize(.small)
+                        .controlSize(.regular)
                 }
                 .padding(.vertical, 2)
                 Text(g.relay.isEmpty
@@ -2032,49 +2051,88 @@ struct SyncTab: View {
 
     private var advancedRelaySection: some View {
         Section {
-            DisclosureGroup(isExpanded: $advancedRelayOpen) {
-                VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("中继服务器地址").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            TextField("", text: $sync.relayURL, prompt: Text("留空即使用默认：\(RelayConfig.defaultRelayURL)"))
-                                .textFieldStyle(.roundedBorder)
-                                .labelsHidden()
-                            if !customRelayTrimmed.isEmpty {
-                                Button("恢复默认") { sync.relayURL = "" }
-                                    .controlSize(.small)
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { advancedRelayOpen.toggle() }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(advancedRelayOpen ? 90 : 0))
+                            .frame(width: 12)
+                        Text("高级设置 · 中继服务器与自建私有中继")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(activeRelayURL.isEmpty ? "纯局域网" : relayHostLabel(activeRelayURL))
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if advancedRelayOpen {
+                    VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("中继服务器地址").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                TextField("", text: $sync.relayURL, prompt: Text("留空即使用默认：\(RelayConfig.defaultRelayURL)"))
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 12.5))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(Color(nsColor: .textBackgroundColor))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                                    )
+                                    .labelsHidden()
+                                if !customRelayTrimmed.isEmpty {
+                                    Button("恢复默认") { sync.relayURL = "" }
+                                        .controlSize(.regular)
+                                }
                             }
                         }
-                    }
 
-                    if !sync.isPaired {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("私有中继管理口令（仅自建 -profile private 需要）")
-                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                            SecureField("", text: $adminToken, prompt: Text("使用默认公共中继请留空"))
-                                .textFieldStyle(.roundedBorder)
-                                .labelsHidden()
+                        if !sync.isPaired {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("私有中继管理口令（仅自建 -profile private 需要）")
+                                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                SecureField("", text: $adminToken, prompt: Text("使用默认公共中继请留空"))
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 12.5))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(Color(nsColor: .textBackgroundColor))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                                    )
+                                    .labelsHidden()
+                            }
+                        }
+
+                        if let g = sync.group {
+                            Text(g.relay.isEmpty ? "当前为纯局域网 Hub 组（不使用公网中继）" : "当前组绑定中继：\(g.relay) · \(sync.relayStatusLine)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if let l = sync.relayLimits {
+                            Text("已探测中继：\(sync.effectiveRelay) · \(l.profile) 档（文本 ≤ \(CrossSync.formatSize(l.maxText)) · 图片 ≤ \(CrossSync.formatSize(l.maxImage))）")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if sync.effectiveRelay.isEmpty {
+                            Text(RelayConfig.missingRelayNotice).font(.caption).foregroundStyle(.orange)
                         }
                     }
-
-                    if let g = sync.group {
-                        Text(g.relay.isEmpty ? "当前为纯局域网 Hub 组（不使用公网中继）" : "当前组绑定中继：\(g.relay) · \(sync.relayStatusLine)")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else if let l = sync.relayLimits {
-                        Text("已探测中继：\(sync.effectiveRelay) · \(l.profile) 档（文本 ≤ \(CrossSync.formatSize(l.maxText)) · 图片 ≤ \(CrossSync.formatSize(l.maxImage))）")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else if sync.effectiveRelay.isEmpty {
-                        Text(RelayConfig.missingRelayNotice).font(.caption).foregroundStyle(.orange)
-                    }
-                }
-                .padding(.top, 8)
-            } label: {
-                HStack(spacing: 6) {
-                    Text("高级设置 · 中继服务器与自建私有中继")
-                    Spacer()
-                    Text(activeRelayURL.isEmpty ? "纯局域网" : relayHostLabel(activeRelayURL))
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                    .padding(.top, 10)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
         }
@@ -2612,13 +2670,18 @@ enum WindowPlacement {
         return CGPoint(x: x.rounded(), y: y.rounded())
     }
 
+    /// Whether `present` should reposition the window. Once open and visible,
+    /// keep it on the display where the user placed it (even when clicking the Dock on another screen).
+    static func shouldReposition(isNew: Bool, isVisible: Bool) -> Bool {
+        isNew || !isVisible
+    }
+
     /// Centres `w` on `screen` (default: under the pointer) when it is new
-    /// or currently sits on a different display.
+    /// or currently closed/hidden; never teleports an already-visible window across displays.
     @MainActor
     static func present(_ w: NSWindow, on screen: NSScreen?, isNew: Bool) {
+        guard shouldReposition(isNew: isNew, isVisible: w.isVisible) else { return }
         guard let target = screen ?? screenUnderMouse() else { w.center(); return }
-        let onTarget = w.screen.map { $0.frame == target.frame } ?? false
-        guard isNew || !onTarget || !w.isVisible else { return }
         w.setFrameOrigin(centeredOrigin(size: w.frame.size, in: target.visibleFrame))
     }
 }
