@@ -373,7 +373,7 @@ enum V3 {
         case "text": guard metaKind == "text", mime == nil else { throw Failure.inner }
         case "otp": guard metaKind == "text", ephemeral, mime == nil else { throw Failure.inner }
         // §18.2: PinSync rides on ephemeral text envelopes, inner kind "pin".
-        case "pin", "leave": guard metaKind == "text", ephemeral, mime == nil else { throw Failure.inner }
+        case "pin", "leave", "member_added": guard metaKind == "text", ephemeral, mime == nil else { throw Failure.inner }
         case "image": guard metaKind == "image", let m = mime, imageMimes.contains(m) else { throw Failure.inner }
         default: throw Failure.inner
         }

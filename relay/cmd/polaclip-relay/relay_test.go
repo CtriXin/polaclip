@@ -50,7 +50,7 @@ func TestHealthProfiles(t *testing.T) {
 		var h health
 		r.json(t, &h)
 		if r.code != 200 || !h.OK || h.Service != "polaclip-relay" || h.Protocol != 3 || h.Profile != tc.profile || h.Rooms != tc.rooms ||
-			h.Ts != tc.env.clk.Now().Unix() || h.ServerTs != h.Ts || len(h.Features) != 11 {
+			h.Ts != tc.env.clk.Now().Unix() || h.ServerTs != h.Ts || len(h.Features) != len(healthFeatures) {
 			t.Fatalf("%s health: %s", tc.name, r.body)
 		}
 		want := vf.Cases.Limits.Profiles[tc.profile]

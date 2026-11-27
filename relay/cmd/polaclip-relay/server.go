@@ -27,8 +27,10 @@ type server struct {
 
 	mu          sync.Mutex
 	rooms       map[string]*room
-	ipRooms     map[string][]time.Time // rooms_per_ip_hour (accepted signed room/init)
-	ipCommits   map[string][]time.Time // §7.1 per-IP commit limiter
+	pairCodes   map[string]*pairCodeEntry // normalized 8-char short code -> pair_uri (memory only, ≤120 s)
+	ipRooms     map[string][]time.Time    // rooms_per_ip_hour (accepted signed room/init)
+	ipCommits   map[string][]time.Time    // §7.1 per-IP commit limiter
+	ipCodes     map[string][]time.Time    // per-IP short-code lookup limiter
 	globalBytes int64
 	dirty       bool // lastActive changed since last persist
 	closed      bool
@@ -46,7 +48,8 @@ func randB64u(n int) string {
 
 func newServer(cfg Config, now func() time.Time) (*server, error) {
 	s := &server{cfg: cfg, now: now, bootID: randB64u(6), instanceID: randB64u(8), nonces: v3proto.NewNonceCache(),
-		rooms: map[string]*room{}, ipRooms: map[string][]time.Time{}, ipCommits: map[string][]time.Time{}}
+		rooms: map[string]*room{}, pairCodes: map[string]*pairCodeEntry{},
+		ipRooms: map[string][]time.Time{}, ipCommits: map[string][]time.Time{}, ipCodes: map[string][]time.Time{}}
 	if err := s.loadState(); err != nil {
 		return nil, err
 	}
@@ -148,6 +151,14 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, adminOnly bool) {
 		s.handleHealth(w)
 		return
 	}
+	if strings.HasPrefix(path, "/api/pair/code/") {
+		if r.Method != http.MethodGet {
+			writeErr(w, 405, "method")
+			return
+		}
+		s.handlePairCodeLookup(w, r, strings.TrimPrefix(path, "/api/pair/code/"))
+		return
+	}
 	parts := strings.Split(path, "/")
 	// "", "r", room, "api", rest...
 	if len(parts) < 5 || parts[0] != "" || parts[1] != "r" || parts[3] != "api" || !v3proto.IsHex32(parts[2]) {
@@ -165,6 +176,8 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, adminOnly bool) {
 		s.handleDevices(rq)
 	case route == "devices/enroll" && m == "POST":
 		s.handleEnroll(rq)
+	case route == "devices/member-enroll" && m == "POST":
+		s.handleMemberEnroll(rq)
 	case route == "devices/kick" && m == "POST":
 		s.handleKick(rq)
 	case route == "devices/leave" && m == "POST":
@@ -189,8 +202,12 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, adminOnly bool) {
 		s.handleEvents(rq)
 	case route == "pair/slots" && m == "POST":
 		s.handleSlotOpen(rq)
+	case route == "pair/member/slots" && m == "POST":
+		s.handleMemberSlotOpen(rq)
 	case len(rest) == 3 && rest[0] == "pair" && rest[1] == "slots" && m == "DELETE":
 		s.handleSlotClose(rq, rest[2])
+	case len(rest) == 4 && rest[0] == "pair" && rest[1] == "member" && rest[2] == "slots" && m == "DELETE":
+		s.handleMemberSlotClose(rq, rest[3])
 	case len(rest) == 3 && rest[0] == "pair" && rest[1] != "slots":
 		s.handlePair(rq, rest[1], rest[2])
 	default:
@@ -210,7 +227,7 @@ type healthLimits struct {
 }
 
 var healthFeatures = []string{"rooms", "e2ee_only", "hmac_auth", "device_registry", "key_epoch", "mailbox",
-	"pair_slot", "lan_hint", "target_device_id", "ephemeral", "quota"}
+	"pair_slot", "member_invite", "pair_code", "lan_hint", "target_device_id", "ephemeral", "quota"}
 
 func (s *server) handleHealth(w http.ResponseWriter) {
 	l := s.cfg.Limits

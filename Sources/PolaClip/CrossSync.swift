@@ -85,15 +85,20 @@ final class CrossSync: ObservableObject {
         var fetchedAt = Date.distantPast
     }
 
-    /// Owner pairing window UI state (§7.1).
+    /// Pairing window UI state (§7.1, owner or inviting member).
     struct PairingWindowUI: Equatable {
         var open = false
         var expiresAt: Date?
         var inviteURI = ""
+        /// Ephemeral 8-char short code (`XXXX-XXXX`) returned by the relay (120 s TTL, memory only).
+        var shortCode = ""
+        /// Human-ready code to type on another computer: `7K3M-9X2Q` for default relay,
+        /// `relay.example.com#7K3M-9X2Q` for custom self-hosted relay, or LAN/Tailscale host when LAN-only.
+        var shareCodeDisplay = ""
         var pending: [String] = []
         var remainingAttempts = V3.sasAttempts
         var message: String?
-        /// §7.3: a matched SAS awaits the owner's explicit allow / deny.
+        /// §7.3: a matched SAS awaits explicit allow / deny.
         struct SASConfirm: Equatable { var sessionID: String; var deviceName: String }
         var sasConfirm: SASConfirm?
     }
@@ -704,7 +709,7 @@ final class CrossSync: ObservableObject {
                 return false
             }
         case "pair":
-            if g.isOwner, let o { await handleRelayPair(o, endpoint: ep) }
+            if let o { await handleRelayPair(o, endpoint: ep) }
         default: break
         }
         return true
@@ -887,6 +892,10 @@ final class CrossSync: ObservableObject {
                   V3.equal(proof, V3.leaveProof(wrapKey: wrap, roomID: g.roomID, deviceID: member.deviceID, epoch: e.keyEpoch))
             else { return }
             memberLeft(member.deviceID)
+            return
+        }
+        if h.kind == "member_added" {
+            handleMemberAdded(raw)
             return
         }
         relayReportedLeft.remove(e.senderDeviceID)
@@ -1621,8 +1630,13 @@ final class CrossSync: ObservableObject {
     // MARK: Owner: pairing window (§7.1, §8)
 
     func openPairingWindow() async {
-        guard let g = group, g.isOwner else { return }
-        if let l = relayLimits, l.maxDevices > 0, !g.relay.isEmpty, g.activeMembers.count + 1 >= l.maxDevices {
+        guard let g = group else { return }
+        if !g.isOwner && (g.relay.isEmpty || g.relayClosed) {
+            let ownerName = g.name(of: g.ownerDeviceID) ?? "组主机"
+            pairingWindow.message = "当前是纯局域网组，请在组主机（\(ownerName)）上点击「添加新设备」"
+            return
+        }
+        if let l = relayLimits, l.maxDevices > 0, !g.relay.isEmpty, g.roster.count >= l.maxDevices {
             pairingWindow.message = Self.quotaMessage("max_devices_per_room", limits: l)
             return
         }
@@ -1630,29 +1644,56 @@ final class CrossSync: ObservableObject {
         let w = V3PairWindow(inviteToken: invite)
         let exp = Int64(w.expiresAt.timeIntervalSince1970)
         var uri = ""
+        var shortCode = ""
         if !g.relay.isEmpty && !g.relayClosed, let ep = relayEndpoint(g) {
-            let body = Data("{\"sid\":\"\(V3.b64u(sid))\",\"slot_token_hash\":\"\(V3.slotTokenHash(V3.slotToken(inviteToken: invite)))\",\"expires_in\":\(V3.pairWindowSeconds)}".utf8)
-            let r = try? await ep.call("POST", "pair/slots", body: body, owner: true)
+            let candidateURI = V3.PairURI(via: .relay, relay: g.relay, room: g.roomID, sid: sid, inviteToken: invite, exp: exp, name: Self.clean(deviceName)).string
+            let body = Data("{\"sid\":\"\(V3.b64u(sid))\",\"slot_token_hash\":\"\(V3.slotTokenHash(V3.slotToken(inviteToken: invite)))\",\"expires_in\":\(V3.pairWindowSeconds),\"pair_uri\":\(V3.jsonString(candidateURI))}".utf8)
+            let slotPath = g.isOwner ? "pair/slots" : "pair/member/slots"
+            let r = try? await ep.call("POST", slotPath, body: body, owner: g.isOwner)
             if r?.status == 201 {
-                uri = V3.PairURI(via: .relay, relay: g.relay, room: g.roomID, sid: sid, inviteToken: invite, exp: exp, name: Self.clean(deviceName)).string
+                uri = candidateURI
+                if let respBody = r?.body, let obj = V3.parseObject(respBody), let sc = obj["short_code"] as? String {
+                    shortCode = sc
+                }
             } else if r?.isQuota == true {
                 pairingWindow.message = Self.quotaMessage(r?.quotaLimit ?? "", limits: relayLimits)
                 return
+            } else if !g.isOwner && (r?.status == 404 || r?.status == 403) {
+                pairingWindow.message = "当前中继版本尚不支持成员直接邀请，请升级中继或在组主机上添加设备"
+                return
             } else {
-                logDiag("pair/slots → \(r?.status ?? 0)")
+                logDiag("\(slotPath) → \(r?.status ?? 0)")
             }
         }
-        if uri.isEmpty, !lanListenURL.isEmpty {
+        if uri.isEmpty, g.isOwner, !lanListenURL.isEmpty {
             uri = V3.PairURI(via: .lan, hub: lanListenURL, sid: sid, inviteToken: invite, exp: exp, name: Self.clean(deviceName)).string
+        }
+        guard !uri.isEmpty || (g.isOwner && !lanListenURL.isEmpty) else {
+            pairingWindow.message = "无法打开配对窗口，请检查网络连接"
+            return
+        }
+        var shareDisplay = ""
+        if !shortCode.isEmpty {
+            let normRelay = V3.normalizeBase(g.relay) ?? g.relay
+            let normDefault = V3.normalizeBase(RelayConfig.defaultRelayURL) ?? RelayConfig.defaultRelayURL
+            if normRelay == normDefault {
+                shareDisplay = shortCode
+            } else {
+                let host = URL(string: g.relay)?.host ?? g.relay
+                shareDisplay = "\(host)#\(shortCode)"
+            }
+        } else if !lanListenURL.isEmpty {
+            shareDisplay = URL(string: lanListenURL)?.host ?? lanListenURL
         }
         relayWaits.removeAll()
         deliveredGrantSessions.removeAll()
         pendingSlotDeleteTask?.cancel()
         pendingSlotDeleteTask = nil
         pairBox.open(w, sid: V3.b64u(sid))
-        pairingWindow = PairingWindowUI(open: true, expiresAt: w.expiresAt, inviteURI: uri, pending: [], remainingAttempts: V3.sasAttempts,
-                                        message: nil)
-        lanAdvertiser?.update(rt: lanDiscovery.ownTag, pairOpen: true)
+        pairingWindow = PairingWindowUI(open: true, expiresAt: w.expiresAt, inviteURI: uri,
+                                        shortCode: shortCode, shareCodeDisplay: shareDisplay,
+                                        pending: [], remainingAttempts: V3.sasAttempts, message: nil)
+        if g.isOwner { lanAdvertiser?.update(rt: lanDiscovery.ownTag, pairOpen: true) }
         pairTimer?.invalidate()
         pairTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -1675,15 +1716,19 @@ final class CrossSync: ObservableObject {
         pairTimer = nil
         pairingWindow.open = false
         pairingWindow.inviteURI = ""
+        pairingWindow.shortCode = ""
+        pairingWindow.shareCodeDisplay = ""
         pairingWindow.sasConfirm = nil
         if approvedSession == nil, pairingWindow.message?.hasPrefix("校验码一致") == true {
             pairingWindow.message = "配对窗口已关闭，请重新点击「添加新设备」"
         }
-        lanAdvertiser?.update(rt: lanDiscovery.ownTag, pairOpen: false)
+        if group?.isOwner == true { lanAdvertiser?.update(rt: lanDiscovery.ownTag, pairOpen: false) }
         pendingSlotDeleteTask?.cancel()
         pendingSlotDeleteTask = nil
         if let g = group, !g.relay.isEmpty, let ep = relayEndpoint(g) {
             let sid = pairBox.inviteSID
+            let closePath = g.isOwner ? "pair/slots/\(sid)" : "pair/member/slots/\(sid)"
+            let asOwner = g.isOwner
             // Answer parked relay waits; when a device was just approved, keep the
             // closed-for-commit slot alive briefly so an in-flight/reconnecting /wait
             // still receives the 200 grant before DELETE pair/slots/<sid>.
@@ -1700,7 +1745,7 @@ final class CrossSync: ObservableObject {
                     if !Task.isCancelled { try? await Task.sleep(nanoseconds: 2_000_000_000) }
                 }
                 if !Task.isCancelled, !sid.isEmpty, self.pairBox.inviteSID == sid {
-                    _ = try? await ep.call("DELETE", "pair/slots/\(sid)", owner: true)
+                    _ = try? await ep.call("DELETE", closePath, owner: asOwner)
                 }
             }
         }
@@ -1764,14 +1809,15 @@ final class CrossSync: ObservableObject {
     }
 
     private func enroll(sessionID: String) async -> Bool {
-        guard var g = group, g.isOwner else { return false }
+        guard var g = group else { return false }
         guard let s = pairBox.read({ $0?.sessions[sessionID] }) else { return false }
         let id = V3.randomHex32(), secret = V3.random(32)
         let created = ISO8601DateFormatter().string(from: Date())
         if !g.relay.isEmpty && !g.relayClosed, let ep = relayEndpoint(g),
            let dk = try? V3.deviceKeys(roomID: g.roomID, deviceID: id, deviceSecret: secret) {
             let body = Data("{\"device_id\":\"\(id)\",\"relay_auth_key\":\"\(V3.b64u(dk.relayAuth))\",\"created_at\":\"\(created)\"}".utf8)
-            let r = try? await ep.call("POST", "devices/enroll", body: body, owner: true)
+            let enrollPath = g.isOwner ? "devices/enroll" : "devices/member-enroll"
+            let r = try? await ep.call("POST", enrollPath, body: body, owner: g.isOwner)
             guard r?.status == 201 else {
                 pairBox.with { $0?.deny(sessionID: sessionID) }
                 pairingWindow.message = r?.isQuota == true ? Self.quotaMessage("max_devices_per_room", limits: relayLimits)
@@ -1779,11 +1825,13 @@ final class CrossSync: ObservableObject {
                 return false
             }
         }
-        g.members.append(V3MemberRecord(deviceID: id, name: s.name, platform: s.platform, deviceSecret: secret, createdAt: created))
+        if g.isOwner {
+            g.members.append(V3MemberRecord(deviceID: id, name: s.name, platform: s.platform, deviceSecret: secret, createdAt: created))
+        }
         g.roster.append(V3.RosterEntry(deviceID: id, name: s.name, platform: s.platform, role: "member"))
         g.rosterRev += 1
-        // §6.3-4 roster to every other member (relay requires full coverage).
-        let msgs = mailboxBatch(g, kind: "roster", groupSecret: nil, includeOwner: false)
+        // §6.3-4 roster to every other member (owner only — members don't hold per-member wrap keys).
+        let msgs = g.isOwner ? mailboxBatch(g, kind: "roster", groupSecret: nil, includeOwner: false) : []
         group = g
         // Audit #8: the new member is enrolled only once the state is durable.
         guard persist() else {
@@ -1791,16 +1839,18 @@ final class CrossSync: ObservableObject {
             logDiag("enroll persist failed")
             return false
         }
-        storeHubMailbox(msgs)
-        if !g.relay.isEmpty && !g.relayClosed, let ep = relayEndpoint(g), !msgs.isEmpty {
-            let body = Data("{\"messages\":[\(msgs.map(\.json).joined(separator: ","))]}".utf8)
-            let r = try? await ep.call("POST", "mailbox", body: body, owner: true)
-            if r?.status != 200 { logDiag("roster mailbox → \(r?.status ?? 0) \(r?.error ?? "")") }
+        if g.isOwner {
+            storeHubMailbox(msgs)
+            if !g.relay.isEmpty && !g.relayClosed, let ep = relayEndpoint(g), !msgs.isEmpty {
+                let body = Data("{\"messages\":[\(msgs.map(\.json).joined(separator: ","))]}".utf8)
+                let r = try? await ep.call("POST", "mailbox", body: body, owner: true)
+                if r?.status != 200 { logDiag("roster mailbox → \(r?.status ?? 0) \(r?.error ?? "")") }
+            }
+            hub?.update(context: hubContext(group!)!)
+            hub?.notifyMailbox(deviceIDs: msgs.map(\.deviceID), epoch: g.epoch, rosterRev: g.rosterRev)
         }
-        hub?.update(context: hubContext(group!)!)
-        hub?.notifyMailbox(deviceIDs: msgs.map(\.deviceID), epoch: g.epoch, rosterRev: g.rosterRev)
-        let grant = V3.Grant(roomID: g.roomID, relay: g.relay, hub: lanListenURL, deviceID: id, deviceSecret: secret, keyEpoch: g.epoch,
-                             rosterRev: g.rosterRev, groupSecret: g.groupSecret, roster: g.roster, ownerDeviceID: g.deviceID,
+        let grant = V3.Grant(roomID: g.roomID, relay: g.relay, hub: g.isOwner ? lanListenURL : g.hub, deviceID: id, deviceSecret: secret, keyEpoch: g.epoch,
+                             rosterRev: g.rosterRev, groupSecret: g.groupSecret, roster: g.roster, ownerDeviceID: g.ownerDeviceID,
                              issuedAt: clock.now())
         let attached = pairBox.with { w -> Bool in
             guard w != nil else { return false }
@@ -1808,9 +1858,53 @@ final class CrossSync: ObservableObject {
         }
         guard attached else { return false }
         if let ep = relayEndpoint(g) { await flushRelayWaits(ep) }
+        if !g.isOwner && !g.relay.isEmpty && !g.relayClosed {
+            let announce = Data("{\"v\":3,\"device_id\":\(V3.jsonString(id)),\"name\":\(V3.jsonString(s.name)),\"platform\":\(V3.jsonString(s.platform)),\"device_secret\":\(V3.jsonString(V3.b64u(secret))),\"created_at\":\(V3.jsonString(created))}".utf8)
+            _ = await send(kind: "member_added", mime: nil, raw: announce, target: nil, ttl: 300)
+        }
         lastActionMessage = "已添加 \(s.name)"
         rebuildOnline()
         return true
+    }
+
+    private func handleMemberAdded(_ raw: Data) {
+        guard var g = group,
+              let obj = V3.parseObject(raw), V3.int(obj["v"]) == 3,
+              let id = obj["device_id"] as? String, V3.isHex32(id),
+              !g.revoked.contains(id), id != g.deviceID,
+              let nameRaw = obj["name"] as? String, !nameRaw.isEmpty,
+              let platform = obj["platform"] as? String, !platform.isEmpty,
+              let secretStr = obj["device_secret"] as? String,
+              let secret = V3.b64uDecode(secretStr, length: 32)
+        else { return }
+        let name = Self.clean(nameRaw)
+        let created = (obj["created_at"] as? String) ?? ISO8601DateFormatter().string(from: Date())
+        let alreadyInRoster = g.roster.contains { $0.deviceID == id }
+        let alreadyInMembers = g.members.contains { $0.deviceID == id }
+        if alreadyInRoster && (!g.isOwner || alreadyInMembers) { return }
+        if !alreadyInRoster {
+            g.roster.append(V3.RosterEntry(deviceID: id, name: name, platform: platform, role: "member"))
+            g.rosterRev += 1
+        }
+        if g.isOwner && !alreadyInMembers {
+            g.members.append(V3MemberRecord(deviceID: id, name: name, platform: platform, deviceSecret: secret, createdAt: created))
+        }
+        group = g
+        guard persist() else { logDiag("member_added persist failed"); return }
+        if g.isOwner {
+            let msgs = mailboxBatch(g, kind: "roster", groupSecret: nil, includeOwner: false)
+            storeHubMailbox(msgs)
+            if let ctx = hubContext(g) { hub?.update(context: ctx) }
+            hub?.notifyMailbox(deviceIDs: msgs.map(\.deviceID), epoch: g.epoch, rosterRev: g.rosterRev)
+            if !g.relay.isEmpty && !g.relayClosed, let ep = relayEndpoint(g), !msgs.isEmpty {
+                let body = Data("{\"messages\":[\(msgs.map(\.json).joined(separator: ","))]}".utf8)
+                Task { [weak self] in
+                    let r = try? await ep.call("POST", "mailbox", body: body, owner: true)
+                    if r?.status != 200 { self?.logDiag("member_added roster mailbox → \(r?.status ?? 0) \(r?.error ?? "")") }
+                }
+            }
+        }
+        rebuildOnline()
     }
 
     /// Mailbox messages for every non-revoked member (+ optionally the owner itself).
@@ -1886,8 +1980,95 @@ final class CrossSync: ObservableObject {
 
     private func respond(_ ep: V3Endpoint, sid: String, reqID: String, status: Int, body: Data) async {
         let b = Data("{\"req_id\":\(V3.jsonString(reqID)),\"status\":\(status),\"body\":".utf8) + body + Data("}".utf8)
-        let r = try? await ep.call("POST", "pair/\(sid)/respond", body: b, owner: true)
+        let r = try? await ep.call("POST", "pair/\(sid)/respond", body: b, owner: group?.isOwner == true)
         logDiag("pair respond \(status) → \(r?.status ?? 0) \(r?.error ?? "")")
+    }
+
+    // MARK: Smart join parser & 8-char short code resolver (all topologies)
+
+    enum SmartJoinTarget: Equatable {
+        case v3URI(String)
+        case shortCode(relayBase: String, code: String)
+        case lanHost(baseURL: String, displayName: String)
+        case legacy
+        case invalid
+    }
+
+    nonisolated static func normalizeShortPairCode(_ raw: String) -> String? {
+        let cleaned = raw.uppercased().filter { $0 != "-" && $0 != " " && $0 != "_" }
+        guard cleaned.count == 8, cleaned.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        return cleaned
+    }
+
+    /// Parses any join input across all 4 topologies:
+    /// 1) Full `polaclip://v3/pair?...` link
+    /// 2) Bare 8-char short code `7K3M-9X2Q` (resolved against `defaultRelay`)
+    /// 3) Self-hosted `relay.example.com#7K3M-9X2Q` or `https://relay.example.com#7K3M-9X2Q`
+    /// 4) Direct LAN / Tailscale host (`macmini-m4`, `100.64.x.y`, `192.168.1.20`, `http://192.168.1.20:8766`)
+    nonisolated static func parseSmartJoin(_ rawInput: String, defaultRelay: String) -> SmartJoinTarget {
+        let raw = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return .invalid }
+        let lower = raw.lowercased()
+        if lower.hasPrefix("polaclip://") || lower.hasPrefix("clipline://") {
+            switch checkPairingLink(raw) {
+            case .v3: return .v3URI(raw)
+            case .legacy: return .legacy
+            case .invalid: return .invalid
+            }
+        }
+        // host#CODE (self-hosted relay or custom endpoint + 8-char short code)
+        if let hashIdx = raw.firstIndex(of: "#") {
+            let hostPart = String(raw[..<hashIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let codePart = String(raw[raw.index(after: hashIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let code = normalizeShortPairCode(codePart), !hostPart.isEmpty else { return .invalid }
+            let base: String
+            if hostPart.lowercased().hasPrefix("http://") || hostPart.lowercased().hasPrefix("https://") {
+                base = V3.normalizeBase(hostPart) ?? hostPart
+            } else {
+                base = V3.normalizeBase("https://\(hostPart)") ?? "https://\(hostPart)"
+            }
+            return .shortCode(relayBase: base, code: code)
+        }
+        // Bare 8-char short code (e.g. 7K3M-9X2Q or 7K3M9X2Q)
+        if !raw.contains("."), !raw.contains(":"), !raw.contains("/"),
+           let code = normalizeShortPairCode(raw), !defaultRelay.isEmpty {
+            let base = V3.normalizeBase(defaultRelay) ?? defaultRelay
+            return .shortCode(relayBase: base, code: code)
+        }
+        // Direct LAN / Tailscale host or explicit http://...:8766 URL
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            guard let norm = V3.normalizeBase(raw), let host = URL(string: norm)?.host, !host.isEmpty else { return .invalid }
+            return .lanHost(baseURL: norm, displayName: host)
+        }
+        if !raw.contains(" "), !raw.contains("/") {
+            let withPort = raw.contains(":") ? "http://\(raw)" : "http://\(raw):8766"
+            if let norm = V3.normalizeBase(withPort), let host = URL(string: norm)?.host, !host.isEmpty {
+                return .lanHost(baseURL: norm, displayName: host)
+            }
+        }
+        return .invalid
+    }
+
+    func resolvePairCode(base: String, code: String) async -> Result<String, Error> {
+        guard let normBase = V3.normalizeBase(base),
+              let url = URL(string: "\(normBase)/api/pair/code/\(code)") else {
+            return .failure(NSError(domain: "PolaClip.PairCode", code: 400, userInfo: [NSLocalizedDescriptionKey: "中继地址格式不正确"]))
+        }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.httpMethod = "GET"
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 429 {
+                return .failure(NSError(domain: "PolaClip.PairCode", code: 429, userInfo: [NSLocalizedDescriptionKey: "尝试过于频繁，请 1 分钟后再试"]))
+            }
+            guard status == 200, let obj = V3.parseObject(data), let uri = obj["pair_uri"] as? String else {
+                return .failure(NSError(domain: "PolaClip.PairCode", code: status, userInfo: [NSLocalizedDescriptionKey: "短码无效或已过期，请在邀请设备上确认 8 位短码"]))
+            }
+            return .success(uri)
+        } catch {
+            return .failure(NSError(domain: "PolaClip.PairCode", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法连接到 \(URL(string: normBase)?.host ?? normBase)：\(error.localizedDescription)"]))
+        }
     }
 
     // MARK: Owner: kick / epoch rotation (§6.4, §6.6)

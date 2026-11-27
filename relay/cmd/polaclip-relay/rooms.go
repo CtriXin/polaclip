@@ -182,7 +182,17 @@ type enrollBody struct {
 }
 
 func (s *server) handleEnroll(q *req) {
-	if !s.authenticate(q, authOpts{owner: true, maxBody: maxSmallBody}) {
+	s.enrollDevice(q, true)
+}
+
+// handleMemberEnroll lets any active non-revoked member enroll a newly paired device
+// even while the original room owner is offline.
+func (s *server) handleMemberEnroll(q *req) {
+	s.enrollDevice(q, false)
+}
+
+func (s *server) enrollDevice(q *req, ownerOnly bool) {
+	if !s.authenticate(q, authOpts{owner: ownerOnly, maxBody: maxSmallBody}) {
 		return
 	}
 	var b enrollBody
@@ -219,7 +229,7 @@ func (s *server) handleEnroll(q *req) {
 		return
 	}
 	rm.broadcastDevicesLocked("")
-	writeJSON(q.w, 201, map[string]any{"device_id": b.DeviceID, "role": "member", "epoch": rm.epoch})
+	writeJSON(q.w, 201, map[string]any{"device_id": b.DeviceID, "role": "member", "epoch": rm.epoch, "invited_by": q.dev})
 }
 
 // ---------------------------------------------------------------- rekey batches (§6.4, §6.5)

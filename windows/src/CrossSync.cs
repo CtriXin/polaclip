@@ -41,16 +41,30 @@ namespace PolaClip
         public DateTime FetchedAt = DateTime.MinValue;
     }
 
-    /// Owner pairing window UI state (§7.1).
+    /// Pairing window UI state (§7.1, owner or enrolled member via relay).
     sealed class PairingWindowUI
     {
         public bool Open;
         public DateTime ExpiresAt;
         public string InviteUri = "";
+        public string ShortCode = "";
+        public string ShareCodeDisplay = "";
         public List<string> Pending = new List<string>();
         public int RemainingAttempts = V3.SasAttempts;
         public string Message;
         public int SecondsLeft { get { return Open ? Math.Max(0, (int)Math.Ceiling((ExpiresAt - DateTime.UtcNow).TotalSeconds)) : 0; } }
+    }
+
+    enum SmartJoinKind { V3Uri, ShortCode, LanHost, Legacy, Invalid }
+
+    sealed class SmartJoinTarget
+    {
+        public SmartJoinKind Kind;
+        public string Uri = "";
+        public string RelayBase = "";
+        public string Code = "";
+        public string LanBase = "";
+        public string DisplayName = "";
     }
 
     enum SendResult { Sent, Staged, Quota, TooLarge, Stale, Failed, Skipped }
@@ -837,7 +851,7 @@ namespace PolaClip
                         return false;
                     }
                 case "pair":
-                    if (g.IsOwner && o != null) HandleRelayPair(o, ep);
+                    if (o != null) HandleRelayPair(o, ep);
                     break;
             }
             return true;
@@ -1048,6 +1062,11 @@ namespace PolaClip
             {
                 if (g.IsOwner && e.TargetDeviceId == g.DeviceId && e.TtlSeconds == 60)
                     HandleLeave(g, e, raw);
+                return;
+            }
+            if (h.Kind == "member_added")
+            {
+                HandleMemberAdded(raw);
                 return;
             }
             bool clearedLeft;
@@ -1731,13 +1750,20 @@ namespace PolaClip
 
         // ------------------------------------------------------------------ owner: pairing window (§7.1, §8)
 
-        /// Opens the 120 s window. Returns false (with PairingWindow.Message) when it cannot.
+        /// Opens the 120 s window (owner, or any enrolled member on a relay-backed group).
+        /// Returns false (with PairingWindow.Message) when it cannot.
         public bool OpenPairingWindow()
         {
             var g = Group;
-            if (g == null || !g.IsOwner) return false;
+            if (g == null) return false;
+            if (!g.IsOwner && (g.Relay.Length == 0 || g.RelayClosed))
+            {
+                PairingWindow.Message = "纯局域网同步组仅支持由组主机添加新设备";
+                Notify();
+                return false;
+            }
             var l = Limits;
-            if (l != null && l.MaxDevices > 0 && g.Relay.Length > 0 && g.ActiveMembers.Count + 1 >= l.MaxDevices)
+            if (l != null && l.MaxDevices > 0 && g.Relay.Length > 0 && g.Roster.Count >= l.MaxDevices)
             {
                 PairingWindow.Message = QuotaMessage("max_devices_per_room", l);
                 Notify();
@@ -1747,26 +1773,79 @@ namespace PolaClip
             var w = new V3PairWindow(invite, DateTime.UtcNow);
             long exp = (long)(w.ExpiresAt - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
             string uri = "";
+            string shortCode = "";
+            string shareCodeDisplay = "";
             string name = V3Names.Clean(DeviceName, "Windows");
             if (g.Relay.Length > 0 && !g.RelayClosed)
             {
                 var ep = RelayEndpoint(g);
-                byte[] body = V3.Utf8("{\"sid\":\"" + V3.B64u(sid) + "\",\"slot_token_hash\":\"" + V3.SlotTokenHash(V3.SlotToken(invite)) + "\",\"expires_in\":" + V3.PairWindowSeconds + "}");
+                string relayUri = new V3.PairUri { Via = "relay", Relay = g.Relay, Room = g.RoomId, Sid = sid, InviteToken = invite, Exp = exp, Name = name }.ToString();
+                byte[] body = V3.Utf8("{\"sid\":\"" + V3.B64u(sid) + "\",\"slot_token_hash\":\"" + V3.SlotTokenHash(V3.SlotToken(invite)) + "\",\"expires_in\":" + V3.PairWindowSeconds + ",\"pair_uri\":" + V3.JsonString(relayUri) + "}");
                 try
                 {
-                    var r = ep.Call("POST", "pair/slots", body, true);
+                    var r = ep.Call("POST", g.IsOwner ? "pair/slots" : "pair/member/slots", body, g.IsOwner);
                     if (r.Status == 201)
-                        uri = new V3.PairUri { Via = "relay", Relay = g.Relay, Room = g.RoomId, Sid = sid, InviteToken = invite, Exp = exp, Name = name }.ToString();
+                    {
+                        uri = relayUri;
+                        shortCode = V3.StrOf(r.Json, "short_code") ?? "";
+                        if (shortCode.Length > 0)
+                        {
+                            string defNorm = V3.NormalizeBase(RelayConfig.DefaultRelayUrl ?? "") ?? "";
+                            string curNorm = V3.NormalizeBase(g.Relay) ?? g.Relay;
+                            if (defNorm.Length > 0 && string.Equals(curNorm, defNorm, StringComparison.OrdinalIgnoreCase))
+                            {
+                                shareCodeDisplay = shortCode;
+                            }
+                            else
+                            {
+                                string hostLabel = V3.HostOf(curNorm) ?? curNorm;
+                                Uri parsed;
+                                if (Uri.TryCreate(curNorm, UriKind.Absolute, out parsed) && !parsed.IsDefaultPort && parsed.Port > 0)
+                                    hostLabel = parsed.Host + ":" + parsed.Port;
+                                shareCodeDisplay = hostLabel + "#" + shortCode;
+                            }
+                        }
+                    }
                     else if (r.IsQuota) { PairingWindow.Message = QuotaMessage(r.QuotaLimit ?? "", Limits); Notify(); return false; }
-                    else LogDiag("pair/slots → " + r.Status);
+                    else
+                    {
+                        LogDiag((g.IsOwner ? "pair/slots" : "pair/member/slots") + " → " + r.Status);
+                        if (!g.IsOwner)
+                        {
+                            PairingWindow.Message = r.Status == 404
+                                ? "当前中继版本暂不支持组员邀请，请升级中继或在组主机上添加设备"
+                                : "打开成员配对窗口失败（中继 HTTP " + r.Status + "）";
+                            Notify();
+                            return false;
+                        }
+                    }
                 }
-                catch (Exception e) { LogDiag("pair/slots failed: " + e.Message); CrossNetworkUnavailable = true; }
+                catch (Exception e)
+                {
+                    LogDiag("pair/slots failed: " + e.Message);
+                    CrossNetworkUnavailable = true;
+                    if (!g.IsOwner)
+                    {
+                        PairingWindow.Message = "无法连接中继服务器，暂时无法发起邀请";
+                        Notify();
+                        return false;
+                    }
+                }
             }
-            if (uri.Length == 0 && LanListenUrl.Length > 0)
+            if (uri.Length == 0 && g.IsOwner && LanListenUrl.Length > 0)
+            {
                 uri = new V3.PairUri { Via = "lan", Hub = LanListenUrl, Sid = sid, InviteToken = invite, Exp = exp, Name = name }.ToString();
+                shareCodeDisplay = LanListenUrl;
+            }
+            if (uri.Length == 0 && !g.IsOwner)
+            {
+                PairingWindow.Message = "未能生成配对链接，请确认中继连接正常";
+                Notify();
+                return false;
+            }
             lock (gate) { relayWaits.Clear(); deliveredGrantSessions.Clear(); }
             pairBox.Open(w, V3.B64u(sid));
-            PairingWindow = new PairingWindowUI { Open = true, ExpiresAt = w.ExpiresAt, InviteUri = uri, RemainingAttempts = V3.SasAttempts };
+            PairingWindow = new PairingWindowUI { Open = true, ExpiresAt = w.ExpiresAt, InviteUri = uri, ShortCode = shortCode, ShareCodeDisplay = shareCodeDisplay, RemainingAttempts = V3.SasAttempts };
             lock (gate)
             {
                 if (pairTimer != null) pairTimer.Dispose();
@@ -1807,11 +1886,14 @@ namespace PolaClip
             PendingSasConfirm = null;
             PairingWindow.Open = false;
             PairingWindow.InviteUri = "";
+            PairingWindow.ShortCode = "";
+            PairingWindow.ShareCodeDisplay = "";
             Notify();
             var g = Group;
             if ((!wasOpen && approvedSession == null) || g == null || g.Relay.Length == 0 || g.RelayClosed) return;
             var ep = RelayEndpoint(g);
             string sid = pairBox.InviteSid;
+            bool isOwner = g.IsOwner;
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 FlushRelayWaits(ep);   // answer any parked relay waits
@@ -1829,7 +1911,7 @@ namespace PolaClip
                     if (pairBox.InviteSid == sid) Thread.Sleep(2000);
                 }
                 if (sid.Length > 0 && pairBox.InviteSid == sid)
-                    try { ep.Call("DELETE", "pair/slots/" + sid, null, true); } catch (Exception) { }
+                    try { ep.Call("DELETE", (isOwner ? "pair/slots/" : "pair/member/slots/") + sid, null, isOwner); } catch (Exception) { }
             });
         }
 
@@ -1911,7 +1993,8 @@ namespace PolaClip
         bool Enroll(string sessionId)
         {
             var g = Group;
-            if (g == null || !g.IsOwner) return false;
+            if (g == null) return false;
+            if (!g.IsOwner && (g.Relay.Length == 0 || g.RelayClosed)) return false;
             var s = pairBox.Read(w => w == null ? null : w.Find(sessionId));
             if (s == null) return false;
             string id = V3.RandomHex32();
@@ -1922,7 +2005,7 @@ namespace PolaClip
                 var dk = V3.DeriveDeviceKeys(g.RoomId, id, secret);
                 byte[] body = V3.Utf8("{\"device_id\":\"" + id + "\",\"relay_auth_key\":\"" + V3.B64u(dk.RelayAuth) + "\",\"created_at\":\"" + created + "\"}");
                 V3Response r = null;
-                try { r = RelayEndpoint(g).Call("POST", "devices/enroll", body, true); } catch (Exception) { }
+                try { r = RelayEndpoint(g).Call("POST", g.IsOwner ? "devices/enroll" : "devices/member-enroll", body, g.IsOwner); } catch (Exception) { }
                 if (r == null || r.Status != 201)
                 {
                     pairBox.With(w => { if (w != null) w.Deny(sessionId); return 0; });
@@ -1931,18 +2014,22 @@ namespace PolaClip
                     return false;
                 }
             }
-            List<V3.MailboxMsg> msgs;
+            List<V3.MailboxMsg> msgs = new List<V3.MailboxMsg>();
             lock (gate)
             {
                 var gg = group;
                 if (gg == null) return false;
                 var next = gg.Clone();
-                next.Members.Add(new V3MemberRecord { DeviceId = id, Name = s.Name, Platform = s.Platform, DeviceSecret = secret, CreatedAt = created });
+                if (gg.IsOwner)
+                    next.Members.Add(new V3MemberRecord { DeviceId = id, Name = s.Name, Platform = s.Platform, DeviceSecret = secret, CreatedAt = created });
                 next.Roster.Add(new V3.RosterEntry { DeviceId = id, Name = s.Name, Platform = s.Platform, Role = "member" });
                 next.RosterRev += 1;
-                // §6.3-4 roster mailbox (relay requires full coverage); the new device also gets its roster in the grant.
-                msgs = MailboxBatch(next, "roster", null, false, null);   // relay requires every non-revoked device incl. the new one
-                StoreHubMailboxInto(next, msgs);
+                if (gg.IsOwner)
+                {
+                    // §6.3-4 roster mailbox (relay requires full coverage); the new device also gets its roster in the grant.
+                    msgs = MailboxBatch(next, "roster", null, false, null);   // relay requires every non-revoked device incl. the new one
+                    StoreHubMailboxInto(next, msgs);
+                }
                 // The new member's keys/roster are durable BEFORE the state goes
                 // live and before success is reported (Fable #8).
                 if (!PersistState(next))
@@ -1955,7 +2042,7 @@ namespace PolaClip
                 group = next;
                 g = next;
             }
-            if (g.Relay.Length > 0 && !g.RelayClosed && msgs.Count > 0)
+            if (g.IsOwner && g.Relay.Length > 0 && !g.RelayClosed && msgs.Count > 0)
             {
                 byte[] body = V3.Utf8("{\"messages\":[" + string.Join(",", msgs.Select(m => m.Json()).ToArray()) + "]}");
                 try
@@ -1966,18 +2053,94 @@ namespace PolaClip
                 catch (Exception e) { LogDiag("roster mailbox failed: " + e.Message); }
             }
             var h = hub;
-            if (h != null) { h.Update(HubContext(Group)); h.NotifyMailbox(msgs.Select(m => m.DeviceId).ToList(), g.Epoch, g.RosterRev); }
+            if (g.IsOwner && h != null) { h.Update(HubContext(Group)); h.NotifyMailbox(msgs.Select(m => m.DeviceId).ToList(), g.Epoch, g.RosterRev); }
             var grant = new V3.Grant
             {
-                RoomId = g.RoomId, Relay = g.Relay, Hub = LanListenUrl, DeviceId = id, DeviceSecret = secret, KeyEpoch = g.Epoch,
-                RosterRev = g.RosterRev, GroupSecret = g.GroupSecret, Roster = g.Roster, OwnerDeviceId = g.DeviceId, IssuedAt = clock.Now()
+                RoomId = g.RoomId, Relay = g.Relay, Hub = g.IsOwner ? LanListenUrl : g.Hub, DeviceId = id, DeviceSecret = secret, KeyEpoch = g.Epoch,
+                RosterRev = g.RosterRev, GroupSecret = g.GroupSecret, Roster = g.Roster, OwnerDeviceId = g.OwnerDeviceId, IssuedAt = clock.Now()
             };
             bool attached = pairBox.With(w => w != null && w.AttachGrant(sessionId, grant));
             if (!attached) return false;
             if (g.Relay.Length > 0) FlushRelayWaits(RelayEndpoint(g));
+            if (!g.IsOwner && g.Relay.Length > 0 && !g.RelayClosed)
+            {
+                byte[] announce = V3.Utf8("{\"v\":3,\"device_id\":" + V3.JsonString(id) + ",\"name\":" + V3.JsonString(s.Name) +
+                    ",\"platform\":" + V3.JsonString(s.Platform) + ",\"device_secret\":" + V3.JsonString(V3.B64u(secret)) +
+                    ",\"created_at\":" + V3.JsonString(created) + "}");
+                var env = new V3.Envelope
+                {
+                    RoomId = g.RoomId, KeyEpoch = g.Epoch, SenderDeviceId = g.DeviceId, InstanceId = instanceId,
+                    Ts = clock.Now(), MetaKind = "text", Ephemeral = true, TtlSeconds = 300, TargetDeviceId = ""
+                };
+                lock (gate) env.Seq = ++seq;
+                env.Seal(g.GroupKeys().Content, V3.Random(12), V3.BuildInner("member_added", null, announce, 0));
+                PostControlEnvelope(env, RelayEndpoint(g));
+            }
             Message("已添加 " + s.Name);
             RebuildOnline();
             return true;
+        }
+
+        void HandleMemberAdded(byte[] raw)
+        {
+            var payload = V3.ParseObject(raw);
+            if (payload == null || V3.Int(V3.Get(payload, "v")) != 3) return;
+            string id = V3.StrOf(payload, "device_id");
+            string nameRaw = V3.StrOf(payload, "name");
+            string platform = V3.StrOf(payload, "platform");
+            byte[] secret = V3.B64uDecode(V3.StrOf(payload, "device_secret"), 32);
+            if (!V3.IsHex32(id) || string.IsNullOrEmpty(nameRaw) || string.IsNullOrEmpty(platform) || secret == null) return;
+            string name = V3Names.Clean(nameRaw, "Device");
+            string created = V3.StrOf(payload, "created_at") ?? DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+            List<V3.MailboxMsg> msgs = new List<V3.MailboxMsg>();
+            V3GroupState updated = null;
+            lock (gate)
+            {
+                var gg = group;
+                if (gg == null || gg.Revoked.Contains(id) || id == gg.DeviceId) return;
+                bool inRoster = gg.Roster.Any(r => r.DeviceId == id);
+                bool inMembers = gg.Members.Any(m => m.DeviceId == id);
+                if (inRoster && (!gg.IsOwner || inMembers)) return;
+                var next = gg.Clone();
+                if (!inRoster)
+                {
+                    next.Roster.Add(new V3.RosterEntry { DeviceId = id, Name = name, Platform = platform, Role = "member" });
+                    next.RosterRev += 1;
+                }
+                if (next.IsOwner && !inMembers)
+                {
+                    next.Members.Add(new V3MemberRecord { DeviceId = id, Name = name, Platform = platform, DeviceSecret = secret, CreatedAt = created });
+                }
+                if (next.IsOwner)
+                {
+                    msgs = MailboxBatch(next, "roster", null, false, null);
+                    StoreHubMailboxInto(next, msgs);
+                }
+                if (!PersistState(next)) { LogDiag("member_added persist failed"); return; }
+                group = next;
+                updated = next;
+            }
+            if (updated != null && updated.IsOwner)
+            {
+                var h = hub;
+                if (h != null) { h.Update(HubContext(updated)); h.NotifyMailbox(msgs.Select(m => m.DeviceId).ToList(), updated.Epoch, updated.RosterRev); }
+                if (updated.Relay.Length > 0 && !updated.RelayClosed && msgs.Count > 0)
+                {
+                    var gSnap = updated;
+                    var mSnap = msgs;
+                    ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        byte[] body = V3.Utf8("{\"messages\":[" + string.Join(",", mSnap.Select(m => m.Json()).ToArray()) + "]}");
+                        try
+                        {
+                            var r = RelayEndpoint(gSnap).Call("POST", "mailbox", body, true);
+                            if (r.Status != 200) LogDiag("member_added roster mailbox → " + r.Status + " " + r.Error);
+                        }
+                        catch (Exception e) { LogDiag("member_added roster mailbox failed: " + e.Message); }
+                    });
+                }
+            }
+            RebuildOnline();
         }
 
         /// Mailbox messages for every non-revoked member (+ optionally the owner itself).
@@ -2086,10 +2249,12 @@ namespace PolaClip
 
         void Respond(V3Endpoint ep, string sid, string reqId, int status, byte[] body)
         {
+            var g = Group;
+            bool isOwner = g != null && g.IsOwner;
             byte[] b = V3.Concat(V3.Utf8("{\"req_id\":" + V3.JsonString(reqId) + ",\"status\":" + status + ",\"body\":"), body ?? V3.Utf8("{}"), V3.Utf8("}"));
             try
             {
-                var r = ep.Call("POST", "pair/" + sid + "/respond", b, true);
+                var r = ep.Call("POST", "pair/" + sid + "/respond", b, isOwner);
                 LogDiag("pair respond " + status + " → " + r.Status + " " + r.Error);
             }
             catch (Exception e) { LogDiag("pair respond failed: " + e.Message); }
@@ -2225,6 +2390,104 @@ namespace PolaClip
         }
 
         public const string LegacyLinkMessage = "该配对码来自旧版本，请在主机上升级到 PolaClip v3 后重新打开「添加设备」";
+
+        /// Normalizes an 8-char Crockford-style short pairing code (strips '-', ' ', '_').
+        public static string NormalizeShortPairCode(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return null;
+            var sb = new StringBuilder(8);
+            string up = raw.Trim().ToUpperInvariant();
+            for (int i = 0; i < up.Length; i++)
+            {
+                char c = up[i];
+                if (c == '-' || c == ' ' || c == '_') continue;
+                if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')) sb.Append(c);
+                else return null;
+            }
+            return sb.Length == 8 ? sb.ToString() : null;
+        }
+
+        /// Parses any join input across all 4 topologies:
+        /// 1) Full polaclip://v3/pair?... link
+        /// 2) Bare 8-char short code (7K3M-9X2Q) resolved against defaultRelay
+        /// 3) Self-hosted relay.example.com#7K3M-9X2Q
+        /// 4) Direct LAN / Tailscale host (macmini-m4, 100.64.x.y, 192.168.1.20, http://...:8766)
+        public static SmartJoinTarget ParseSmartJoin(string rawInput, string defaultRelay)
+        {
+            string raw = (rawInput ?? "").Trim();
+            if (raw.Length == 0) return new SmartJoinTarget { Kind = SmartJoinKind.Invalid };
+            string lower = raw.ToLowerInvariant();
+            if (lower.StartsWith("polaclip://", StringComparison.Ordinal) || lower.StartsWith("clipline://", StringComparison.Ordinal))
+            {
+                V3.PairUri parsed;
+                string kind = CheckPairingLink(raw, out parsed);
+                if (kind == "v3") return new SmartJoinTarget { Kind = SmartJoinKind.V3Uri, Uri = raw };
+                if (kind == "legacy") return new SmartJoinTarget { Kind = SmartJoinKind.Legacy };
+                return new SmartJoinTarget { Kind = SmartJoinKind.Invalid };
+            }
+            int hashIdx = raw.IndexOf('#');
+            if (hashIdx >= 0)
+            {
+                string hostPart = raw.Substring(0, hashIdx).Trim();
+                string codePart = raw.Substring(hashIdx + 1).Trim();
+                string code = NormalizeShortPairCode(codePart);
+                if (code == null || hostPart.Length == 0) return new SmartJoinTarget { Kind = SmartJoinKind.Invalid };
+                string hl = hostPart.ToLowerInvariant();
+                string baseUrl = (hl.StartsWith("http://", StringComparison.Ordinal) || hl.StartsWith("https://", StringComparison.Ordinal))
+                    ? (V3.NormalizeBase(hostPart) ?? hostPart)
+                    : (V3.NormalizeBase("https://" + hostPart) ?? ("https://" + hostPart));
+                return new SmartJoinTarget { Kind = SmartJoinKind.ShortCode, RelayBase = baseUrl, Code = code };
+            }
+            if (raw.IndexOf('.') < 0 && raw.IndexOf(':') < 0 && raw.IndexOf('/') < 0)
+            {
+                string code = NormalizeShortPairCode(raw);
+                if (code != null && !string.IsNullOrEmpty(defaultRelay))
+                {
+                    string baseUrl = V3.NormalizeBase(defaultRelay) ?? defaultRelay;
+                    return new SmartJoinTarget { Kind = SmartJoinKind.ShortCode, RelayBase = baseUrl, Code = code };
+                }
+            }
+            if (lower.StartsWith("http://", StringComparison.Ordinal) || lower.StartsWith("https://", StringComparison.Ordinal))
+            {
+                string norm = V3.NormalizeBase(raw);
+                string host = norm == null ? null : V3.HostOf(norm);
+                if (norm != null && !string.IsNullOrEmpty(host))
+                    return new SmartJoinTarget { Kind = SmartJoinKind.LanHost, LanBase = norm, DisplayName = host };
+                return new SmartJoinTarget { Kind = SmartJoinKind.Invalid };
+            }
+            if (raw.IndexOf(' ') < 0 && raw.IndexOf('/') < 0)
+            {
+                string withPort = raw.IndexOf(':') >= 0 ? ("http://" + raw) : ("http://" + raw + ":" + DefaultHostPort);
+                string norm = V3.NormalizeBase(withPort);
+                string host = norm == null ? null : V3.HostOf(norm);
+                if (norm != null && !string.IsNullOrEmpty(host))
+                    return new SmartJoinTarget { Kind = SmartJoinKind.LanHost, LanBase = norm, DisplayName = host };
+            }
+            return new SmartJoinTarget { Kind = SmartJoinKind.Invalid };
+        }
+
+        /// Resolves an 8-char short pairing code against a relay (official or self-hosted).
+        public bool ResolvePairCode(string relayBase, string code, out string pairUri, out string err)
+        {
+            pairUri = null;
+            err = null;
+            string normBase = V3.NormalizeBase(relayBase);
+            if (normBase == null) { err = "中继地址格式不正确"; return false; }
+            try
+            {
+                var r = V3Http.Send("GET", normBase + "/api/pair/code/" + code, null, null, 10000);
+                if (r.Status == 429) { err = "尝试过于频繁，请 1 分钟后再试"; return false; }
+                string uri = r.Status == 200 ? V3.StrOf(r.Json, "pair_uri") : null;
+                if (string.IsNullOrEmpty(uri)) { err = "短码无效或已过期，请在邀请设备上确认 8 位短码"; return false; }
+                pairUri = uri;
+                return true;
+            }
+            catch (Exception e)
+            {
+                err = "无法连接到 " + (V3.HostOf(normBase) ?? normBase) + "：" + e.Message;
+                return false;
+            }
+        }
 
         /// Starts pairing (the caller MUST have shown the §8.2 confirmation). The
         /// SAS appears in JoinerSas; done(ok, message) fires on a background thread.

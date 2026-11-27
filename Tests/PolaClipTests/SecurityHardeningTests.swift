@@ -322,3 +322,35 @@ final class PublicRelayConsentSettingsTests: XCTestCase {
         XCTAssertTrue(PolaSettings(defaults: d).acceptedPublicRelayTerms)
     }
 }
+
+final class SmartJoinParserTests: XCTestCase {
+    private let defRelay = "https://polaclip.evilsngx.ccwu.cc"
+
+    func testParsesBareShortCodeAgainstDefaultRelay() {
+        let t = CrossSync.parseSmartJoin("7k3m-9x2q", defaultRelay: defRelay)
+        XCTAssertEqual(t, .shortCode(relayBase: defRelay, code: "7K3M9X2Q"))
+    }
+
+    func testParsesSelfHostedRelayHashShortCode() {
+        let t1 = CrossSync.parseSmartJoin("relay.example.com#7K3M-9X2Q", defaultRelay: defRelay)
+        XCTAssertEqual(t1, .shortCode(relayBase: "https://relay.example.com", code: "7K3M9X2Q"))
+        let t2 = CrossSync.parseSmartJoin("http://10.0.0.5:8080#ab23 cd45", defaultRelay: defRelay)
+        XCTAssertEqual(t2, .shortCode(relayBase: "http://10.0.0.5:8080", code: "AB23CD45"))
+    }
+
+    func testParsesLanAndTailscaleHostsWithDefaultPort() {
+        let t1 = CrossSync.parseSmartJoin("100.64.1.25", defaultRelay: defRelay)
+        XCTAssertEqual(t1, .lanHost(baseURL: "http://100.64.1.25:8766", displayName: "100.64.1.25"))
+        let t2 = CrossSync.parseSmartJoin("macmini-m4", defaultRelay: defRelay)
+        XCTAssertEqual(t2, .lanHost(baseURL: "http://macmini-m4:8766", displayName: "macmini-m4"))
+        let t3 = CrossSync.parseSmartJoin("http://192.168.1.20:8766", defaultRelay: defRelay)
+        XCTAssertEqual(t3, .lanHost(baseURL: "http://192.168.1.20:8766", displayName: "192.168.1.20"))
+    }
+
+    func testParsesV3UriAndRejectsLegacyAndEmpty() {
+        let uri = "polaclip://v3/pair?via=relay&relay=https%3A%2F%2Frelay.example.com&room=0123456789abcdef0123456789abcdef&sid=AAAAAAAAAAAAAAAAAAAAAA&it=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&exp=2000000000&n=Mac"
+        XCTAssertEqual(CrossSync.parseSmartJoin(uri, defaultRelay: defRelay), .v3URI(uri))
+        XCTAssertEqual(CrossSync.parseSmartJoin("polaclip://pair?host=1.2.3.4", defaultRelay: defRelay), .legacy)
+        XCTAssertEqual(CrossSync.parseSmartJoin("   ", defaultRelay: defRelay), .invalid)
+    }
+}

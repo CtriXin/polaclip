@@ -54,8 +54,19 @@ func (s *server) gc() {
 		s.purgeHistoryLocked(rm)
 		rm.quota.prune(now)
 		if rm.slot != nil && !now.Before(rm.slot.expires) {
-			rm.slot.close()
-			rm.slot = nil
+			s.dropSlotLocked(rm)
+		}
+	}
+	for code, entry := range s.pairCodes {
+		if !now.Before(entry.expires) {
+			delete(s.pairCodes, code)
+		}
+	}
+	for k, ts := range s.ipCodes {
+		if ts = pruneWindow(ts, now, time.Minute); len(ts) == 0 {
+			delete(s.ipCodes, k)
+		} else {
+			s.ipCodes[k] = ts
 		}
 	}
 	for k, ts := range s.ipRooms {

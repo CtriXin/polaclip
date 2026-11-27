@@ -1124,6 +1124,9 @@ struct SyncTab: View {
                 addDeviceSection
             } else {
                 memberSection
+                if let g = sync.group, !g.relay.isEmpty {
+                    addDeviceSection
+                }
             }
             if sync.isPaired { devicesSection }
             Section("偏好") {
@@ -1639,9 +1642,9 @@ struct SyncTab: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("或粘贴配对链接").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                Text("万能加入框（8 位短码 / 自建地址#短码 / Tailscale 主机名 / 邀请链接）").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
-                    TextField("", text: $pasteCode, prompt: Text("polaclip://v3/pair?…"))
+                    TextField("", text: $pasteCode, prompt: Text("如 7K3M-9X2Q · relay.me.com#7K3M-9X2Q · macmini-m4 · 完整链接"))
                         .textFieldStyle(.roundedBorder)
                         .labelsHidden()
                         .onSubmit { joinRaw(pasteCode) }
@@ -1664,7 +1667,7 @@ struct SyncTab: View {
         let clip = AppIdentity.pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if clip.isEmpty {
             pasteIsError = true
-            pasteResult = "剪贴板里没有文字：请先在组主机点「添加新设备 → 复制配对链接」"
+            pasteResult = "剪贴板里没有文字：请先在已入组设备点「添加新设备」获取 8 位短码或配对链接"
             return
         }
         pasteCode = clip
@@ -1687,16 +1690,39 @@ struct SyncTab: View {
     private func joinRaw(_ rawInput: String) {
         let raw = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
-        switch CrossSync.checkPairingLink(raw) {
+        switch CrossSync.parseSmartJoin(raw, defaultRelay: sync.effectiveRelay) {
         case .legacy:
             pasteIsError = true
             pasteResult = PairingConfirmationSummary.legacyNotice
         case .invalid:
             pasteIsError = true
-            pasteResult = "无法识别的配对链接（需要 polaclip://v3/pair?… 格式）"
-        case .v3(let uri):
-            guard let summary = PairingConfirmationSummary(raw: raw, alreadyConfigured: sync.isPaired),
-                  PairingConfirmation.confirm(summary) else {
+            pasteResult = "无法识别输入格式：可填 8 位短码（如 7K3M-9X2Q）、自建地址#短码、局域网/Tailscale 主机地址或 polaclip://v3/pair 链接"
+        case .v3URI(let uriRaw):
+            confirmAndJoinV3URI(uriRaw)
+        case .shortCode(let relayBase, let code):
+            pasteIsError = false
+            pasteResult = "正在向 \(relayHostLabel(relayBase)) 兑换 8 位短码…"
+            Task {
+                let res = await sync.resolvePairCode(base: relayBase, code: code)
+                switch res {
+                case .success(let uriRaw):
+                    pasteResult = nil
+                    confirmAndJoinV3URI(uriRaw)
+                case .failure(let err):
+                    pasteIsError = true
+                    pasteResult = err.localizedDescription
+                }
+            }
+        case .lanHost(let baseURL, let hostName):
+            let alert = NSAlert()
+            alert.messageText = "直连「\(hostName)」加入同步组？"
+            alert.informativeText = "将直接连接 \(baseURL)（局域网 / Tailscale 内网直连，不经公网中继）。确认后本机会显示 6 位校验码，请在对方设备上输入并放行。"
+            let ok = alert.addButton(withTitle: "连接并配对")
+            let cancel = alert.addButton(withTitle: "取消")
+            ok.keyEquivalent = ""
+            cancel.keyEquivalent = "\r"
+            alert.window.sharingType = PolaSettings.shared.windowSharingType
+            guard alert.runModal() == .alertFirstButtonReturn else {
                 pasteIsError = false
                 pasteResult = "已取消"
                 return
@@ -1704,8 +1730,26 @@ struct SyncTab: View {
             pasteCode = ""
             pasteIsError = false
             pasteResult = nil
-            sync.join(.uri(uri))
+            sync.join(.lanHost(base: baseURL, name: hostName))
         }
+    }
+
+    private func confirmAndJoinV3URI(_ raw: String) {
+        guard case .v3(let uri) = CrossSync.checkPairingLink(raw) else {
+            pasteIsError = true
+            pasteResult = "兑换到的配对链接无效"
+            return
+        }
+        guard let summary = PairingConfirmationSummary(raw: raw, alreadyConfigured: sync.isPaired),
+              PairingConfirmation.confirm(summary) else {
+            pasteIsError = false
+            pasteResult = "已取消"
+            return
+        }
+        pasteCode = ""
+        pasteIsError = false
+        pasteResult = nil
+        sync.join(.uri(uri))
     }
 
     // MARK: Owner: add device (2-step guided wizard)
@@ -1829,10 +1873,12 @@ struct SyncTab: View {
 
                         Spacer()
 
-                        Button(role: .destructive) { confirmLeave = true } label: {
-                            Text("解散同步组")
+                        if sync.isOwner {
+                            Button(role: .destructive) { confirmLeave = true } label: {
+                                Text("解散同步组")
+                            }
+                            .controlSize(.small)
                         }
-                        .controlSize(.small)
                     }
                     if let m = w.message {
                         Text(m).font(.caption).foregroundStyle(.orange)
@@ -1875,7 +1921,9 @@ struct SyncTab: View {
                         .controlSize(.small)
                 }
                 .padding(.vertical, 2)
-                Text("如需新增其它设备，请在组主机（\(g.name(of: g.ownerDeviceID) ?? "主设备")）上点击「添加新设备」。")
+                Text(g.relay.isEmpty
+                     ? "纯局域网组需在组主机（\(g.name(of: g.ownerDeviceID) ?? "主设备")）上点击「添加新设备」。"
+                     : "已开启成员邀请权：即使组主机离线，本机也可直接点击下方「添加新设备」邀请你的其他电脑或手机。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -1886,6 +1934,7 @@ struct SyncTab: View {
     private var devicesSection: some View {
         Section {
             if let g = sync.group {
+                let selfHasLan = sync.otherDevices.contains(where: \.isLanDirect) || sync.lastRoute == .lanDirect || g.relay.isEmpty
                 ForEach(g.roster, id: \.deviceID) { r in
                     let online = sync.onlineDevices.first { $0.deviceID == r.deviceID }
                     let isSelf = r.deviceID == g.deviceID
@@ -1893,7 +1942,7 @@ struct SyncTab: View {
                     let isIncompat = sync.incompatiblePinSyncPeers.contains(r.deviceID)
                     let isReportedLeft = g.isOwner && sync.relayReportedLeft.contains(r.deviceID)
                     let hasWarning = isIncompat || isReportedLeft
-                    let isLan = !isSelf && (online?.isLanDirect == true)
+                    let isLan = isSelf ? selfHasLan : (online?.isLanDirect == true)
                     HStack(spacing: 8) {
                         Group {
                             if hasWarning {
@@ -2173,19 +2222,43 @@ struct PairingCard: View {
                 )
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("扫码或复制配对链接")
-                        .font(.callout.weight(.semibold))
-                    Text("iPhone / Android 扫描左侧二维码；Windows 或另一台 Mac 可复制链接粘贴，或同一 Wi-Fi 下直接在附近列表中加入。")
+                    let shortDisplay = sync.pairingWindow.shareCodeDisplay
+                    if !shortDisplay.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("另一台电脑直接输入短码（免复制长链接）")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                Text(reveal.isRevealed ? shortDisplay : "••••-••••")
+                                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                    .kerning(1.2)
+                                    .foregroundStyle(Paper.accent)
+                                    .textSelection(.enabled)
+                                Button {
+                                    CrossSync.copySensitivePairing(shortDisplay)
+                                } label: {
+                                    Label("复制短码", systemImage: "doc.on.doc")
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Paper.accent.opacity(0.08)))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Paper.accent.opacity(0.28), lineWidth: 0.8))
+                    }
+                    Text("手机扫左侧二维码 · 同 Wi-Fi 电脑点附近主机")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if reveal.isRevealed {
                         Text(uri)
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(.system(size: 9.5, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .textSelection(.disabled)
-                            .lineLimit(2)
-                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
                             .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.05)))
                     } else {
                         Text(PairingRevealState.maskedPayload)
@@ -2196,7 +2269,7 @@ struct PairingCard: View {
                         Button {
                             CrossSync.copySensitivePairing(uri)
                         } label: {
-                            Label("复制配对链接（60s 清除）", systemImage: "doc.on.doc")
+                            Label("复制完整链接（60s 清除）", systemImage: "link")
                         }
                         .controlSize(.small)
                         PairingRevealButton(reveal: reveal)

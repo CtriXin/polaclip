@@ -568,7 +568,8 @@ namespace PolaClip
                 case "otp": if (metaKind != "text" || !ephemeral || mime != null) throw new V3Exception("inner"); break;
                 // §18.2 PinSync carriage: text meta_kind, ephemeral, no mime.
                 case "leave":
-                case "pin": if (metaKind != "text" || !ephemeral || mime != null) throw new V3Exception("inner"); break;
+                case "pin":
+                case "member_added": if (metaKind != "text" || !ephemeral || mime != null) throw new V3Exception("inner"); break;
                 case "image": if (metaKind != "image" || !Contains(ImageMimes, mime)) throw new V3Exception("inner"); break;
                 default: throw new V3Exception("inner");
             }

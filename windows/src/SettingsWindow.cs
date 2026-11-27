@@ -66,6 +66,9 @@ namespace PolaClip
         Button openPairBtn;
         StackPanel pairPanel;
         TextBlock pairCountdown;
+        Border pairShortCodeBox;
+        TextBlock pairShortCodeText;
+        Button copyShortCodeBtn;
         TextBlock maskedPairingText;
         Button revealPairBtn;
         TextBlock pendingText;
@@ -1687,7 +1690,13 @@ namespace PolaClip
             };
         }
 
-        string SyncShape() { return !sync.IsPaired ? "none" : (sync.IsOwner ? "owner" : "member"); }
+        string SyncShape()
+        {
+            if (!sync.IsPaired) return "none";
+            if (sync.IsOwner) return "owner";
+            var g = sync.Group;
+            return (g != null && !string.IsNullOrEmpty(g.Relay) && !g.RelayClosed) ? "member-relay" : "member-lan";
+        }
 
         void BuildUnpairedSection(StackPanel c1, string effectiveRelay)
         {
@@ -1808,14 +1817,14 @@ namespace PolaClip
                 c1.Children.Add(pubBox);
             }
 
-            // —— join details (§7.3, §8.2)
+            // —— join details (§7.3, §8.2) — unified smart join input (short code / host#code / LAN / Tailscale / v3 URI)
             var join = new StackPanel();
-            join.Children.Add(new TextBlock { Text = "粘贴配对链接或局域网直连加入", FontSize = 12.2, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
-            join.Children.Add(new TextBlock { Text = "在组主机点「添加新设备」，复制 polaclip://v3/pair 链接粘贴到此处；加入后本机会显示 6 位校验码，回主机输入即完成绑定。", FontSize = 11.2, Foreground = ModernTheme.B(mt.TextMuted), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 8) });
+            join.Children.Add(new TextBlock { Text = "加入已有同步组（支持 8 位短码 / 链接 / 局域网或 Tailscale 地址）", FontSize = 12.2, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
+            join.Children.Add(new TextBlock { Text = "在任意已入组设备上点「添加新设备」，直接敲入 8 位短码（如 7K3M-9X2Q）、自建短码（relay.xxx#7K3M-9X2Q）、同网/Tailscale 主机名或 IP，或粘贴完整配对链接。", FontSize = 11.2, Foreground = ModernTheme.B(mt.TextMuted), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 8) });
             var pasteRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
             pasteRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             pasteRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var pin = mt.RoundedInput(out pairBox, "粘贴 polaclip://v3/pair?… 邀请链接", 32, true);
+            var pin = mt.RoundedInput(out pairBox, "8 位短码 / host#短码 / 局域网或 Tailscale 地址 / polaclip://v3/pair?…", 32, true);
             pairBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) { e.Handled = true; ConfirmAndJoin(pairBox.Text); } };
             pin.Margin = new Thickness(0, 0, 8, 0);
             pasteRow.Children.Add(pin);
@@ -1851,14 +1860,15 @@ namespace PolaClip
         void BuildGroupSection(StackPanel c1)
         {
             var g = sync.Group;
-            if (sync.IsOwner)
+            bool canInvite = sync.IsOwner || (g != null && !string.IsNullOrEmpty(g.Relay) && !g.RelayClosed);
+            if (canInvite)
             {
-                // —— 120 s pairing window (§7.1) — 2-step guided wizard
+                // —— 120 s pairing window (§7.1) — 2-step guided wizard (owner or relay-backed member)
                 var pair = new StackPanel();
                 var head = new Grid();
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                head.Children.Add(new TextBlock { Text = "绑定新设备（2 步完成）", FontSize = 12.8, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+                head.Children.Add(new TextBlock { Text = sync.IsOwner ? "绑定新设备（2 步完成）" : "邀请新设备入组（组主机离线也可用）", FontSize = 12.8, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
                 openPairBtn = mt.PrimaryButton("＋ 添加新设备（2 分钟窗口）", () =>
                 {
                     SetFeedback("正在打开配对窗口…", false);
@@ -1875,7 +1885,7 @@ namespace PolaClip
                                 revealTimer.Tick += delegate { revealTimer.Stop(); pairingRevealed = false; RefreshStatus(); };
                                 revealTimer.Start();
                             }
-                            SetFeedback(ok ? "配对窗口已开启：第 1 步复制链接给新设备，第 2 步在下方输入新设备显示的 6 位校验码。" : (sync.PairingWindow.Message ?? "无法打开配对窗口"), !ok);
+                            SetFeedback(ok ? "配对窗口已开启：第 1 步在新设备输入 8 位短码或粘贴链接，第 2 步在下方输入新设备显示的 6 位校验码。" : (sync.PairingWindow.Message ?? "无法打开配对窗口"), !ok);
                             RefreshStatus();
                         }));
                     });
@@ -1883,12 +1893,41 @@ namespace PolaClip
                 Grid.SetColumn(openPairBtn, 1);
                 head.Children.Add(openPairBtn);
                 pair.Children.Add(head);
+                if (!sync.IsOwner)
+                    pair.Children.Add(mt.SubText("当前为组成员，可直接发起配对邀请（即使组主机关机或断网也能拉新设备）；断开设备仍仅限组主机操作。", new Thickness(0, 4, 0, 2)));
                 pairPanel = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
                 pairCountdown = new TextBlock { FontSize = 11.8, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.Brand) };
                 pairPanel.Children.Add(pairCountdown);
 
-                pairPanel.Children.Add(Caption("① 将下方配对链接发给新设备（或同网设备直接连本机局域网地址）"));
-                var linkRow = new Grid { Margin = new Thickness(0, 2, 0, 8) };
+                pairPanel.Children.Add(Caption("① 在新设备直接敲入下方 8 位短码（无需跨机复制），或复制完整配对链接"));
+                var codeGrid = new Grid();
+                codeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                codeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                pairShortCodeText = new TextBlock
+                {
+                    FontFamily = ModernTheme.MonoFont, FontSize = 20, FontWeight = FontWeights.Bold,
+                    Foreground = ModernTheme.B(mt.Brand), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
+                };
+                codeGrid.Children.Add(pairShortCodeText);
+                copyShortCodeBtn = mt.PrimaryButton("复制短码", CopyShortCodeSecure, 28);
+                copyShortCodeBtn.FontSize = 11.2;
+                copyShortCodeBtn.Margin = new Thickness(8, 0, 0, 0);
+                Grid.SetColumn(copyShortCodeBtn, 1);
+                codeGrid.Children.Add(copyShortCodeBtn);
+                pairShortCodeBox = new Border
+                {
+                    Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x1E, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x12, 0xFF, 0x5A, 0x36)),
+                    BorderBrush = ModernTheme.B(Color.FromArgb(0x55, 0xFF, 0x5A, 0x36)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(12, 8, 12, 8),
+                    Margin = new Thickness(0, 2, 0, 8),
+                    Visibility = Visibility.Collapsed,
+                    Child = codeGrid
+                };
+                pairPanel.Children.Add(pairShortCodeBox);
+
+                var linkRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
                 linkRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 linkRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 maskedPairingText = new TextBlock { FontFamily = ModernTheme.MonoFont, FontSize = 11, Foreground = ModernTheme.B(mt.TextPrimary), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
@@ -1898,7 +1937,7 @@ namespace PolaClip
                 revealPairBtn.FontSize = 11;
                 revealPairBtn.Margin = new Thickness(6, 0, 6, 0);
                 lb.Children.Add(revealPairBtn);
-                var copyBtn = mt.PrimaryButton("复制配对链接（60s 清除）", CopyPairingSecure, 26);
+                var copyBtn = mt.SecondaryButton("复制完整链接（60s 清除）", CopyPairingSecure, 26);
                 copyBtn.FontSize = 11;
                 lb.Children.Add(copyBtn);
                 Grid.SetColumn(lb, 1);
@@ -1944,7 +1983,7 @@ namespace PolaClip
             {
                 string ownerName = "组主机";
                 foreach (var r in g.Roster) { if (r.DeviceId == g.OwnerDeviceId) { ownerName = r.Name; break; } }
-                c1.Children.Add(mt.SubText("当前已作为成员加入「" + ownerName + "」的同步组；如需新增或移除设备，请在组主机上点击「添加新设备」。", new Thickness(0, 2, 0, 8)));
+                c1.Children.Add(mt.SubText("当前已作为成员加入「" + ownerName + "」的纯局域网同步组；如需新增或移除设备，请在组主机上点击「添加新设备」。", new Thickness(0, 2, 0, 8)));
             }
 
             var devHead = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -1991,21 +2030,54 @@ namespace PolaClip
         }
 
         /// §8.2: every link MUST be confirmed (via, unverified name, full address, http warning, expiry, replacement).
+        /// Supports unified Smart Join across all 4 topologies: v3 URI, 8-char code, host#code, and LAN/Tailscale host.
         void ConfirmAndJoin(string raw)
         {
+            string defaultRelay = !string.IsNullOrEmpty(sync.RelayUrl) ? sync.RelayUrl : RelayConfig.DefaultRelayUrl;
+            var target = CrossSync.ParseSmartJoin(raw, defaultRelay);
+            if (target.Kind == SmartJoinKind.Legacy) { SetFeedback(CrossSync.LegacyLinkMessage, true); return; }
+            if (target.Kind == SmartJoinKind.Invalid)
+            {
+                SetFeedback("请输入有效的 8 位短码（如 7K3M-9X2Q）、自建短码（relay.xxx#7K3M-9X2Q）、局域网/Tailscale 地址或 polaclip://v3/pair?… 链接。", true);
+                return;
+            }
+            if (target.Kind == SmartJoinKind.ShortCode)
+            {
+                SetFeedback("正在向 " + (V3.HostOf(target.RelayBase) ?? target.RelayBase) + " 解析短码…", false);
+                System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    string uri, err;
+                    bool ok = sync.ResolvePairCode(target.RelayBase, target.Code, out uri, out err);
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (!ok) { SetFeedback(err ?? "短码解析失败", true); return; }
+                        ConfirmAndJoin(uri);
+                    }));
+                });
+                return;
+            }
+            if (target.Kind == SmartJoinKind.LanHost)
+            {
+                string detail = "地址：" + target.LanBase + "\n⚠️ 明文 HTTP：内容仍端到端加密，安全性来自邀请设备上输入的 6 位校验码。" +
+                                (sync.IsPaired ? "\n\n将替换当前配对（原组的密钥会被删除）。" : "");
+                if (!ModernTheme.ShowConfirm(this, "局域网 / 内网配对", "连接「" + target.DisplayName + "」？", detail, "连接", true)) return;
+                if (pairBox != null) pairBox.Text = "";
+                sync.JoinLanHost(target.LanBase, (ok, msg) => Dispatcher.BeginInvoke(new Action(() => { RebuildSyncCards(); SetFeedback(msg, !ok); })));
+                RefreshStatus();
+                return;
+            }
             V3.PairUri u;
-            string kind = CrossSync.CheckPairingLink(raw, out u);
-            if (kind == "legacy") { SetFeedback(CrossSync.LegacyLinkMessage, true); return; }
+            string kind = CrossSync.CheckPairingLink(target.Uri, out u);
             if (kind != "v3") { SetFeedback("没有有效的配对链接（polaclip://v3/pair?…）。", true); return; }
             long left = u.Exp - V3Clock.UnixNow();
-            if (left <= 0) { SetFeedback("该配对链接已过期，请在主机上重新打开「添加设备」。", true); return; }
+            if (left <= 0) { SetFeedback("该配对链接已过期，请在邀请设备上重新打开「添加设备」。", true); return; }
             string addr = u.Via == "relay" ? u.Relay : u.Hub;
             bool http = addr.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
-            string detail = "方式：" + (u.Via == "relay" ? "经中继" : "局域网直连") + "\n主机名：" + u.Name + "（由链接提供，未验证）\n地址：" + addr +
-                            (http ? "\n⚠️ 明文 HTTP：内容仍端到端加密，但请确认这是你自己的网络。" : "") +
-                            "\n剩余有效时间：" + left + " 秒" + (sync.IsPaired ? "\n\n将替换当前配对（原组的密钥会被删除）。" : "") +
-                            "\n\n连接后本机会显示 6 位校验码，请在主机上输入。";
-            if (!ModernTheme.ShowConfirm(this, "确认加入同步组", "是否加入该主机的同步组？", detail, "加入", http)) return;
+            string v3Detail = "方式：" + (u.Via == "relay" ? "经中继" : "局域网直连") + "\n邀请设备：" + u.Name + "（由链接提供，未验证）\n地址：" + addr +
+                              (http ? "\n⚠️ 明文 HTTP：内容仍端到端加密，但请确认这是你自己的网络。" : "") +
+                              "\n剩余有效时间：" + left + " 秒" + (sync.IsPaired ? "\n\n将替换当前配对（原组的密钥会被删除）。" : "") +
+                              "\n\n连接后本机会显示 6 位校验码，请在邀请设备上输入。";
+            if (!ModernTheme.ShowConfirm(this, "确认加入同步组", "是否加入该设备的同步组？", v3Detail, "加入", http)) return;
             if (pairBox != null) pairBox.Text = "";
             sync.JoinUri(u, (ok, msg) => Dispatcher.BeginInvoke(new Action(() => { RebuildSyncCards(); SetFeedback(msg, !ok); })));
             RefreshStatus();
@@ -2065,6 +2137,14 @@ namespace PolaClip
             string code = sync.PairingWindow.InviteUri;
             if (string.IsNullOrEmpty(code)) { SetFeedback("配对窗口未打开，或当前没有可用的局域网 / 中继地址。", true); return; }
             if (SecureClipboard.WriteText(code, true, 60)) SetFeedback("已安全复制配对链接（已屏蔽 Win+V 与云历史，60 秒后自动清空）。", false);
+            else SetFeedback("写入剪贴板失败。", true);
+        }
+
+        void CopyShortCodeSecure()
+        {
+            string code = sync.PairingWindow.ShareCodeDisplay;
+            if (string.IsNullOrEmpty(code)) { SetFeedback("当前没有可用的短码。", true); return; }
+            if (SecureClipboard.WriteText(code, true, 60)) SetFeedback("已复制配对短码：" + code + "（60 秒后自动清空）。", false);
             else SetFeedback("写入剪贴板失败。", true);
         }
 
@@ -2167,10 +2247,20 @@ namespace PolaClip
                     pairCountdown.Text = pending != null
                         ? "校验码已匹配 · 正在等待你确认"
                         : "配对窗口开放中 · 剩余 " + pw.SecondsLeft + " 秒 · 还可输入 " + pw.RemainingAttempts + " 次";
+                    string sc = pw.ShareCodeDisplay ?? "";
+                    if (pairShortCodeBox != null)
+                    {
+                        pairShortCodeBox.Visibility = sc.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                        pairShortCodeText.Text = sc;
+                    }
                     string link = pw.InviteUri ?? "";
                     revealPairBtn.Content = pairingRevealed ? "隐藏" : "显示（30秒）";
                     maskedPairingText.Text = link.Length == 0 ? "（无可用链接：可在新设备上输入本机局域网地址）" : (pairingRevealed ? link : "polaclip://v3/pair?…&it=••••••••");
                     pendingText.Text = pw.Pending.Count == 0 ? "等待新设备连接…（新设备会显示 6 位校验码）" : "待确认：" + string.Join("、", pw.Pending.ToArray());
+                }
+                else if (pairShortCodeBox != null)
+                {
+                    pairShortCodeBox.Visibility = Visibility.Collapsed;
                 }
                 pairMessage.Text = pw.Message ?? "";
                 sasConfirmationCard.Visibility = pending == null ? Visibility.Collapsed : Visibility.Visible;
@@ -2185,6 +2275,7 @@ namespace PolaClip
             var online = new HashSet<string>(sync.OnlineDevices.Select(d => d.Id));
             var reportedLeft = sync.RelayReportedLeft;
             var incompatible = sync.IncompatiblePinSyncPeers;
+            bool selfHasLan = string.IsNullOrEmpty(g.Relay) || sync.OnlineDevices.Any(d => d.Id != g.DeviceId && (d.IsLanDirect || !string.IsNullOrEmpty(d.LanUrl)));
             foreach (var r in g.Roster)
             {
                 var dev = new RemoteDevice { Id = r.DeviceId, Name = r.Name, Platform = r.Platform, Role = r.Role };
@@ -2194,7 +2285,7 @@ namespace PolaClip
                 bool isSelf = r.DeviceId == g.DeviceId;
                 bool isOnline = isSelf || online.Contains(r.DeviceId);
                 bool hasWarning = left || incompat;
-                bool isLan = !isSelf && live != null && (live.IsLanDirect || !string.IsNullOrEmpty(live.LanUrl));
+                bool isLan = isSelf ? selfHasLan : (live != null && (live.IsLanDirect || !string.IsNullOrEmpty(live.LanUrl)));
                 var item = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 if (hasWarning)
                 {

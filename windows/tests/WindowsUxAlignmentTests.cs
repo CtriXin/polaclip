@@ -16,6 +16,7 @@ static class WindowsUxAlignmentTests
         TestWindowsMultiSelectRangeAndToggleBehavior();
         TestWindowsPrivacySettingsConditionalVisibility();
         TestWindowsSettingsCatalogSearchAndBadges();
+        TestWindowsSmartJoinParser();
         return failures;
     }
     public static void TestWindowsHoverPreviewGeometryClampsTopSideAndMultiMonitor()
@@ -99,6 +100,29 @@ static class WindowsUxAlignmentTests
             e.BadgeId == SettingsCatalog.BadgeSyncScreenshotsDefault && e.BadgeLabel == "新"), "screenshot default has new badge");
         Check(SettingsCatalog.Entries.Any(e => e.Id == "privacy.excludeCapture" &&
             e.BadgeId == SettingsCatalog.BadgeOnboardCaptureGuard && e.BadgeLabel == "必看"), "capture guard has onboard badge");
+    }
+    public static void TestWindowsSmartJoinParser()
+    {
+        const string defRelay = "https://polaclip.evilsngx.ccwu.cc";
+        var bare = CrossSync.ParseSmartJoin("7k3m-9x2q", defRelay);
+        Check(bare.Kind == SmartJoinKind.ShortCode && bare.RelayBase == defRelay && bare.Code == "7K3M9X2Q", "bare 8-char code resolves against default relay");
+        var selfHost = CrossSync.ParseSmartJoin("relay.example.com#7K3M-9X2Q", defRelay);
+        Check(selfHost.Kind == SmartJoinKind.ShortCode && selfHost.RelayBase == "https://relay.example.com" && selfHost.Code == "7K3M9X2Q", "host#code resolves against self-hosted relay");
+        var selfHttp = CrossSync.ParseSmartJoin("http://10.0.0.5:8080#ab23 cd45", defRelay);
+        Check(selfHttp.Kind == SmartJoinKind.ShortCode && selfHttp.RelayBase == "http://10.0.0.5:8080" && selfHttp.Code == "AB23CD45", "http host#code preserves scheme and port");
+        var ts = CrossSync.ParseSmartJoin("100.64.1.25", defRelay);
+        Check(ts.Kind == SmartJoinKind.LanHost && ts.LanBase == "http://100.64.1.25:8766" && ts.DisplayName == "100.64.1.25", "Tailscale IP auto-appends default LAN port");
+        var lanName = CrossSync.ParseSmartJoin("macmini-m4", defRelay);
+        Check(lanName.Kind == SmartJoinKind.LanHost && lanName.LanBase == "http://macmini-m4:8766" && lanName.DisplayName == "macmini-m4", "LAN hostname auto-appends default port");
+        var lanUrl = CrossSync.ParseSmartJoin("http://192.168.1.20:8766", defRelay);
+        Check(lanUrl.Kind == SmartJoinKind.LanHost && lanUrl.LanBase == "http://192.168.1.20:8766", "explicit http LAN URL parsed");
+        string v3 = "polaclip://v3/pair?via=relay&relay=https%3A%2F%2Frelay.example.com&room=0123456789abcdef0123456789abcdef&sid=AAAAAAAAAAAAAAAAAAAAAA&it=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&exp=2000000000&n=Mac";
+        var uriT = CrossSync.ParseSmartJoin(v3, defRelay);
+        Check(uriT.Kind == SmartJoinKind.V3Uri && uriT.Uri == v3, "full v3 URI parsed");
+        var leg = CrossSync.ParseSmartJoin("polaclip://pair?host=1.2.3.4", defRelay);
+        Check(leg.Kind == SmartJoinKind.Legacy, "legacy URI flagged");
+        var empty = CrossSync.ParseSmartJoin("   ", defRelay);
+        Check(empty.Kind == SmartJoinKind.Invalid, "blank input rejected");
     }
 }
 static class CardMenuContract
