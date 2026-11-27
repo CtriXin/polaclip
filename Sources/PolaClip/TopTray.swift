@@ -77,13 +77,29 @@ struct TopTrayView: View {
         }
         .overlay {
             if model.pinPrompt != nil {
-                PinPromptView(model: model, pinboard: pinboard)
-                    .padding(.top, TrayLayout.topBarHeight + 6)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 10)
+                ZStack {
+                    Color.black.opacity(0.30)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.pinPrompt = nil }
+                    PinPromptView(model: model, pinboard: pinboard)
+                        .padding(.top, TrayLayout.topBarHeight + 4)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 10)
+                }
+            } else if let inspected = model.inspectedSecretItem {
+                ZStack {
+                    Color.black.opacity(0.32)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.closeSecretInspector() }
+                    SecretInspectorOverlay(item: inspected, model: model)
+                        .padding(.top, TrayLayout.topBarHeight + 4)
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 8)
+                }
             }
         }
-        .animation(.spring(response: 0.26, dampingFraction: 0.85), value: model.pinPrompt != nil)
+        .animation(.spring(response: 0.24, dampingFraction: 0.85), value: model.pinPrompt != nil)
+        .animation(.spring(response: 0.24, dampingFraction: 0.85), value: model.inspectedSecretItem?.id)
         .onDrop(of: DrawerView.dropTypes, isTargeted: $model.drawerDropTargeted) { providers in
             guard model.draggingItemID == nil else { return false }
             if let group = model.shelf.groupName { return model.pinProviders(providers, group: group) }

@@ -431,4 +431,38 @@ final class ShiftMultiSelectTests: XCTestCase {
         XCTAssertEqual(model.pinboard.items.count, pinnedBefore)
         XCTAssertTrue(SettingsCatalog.search("清空").contains { $0.id == "general.clearRecent" })
     }
+
+    func testSecretLineParserAndConcealedCopyPreventRecentPollution() {
+        let block = """
+        Account Label
+        Email: user@example.com
+        Password=example-pass-phrase
+        https://portal.example.com/login
+        """
+        let lines = SecretLineParser.parse(block)
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertNil(lines[0].label)
+        XCTAssertEqual(lines[0].copyValue, "Account Label")
+        XCTAssertEqual(lines[1].label, "Email")
+        XCTAssertEqual(lines[1].copyValue, "user@example.com")
+        XCTAssertEqual(lines[2].label, "Password")
+        XCTAssertEqual(lines[2].copyValue, "example-pass-phrase")
+        XCTAssertNil(lines[3].label)
+        XCTAssertEqual(lines[3].copyValue, "https://portal.example.com/login")
+
+        let pb = NSPasteboard.withUniqueName()
+        ClipboardWatcher.copyConcealedSecret("secret-line-value", pasteboard: pb)
+        XCTAssertEqual(pb.string(forType: .string), "secret-line-value")
+        XCTAssertTrue((pb.types ?? []).contains(ClipboardWatcher.concealedType))
+        XCTAssertTrue((pb.types ?? []).contains(ClipboardWatcher.transientType))
+        XCTAssertEqual(ClipboardWatcher.ownChangeCount, pb.changeCount)
+
+        let model = DrawerModel()
+        let sender = ClipSender(name: "Mac", id: nil, platform: "mac")
+        let item = ClipItem(kind: .secret, text: "k9#X2!mP7@zQ", imageURL: nil, sender: sender, isRemote: false, contentHash: "h")
+        model.inspectSecret(item)
+        XCTAssertTrue(ClipboardWatcher.suppressSecretInspectorCapture)
+        model.closeSecretInspector()
+        XCTAssertFalse(ClipboardWatcher.suppressSecretInspectorCapture)
+    }
 }

@@ -186,8 +186,8 @@ struct PolaroidCardView: View {
                     .buttonStyle(.plain)
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
-                    .padding(.top, 9)
-                    .padding(.leading, 9)
+                    .padding(.top, effectiveSecret ? 4 : 9)
+                    .padding(.leading, effectiveSecret ? 5 : 9)
                     .help(isMultiSelected ? "取消勾选（按住 ⇧ 可连选）" : "勾选多选（不会收起暗盒，按住 ⇧ 可连选）")
                 }
             }
@@ -255,8 +255,11 @@ struct PolaroidCardView: View {
                 shortcutLabel: index < 9 ? "⌘\(index + 1)" : nil,
                 optionRevealed: revealed,
                 showNotSecret: hovering && item.canMarkNotSecret,
+                showInspectButton: hovering,
+                showSelectInset: isMultiSelected || hovering || !model.multiSelectedIDs.isEmpty,
                 onCopy: { handleCardTap() },
                 onNotSecret: { model.markNotSecret(item) },
+                onInspect: { model.inspectSecret(item) },
                 onDragProvider: { model.beginDrag(item) }
             )
         } else {
@@ -1171,8 +1174,11 @@ struct SecretFilmCanisterCard: View {
     var shortcutLabel: String? = nil
     let optionRevealed: Bool
     var showNotSecret: Bool = false
+    var showInspectButton: Bool = false
+    var showSelectInset: Bool = false
     let onCopy: () -> Void
     var onNotSecret: (() -> Void)? = nil
+    var onInspect: (() -> Void)? = nil
     let onDragProvider: () -> NSItemProvider
 
     @State private var dragPull: CGFloat = 0
@@ -1208,7 +1214,21 @@ struct SecretFilmCanisterCard: View {
                             .tracking(0.6)
                             .foregroundStyle(Color(red: 1.0, green: 0.47, blue: 0.34))
                         Spacer(minLength: 4)
-                        if showNotSecret, let onNotSecret {
+                        if showInspectButton, let onInspect {
+                            Button(action: onInspect) {
+                                HStack(spacing: 2) {
+                                    Image(systemName: "eye")
+                                        .font(.system(size: 7.5, weight: .bold))
+                                    Text("查看")
+                                        .font(.system(size: 7.5, weight: .semibold))
+                                }
+                                .foregroundStyle(Color(red: 1.0, green: 0.85, blue: 0.56))
+                                .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.white.opacity(0.14)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("临时展开逐行查看与复制（复制不进入「最近」，关闭即恢复隐藏）")
+                        } else if showNotSecret, let onNotSecret {
                             Button(action: onNotSecret) {
                                 Text("非密码")
                                     .font(.system(size: 7.5, weight: .semibold))
@@ -1224,6 +1244,8 @@ struct SecretFilmCanisterCard: View {
                                 .foregroundStyle(Color(red: 0.83, green: 0.61, blue: 0.29))
                         }
                     }
+                    .padding(.leading, showSelectInset ? 25 : 0)
+                    .animation(.easeOut(duration: 0.14), value: showSelectInset)
 
                     Spacer(minLength: 2)
 
@@ -1231,11 +1253,13 @@ struct SecretFilmCanisterCard: View {
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(cream)
                         .lineLimit(1).truncationMode(.tail)
+                        .padding(.leading, showSelectInset ? 25 : 0)
+                        .animation(.easeOut(duration: 0.14), value: showSelectInset)
 
                     Spacer(minLength: 2)
 
                     HStack(spacing: 3) {
-                        Text("点击此处复制")
+                        Text("点击任意处复制")
                             .font(.system(size: 7.3, weight: .medium))
                             .foregroundStyle(cream.opacity(0.48))
                         Spacer(minLength: 2)
@@ -1368,7 +1392,7 @@ struct SecretFilmCanisterCard: View {
             .offset(y: baseOffset + effectivePull)
             .contentShape(Rectangle())
             .highPriorityGesture(
-                DragGesture(minimumDistance: 2, coordinateSpace: .named("filmBay"))
+                DragGesture(minimumDistance: 6, coordinateSpace: .named("filmBay"))
                     .onChanged { value in
                         isDraggingFilm = true
                         dragPull = min(maxPull, max(0, value.translation.height))
@@ -1381,6 +1405,8 @@ struct SecretFilmCanisterCard: View {
                     }
             )
         }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onCopy)
         .coordinateSpace(name: "filmBay")
         .clipped()
     }

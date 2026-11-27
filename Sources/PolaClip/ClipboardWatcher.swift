@@ -46,6 +46,9 @@ final class ClipboardWatcher {
     /// Set when PolaClip writes the pasteboard itself, so copying a card
     /// back does not add it a second time.
     static var ownChangeCount = -1
+    /// True while the temporary Secret Inspector sheet is open: even manual mouse-selection
+    /// `⌘C` inside the inspector will never be recorded into 「最近」 or synced to other devices.
+    static var suppressSecretInspectorCapture = false
 
     /// A text or PNG this Mac copied, for outbound sync.
     var onCaptured: ((String?, Data?, ClipItem?) -> Void)?
@@ -93,6 +96,12 @@ final class ClipboardWatcher {
         guard pb.changeCount != lastCount else { return }
         lastCount = pb.changeCount
         guard pb.changeCount != Self.ownChangeCount, isEnabled() else { return }
+        if Self.suppressSecretInspectorCapture {
+            // User manually copied (⌘C) a substring from the temporary Secret Inspector:
+            // never record it in 「最近」 or sync it, and auto-clear the clipboard in 60 s.
+            Self.scheduleSecretClear(pasteboard: pb, expected: pb.changeCount)
+            return
+        }
         let types = Set((pb.types ?? []).map(\.rawValue))
         guard types.isDisjoint(with: Self.skipTypes) else { return }
         let front = NSWorkspace.shared.frontmostApplication
@@ -228,9 +237,26 @@ final class ClipboardWatcher {
         mode == .stripMarkdown ? MarkdownStripper.strip(text) : text
     }
 
+    /// Writes a secret snippet (e.g. one line from the Secret Inspector) with Concealed + Transient
+    /// markers, skips 「最近」 capture via `ownChangeCount`, and schedules 60 s auto-wipe.
+    static func copyConcealedSecret(_ text: String, pasteboard pb: NSPasteboard = AppIdentity.pasteboard) {
+        pb.clearContents()
+        pb.declareTypes([.string, concealedType, transientType], owner: nil)
+        pb.setString(text, forType: .string)
+        pb.setString("", forType: concealedType)
+        pb.setString("", forType: transientType)
+        ownChangeCount = pb.changeCount
+        scheduleSecretClear(pasteboard: pb, expected: pb.changeCount)
+    }
+
     /// Copies a card to the clipboard. Secrets go out marked concealed.
     /// `mode` nil = the left-click default.
     static func copy(_ item: ClipItem, mode: CopyMode? = nil, pasteboard pb: NSPasteboard = AppIdentity.pasteboard) {
+        if item.isEffectiveSecret, let secretText = item.text {
+            copyConcealedSecret(secretText, pasteboard: pb)
+            item.copiedAt = Date()
+            return
+        }
         let mode = mode ?? defaultMode(kind: item.kind, text: item.text,
                                        stripMarkdown: PolaSettings.shared.stripMarkdownOnDefaultCopy)
         pb.clearContents()
@@ -245,23 +271,10 @@ final class ClipboardWatcher {
             if let rtf = item.rtfData { pb.setData(rtf, forType: .rtf) }
             if let html = item.htmlData { pb.setData(html, forType: .html) }
             pb.setString(item.text ?? "", forType: .string)
-        case .text:
+        case .text, .secret:
             pb.setString(copyString(item.text ?? "", mode: mode), forType: .string)
         case .link:
             pb.setString(item.text ?? "", forType: .string)
-        case .secret:
-            guard item.isEffectiveSecret else {
-                pb.setString(copyString(item.text ?? "", mode: mode), forType: .string)
-                break
-            }
-            // Concealed + Transient (nspasteboard.org): clipboard managers,
-            // the app switcher preview and our own watcher all skip it —
-            // and the copy self-destructs after 60 s.
-            pb.declareTypes([.string, concealedType, transientType], owner: nil)
-            pb.setString(item.text ?? "", forType: .string)
-            pb.setString("", forType: concealedType)
-            pb.setString("", forType: transientType)
-            scheduleSecretClear(pasteboard: pb, expected: pb.changeCount)
         case .image:
             guard let url = item.imageURL else { break }
             var objects: [NSPasteboardWriting] = []

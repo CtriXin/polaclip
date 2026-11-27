@@ -482,6 +482,7 @@ final class DrawerController {
         model.revealedID = nil
         model.draggingItemID = nil
         model.pinPrompt = nil
+        model.closeSecretInspector()
         model.shelfDropTarget = nil
         menuTracking = false
         policy.holding = false
@@ -661,7 +662,8 @@ final class DrawerController {
             let lines = abs(e.scrollingDeltaY) >= abs(e.scrollingDeltaX) ? e.scrollingDeltaY : e.scrollingDeltaX
             let action: WheelAction = MainActor.assumeIsolated {
                 guard let self, self.model.layout == .top, num == self.panel.windowNumber else { return .pass }
-                guard self.model.stripScroller.contains(windowPoint: point) else { return .pass }
+                guard self.model.inspectedSecretItem == nil, self.model.pinPrompt == nil,
+                      self.model.stripScroller.contains(windowPoint: point) else { return .pass }
                 // A notched mouse wheel: remember mouse-only ergonomics and glide the strip smoothly.
                 if !precise {
                     if !self.model.prefersMouseScrollControls { self.model.prefersMouseScrollControls = true }
@@ -737,7 +739,7 @@ final class DrawerController {
             }
         }
         policy.draggingOut = dragOutActive || pressed
-        policy.holding = model.pinPrompt != nil || menuTracking
+        policy.holding = model.pinPrompt != nil || model.inspectedSecretItem != nil || menuTracking
         // Holding ⇧ or ⌘ (e.g. clicking Card A then immediately pressing Shift to range-select)
         // or having active multi-selection cancels any pending post-copy auto-dismiss.
         let mods = NSEvent.modifierFlags
@@ -787,6 +789,14 @@ final class DrawerController {
         // While previewing, keys typed in Settings stay in Settings.
         if settingsPreviewMode && !panel.isKeyWindow { return false }
         let flags = e.modifierFlags.intersection([.command, .shift, .option, .control])
+        if model.inspectedSecretItem != nil {
+            if Int(e.keyCode) == kVK_Escape {
+                model.closeSecretInspector()
+                return true
+            }
+            // Let ⌘C / ⌘A pass straight to selectable text inside the Secret Inspector.
+            return false
+        }
         // The in-tray prompt owns the keyboard: Esc cancels, Return confirms,
         // everything else (Tab between fields too) goes to its text fields.
         if model.pinPrompt != nil {
@@ -851,6 +861,14 @@ final class DrawerController {
         case kVK_Delete, kVK_ForwardDelete:
             if !model.multiSelectedIDs.isEmpty {
                 model.batchDelete(store: store)
+                pointerHasEntered = true
+                return true
+            }
+            return false
+        case kVK_Space:
+            if let id = model.selectedID, let item = model.item(id: id, store: store),
+               item.kind != .image, !(item.text ?? "").isEmpty {
+                model.inspectSecret(item)
                 pointerHasEntered = true
                 return true
             }

@@ -29,6 +29,13 @@ final class DrawerModel: ObservableObject {
     @Published var shelf: Shelf = .recent
     /// The compact in-tray prompt (pin title / new group / rename / manual add).
     @Published var pinPrompt: PinPrompt?
+    /// Temporary line-by-line plaintext inspector for secret/multi-line cards.
+    /// Automatically suppresses 「最近」 clipboard capture while open so copied fields never leak.
+    @Published var inspectedSecretItem: ClipItem? {
+        didSet {
+            ClipboardWatcher.suppressSecretInspectorCapture = (inspectedSecretItem != nil)
+        }
+    }
     /// The group tab a card is hovering over while dragged.
     @Published var shelfDropTarget: String?
 
@@ -188,6 +195,16 @@ final class DrawerModel: ObservableObject {
         onToast?("trash", "已清空「最近」\(count) 项", "常驻「常用」与「密钥」不受影响")
     }
 
+    func inspectSecret(_ item: ClipItem) {
+        guard item.kind != .image, let t = item.text, !t.isEmpty else { return }
+        pinPrompt = nil
+        inspectedSecretItem = item
+    }
+
+    func closeSecretInspector() {
+        inspectedSecretItem = nil
+    }
+
     func visibleItems(_ store: ClipStore) -> [ClipItem] {
         if case .group(let name) = shelf {
             guard pinboard.group(named: name) != nil else { return [] }
@@ -239,7 +256,8 @@ final class DrawerModel: ObservableObject {
         return "无法收入常驻"
     }
 
-    /// Drag onto a group tab: straight in, with a suggested title.
+    /// Drag onto a group tab: straight in immediately (even for 「密钥」, using a safe non-leaking
+    /// default remark so the card is NEVER dropped if the user dismisses the optional rename card).
     func pinDirect(_ item: ClipItem, group: String) {
         if item.isPinned {
             guard item.pinGroup != group else { return }
@@ -247,33 +265,43 @@ final class DrawerModel: ObservableObject {
             return
         }
         guard Self.canPin(item), let text = item.text else { return }
-        // Secrets always go through the 备注名 prompt — never auto-titled.
-        if pinboard.isSecret(text: text, group: group) { beginPin(item, group: group); return }
-        let title = Pinboard.suggestedTitle(for: item)
-        if pinboard.pin(text: text, title: title, group: group, source: item.isRemote ? item.sender.name : item.sourceApp) != nil {
+        let source = item.isRemote ? item.sender.name : item.sourceApp
+        let isSec = pinboard.isSecret(text: text, group: group)
+        let title = isSec
+            ? Pinboard.suggestedTitle(text: text, source: source, secret: true)
+            : Pinboard.suggestedTitle(for: item)
+        if let pinned = pinboard.pin(text: text, title: title, group: group, source: source) {
             onToast?("pin.fill", "已收入常驻「\(group)」", title)
-        } else { onToast?("exclamationmark.triangle", pinFailureNotice, nil) }
+            if isSec {
+                // Already safely persisted with a non-leaking remark; offer optional rename.
+                let clip = pinboard.clipItem(for: pinned)
+                pinPrompt = PinPrompt(mode: .rename, clip: clip, title: title, groupName: group, alreadyPinned: true)
+            }
+        } else {
+            onToast?("exclamationmark.triangle", pinFailureNotice, nil)
+        }
     }
 
     func pinText(_ text: String, group: String) {
         let secret = pinboard.isSecret(text: text, group: group)
-        // Secrets always go through the 备注名 prompt — never auto-titled.
-        if secret {
-            var p = PinPrompt(mode: .manual, clip: nil,
-                              title: Pinboard.suggestedTitle(text: text, source: nil, secret: true),
-                              groupName: group)
-            p.text = text
-            pinPrompt = p
-            return
+        let title = Pinboard.suggestedTitle(text: text, source: nil, secret: secret)
+        if let pinned = pinboard.pin(text: text, title: title, group: group) {
+            onToast?("pin.fill", "已收入常驻「\(group)」", title)
+            if secret {
+                let clip = pinboard.clipItem(for: pinned)
+                pinPrompt = PinPrompt(mode: .rename, clip: clip, title: title, groupName: group, alreadyPinned: true)
+            }
+        } else {
+            onToast?("exclamationmark.triangle", pinFailureNotice, nil)
         }
-        let title = Pinboard.suggestedTitle(text: text, source: nil, secret: false)
-        if pinboard.pin(text: text, title: title, group: group) != nil { onToast?("pin.fill", "已收入常驻「\(group)」", title) }
-        else { onToast?("exclamationmark.triangle", pinFailureNotice, nil) }
     }
 
     func beginPin(_ item: ClipItem, group: String) {
         guard Self.canPin(item) else { return }
-        pinPrompt = PinPrompt(mode: .pin, clip: item, title: Pinboard.suggestedTitle(for: item), groupName: group)
+        let source = item.isRemote ? item.sender.name : item.sourceApp
+        let isSec = pinboard.isSecret(text: item.text ?? "", group: group)
+        let suggested = Pinboard.suggestedTitle(text: item.text ?? "", source: source, secret: isSec)
+        pinPrompt = PinPrompt(mode: .pin, clip: item, title: suggested, groupName: group)
     }
 
     func beginNewGroup(pending item: ClipItem? = nil) {
@@ -410,6 +438,8 @@ struct PinPrompt {
     var newGroupName = ""
     var color: PinColor = .amber
     var error: String?
+    /// True when drag-to-pin already saved the card safely and the prompt is just an optional rename.
+    var alreadyPinned = false
 }
 
 /// Picks the tray or the side drawer.
@@ -474,7 +504,19 @@ struct DrawerView: View {
         }
         .overlay {
             if model.pinPrompt != nil {
-                PinPromptView(model: model, pinboard: pinboard).padding(12)
+                ZStack {
+                    Color.black.opacity(0.30)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.pinPrompt = nil }
+                    PinPromptView(model: model, pinboard: pinboard).padding(12)
+                }
+            } else if let inspected = model.inspectedSecretItem {
+                ZStack {
+                    Color.black.opacity(0.32)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.closeSecretInspector() }
+                    SecretInspectorOverlay(item: inspected, model: model).padding(12)
+                }
             }
         }
         .overlay(alignment: .bottom) {

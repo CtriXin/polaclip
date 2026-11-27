@@ -159,18 +159,26 @@ struct PinPromptView: View {
                         .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.orange)
                 }
                 HStack {
-                    Text("Return 确认 · Esc 取消").font(.system(size: 9.5)).foregroundStyle(.tertiary)
+                    Text(p.alreadyPinned ? "已安全收入 · Return 保存备注 · Esc 保持默认" : "Return 确认 · Esc 取消")
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
                     Spacer()
-                    Button("取消") { model.pinPrompt = nil }.controlSize(.small)
-                    Button(confirm(p.mode)) { model.commitPrompt() }
-                        .controlSize(.small).buttonStyle(.borderedProminent).tint(Paper.vermilion)
+                    Button(p.alreadyPinned ? "保持默认" : "取消") { model.pinPrompt = nil }
+                    Button(confirm(p)) { model.commitPrompt() }
+                        .buttonStyle(.borderedProminent).tint(Paper.vermilion)
                 }
             }
-            .padding(12)
+            .padding(14)
             .frame(maxWidth: 440)
-            .background(RoundedRectangle(cornerRadius: 14).fill(.regularMaterial))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.12)))
-            .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color(nsColor: .windowBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Paper.vermilion.opacity(0.32), lineWidth: 1.1)
+            )
+            .shadow(color: .black.opacity(0.32), radius: 18, y: 8)
+            .controlSize(.regular)
             .onAppear {
                 switch p.mode {
                 case .newGroup: focus = .name
@@ -194,16 +202,16 @@ struct PinPromptView: View {
         switch p.mode {
         case .pin: return "收入常驻分组 › \(p.groupName)"
         case .newGroup: return p.clip == nil ? "新建常驻分组" : "新建分组并收入"
-        case .rename: return "重命名标签"
+        case .rename: return p.alreadyPinned ? "已收入「\(p.groupName)」· 可修改备注名" : "重命名标签"
         case .manual: return "添加常驻条目"
         }
     }
 
-    private func confirm(_ m: PinPrompt.Mode) -> String {
-        switch m {
+    private func confirm(_ p: PinPrompt) -> String {
+        switch p.mode {
         case .pin: return "收入"
         case .newGroup: return "新建"
-        case .rename: return "保存"
+        case .rename: return p.alreadyPinned ? "保存备注" : "保存"
         case .manual: return "添加"
         }
     }
@@ -242,6 +250,201 @@ struct ColorChips: View {
             }
         }
         .padding(.horizontal, 3)
+    }
+}
+
+// MARK: - Temporary Line-by-Line Secret Inspector (zero 「最近」 pollution)
+
+struct SecretLine: Identifiable, Equatable {
+    let id: Int
+    let label: String?
+    let rawLine: String
+    /// Extracted value for `Key: Value` / `Key=Value` lines; equals `rawLine` otherwise.
+    let copyValue: String
+}
+
+enum SecretLineParser {
+    /// Splits a multi-line secret or credential block into copyable lines, intelligently
+    /// extracting `Value` from short `Key: Value` / `Key：Value` / `Key=Value` pairs while
+    /// leaving URLs (`https://...`) and plain lines intact.
+    static func parse(_ text: String) -> [SecretLine] {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let rawLines = normalized
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return rawLines.enumerated().map { idx, line in
+            if let (k, v) = splitKeyValue(line) {
+                return SecretLine(id: idx, label: k, rawLine: line, copyValue: v)
+            }
+            return SecretLine(id: idx, label: nil, rawLine: line, copyValue: line)
+        }
+    }
+
+    private static func splitKeyValue(_ line: String) -> (String, String)? {
+        let lower = line.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("ssh://") {
+            return nil
+        }
+        let separators: [Character] = [":", "：", "="]
+        for sep in separators {
+            guard let range = line.firstIndex(of: sep) else { continue }
+            let key = String(line[..<range]).trimmingCharacters(in: .whitespaces)
+            let val = String(line[line.index(after: range)...]).trimmingCharacters(in: .whitespaces)
+            if !key.isEmpty && key.count <= 24 && !val.isEmpty && !val.hasPrefix("//") {
+                return (key, val)
+            }
+        }
+        return nil
+    }
+}
+
+/// Temporary floating plaintext inspector for secret/multi-line cards inside the tray.
+/// Every copy (1-click per-line button OR manual mouse-highlight `⌘C`) is marked Concealed +
+/// Transient and suppressed from 「最近」 capture, with 60 s auto-wipe and 30 s auto-dismiss.
+struct SecretInspectorOverlay: View {
+    let item: ClipItem
+    @ObservedObject var model: DrawerModel
+    @State private var copiedLineID: Int?
+    @State private var copiedAll = false
+    @State private var autoCloseWork: DispatchWorkItem?
+
+    private var lines: [SecretLine] {
+        SecretLineParser.parse(item.text ?? "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: item.isEffectiveSecret ? "key.fill" : "doc.text.magnifyingglass")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Paper.vermilion)
+                Text(item.title ?? (item.isEffectiveSecret ? "临时明文检视" : "逐行查看"))
+                    .font(.system(size: 12.5, weight: .bold))
+                    .lineLimit(1)
+                Text("复制不入「最近」")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Paper.vermilion)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Capsule().fill(Paper.vermilion.opacity(0.12)))
+                Spacer(minLength: 4)
+                Button(copiedAll ? "已复制全部 ✓" : "复制全部") {
+                    copyField(item.text ?? "", lineID: -1)
+                }
+                .controlSize(.small)
+                Button { model.closeSecretInspector() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("关闭并恢复密文封存 (Esc)")
+            }
+
+            Divider().opacity(0.6)
+
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(lines) { line in
+                        HStack(alignment: .center, spacing: 8) {
+                            if let label = line.label {
+                                Text(label)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.07)))
+                                    .fixedSize()
+                            } else if lines.count > 1 {
+                                Text("\(line.id + 1)")
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                                    .frame(width: 14, alignment: .trailing)
+                            }
+
+                            Text(line.label != nil ? line.copyValue : line.rawLine)
+                                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Button {
+                                copyField(line.copyValue, lineID: line.id)
+                            } label: {
+                                Text(copiedLineID == line.id ? "已复制 ✓" : (line.label != nil ? "复制值" : "复制"))
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(copiedLineID == line.id ? Color.white : Paper.vermilion)
+                                    .padding(.horizontal, 8).padding(.vertical, 3)
+                                    .background(
+                                        Capsule().fill(copiedLineID == line.id ? Color.green : Paper.vermilion.opacity(0.12))
+                                    )
+                                    .fixedSize()
+                            }
+                            .buttonStyle(.plain)
+                            .help("单行隐身复制（不入「最近」，60 秒后自动清除剪贴板）")
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.primary.opacity(0.045))
+                        )
+                    }
+                }
+            }
+            .frame(maxHeight: 132)
+
+            HStack {
+                Text("可鼠标划选任意局部字符 ⌘C · 关闭或 30 秒后自动恢复封存")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                Text("Esc 关闭")
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: 468)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Paper.vermilion.opacity(0.35), lineWidth: 1.1)
+        )
+        .shadow(color: .black.opacity(0.34), radius: 18, y: 8)
+        .onAppear { resetAutoClose() }
+        .onDisappear { autoCloseWork?.cancel(); autoCloseWork = nil }
+        .transition(.scale(scale: 0.96).combined(with: .opacity))
+    }
+
+    private func copyField(_ value: String, lineID: Int) {
+        ClipboardWatcher.copyConcealedSecret(value)
+        resetAutoClose()
+        if lineID == -1 {
+            copiedAll = true
+            copiedLineID = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { copiedAll = false }
+        } else {
+            copiedLineID = lineID
+            copiedAll = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+                if copiedLineID == lineID { copiedLineID = nil }
+            }
+        }
+    }
+
+    private func resetAutoClose() {
+        autoCloseWork?.cancel()
+        let work = DispatchWorkItem { [weak model] in
+            model?.closeSecretInspector()
+        }
+        autoCloseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: work)
     }
 }
 
@@ -315,6 +518,11 @@ struct CardPinMenu: View {
         if item.kind == .image {
             Button("识别文字并复制（OCR）") { model.recognizeText(item) }
             Button("识别为 Markdown（离线排版）") { model.recognizeMarkdown(item) }
+            Divider()
+        }
+        if item.kind != .image, let txt = item.text, !txt.isEmpty,
+           (item.isEffectiveSecret || txt.contains("\n")) {
+            Button("逐行查看与复制…") { model.inspectSecret(item) }
             Divider()
         }
         if item.canMarkNotSecret {
