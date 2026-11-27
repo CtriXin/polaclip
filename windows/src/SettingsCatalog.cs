@@ -37,6 +37,12 @@ namespace PolaClip
             // Tab 0: 通用
             new SettingsSearchEntry
             {
+                Id = "general.stickyAutoBurn", TabIndex = 0, TabName = "通用",
+                Title = "便利贴复制后即焚", Subtitle = "多项便利贴逐行焚毁，最后一项复制后关闭。",
+                Keywords = "置顶 桌面 便利贴 焚毁 即焚", ToggleKey = StickySettings.AutoBurnKey
+            },
+            new SettingsSearchEntry
+            {
                 Id = "general.stripMarkdown", TabIndex = 0, TabName = "通用",
                 Title = "点击卡片默认去 Markdown 标记复制",
                 Subtitle = "右键任意文字卡片仍可随时切换原文或去 Markdown 复制",

@@ -88,6 +88,7 @@ namespace PolaClip
         readonly Action<ClipItem> onContextMenu;
         public Action OnNotSecret;
         readonly Action<bool> onDragState;
+        public Action<ClipItem> ShowStickyDropDock;
         readonly Action<ClipItem, bool, FrameworkElement> onHover;
         readonly Action<ClipItem> onOcr;
         readonly Func<long, bool> isRecognizing;
@@ -735,7 +736,11 @@ namespace PolaClip
                 catch (Exception) { }
             }
             if (onDragState != null) onDragState(true);
-            try { DragDrop.DoDragDrop(card, data, DragDropEffects.Copy); }
+            try
+            {
+                if (ShowStickyDropDock != null) ShowStickyDropDock(item);
+                DragDrop.DoDragDrop(card, data, DragDropEffects.Copy);
+            }
             catch (Exception) { }
             finally
             {

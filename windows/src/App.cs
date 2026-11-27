@@ -63,6 +63,7 @@ namespace PolaClip
             catch (Exception) { TrayIcon = System.Drawing.SystemIcons.Application; }
 
             drawer.GetHistory = () => history;
+            drawer.ClearRecent = ClearRecentHistory;
             drawer.GetDevices = () => sync.OnlineDevices.Where(d => !IsSelf(d)).ToList();
             drawer.GetPinboard = () => pinboard;
             drawer.GetConfig = () => cfg;
@@ -656,6 +657,12 @@ namespace PolaClip
             {
                 SecureClipboard.WriteImage(item.Png, concealed);
             }
+        }
+
+        public void ClearRecentHistory()
+        {
+            history.Clear();
+            drawer.ResetRecentSelection();
         }
 
         void CopyToClipboard(ClipItem item, bool stripMarkdown)

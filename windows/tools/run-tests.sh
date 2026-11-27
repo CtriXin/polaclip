@@ -59,6 +59,7 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/tests/FableRound2Tests.cs" />
   <Compile Include="$PWD/src/WindowsOcr.cs" />
   <Compile Include="$PWD/src/PrivacySettingsRules.cs" />
+  <Compile Include="$PWD/src/SecretLineParser.cs" />
   <Compile Include="$PWD/src/SettingsCatalog.cs" />
   <Compile Include="$PWD/tests/WindowsUxAlignmentTests.cs" />
   <Compile Include="$PWD/tests/CardActionsTestModel.cs" />

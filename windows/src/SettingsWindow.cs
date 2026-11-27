@@ -603,6 +603,7 @@ namespace PolaClip
         {
             switch (key)
             {
+                case StickySettings.AutoBurnKey: return StickySettings.GetAutoBurn(new AppSettingsStore());
                 case "stripMarkdown": return Privacy.StripMarkdownByDefault;
                 case "nonClobber": return Settings.Get("sync.nonClobber", true);
                 case "otpAutoCopy": return Settings.Get("otp.autoCopy", true);
@@ -626,6 +627,7 @@ namespace PolaClip
         {
             switch (key)
             {
+                case StickySettings.AutoBurnKey: StickySettings.SetAutoBurn(new AppSettingsStore(), v); break;
                 case "stripMarkdown": Privacy.StripMarkdownByDefault = v; break;
                 case "nonClobber": Settings.Set("sync.nonClobber", v); break;
                 case "otpAutoCopy": Settings.Set("otp.autoCopy", v); break;
@@ -809,6 +811,12 @@ namespace PolaClip
 
         // ------------------------------------------------------------------ Tab 0: 通用与暗盒
 
+        internal static void ConfirmClearRecent(Window owner, Action clear)
+        {
+            if (ModernTheme.ShowConfirm(owner, "清空最近", "确定清空「最近」？",
+                "此操作会清空本机暗盒的最近记录。「常用」和「密钥」不会被删除。", "清空最近", true)) clear();
+        }
+
         UIElement BuildGeneralTab()
         {
             var root = new StackPanel();
@@ -841,6 +849,11 @@ namespace PolaClip
             }
             c1.Children.Add(mt.Hairline());
             c1.Children.Add(mt.ToggleRow("胶片音效（显影轻响 / 滑出声）", "在完全静音模式下会自动关闭", Settings.Get("sound", true), v => Settings.Set("sound", v), out tSound));
+            c1.Children.Add(mt.Hairline());
+            CheckBox stickyBurn;
+            var settings = new AppSettingsStore();
+            c1.Children.Add(mt.ToggleRow("便利贴复制后即焚", "多项便利贴逐行焚毁，最后一项复制后关闭。", StickySettings.GetAutoBurn(settings), v => StickySettings.SetAutoBurn(settings, v), out stickyBurn));
+            c1.Children.Add(mt.DangerButton("清空最近…", () => ConfirmClearRecent(this, ctl.ClearRecentHistory), 30));
             root.Children.Add(mt.CardBox(c1));
 
             // Card 2: System startup & shortcuts

@@ -28,12 +28,26 @@ namespace PolaClip
             return string.Join("\n", (lines ?? Enumerable.Empty<string>()).Where(x => x != null).Select(x => x.Trim()).Where(x => x.Length > 0)).Trim();
         }
 
+        static Type GetEngineType()
+        {
+            return Type.GetType("Windows.Media.Ocr.OcrEngine, Windows.Media.Ocr, ContentType=WindowsRuntime");
+        }
+
+        public static bool IsAvailable
+        {
+            get
+            {
+                try { return GetEngineType() != null; }
+                catch (PlatformNotSupportedException) { return false; }
+            }
+        }
+
         public static string Recognize(byte[] png)
         {
             if (png == null || png.Length < 8) throw new InvalidOperationException("图片数据无效");
             try
             {
-                Type engineType = Type.GetType("Windows.Media.Ocr.OcrEngine, Windows.Media.Ocr, ContentType=WindowsRuntime");
+                Type engineType = GetEngineType();
                 Type ocrResultType = Type.GetType("Windows.Media.Ocr.OcrResult, Windows.Media.Ocr, ContentType=WindowsRuntime");
                 Type ocrLineType = Type.GetType("Windows.Media.Ocr.OcrLine, Windows.Media.Ocr, ContentType=WindowsRuntime");
                 Type streamType = Type.GetType("Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime");

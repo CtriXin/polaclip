@@ -17,8 +17,47 @@ static class WindowsUxAlignmentTests
         TestWindowsPrivacySettingsConditionalVisibility();
         TestWindowsSettingsCatalogSearchAndBadges();
         TestWindowsSmartJoinParser();
+        TestSecretLineParser();
+        TestStickyBurnAndSettings();
         return failures;
     }
+    static void TestSecretLineParser()
+    {
+        var columns = SecretLineParser.Parse("one\ttwo   three\rfour\r\nfive\nsix");
+        Check(columns.Select(x => x.CopyValue).SequenceEqual(new[] { "one", "two", "three", "four", "five", "six" }), "sticky parser splits tabs, columns and line endings");
+        var url = SecretLineParser.Parse("Portal https://example.org/path");
+        Check(url.Count == 2 && url[1].CopyValue == "https://example.org/path", "sticky parser peels embedded URLs");
+        Check(SecretLineParser.Parse("[details](https://example.org)").Count == 1, "sticky parser retains markdown links");
+        var tuple = SecretLineParser.Parse("tester Sample9!");
+        Check(tuple.Count == 2 && tuple[0].CopyValue == "tester", "sticky parser splits a credential tuple");
+        string prose = "说明：请保留  原来的间隔。";
+        Check(SecretLineParser.Parse(prose).Single().CopyValue == prose, "sticky parser preserves Chinese prose");
+        var fields = SecretLineParser.Parse("User: tester\n账号：测试\nMode=demo\nLink: https://example.org");
+        Check(fields.Select(x => x.Label).SequenceEqual(new[] { "User", "账号", "Mode", "Link" }) &&
+            fields.Select(x => x.CopyValue).SequenceEqual(new[] { "tester", "测试", "demo", "https://example.org" }), "sticky parser extracts field labels and values");
+    }
+
+    static void TestStickyBurnAndSettings()
+    {
+        var state = new StickyBurnState(2);
+        Check(state.OnCopied(false, false) == StickyBurnOutcome.None && state.Remaining == 2, "sticky copy keeps both lines with auto burn off");
+        Check(state.OnCopied(true, false) == StickyBurnOutcome.Line && state.Remaining == 1, "sticky first copy burns only its line");
+        Check(state.OnCopied(true, false) == StickyBurnOutcome.Whole && state.Remaining == 0, "sticky last copy burns whole note");
+        Check(new StickyBurnState(3).OnCopied(true, true) == StickyBurnOutcome.Whole, "sticky copy all burns whole note");
+        Check(new StickyBurnState(1).OnCopied(true, false) == StickyBurnOutcome.Whole, "sticky single copy burns whole note");
+        string path = System.IO.Path.GetTempFileName();
+        try
+        {
+            Check(!StickySettings.GetAutoBurn(new SettingsFileStore(path)), "sticky auto burn defaults off");
+            StickySettings.SetAutoBurn(new SettingsFileStore(path), true);
+            Check(StickySettings.GetAutoBurn(new SettingsFileStore(path)), "sticky auto burn reloads enabled from disk");
+            StickySettings.SetAutoBurn(new SettingsFileStore(path), false);
+            Check(!StickySettings.GetAutoBurn(new SettingsFileStore(path)), "sticky auto burn reloads disabled from disk");
+            Check(SettingsCatalog.Search("便利贴 即焚").Any(x => x.ToggleKey == StickySettings.AutoBurnKey), "sticky auto burn is searchable");
+        }
+        finally { System.IO.File.Delete(path); }
+    }
+
     public static void TestWindowsHoverPreviewGeometryClampsTopSideAndMultiMonitor()
     {
         var left = new RectD(0, 0, 1920, 1080);

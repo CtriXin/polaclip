@@ -90,6 +90,9 @@ namespace PolaClip
         public Func<IList<RemoteDevice>> GetDevices;
         public Func<PinboardStore> GetPinboard;
         public Func<EdgeConfig> GetConfig;
+        StickyDropDockWindow stickyDock;
+        bool stripHasCards;
+        public Action ClearRecent;
         public Action<ClipItem, bool> CopyItem;                        // bool = stripMarkdown
         public Action<ClipItem, RemoteDevice> SendItem;                // device == null -> everyone
         public Action<IDataObject, RemoteDevice> DropExternal;
@@ -173,6 +176,10 @@ namespace PolaClip
             var inner = new Grid();
             inner.Children.Add(topGlassSheen);
             inner.Children.Add(topGlassRim);
+            var lens = BuildMacroLens();
+            var lensCrop = new Grid { ClipToBounds = true, IsHitTestVisible = false };
+            lensCrop.Children.Add(lens);
+            inner.Children.Add(lensCrop);
             inner.Children.Add(layout);
             inner.Children.Add(dropOverlay);
             panel.Child = inner;
@@ -260,6 +267,7 @@ namespace PolaClip
 
             shadow.Opacity = theme.Dark ? 0.62 : 0.24;
             cards = new CardFactory(theme, OnCopyCard, OnCardContextMenu, OnDragState, OnCardHover, OnOcrClick, id => recognizingIds.Contains(id), item => selection.Contains(item.Id), OnCardSelect);
+            cards.ShowStickyDropDock = ShowStickyDropDock;
             cards.OnNotSecret = Rebuild;
         }
 
@@ -335,6 +343,7 @@ namespace PolaClip
             if (!IsOpen) return;
             closeTimer.Stop();
             IsOpen = false;
+            CloseStickyDropDock();
             leftAt = null;
             menuOpen = false;
             hoverTimer.Stop(); hoverItem = null; hoverCard = null; hoverPreview.Dismiss();
@@ -512,19 +521,32 @@ namespace PolaClip
             }
         }
 
+        static FrameworkElement BuildMacroLens()
+        {
+            var lens = new Grid
+            {
+                Width = 146, Height = 146, HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 44, 0),
+                RenderTransform = new TranslateTransform(0, 29), Opacity = 0.32
+            };
+            var etch = new SolidColorBrush(Color.FromArgb(125, 153, 116, 100));
+            foreach (int diameter in new[] { 146, 135, 111, 90, 58 })
+                lens.Children.Add(new Ellipse { Width = diameter, Height = diameter, Stroke = etch, StrokeThickness = 1 });
+            return lens;
+        }
+
         // ---- Top Tray Header Bar (mirrors macOS screenshot) ----
 
         FrameworkElement BuildTopTrayBar(List<RemoteDevice> devs, PinboardStore pinboard)
         {
             var bar = new Grid { Margin = new Thickness(14, 10, 14, 8) };
-            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // brand + shelves
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // brand
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // device ports
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // kind + sync + pin + gear
 
-            // Left: Brand Polaroid icon + Shelf tabs (最近 | 常用 | 密钥 | custom | +)
+            // Left: Brand Polaroid icon
             var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             left.Children.Add(BuildBrandGlyph());
-            left.Children.Add(BuildShelfTabs(pinboard));
             left.Children.Add(new Border
             {
                 Width = 1, Height = 16, Margin = new Thickness(8, 0, 8, 0),
@@ -544,7 +566,7 @@ namespace PolaClip
             Grid.SetColumn(mid, 1);
             bar.Children.Add(mid);
 
-            // Right: Kind filter + transport badge + Pin + Settings
+            // Right: Kind filter, transport badge, shelves and camera controls
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
             if (activeShelf == PinboardStore.RecentTabName)
                 right.Children.Add(BuildKindPill());
@@ -567,6 +589,15 @@ namespace PolaClip
                 });
             }
 
+            var shelves = new ScrollViewer
+            {
+                MaxWidth = Math.Max(248, DipWidth * 0.40),
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalAlignment = VerticalAlignment.Center, Content = BuildShelfTabs(pinboard)
+            };
+            WireHorizontalWheel(shelves);
+            right.Children.Add(shelves);
             right.Children.Add(MakeShutterButton());
             right.Children.Add(MakeIconButton("📌", Pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开", Pinned, () => TogglePinned()));
             right.Children.Add(MakeSettingsIconButton());
@@ -744,12 +775,12 @@ namespace PolaClip
                 // "+" button to create a new custom Pinboard group
                 var plus = new Border
                 {
-                    Width = 24, Height = 24, CornerRadius = new CornerRadius(12),
+                    MinWidth = 54, Height = 24, CornerRadius = new CornerRadius(12),
                     Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00)),
                     Margin = new Thickness(3, 0, 0, 0),
                     Cursor = Cursors.Hand,
                     ToolTip = "新建常驻分组",
-                    Child = new TextBlock { Text = "+", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(theme.Ink), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -1, 0, 0) }
+                    Child = new TextBlock { Text = "+ 新建", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(theme.Ink), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -1, 0, 0) }
                 };
                 plus.MouseLeftButtonUp += delegate { PromptNewGroup(pinboard); };
                 sp.Children.Add(plus);
@@ -1078,6 +1109,7 @@ namespace PolaClip
                     hStack.Children.Add(cards.Build(items[i], i, true, cw, ch, true));
             }
 
+            stripHasCards = items.Count > 0;
             scroller.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
             scroller.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
             scroller.Content = hStack;
@@ -1206,8 +1238,8 @@ namespace PolaClip
         void UpdatePageButtons()
         {
             if (leftPageBtn == null || rightPageBtn == null) return;
-            leftPageBtn.Visibility = scroller.HorizontalOffset > 4 ? Visibility.Visible : Visibility.Collapsed;
-            rightPageBtn.Visibility = (scroller.ScrollableWidth - scroller.HorizontalOffset) > 4 ? Visibility.Visible : Visibility.Collapsed;
+            leftPageBtn.Visibility = stripHasCards && scroller.HorizontalOffset > 4 ? Visibility.Visible : Visibility.Collapsed;
+            rightPageBtn.Visibility = stripHasCards && (scroller.ScrollableWidth - scroller.HorizontalOffset) > 4 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         FrameworkElement BuildEmpty(bool horizontal)
@@ -1434,6 +1466,16 @@ namespace PolaClip
             closeTimer.Stop();
             var menu = new ContextMenu();
             menu.Closed += delegate { menuOpen = false; };
+            var sticky = new MenuItem { Header = "📌 贴到桌面置顶（便利贴）" };
+            sticky.Click += delegate { PinDesktopNote(item); };
+            menu.Items.Add(sticky);
+            if (activeShelf == PinboardStore.RecentTabName && ClearRecent != null)
+            {
+                var clearRecent = new MenuItem { Header = "清空最近…" };
+                clearRecent.Click += delegate { SettingsWindow.ConfirmClearRecent(this, ClearRecent); };
+                menu.Items.Add(clearRecent);
+            }
+            menu.Items.Add(new Separator());
 
             if (selection.Count > 0)
             {
@@ -1588,10 +1630,52 @@ namespace PolaClip
             int n = selection.Count; selection.Clear(); Rebuild(); if (ShowToast != null) ShowToast("已批量复制 " + n + " 项");
         }
 
+        public void ResetRecentSelection()
+        {
+            if (activeShelf == PinboardStore.RecentTabName) selection.Clear();
+            Refresh();
+        }
+
+        void ShowStickyDropDock(ClipItem item)
+        {
+            if (!IsOpen || Zone == null) return;
+            try
+            {
+                stickyDock = new StickyDropDockWindow(delegate
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate { PinDesktopNote(item); }));
+                });
+                stickyDock.ShowBelow(this, Zone);
+            }
+            catch (InvalidOperationException) { CloseStickyDropDock(); }
+        }
+
+        void CloseStickyDropDock()
+        {
+            if (stickyDock == null) return;
+            stickyDock.Close();
+            stickyDock = null;
+        }
+
+        void PinDesktopNote(ClipItem item)
+        {
+            if (Zone == null) return;
+            var work = Zone.Screen.WorkingArea;
+            double scale = Zone.Scale;
+            var note = new FloatingStickyNoteWindow(item, theme.Dark, work.Height / scale, work.Width / scale, OnOcrClick);
+            var cursor = System.Windows.Forms.Cursor.Position;
+            int x = Math.Max(work.Left, Math.Min(work.Right - (int)Math.Ceiling(note.Width * scale), cursor.X - 18));
+            int y = Math.Max(work.Top, Math.Min(work.Bottom - (int)Math.Ceiling(note.MaxHeight * scale), cursor.Y + 12));
+            Native.SetWindowPos(new System.Windows.Interop.WindowInteropHelper(note).EnsureHandle(), Native.HWND_TOPMOST,
+                x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            note.Show();
+        }
+
         void OnDragState(bool on)
         {
             dragging = on;
             if (on) { closeTimer.Stop(); leftAt = null; }
+            else CloseStickyDropDock();
         }
     }
 }
