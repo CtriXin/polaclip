@@ -73,6 +73,7 @@ final class PolaSettings: ObservableObject {
         static let shortcutMods = "shortcut.modifiers"
         static let shortcutKey = "shortcut.key"
         static let seenUpdateBadges = "settings.seenUpdateBadges"
+        static let advancedSettingsMode = "settings.advancedMode"
     }
 
     // Edge trigger
@@ -237,9 +238,13 @@ final class PolaSettings: ObservableObject {
 
     @Published var sound: Bool { didSet { d.set(sound, forKey: K.sound) } }
     @Published var onboardingDone: Bool { didSet { d.set(onboardingDone, forKey: K.onboardingDone) } }
-    /// Acknowledged Tesla-style "What's New" blue-dot setting badge IDs.
+    /// Acknowledged Tesla-style per-item blue-dot setting badge IDs (persisted individually across upgrades).
     @Published var seenUpdateBadges: Set<String> {
         didSet { d.set(Array(seenUpdateBadges).sorted(), forKey: K.seenUpdateBadges) }
+    }
+    /// Settings complexity tier: false = 常规/精简视图 (default), true = 高级设置 (all fine-tuning controls).
+    @Published var advancedSettingsMode: Bool {
+        didSet { d.set(advancedSettingsMode, forKey: K.advancedSettingsMode) }
     }
     @Published var shortcut: Shortcut {
         didSet {
@@ -316,6 +321,7 @@ final class PolaSettings: ObservableObject {
         sound = bool(K.sound, true)
         onboardingDone = d.bool(forKey: K.onboardingDone)
         seenUpdateBadges = Set(d.stringArray(forKey: K.seenUpdateBadges) ?? [])
+        advancedSettingsMode = bool(K.advancedSettingsMode, false)
         if let key = d.string(forKey: K.shortcutKey) {
             shortcut = Shortcut(keyCode: d.integer(forKey: K.shortcutCode), modifiers: d.integer(forKey: K.shortcutMods), key: key)
         } else {

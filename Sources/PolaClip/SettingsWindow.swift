@@ -238,15 +238,15 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))
 
-            // Quick search bar + Tesla-style unread update indicator pill
+            // Quick search bar + Basic/Advanced tier toggle + Tesla-style unread update pill
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
-                    TextField("搜索设置项（如：截图、闪电、密钥、防投屏、快捷键…）", text: $searchQuery)
+                    TextField("搜索设置项（可直达高级项或一键开关…）", text: $searchQuery)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 12.2))
                     if !searchQuery.isEmpty {
                         Button { searchQuery = "" } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -268,6 +268,48 @@ struct SettingsView: View {
                         )
                 )
 
+                // Basic vs Advanced 1-click toggle pill
+                HStack(spacing: 2) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { settings.advancedSettingsMode = false }
+                    } label: {
+                        Text("常规")
+                            .font(.system(size: 11.2, weight: !settings.advancedSettingsMode ? .semibold : .medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(!settings.advancedSettingsMode ? Paper.accent.opacity(0.16) : Color.clear)
+                            )
+                            .foregroundStyle(!settings.advancedSettingsMode ? Paper.accent : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { settings.advancedSettingsMode = true }
+                    } label: {
+                        Text("高级")
+                            .font(.system(size: 11.2, weight: settings.advancedSettingsMode ? .semibold : .medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(settings.advancedSettingsMode ? Paper.accent.opacity(0.16) : Color.clear)
+                            )
+                            .foregroundStyle(settings.advancedSettingsMode ? Paper.accent : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(2)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
+                        )
+                )
+                .help(settings.advancedSettingsMode ? "当前：高级设置（已展开全部精细参数）" : "当前：常规设置（仅显示常用项；点击「高级」一键展开全部）")
+
                 if settings.unreadUpdateBadgeCount > 0 && !isSearching {
                     Button {
                         if let first = SettingsCatalog.unreadEntries(seen: settings.seenUpdateBadges).first {
@@ -278,8 +320,8 @@ struct SettingsView: View {
                             Circle()
                                 .fill(Color(nsColor: .systemBlue))
                                 .frame(width: 6, height: 6)
-                            Text("\(settings.unreadUpdateBadgeCount) 项新改动")
-                                .font(.system(size: 11.5, weight: .semibold))
+                            Text("\(settings.unreadUpdateBadgeCount) 项待看")
+                                .font(.system(size: 11.2, weight: .semibold))
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
@@ -289,7 +331,7 @@ struct SettingsView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .help("点击查看本次更新的设置改动")
+                    .help("点击查看尚未确认的必看/新增设置项")
                 }
             }
             .padding(.horizontal, 16)
@@ -306,7 +348,10 @@ struct SettingsView: View {
                         settings: settings,
                         sync: sync,
                         onEdgeChanged: onEdgeChanged,
-                        onJumpToTab: { tab in
+                        onJumpToTab: { tab, needsAdvanced in
+                            if needsAdvanced && !settings.advancedSettingsMode {
+                                settings.advancedSettingsMode = true
+                            }
                             searchQuery = ""
                             withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = tab }
                         }
@@ -332,27 +377,34 @@ struct SettingsView: View {
     }
 }
 
-/// Crisp Tesla-style blue dot + "新" badge shown next to newly added or changed settings.
+/// Crisp Tesla-style blue dot + "必看/新" badge shown next to unread settings.
+/// Clicking the badge itself marks ONLY that individual item as seen.
 struct SettingsNewBadge: View {
+    var label: String = "新"
     var note: String? = nil
+    var onAcknowledge: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 4) {
             Circle()
                 .fill(Color(nsColor: .systemBlue))
                 .frame(width: 6.5, height: 6.5)
-            Text("新")
+            Text(label)
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(Color(nsColor: .systemBlue))
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
                 .background(Capsule().fill(Color(nsColor: .systemBlue).opacity(0.14)))
         }
-        .help(note ?? "本次更新新增或调整的设置项")
+        .contentShape(Rectangle())
+        .onTapGesture { onAcknowledge?() }
+        .help((note ?? "点击此蓝点可标记为已了解") + (onAcknowledge != nil ? "（点按即可消点）" : ""))
     }
 }
 
-/// Compact Tesla-style blue banner at the top of a tab that has unseen setting changes.
+/// Compact Tesla-style blue banner at the top of a tab that has unseen setting items.
+/// Supports per-item independent acknowledgment (click any item to clear only that item;
+/// unclicked items stay lit across restarts and future releases).
 struct SettingsUpdateBanner: View {
     let tab: SettingsTab
     @ObservedObject var settings: PolaSettings
@@ -369,31 +421,91 @@ struct SettingsUpdateBanner: View {
                         Circle()
                             .fill(Color(nsColor: .systemBlue))
                             .frame(width: 7, height: 7)
-                        Text("本页新增 / 调整（\(items.count)）")
+                        Text("本页待确认提示（\(items.count)）")
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(Color(nsColor: .systemBlue))
                         Spacer()
-                        Button("知道了") {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                settings.markTabBadgesSeen(tab)
+                        if items.count > 1 {
+                            Button("本页全部已知") {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    settings.markTabBadgesSeen(tab)
+                                }
                             }
+                            .controlSize(.small)
                         }
-                        .controlSize(.small)
                     }
                     ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("· \(item.title)")
-                                .font(.system(size: 12, weight: .medium))
-                            if let note = item.changeNote {
-                                Text(note)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .padding(.leading, 10)
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text("· \(item.title)")
+                                        .font(.system(size: 12, weight: .medium))
+                                    if let tag = item.badgeLabel {
+                                        Text(tag)
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .foregroundStyle(Color(nsColor: .systemBlue))
+                                            .padding(.horizontal, 5).padding(.vertical, 0.5)
+                                            .background(Capsule().fill(Color(nsColor: .systemBlue).opacity(0.14)))
+                                    }
+                                }
+                                if let note = item.changeNote {
+                                    Text(note)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .padding(.leading, 10)
+                                }
+                            }
+                            Spacer(minLength: 6)
+                            Button("已知") {
+                                if let bid = item.badgeID {
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        settings.markUpdateBadgeSeen(bid)
+                                    }
+                                }
+                            }
+                            .controlSize(.mini)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if let bid = item.badgeID {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    settings.markUpdateBadgeSeen(bid)
+                                }
                             }
                         }
                     }
                 }
                 .padding(.vertical, 4)
+            }
+        }
+    }
+}
+
+/// Compact 1-click prompt at the bottom of a Basic-mode tab to expand Advanced settings.
+struct ExpandAdvancedSectionCard: View {
+    let summary: String
+    @ObservedObject var settings: PolaSettings
+
+    var body: some View {
+        if !settings.advancedSettingsMode {
+            Section {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("更多高级参数已折叠")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("展开高级设置") {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            settings.advancedSettingsMode = true
+                        }
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.vertical, 2)
             }
         }
     }
@@ -406,7 +518,7 @@ struct SettingsSearchResultsView: View {
     @ObservedObject var settings: PolaSettings
     @ObservedObject var sync: CrossSync
     var onEdgeChanged: () -> Void
-    var onJumpToTab: (SettingsTab) -> Void
+    var onJumpToTab: (SettingsTab, Bool) -> Void
 
     var body: some View {
         if results.isEmpty {
@@ -429,7 +541,13 @@ struct SettingsSearchResultsView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     if settings.isUpdateBadgeUnread(item.badgeID ?? "") {
-                                        SettingsNewBadge(note: item.changeNote)
+                                        SettingsNewBadge(
+                                            label: item.badgeLabel ?? "新",
+                                            note: item.changeNote,
+                                            onAcknowledge: {
+                                                if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
+                                            }
+                                        )
                                     }
                                     Text(item.title)
                                         .font(.system(size: 13, weight: .medium))
@@ -439,11 +557,23 @@ struct SettingsSearchResultsView: View {
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 1.5)
                                         .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                    if item.isAdvanced {
+                                        Text("高级")
+                                            .font(.system(size: 9.8, weight: .semibold))
+                                            .foregroundStyle(Paper.accent)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(Paper.accent.opacity(0.12)))
+                                    }
                                 }
                                 Text(item.changeNote != nil && settings.isUpdateBadgeUnread(item.badgeID ?? "") ? item.changeNote! : item.subtitle)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
                             }
                             Spacer(minLength: 8)
                             if let key = item.toggleKey {
@@ -454,7 +584,7 @@ struct SettingsSearchResultsView: View {
                             }
                             Button("前往") {
                                 if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
-                                onJumpToTab(item.tab)
+                                onJumpToTab(item.tab, item.isAdvanced)
                             }
                             .controlSize(.small)
                         }
@@ -531,54 +661,80 @@ struct GeneralTab: View {
 
     var body: some View {
         Form {
+            SettingsUpdateBanner(tab: .general, settings: settings)
             Section("启动") {
                 Toggle("登录时启动 PolaClip", isOn: Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0 }))
-                Button("重新运行新手引导…", action: onRerunOnboarding)
+                if settings.advancedSettingsMode {
+                    Button("重新运行新手引导…", action: onRerunOnboarding)
+                }
             }
             Section("快捷键") {
-                LabeledContent("打开抽屉") {
+                LabeledContent {
                     HStack {
                         Text(settings.shortcut.display).font(.system(.body, design: .monospaced)).padding(.horizontal, 8)
                             .padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)))
                         Button("更改…") {
+                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
                             if let s = recordShortcut(current: settings.shortcut) {
                                 settings.shortcut = s
                                 onShortcutChanged()
                             }
                         }
                     }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("打开抽屉")
+                        if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardShortcut) {
+                            SettingsNewBadge(
+                                label: "必看",
+                                note: "默认 ⌃⌥P 随时呼出或收起暗盒",
+                                onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut) }
+                            )
+                        }
+                    }
                 }
-                Text("默认 ⌃⌥P 随时打开抽屉。抽屉内：⌘1–9 复制、←→ 选择、Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组、⌥ 翻看密钥、Esc 收起。")
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded {
+                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
+                })
+                Text("默认 ⌃⌥P 随时打开抽屉。抽屉内：⌘1–9 复制、←→ 选择、Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组、下拉底片查看密钥、Esc 收起。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("收集") {
                 Toggle("记录剪贴板", isOn: $settings.watchClipboard)
                 Toggle("收集新截图（系统截图文件夹）", isOn: $settings.watchScreenshots)
                 Toggle("复制 Markdown 文本时默认去除标记", isOn: $settings.stripMarkdownOnDefaultCopy)
-                HistoryLimitControl(settings: settings)
-                Text("所有内容只在内存与临时目录中，退出即清空。文字卡片右键可选「复制原文（含原格式）」「仅复制纯文字」「去 Markdown 标记复制」。")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                if settings.advancedSettingsMode {
+                    HistoryLimitControl(settings: settings)
+                    Text("所有内容只在内存与临时目录中，退出即清空。文字卡片右键可选「复制原文（含原格式）」「仅复制纯文字」「去 Markdown 标记复制」。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             Section("反馈") {
                 Toggle("触发时播放轻提示音", isOn: $settings.sound)
-                FeedbackModePicker(settings: settings)
+                if settings.advancedSettingsMode {
+                    FeedbackModePicker(settings: settings)
+                }
             }
+            ExpandAdvancedSectionCard(summary: "历史条数上限、新手引导重置、详细反馈模式等", settings: settings)
             Section("关于 PolaClip") {
                 LabeledContent("当前版本") {
                     Text(AppIdentity.versionDisplay)
                         .font(.system(.body, design: .monospaced))
                         .textSelection(.enabled)
                 }
-                LabeledContent("同步协议") {
-                    Text("Protocol v3 · 端到端加密")
-                        .foregroundStyle(.secondary)
-                }
-                LabeledContent("应用标识") {
-                    Text(AppIdentity.bundleID)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
+                if settings.advancedSettingsMode {
+                    LabeledContent("同步协议") {
+                        Text("Protocol v3 · 端到端加密")
+                            .foregroundStyle(.secondary)
+                    }
+                    LabeledContent("应用标识") {
+                        Text(AppIdentity.bundleID)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
                 }
                 HStack {
                     Spacer()
@@ -610,6 +766,7 @@ struct EdgeTriggerTab: View {
 
     var body: some View {
         Form {
+            SettingsUpdateBanner(tab: .edge, settings: settings)
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     MiniMonitorView(settings: settings, edge: edge, onChanged: onChanged)
@@ -617,6 +774,7 @@ struct EdgeTriggerTab: View {
                     // The monitor's action row: balanced, never beside a toggle.
                     HStack(spacing: 10) {
                         Button {
+                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
                             onTestShutter()
                         } label: {
                             Label("试演一次：收纸入刘海", systemImage: "rectangle.portrait.on.rectangle.portrait")
@@ -642,39 +800,68 @@ struct EdgeTriggerTab: View {
                     ForEach(PlacementChoice.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                Toggle("启用触发区域", isOn: $settings.edgeEnabled)
-                    .onChange(of: settings.edgeEnabled) { _, _ in onChanged() }
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle("实时联调预览（同时展示控制条与暗盒）", isOn: $settings.livePreview)
-                    Text(settings.livePreview
-                         ? "此页打开时，真实屏幕的顶部 / 侧边控制条持续亮起，并在本窗口所在屏幕展开真实暗盒 / 侧边抽屉；拖动下方滑杆即时生效。切换到其他页、关闭此开关或关闭设置即收起。"
-                         : "已关闭：仅在拖动滑杆时短暂点亮真实屏幕的控制条。")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                .onChange(of: settings.placementChoice) { _, _ in
+                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
+                }
+                Toggle(isOn: $settings.edgeEnabled) {
+                    HStack(spacing: 6) {
+                        Text("启用触发区域")
+                        if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardEdgeTrigger) {
+                            SettingsNewBadge(
+                                label: "必看",
+                                note: "鼠标触碰屏幕边缘即可无感呼出暗盒",
+                                onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger) }
+                            )
+                        }
+                    }
+                }
+                .onChange(of: settings.edgeEnabled) { _, _ in
+                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
+                    onChanged()
+                }
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded {
+                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
+                })
+                if settings.advancedSettingsMode {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("实时联调预览（同时展示控制条与暗盒）", isOn: $settings.livePreview)
+                        Text(settings.livePreview
+                             ? "此页打开时，真实屏幕的顶部 / 侧边控制条持续亮起，并在本窗口所在屏幕展开真实暗盒 / 侧边抽屉；拖动下方滑杆即时生效。切换到其他页、关闭此开关或关闭设置即收起。"
+                             : "已关闭：仅在拖动滑杆时短暂点亮真实屏幕的控制条。")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             if settings.placement == .top {
-                topSection
                 traySection
-            } else {
+                if settings.advancedSettingsMode {
+                    topSection
+                }
+            } else if settings.advancedSettingsMode {
                 sideSection
             }
-            Section("手势") {
-                VStack(alignment: .leading, spacing: 4) {
-                    if settings.placement == .top {
-                        Text("光标一触到顶部正中带并放缓（<180pt/s）光带即刻亮起，停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后向下展开；快速斜穿、按着鼠标键、或刚点击过菜单栏（离开菜单栏前）都不会触发。")
-                        Text("拖着外部文件 / 图片移到顶部正中 0ms 探头接住。点击暗盒外 0ms 收起；向下离开 >28pt 0.22s 收起；点卡片复制 0.35s 收起（按住 ⇧ 或 📌 锁钉常驻）；Esc 立即收起。")
-                    } else if settings.sideTriggerBehavior == .hover {
-                        Text("贴边悬停：光标贴住侧边触发条并放缓（<160pt/s），光条即刻沿把手亮起，停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后展开；快速划过、按着鼠标键或离开触发区都会无声取消。")
-                        Text("点击抽屉外 0ms 收起；离开 >28pt 0.22s 收起；点卡片复制 0.35s 收起（按住 ⇧ 或 📌 锁钉常驻）；Esc 立即收起。")
-                    } else {
-                        Text("停留 ≥120ms 进入待命 → 向下拉 >12pt 出现拉链光条 → 累计下拉 ≥\(Int(settings.pullDistance))pt 且 ≥180ms 展开。")
-                        Text("反向 >20pt、横向移出 >24pt、猛甩 >900pt/s 或按下鼠标键会立即无声取消。拖着外部图片/文件靠近边缘会自动探出抽屉接住。")
+            if settings.advancedSettingsMode {
+                Section("手势") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if settings.placement == .top {
+                            Text("光标一触到顶部正中带并放缓（<180pt/s）光带即刻亮起，停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后向下展开；快速斜穿、按着鼠标键、或刚点击过菜单栏（离开菜单栏前）都不会触发。")
+                            Text("拖着外部文件 / 图片移到顶部正中 0ms 探头接住。点击暗盒外 0ms 收起；向下离开 >28pt 0.22s 收起；点卡片复制 0.35s 收起（按住 ⇧ 或 📌 锁钉常驻）；Esc 立即收起。")
+                        } else if settings.sideTriggerBehavior == .hover {
+                            Text("贴边悬停：光标贴住侧边触发条并放缓（<160pt/s），光条即刻沿把手亮起，停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后展开；快速划过、按着鼠标键或离开触发区都会无声取消。")
+                            Text("点击抽屉外 0ms 收起；离开 >28pt 0.22s 收起；点卡片复制 0.35s 收起（按住 ⇧ 或 📌 锁钉常驻）；Esc 立即收起。")
+                        } else {
+                            Text("停留 ≥120ms 进入待命 → 向下拉 >12pt 出现拉链光条 → 累计下拉 ≥\(Int(settings.pullDistance))pt 且 ≥180ms 展开。")
+                            Text("反向 >20pt、横向移出 >24pt、猛甩 >900pt/s 或按下鼠标键会立即无声取消。拖着外部图片/文件靠近边缘会自动探出抽屉接住。")
+                        }
                     }
+                    .font(.caption).foregroundStyle(.secondary)
                 }
-                .font(.caption).foregroundStyle(.secondary)
+            } else {
+                ExpandAdvancedSectionCard(summary: "刘海发光形态、悬停毫秒数、微光线宽、多屏内边排除等精细参数", settings: settings)
             }
         }
         .formStyle(.grouped)
@@ -908,12 +1095,15 @@ struct SyncTab: View {
                 memberSection
             }
             if sync.isPaired { devicesSection }
-            advancedRelaySection
             Section("偏好") {
-                TextField("本机名称", text: $sync.deviceName)
-                    .textFieldStyle(.roundedBorder)
+                if settings.advancedSettingsMode {
+                    TextField("本机名称", text: $sync.deviceName)
+                        .textFieldStyle(.roundedBorder)
+                }
                 Toggle("将本机复制同步到其他设备", isOn: $settings.outboundSyncEnabled)
-                Toggle("远端内容自动写入本机剪贴板", isOn: $settings.remoteAutoWriteClipboard)
+                if settings.advancedSettingsMode {
+                    Toggle("远端内容自动写入本机剪贴板", isOn: $settings.remoteAutoWriteClipboard)
+                }
                 Toggle("同步图片", isOn: $sync.syncImages)
                 Toggle(isOn: Binding(
                     get: { settings.syncScreenshots },
@@ -925,19 +1115,32 @@ struct SyncTab: View {
                     HStack(spacing: 6) {
                         Text("自动同步本机截图到其他设备")
                         if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.syncScreenshotsDefault) {
-                            SettingsNewBadge(note: "电脑端现已默认开启截图自动同步，可随时关闭")
+                            SettingsNewBadge(
+                                label: "新",
+                                note: "电脑端现已默认开启截图自动同步，可随时关闭",
+                                onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.syncScreenshotsDefault) }
+                            )
                         }
                     }
                 }
                 .disabled(!sync.syncImages)
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded {
+                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.syncScreenshotsDefault)
+                })
             }
-            Section {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "lock.shield").foregroundStyle(.secondary)
-                    Text(Self.relayDisclaimer).font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } header: { Text("隐私与中继说明") }
+            if settings.advancedSettingsMode {
+                advancedRelaySection
+                Section {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "lock.shield").foregroundStyle(.secondary)
+                        Text(Self.relayDisclaimer).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } header: { Text("隐私与中继说明") }
+            } else {
+                ExpandAdvancedSectionCard(summary: "自定义私有中继、本机设备名、远端自动覆盖剪贴板等", settings: settings)
+            }
         }
         .formStyle(.grouped)
         .onAppear {
@@ -1552,8 +1755,16 @@ struct SyncTab: View {
             HStack(spacing: 6) {
                 Text("组内设备（\(sync.group?.roster.count ?? 0)）")
                 if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.lanLightningStatus) {
-                    SettingsNewBadge(note: "局域网直连设备显示绿色闪电 ⚡，E2EE 为绿点，异常为黄点，离线为灰点")
+                    SettingsNewBadge(
+                        label: "新",
+                        note: "局域网直连设备显示绿色闪电 ⚡，E2EE 为绿点，异常为黄点，离线为灰点",
+                        onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.lanLightningStatus) }
+                    )
                 }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.lanLightningStatus)
             }
         }
     }
@@ -1819,71 +2030,122 @@ struct PrivacyTab: View {
 
     var body: some View {
         Form {
+            SettingsUpdateBanner(tab: .privacy, settings: settings)
             Section("到达提示") {
                 FeedbackModePicker(settings: settings)
-                if settings.syncFeedbackMode == .capsule {
-                    Toggle("提示胶囊中显示明文验证码", isOn: $settings.showPlaintextOTPInToast)
-                }
-                if settings.syncFeedbackMode != .silent {
-                    Toggle("本机复制文字时提示", isOn: $settings.flashOnLocalText)
-                    Toggle("本机截图或复制图片时提示", isOn: $settings.flashOnLocalImage)
-                    Toggle("远端内容到达时提示", isOn: $settings.flashOnRemoteArrival)
-                    Picker("提示显示在", selection: $settings.feedbackScreenScope) {
-                        ForEach(FeedbackScreenScope.allCases) { Text($0.label).tag($0) }
+                if settings.advancedSettingsMode {
+                    if settings.syncFeedbackMode == .capsule {
+                        Toggle("提示胶囊中显示明文验证码", isOn: $settings.showPlaintextOTPInToast)
+                    }
+                    if settings.syncFeedbackMode != .silent {
+                        Toggle("本机复制文字时提示", isOn: $settings.flashOnLocalText)
+                        Toggle("本机截图或复制图片时提示", isOn: $settings.flashOnLocalImage)
+                        Toggle("远端内容到达时提示", isOn: $settings.flashOnRemoteArrival)
+                        Picker("提示显示在", selection: $settings.feedbackScreenScope) {
+                            ForEach(FeedbackScreenScope.allCases) { Text($0.label).tag($0) }
+                        }
                     }
                 }
             }
             Section("隐私与安全") {
                 Toggle("自动遮挡密码与密钥", isOn: $settings.maskSecrets)
-                Toggle("同步密码与密钥到其他设备", isOn: $settings.syncSecrets)
+                Toggle(isOn: Binding(
+                    get: { settings.syncSecrets },
+                    set: {
+                        settings.syncSecrets = $0
+                        settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets)
+                    }
+                )) {
+                    HStack(spacing: 6) {
+                        Text("同步密码与密钥到其他设备")
+                        if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardSyncSecrets) {
+                            SettingsNewBadge(
+                                label: "必看",
+                                note: "密钥默认仅留本机避光保护，按需开启跨设备同步",
+                                onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets) }
+                            )
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded {
+                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets)
+                })
                 VStack(alignment: .leading, spacing: 3) {
-                    Toggle("防投屏隐身", isOn: $settings.hideFromScreenCapture)
-                    Text("在录屏、投屏与远程桌面中隐藏窗口，可在顶部菜单栏一键开关。")
+                    Toggle(isOn: Binding(
+                        get: { settings.hideFromScreenCapture },
+                        set: {
+                            settings.hideFromScreenCapture = $0
+                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardCaptureGuard)
+                        }
+                    )) {
+                        HStack(spacing: 6) {
+                            Text("防投屏隐身")
+                            if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardCaptureGuard) {
+                                SettingsNewBadge(
+                                    label: "必看",
+                                    note: "会议共享屏幕时保护隐私；用 UU 远程 / ToDesk 等远控请关闭",
+                                    onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardCaptureGuard) }
+                                )
+                            }
+                        }
+                    }
+                    Text("在录屏、投屏与远程桌面中隐藏窗口，可在顶部菜单栏一键开关（远控时请关闭）。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Toggle("链接卡片显示网站图标", isOn: $settings.loadFavicons)
-            }
-            Section("不记录这些 App") {
-                ForEach(settings.excludedApps, id: \.self) { bid in
-                    HStack {
-                        Text(bid).font(.system(.body, design: .monospaced))
-                        Spacer()
-                        Button(role: .destructive) { settings.excludedApps.removeAll { $0 == bid } } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.borderless)
-                    }
-                }
-                HStack(spacing: 8) {
-                    TextField("", text: $newApp, prompt: Text("Bundle ID，如 com.example.app"))
-                        .textFieldStyle(.roundedBorder)
-                        .labelsHidden()
-                    Button("添加") {
-                        let t = newApp.trimmingCharacters(in: .whitespaces)
-                        if !t.isEmpty && !settings.excludedApps.contains(t) { settings.excludedApps.append(t) }
-                        newApp = ""
-                    }
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded {
+                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardCaptureGuard)
+                })
+                if settings.advancedSettingsMode {
+                    Toggle("链接卡片显示网站图标", isOn: $settings.loadFavicons)
                 }
             }
-            Section {
-                if sync.otherDevices.isEmpty && settings.blockedDevices.isEmpty {
-                    Text("连接同步后，这里会列出其他设备。").foregroundStyle(.secondary)
-                }
-                ForEach(sync.otherDevices) { dev in
-                    DeviceGroupRow(settings: settings, key: dev.id, name: dev.name, platform: dev.sourcePlatform)
-                }
-                ForEach(settings.blockedDevices.filter { key in !sync.otherDevices.contains { $0.id == key } }, id: \.self) { key in
-                    HStack {
-                        Text(key).font(.system(.caption, design: .monospaced))
-                        Spacer()
-                        Button("解除屏蔽") { settings.blockedDevices.removeAll { $0 == key } }
+            if settings.advancedSettingsMode {
+                Section("不记录这些 App") {
+                    ForEach(settings.excludedApps, id: \.self) { bid in
+                        HStack {
+                            Text(bid).font(.system(.body, design: .monospaced))
+                            Spacer()
+                            Button(role: .destructive) { settings.excludedApps.removeAll { $0 == bid } } label: { Image(systemName: "minus.circle") }
+                                .buttonStyle(.borderless)
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        TextField("", text: $newApp, prompt: Text("Bundle ID，如 com.example.app"))
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
+                        Button("添加") {
+                            let t = newApp.trimmingCharacters(in: .whitespaces)
+                            if !t.isEmpty && !settings.excludedApps.contains(t) { settings.excludedApps.append(t) }
+                            newApp = ""
+                        }
                     }
                 }
-            } header: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("已配对设备")
-                    Text(DeviceGroupRow.subtitle)
-                        .font(.caption).fontWeight(.regular).foregroundStyle(.secondary)
-                        .textCase(nil)
+                Section {
+                    if sync.otherDevices.isEmpty && settings.blockedDevices.isEmpty {
+                        Text("连接同步后，这里会列出其他设备。").foregroundStyle(.secondary)
+                    }
+                    ForEach(sync.otherDevices) { dev in
+                        DeviceGroupRow(settings: settings, key: dev.id, name: dev.name, platform: dev.sourcePlatform)
+                    }
+                    ForEach(settings.blockedDevices.filter { key in !sync.otherDevices.contains { $0.id == key } }, id: \.self) { key in
+                        HStack {
+                            Text(key).font(.system(.caption, design: .monospaced))
+                            Spacer()
+                            Button("解除屏蔽") { settings.blockedDevices.removeAll { $0 == key } }
+                        }
+                    }
+                } header: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("已配对设备")
+                        Text(DeviceGroupRow.subtitle)
+                            .font(.caption).fontWeight(.regular).foregroundStyle(.secondary)
+                            .textCase(nil)
+                    }
                 }
+            } else {
+                ExpandAdvancedSectionCard(summary: "3 项独立轻闪开关、明文验证码提示、Favicon、忽略 App 列表、设备别名与屏蔽", settings: settings)
             }
         }
         .formStyle(.grouped)

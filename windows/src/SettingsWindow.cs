@@ -33,6 +33,10 @@ namespace PolaClip
         readonly ContentControl pageHost = new ContentControl();
         TextBox searchBox;
         Button searchClearBtn;
+        Border modeBasicBtn;
+        Border modeAdvBtn;
+        TextBlock modeBasicLbl;
+        TextBlock modeAdvLbl;
         Border unreadPill;
         TextBlock unreadPillText;
 
@@ -247,9 +251,10 @@ namespace PolaClip
             strip.Child = grid;
             stack.Children.Add(strip);
 
-            // Search bar + Tesla-style unread update indicator pill
+            // Search bar + Basic/Advanced 1-click toggle + Tesla-style unread indicator pill
             var searchBar = new Grid { Margin = new Thickness(0, 8, 0, 0) };
             searchBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            searchBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             searchBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var searchWrap = new Grid();
@@ -277,6 +282,10 @@ namespace PolaClip
             Grid.SetColumn(searchWrap, 0);
             searchBar.Children.Add(searchWrap);
 
+            var modePill = BuildModeTogglePill();
+            Grid.SetColumn(modePill, 1);
+            searchBar.Children.Add(modePill);
+
             var pillRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             pillRow.Children.Add(new Ellipse
             {
@@ -302,7 +311,7 @@ namespace PolaClip
                 Margin = new Thickness(8, 0, 0, 0),
                 Cursor = Cursors.Hand,
                 VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "点击查看本次更新的设置改动",
+                ToolTip = "点击逐项查看首次必看与本次更新提醒",
                 Child = pillRow
             };
             unreadPill.MouseLeftButtonUp += delegate
@@ -314,13 +323,141 @@ namespace PolaClip
                     SwitchTab(unread[0].TabIndex);
                 }
             };
-            Grid.SetColumn(unreadPill, 1);
+            Grid.SetColumn(unreadPill, 2);
             searchBar.Children.Add(unreadPill);
             stack.Children.Add(searchBar);
 
             outer.Child = stack;
+            RefreshModeToggle();
             RefreshNavBadges();
             return outer;
+        }
+
+        Border BuildModeTogglePill()
+        {
+            var host = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            modeBasicLbl = new TextBlock { Text = "常规", FontFamily = ModernTheme.UiFont, FontSize = 11.2, VerticalAlignment = VerticalAlignment.Center };
+            modeBasicBtn = new Border
+            {
+                CornerRadius = new CornerRadius(6.5),
+                Padding = new Thickness(9, 4, 9, 4),
+                Cursor = Cursors.Hand,
+                Child = modeBasicLbl,
+                ToolTip = "仅展示日常高频核心设置，界面更清爽"
+            };
+            modeBasicBtn.MouseLeftButtonUp += delegate
+            {
+                if (!Privacy.AdvancedSettingsMode) return;
+                Privacy.AdvancedSettingsMode = false;
+                RefreshModeToggle();
+                if (searchBox == null || string.IsNullOrWhiteSpace(searchBox.Text)) SwitchTab(activeTab);
+            };
+
+            modeAdvLbl = new TextBlock { Text = "高级", FontFamily = ModernTheme.UiFont, FontSize = 11.2, VerticalAlignment = VerticalAlignment.Center };
+            modeAdvBtn = new Border
+            {
+                CornerRadius = new CornerRadius(6.5),
+                Padding = new Thickness(9, 4, 9, 4),
+                Cursor = Cursors.Hand,
+                Child = modeAdvLbl,
+                ToolTip = "一键展开全部精细参数、自定义中继与备份策略"
+            };
+            modeAdvBtn.MouseLeftButtonUp += delegate
+            {
+                if (Privacy.AdvancedSettingsMode) return;
+                Privacy.AdvancedSettingsMode = true;
+                RefreshModeToggle();
+                if (searchBox == null || string.IsNullOrWhiteSpace(searchBox.Text)) SwitchTab(activeTab);
+            };
+
+            host.Children.Add(modeBasicBtn);
+            host.Children.Add(modeAdvBtn);
+            return new Border
+            {
+                CornerRadius = new CornerRadius(8.5),
+                Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x99, 0x16, 0x18, 0x1D) : Color.FromArgb(0xB0, 0xEB, 0xEE, 0xF3)),
+                BorderBrush = ModernTheme.B(mt.Border),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(2),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = host
+            };
+        }
+
+        void RefreshModeToggle()
+        {
+            if (modeBasicBtn == null || modeAdvBtn == null) return;
+            bool adv = Privacy.AdvancedSettingsMode;
+            modeBasicBtn.Background = !adv ? ModernTheme.B(mt.Card) : Brushes.Transparent;
+            modeBasicLbl.Foreground = !adv ? ModernTheme.B(mt.TextPrimary) : ModernTheme.B(mt.TextSecondary);
+            modeBasicLbl.FontWeight = !adv ? FontWeights.SemiBold : FontWeights.Normal;
+            modeAdvBtn.Background = adv ? ModernTheme.B(mt.Brand) : Brushes.Transparent;
+            modeAdvLbl.Foreground = adv ? Brushes.White : ModernTheme.B(mt.TextSecondary);
+            modeAdvLbl.FontWeight = adv ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+
+        void AcknowledgeBadge(string badgeId, bool rebuildPage)
+        {
+            if (string.IsNullOrEmpty(badgeId) || !Privacy.IsUpdateBadgeUnread(badgeId)) return;
+            Privacy.MarkUpdateBadgeSeen(badgeId);
+            RefreshNavBadges();
+            if (!rebuildPage) return;
+            if (searchBox != null && !string.IsNullOrWhiteSpace(searchBox.Text)) OnSearchChanged();
+            else SwitchTab(activeTab);
+        }
+
+        UIElement WrapAcknowledgeArea(UIElement child, string badgeId)
+        {
+            bool unread = Privacy.IsUpdateBadgeUnread(badgeId);
+            if (!unread) return child;
+            var hit = new Border
+            {
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                Child = child
+            };
+            hit.MouseLeftButtonUp += (s, e) =>
+            {
+                AcknowledgeBadge(badgeId, true);
+            };
+            return hit;
+        }
+
+        UIElement BuildExpandAdvancedCard(string summary)
+        {
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+            left.Children.Add(new TextBlock
+            {
+                Text = "当前为精简「常规」视图",
+                FontSize = 12.2,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextPrimary)
+            });
+            left.Children.Add(new TextBlock
+            {
+                Text = summary,
+                FontSize = 11.2,
+                Foreground = ModernTheme.B(mt.TextSecondary),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            grid.Children.Add(left);
+
+            var btn = mt.SecondaryButton("展开高级设置", () =>
+            {
+                Privacy.AdvancedSettingsMode = true;
+                RefreshModeToggle();
+                SwitchTab(activeTab);
+            }, 30);
+            btn.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(btn, 1);
+            grid.Children.Add(btn);
+            return mt.CardBox(grid, new Thickness(14, 11, 14, 11));
         }
 
         void RefreshNavBadges()
@@ -332,7 +469,7 @@ namespace PolaClip
             if (unreadPill != null)
             {
                 unreadPill.Visibility = (total > 0 && !searching) ? Visibility.Visible : Visibility.Collapsed;
-                if (unreadPillText != null) unreadPillText.Text = total + " 项新改动";
+                if (unreadPillText != null) unreadPillText.Text = total + " 项待看";
             }
         }
 
@@ -379,7 +516,7 @@ namespace PolaClip
                 var left = new StackPanel { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
                 var titleRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
                 bool isNew = Privacy.IsUpdateBadgeUnread(entry.BadgeId);
-                if (isNew) titleRow.Children.Add(MakeNewBadge(entry.ChangeNote));
+                if (isNew) titleRow.Children.Add(MakeNewBadge(entry.BadgeLabel, entry.ChangeNote, entry.BadgeId));
                 titleRow.Children.Add(new TextBlock
                 {
                     Text = entry.Title, FontFamily = ModernTheme.UiFont, FontSize = 12.6, FontWeight = FontWeights.Medium,
@@ -394,6 +531,18 @@ namespace PolaClip
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock { Text = entry.TabName, FontSize = 10.2, Foreground = ModernTheme.B(mt.TextMuted) }
                 });
+                if (entry.IsAdvanced)
+                {
+                    titleRow.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(8),
+                        Background = ModernTheme.B(Color.FromArgb(0x20, 0xFF, 0x5A, 0x36)),
+                        Padding = new Thickness(6, 1, 6, 1),
+                        Margin = new Thickness(5, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = new TextBlock { Text = "高级", FontSize = 10.0, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.Brand) }
+                    });
+                }
                 left.Children.Add(titleRow);
                 left.Children.Add(new TextBlock
                 {
@@ -401,7 +550,7 @@ namespace PolaClip
                     FontSize = 11.2, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 2, 0, 0)
                 });
-                row.Children.Add(left);
+                row.Children.Add(WrapAcknowledgeArea(left, entry.BadgeId));
 
                 var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 if (!string.IsNullOrEmpty(entry.ToggleKey))
@@ -423,6 +572,12 @@ namespace PolaClip
                 var jumpBtn = mt.SecondaryButton("前往", () =>
                 {
                     if (!string.IsNullOrEmpty(entry.BadgeId)) Privacy.MarkUpdateBadgeSeen(entry.BadgeId);
+                    if (entry.IsAdvanced && !Privacy.AdvancedSettingsMode)
+                    {
+                        Privacy.AdvancedSettingsMode = true;
+                        RefreshModeToggle();
+                    }
+                    RefreshNavBadges();
                     searchBox.Text = "";
                     SwitchTab(entry.TabIndex);
                 }, 26);
@@ -483,9 +638,11 @@ namespace PolaClip
             }
         }
 
-        UIElement MakeNewBadge(string note)
+        UIElement MakeNewBadge(string label, string note, string badgeId)
         {
-            var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), ToolTip = string.IsNullOrEmpty(note) ? "本次更新新增或调整的设置项" : note };
+            string tag = string.IsNullOrEmpty(label) ? "新" : label;
+            string tip = string.IsNullOrEmpty(note) ? "点击即可标记为已了解" : (note + "\n（点击可标记为已了解）");
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             sp.Children.Add(new Ellipse
             {
                 Width = 6.5, Height = 6.5,
@@ -498,9 +655,23 @@ namespace PolaClip
                 CornerRadius = new CornerRadius(8),
                 Background = ModernTheme.B(Color.FromArgb(0x24, 0x0A, 0x84, 0xFF)),
                 Padding = new Thickness(5, 1, 5, 1),
-                Child = new TextBlock { Text = "新", FontSize = 9.8, FontWeight = FontWeights.Bold, Foreground = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)) }
+                Child = new TextBlock { Text = tag, FontSize = 9.8, FontWeight = FontWeights.Bold, Foreground = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)) }
             });
-            return sp;
+            var wrap = new Border
+            {
+                Background = Brushes.Transparent,
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                ToolTip = tip,
+                Child = sp
+            };
+            wrap.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                AcknowledgeBadge(badgeId, true);
+            };
+            return wrap;
         }
 
         UIElement BuildTabUpdateBanner(int tabIndex)
@@ -521,42 +692,75 @@ namespace PolaClip
             });
             hl.Children.Add(new TextBlock
             {
-                Text = "本页新增 / 调整（" + unread.Count + "）",
+                Text = "本页待查看提醒（" + unread.Count + "）",
                 FontSize = 12.2, FontWeight = FontWeights.SemiBold,
                 Foreground = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)),
                 VerticalAlignment = VerticalAlignment.Center
             });
             head.Children.Add(hl);
-            var okBtn = mt.SecondaryButton("知道了", () =>
+            if (unread.Count > 1)
             {
-                Privacy.MarkTabBadgesSeen(tabIndex);
-                RefreshNavBadges();
-                SwitchTab(activeTab);
-            }, 24);
-            okBtn.FontSize = 11;
-            okBtn.Padding = new Thickness(10, 0, 10, 0);
-            Grid.SetColumn(okBtn, 1);
-            head.Children.Add(okBtn);
+                var okBtn = mt.SecondaryButton("本页全部已知", () =>
+                {
+                    Privacy.MarkTabBadgesSeen(tabIndex);
+                    RefreshNavBadges();
+                    SwitchTab(activeTab);
+                }, 24);
+                okBtn.FontSize = 11;
+                okBtn.Padding = new Thickness(10, 0, 10, 0);
+                Grid.SetColumn(okBtn, 1);
+                head.Children.Add(okBtn);
+            }
             box.Children.Add(head);
+
             foreach (var item in unread)
             {
-                box.Children.Add(new TextBlock
+                var capturedId = item.BadgeId;
+                var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var left = new StackPanel { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+                var titleLine = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+                titleLine.Children.Add(MakeNewBadge(item.BadgeLabel, item.ChangeNote, capturedId));
+                titleLine.Children.Add(new TextBlock
                 {
-                    Text = "· " + item.Title,
+                    Text = item.Title,
                     FontSize = 11.8, FontWeight = FontWeights.Medium,
                     Foreground = ModernTheme.B(mt.TextPrimary),
-                    Margin = new Thickness(0, 2, 0, 1)
+                    VerticalAlignment = VerticalAlignment.Center
                 });
+                left.Children.Add(titleLine);
                 if (!string.IsNullOrEmpty(item.ChangeNote))
                 {
-                    box.Children.Add(new TextBlock
+                    left.Children.Add(new TextBlock
                     {
                         Text = item.ChangeNote,
-                        FontSize = 11.2, Foreground = ModernTheme.B(mt.TextSecondary),
+                        FontSize = 11.1, Foreground = ModernTheme.B(mt.TextSecondary),
                         TextWrapping = TextWrapping.Wrap,
-                        Margin = new Thickness(10, 0, 0, 4)
+                        Margin = new Thickness(0, 2, 0, 0)
                     });
                 }
+                row.Children.Add(left);
+
+                var itemOk = mt.SecondaryButton("已知", () => AcknowledgeBadge(capturedId, true), 22);
+                itemOk.FontSize = 10.5;
+                itemOk.Padding = new Thickness(8, 0, 8, 0);
+                itemOk.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(itemOk, 1);
+                row.Children.Add(itemOk);
+
+                var rowCard = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x28, 0x00, 0x00, 0x00) : Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF)),
+                    Padding = new Thickness(10, 6, 8, 6),
+                    Margin = new Thickness(0, 3, 0, 0),
+                    Cursor = Cursors.Hand,
+                    Child = row
+                };
+                rowCard.MouseLeftButtonUp += delegate { AcknowledgeBadge(capturedId, true); };
+                box.Children.Add(rowCard);
             }
             return new Border
             {
@@ -602,6 +806,8 @@ namespace PolaClip
         UIElement BuildGeneralTab()
         {
             var root = new StackPanel();
+            var banner = BuildTabUpdateBanner(0);
+            if (banner != null) root.Children.Add(banner);
 
             // Card 1: Tray appearance & copy behavior
             var c1 = new StackPanel();
@@ -620,23 +826,34 @@ namespace PolaClip
 
             CheckBox tMd, tNonClob, tOtp, tSound;
             c1.Children.Add(mt.ToggleRow("点击卡片默认去 Markdown 标记复制", "", Privacy.StripMarkdownByDefault, v => Privacy.StripMarkdownByDefault = v, out tMd));
-            c1.Children.Add(mt.Hairline());
-            c1.Children.Add(mt.ToggleRow("远端内容仅进暗盒，不覆盖本机剪贴板", "", Settings.Get("sync.nonClobber", true), v => Settings.Set("sync.nonClobber", v), out tNonClob));
-            c1.Children.Add(mt.Hairline());
-            c1.Children.Add(mt.ToggleRow("验证码自动写入剪贴板并 60 秒后焚毁", "附带 Windows 隐私排除标记，不写入 Win+V 历史与云剪贴板", Settings.Get("otp.autoCopy", true), v => Settings.Set("otp.autoCopy", v), out tOtp));
+            if (Privacy.AdvancedSettingsMode)
+            {
+                c1.Children.Add(mt.Hairline());
+                c1.Children.Add(mt.ToggleRow("远端内容仅进暗盒，不覆盖本机剪贴板", "", Settings.Get("sync.nonClobber", true), v => Settings.Set("sync.nonClobber", v), out tNonClob));
+                c1.Children.Add(mt.Hairline());
+                c1.Children.Add(mt.ToggleRow("验证码自动写入剪贴板并 60 秒后焚毁", "附带 Windows 隐私排除标记，不写入 Win+V 历史与云剪贴板", Settings.Get("otp.autoCopy", true), v => Settings.Set("otp.autoCopy", v), out tOtp));
+            }
             c1.Children.Add(mt.Hairline());
             c1.Children.Add(mt.ToggleRow("胶片音效（显影轻响 / 滑出声）", "在完全静音模式下会自动关闭", Settings.Get("sound", true), v => Settings.Set("sound", v), out tSound));
             root.Children.Add(mt.CardBox(c1));
 
             // Card 2: System startup & shortcuts
             var c2 = new StackPanel();
-            c2.Children.Add(mt.SectionHeader("系统集成与快捷键"));
+            var c2Head = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            if (Privacy.IsUpdateBadgeUnread(SettingsCatalog.BadgeOnboardShortcut))
+                c2Head.Children.Add(MakeNewBadge("必看", "随时按 Ctrl + Alt + P 一键呼出或收起暗盒，Esc 立即收起。", SettingsCatalog.BadgeOnboardShortcut));
+            c2Head.Children.Add(mt.SectionHeader("系统集成与快捷键"));
+            c2.Children.Add(WrapAcknowledgeArea(c2Head, SettingsCatalog.BadgeOnboardShortcut));
             CheckBox tLogin;
             c2.Children.Add(mt.ToggleRow("开机自动启动 PolaClip", "仅当前用户生效，无需管理员权限", Settings.OpensAtLogin, v => { try { Settings.OpensAtLogin = v; } catch (Exception) { } }, out tLogin));
             c2.Children.Add(mt.Hairline());
 
             var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 8) };
-            var openBtn = mt.PrimaryButton("立即呼出暗盒", () => ctl.OpenDrawerDemo(), 34);
+            var openBtn = mt.PrimaryButton("立即呼出暗盒", () =>
+            {
+                AcknowledgeBadge(SettingsCatalog.BadgeOnboardShortcut, false);
+                ctl.OpenDrawerDemo();
+            }, 34);
             openBtn.Margin = new Thickness(0, 0, 10, 0);
             actionRow.Children.Add(openBtn);
             actionRow.Children.Add(mt.SecondaryButton("打开数据目录", () =>
@@ -646,8 +863,13 @@ namespace PolaClip
             }, 34));
             c2.Children.Add(actionRow);
 
-            c2.Children.Add(mt.SubText("全局快捷键：Ctrl + Alt + P 随时呼出 / 收起暗盒；Esc 立即收起。\n配置与加密常驻库位置：%APPDATA%\\PolaClip。", new Thickness(0, 4, 0, 0)));
+            c2.Children.Add(WrapAcknowledgeArea(
+                mt.SubText("全局快捷键：Ctrl + Alt + P 随时呼出 / 收起暗盒；Esc 立即收起。\n配置与加密常驻库位置：%APPDATA%\\PolaClip。", new Thickness(0, 4, 0, 0)),
+                SettingsCatalog.BadgeOnboardShortcut));
             root.Children.Add(mt.CardBox(c2));
+
+            if (!Privacy.AdvancedSettingsMode)
+                root.Children.Add(BuildExpandAdvancedCard("高级视图包含：远端不覆盖本机剪贴板、验证码自动写入与 60 秒焚毁等进阶选项。"));
 
             // Card 3: About / Version info
             var c3 = new StackPanel();
@@ -718,12 +940,18 @@ namespace PolaClip
         UIElement BuildTriggerTab()
         {
             var root = new StackPanel();
+            var banner = BuildTabUpdateBanner(1);
+            if (banner != null) root.Children.Add(banner);
             Action refreshMini = delegate { };
 
             // Card 1: Interactive Mini Monitor Preview + Placement + Enable
             var c1 = new StackPanel();
-            c1.Children.Add(mt.SectionHeader("触发区域实时预览（与真实屏幕同步）"));
-            c1.Children.Add(mt.SubText("打开本页时，真实屏幕边缘会同步亮起朱红光条与虚线热区；拖动下方任意滑杆立即生效。点击迷你屏的顶边 / 左边 / 右边可切换停靠位置；按住虚线热区直接拖动（顶边左右拖 / 侧边上下拖）可实时移动触发区中心。"));
+            var c1Head = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            if (Privacy.IsUpdateBadgeUnread(SettingsCatalog.BadgeOnboardEdgeTrigger))
+                c1Head.Children.Add(MakeNewBadge("必看", "鼠标轻触屏幕顶边或侧边自动滑出暗盒，可在「触发区域」直接调整位置。", SettingsCatalog.BadgeOnboardEdgeTrigger));
+            c1Head.Children.Add(mt.SectionHeader("触发区域实时预览（与真实屏幕同步）"));
+            c1.Children.Add(WrapAcknowledgeArea(c1Head, SettingsCatalog.BadgeOnboardEdgeTrigger));
+            c1.Children.Add(mt.SubText("打开本页时，真实屏幕边缘会同步亮起朱红光条与虚线热区；点击迷你屏的顶边 / 左边 / 右边可切换停靠位置，按住虚线热区拖动可实时移动位置。"));
 
             // Mini Monitor Canvas (16:10)
             const double monW = 340, monH = 196;
@@ -976,23 +1204,32 @@ namespace PolaClip
 
             c1.Children.Add(mt.Hairline());
             CheckBox tEnable;
-            c1.Children.Add(mt.ToggleRow("启用屏幕边缘触发条", "关闭后仍可通过 Ctrl+Alt+P 或系统托盘图标呼出暗盒", Settings.Get("edge.enabled", true), v =>
+            c1.Children.Add(WrapAcknowledgeArea(mt.ToggleRow("启用屏幕边缘触发条", "关闭后仍可通过 Ctrl+Alt+P 或系统托盘图标呼出暗盒", Settings.Get("edge.enabled", true), v =>
             {
                 Settings.Set("edge.enabled", v);
                 ctl.ApplyEdgeConfig(EdgeConfig.Load());
-            }, out tEnable));
+                AcknowledgeBadge(SettingsCatalog.BadgeOnboardEdgeTrigger, true);
+            }, out tEnable), SettingsCatalog.BadgeOnboardEdgeTrigger));
             c1.Children.Add(mt.Hairline());
 
             int pIdx = cfg.Placement == PlacementMode.Top ? 0 : (cfg.Placement == PlacementMode.Left ? 1 : (cfg.Placement == PlacementMode.Right ? 2 : 3));
             var placeSeg = mt.SegmentedControl(new[] { "顶部正中（推荐）", "左侧", "右侧", "双侧" }, pIdx, idx =>
             {
                 cfg.Placement = idx == 0 ? PlacementMode.Top : (idx == 1 ? PlacementMode.Left : (idx == 2 ? PlacementMode.Right : PlacementMode.Both));
+                Privacy.MarkUpdateBadgeSeen(SettingsCatalog.BadgeOnboardEdgeTrigger);
+                RefreshNavBadges();
                 CommitTrigger();
                 pageHost.Content = BuildTriggerTab();
             });
             placeSeg.Margin = new Thickness(0, 2, 0, 4);
             c1.Children.Add(placeSeg);
             root.Children.Add(mt.CardBox(c1));
+
+            if (!Privacy.AdvancedSettingsMode)
+            {
+                root.Children.Add(BuildExpandAdvancedCard("高级视图包含：发光条长度/粗细、感应热区宽高、悬停延迟、双屏内侧边缘与暗盒宽度调节。"));
+                return root;
+            }
 
             // Card 2: Placement-specific geometry & light-bar sliders with clear explanations
             var c2 = new StackPanel();
@@ -1184,18 +1421,21 @@ namespace PolaClip
             outbound.Children.Add(mt.Hairline());
             string shotLabel = Privacy.IsUpdateBadgeUnread(SettingsCatalog.BadgeSyncScreenshotsDefault)
                 ? "自动同步本机截图与图片  ● 新" : "自动同步本机截图与图片";
-            outbound.Children.Add(mt.ToggleRow(shotLabel, "默认开启：Win+Shift+S 等截图与图片自动加密同步到其他设备，可随时关闭", Privacy.SyncScreenshots, v =>
+            outbound.Children.Add(WrapAcknowledgeArea(mt.ToggleRow(shotLabel, "默认开启：Win+Shift+S 等截图与图片自动加密同步到其他设备，可随时关闭", Privacy.SyncScreenshots, v =>
             {
                 if (!loading)
                 {
                     Privacy.SyncScreenshots = v;
-                    Privacy.MarkUpdateBadgeSeen(SettingsCatalog.BadgeSyncScreenshotsDefault);
-                    RefreshNavBadges();
+                    AcknowledgeBadge(SettingsCatalog.BadgeSyncScreenshotsDefault, true);
                 }
-            }, out syncShotToggle));
-            outbound.Children.Add(mt.Hairline());
-            outbound.Children.Add(mt.ToggleRow("同步密钥条目", "仅向同样开启此设置的设备发送", sync.PinSyncSecretEnabled,
-                v => { if (!loading) sync.PinSyncSecretEnabled = v; }, out pinSecretToggle));
+            }, out syncShotToggle), SettingsCatalog.BadgeSyncScreenshotsDefault));
+            pinSecretToggle = null;
+            if (Privacy.AdvancedSettingsMode)
+            {
+                outbound.Children.Add(mt.Hairline());
+                outbound.Children.Add(mt.ToggleRow("同步密钥条目", "仅向同样开启此设置的设备发送", sync.PinSyncSecretEnabled,
+                    v => { if (!loading) sync.PinSyncSecretEnabled = v; }, out pinSecretToggle));
+            }
             syncRoot.Children.Add(mt.CardBox(outbound));
             pinBulkCard = new StackPanel();
             pinBulkText = mt.SubText("");
@@ -1273,80 +1513,91 @@ namespace PolaClip
             c1.Children.Add(feedbackLabel);
             syncRoot.Children.Add(mt.CardBox(c1));
 
-            // Card 2: collapsed Advanced Relay & Device settings (clean by default!)
-            var adv = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
-            adv.Children.Add(Caption("自定义中继地址（留空即使用内置公共中继：" + RelayConfig.DefaultRelayUrl + "）"));
-            var relayRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            relayRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            relayRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var relayIn = mt.RoundedInput(out relayDefaultBox, "留空使用默认：" + RelayConfig.DefaultRelayUrl, 32, true);
-            relayDefaultBox.Text = sync.RelayUrl;
-            relayRow.Children.Add(relayIn);
-            var resetRelayBtn = mt.SecondaryButton("恢复默认", () =>
+            // Card 2 & 3: Advanced Relay, Device & Diagnostics settings (shown in Advanced mode)
+            adminTokenBox = null;
+            advExpander = null;
+            relayDefaultBox = null;
+            deviceBox = null;
+            if (Privacy.AdvancedSettingsMode)
             {
-                relayDefaultBox.Text = "";
-                sync.RelayUrl = "";
-                SetFeedback("已恢复使用内置公共中继：" + RelayConfig.DefaultRelayUrl, false);
-                RebuildSyncCards();
-            }, 32);
-            resetRelayBtn.Margin = new Thickness(8, 0, 0, 0);
-            Grid.SetColumn(resetRelayBtn, 1);
-            relayRow.Children.Add(resetRelayBtn);
-            adv.Children.Add(relayRow);
-
-            adv.Children.Add(Caption("私有中继管理口令（仅自建 -profile private 中继建组时填写；使用公共中继请留空）"));
-            var adminIn = mt.RoundedPasswordInput(out adminTokenBox, "使用默认公共中继请留空", 32);
-            adminIn.Margin = new Thickness(0, 0, 0, 8);
-            adv.Children.Add(adminIn);
-
-            adv.Children.Add(Caption("本机设备名（配对时显示在主机上）"));
-            var devIn = mt.RoundedInput(out deviceBox, Environment.MachineName, 32);
-            devIn.Margin = new Thickness(0, 0, 0, 10);
-            deviceBox.Text = sync.DeviceName;
-            adv.Children.Add(devIn);
-
-            var advBtns = new WrapPanel();
-            var saveBtn = mt.SecondaryButton("保存设置", () =>
-            {
-                string r = (relayDefaultBox.Text ?? "").Trim();
-                if (r.Length > 0 && V3.NormalizeBase(r) == null) { SetFeedback("中继地址格式不正确，例如 " + RelayConfig.ExampleRelayUrl, true); return; }
-                sync.RelayUrl = r;
-                sync.DeviceName = deviceBox.Text;
-                SetFeedback(r.Length == 0 ? "已保存（使用内置公共中继 " + RelayConfig.DefaultRelayUrl + "）。" : "已保存自定义中继与设备名。", false);
-                RebuildSyncCards();
-            }, 32);
-            saveBtn.Margin = new Thickness(0, 0, 8, 6);
-            advBtns.Children.Add(saveBtn);
-            var diagBtn = mt.SecondaryButton("复制诊断信息", () =>
-            {
-                try { Clipboard.SetText(sync.DiagnosticReport()); SetFeedback("已复制诊断信息（不含任何剪贴板内容与密钥）。", false); }
-                catch (Exception) { SetFeedback("写入剪贴板失败。", true); }
-            }, 32);
-            diagBtn.Margin = new Thickness(0, 0, 8, 6);
-            advBtns.Children.Add(diagBtn);
-            adv.Children.Add(advBtns);
-
-            advExpander = new Expander
-            {
-                Header = new TextBlock
+                var adv = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+                adv.Children.Add(Caption("自定义中继地址（留空即使用内置公共中继：" + RelayConfig.DefaultRelayUrl + "）"));
+                var relayRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+                relayRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                relayRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var relayIn = mt.RoundedInput(out relayDefaultBox, "留空使用默认：" + RelayConfig.DefaultRelayUrl, 32, true);
+                relayDefaultBox.Text = sync.RelayUrl;
+                relayRow.Children.Add(relayIn);
+                var resetRelayBtn = mt.SecondaryButton("恢复默认", () =>
                 {
-                    Text = "高级设置 · 中继服务器与自建私有中继（当前：" + (string.IsNullOrEmpty(activeRelay) ? "纯局域网" : activeHost) + "）",
-                    FontSize = 12.2, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextPrimary)
-                },
-                IsExpanded = !string.IsNullOrEmpty(sync.RelayUrl),
-                Content = adv
-            };
-            syncRoot.Children.Add(mt.CardBox(advExpander));
+                    relayDefaultBox.Text = "";
+                    sync.RelayUrl = "";
+                    SetFeedback("已恢复使用内置公共中继：" + RelayConfig.DefaultRelayUrl, false);
+                    RebuildSyncCards();
+                }, 32);
+                resetRelayBtn.Margin = new Thickness(8, 0, 0, 0);
+                Grid.SetColumn(resetRelayBtn, 1);
+                relayRow.Children.Add(resetRelayBtn);
+                adv.Children.Add(relayRow);
 
-            // Card 3: privacy statement (§9.1 / §16)
-            var disc = new StackPanel();
-            disc.Children.Add(new TextBlock { Text = "🔒 隐私与中继说明（Protocol v3）", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), Margin = new Thickness(0, 0, 0, 4) });
-            disc.Children.Add(new TextBlock
+                adv.Children.Add(Caption("私有中继管理口令（仅自建 -profile private 中继建组时填写；使用公共中继请留空）"));
+                var adminIn = mt.RoundedPasswordInput(out adminTokenBox, "使用默认公共中继请留空", 32);
+                adminIn.Margin = new Thickness(0, 0, 0, 8);
+                adv.Children.Add(adminIn);
+
+                adv.Children.Add(Caption("本机设备名（配对时显示在主机上）"));
+                var devIn = mt.RoundedInput(out deviceBox, Environment.MachineName, 32);
+                devIn.Margin = new Thickness(0, 0, 0, 10);
+                deviceBox.Text = sync.DeviceName;
+                adv.Children.Add(devIn);
+
+                var advBtns = new WrapPanel();
+                var saveBtn = mt.SecondaryButton("保存设置", () =>
+                {
+                    string r = (relayDefaultBox.Text ?? "").Trim();
+                    if (r.Length > 0 && V3.NormalizeBase(r) == null) { SetFeedback("中继地址格式不正确，例如 " + RelayConfig.ExampleRelayUrl, true); return; }
+                    sync.RelayUrl = r;
+                    sync.DeviceName = deviceBox.Text;
+                    SetFeedback(r.Length == 0 ? "已保存（使用内置公共中继 " + RelayConfig.DefaultRelayUrl + "）。" : "已保存自定义中继与设备名。", false);
+                    RebuildSyncCards();
+                }, 32);
+                saveBtn.Margin = new Thickness(0, 0, 8, 6);
+                advBtns.Children.Add(saveBtn);
+                var diagBtn = mt.SecondaryButton("复制诊断信息", () =>
+                {
+                    try { Clipboard.SetText(sync.DiagnosticReport()); SetFeedback("已复制诊断信息（不含任何剪贴板内容与密钥）。", false); }
+                    catch (Exception) { SetFeedback("写入剪贴板失败。", true); }
+                }, 32);
+                diagBtn.Margin = new Thickness(0, 0, 8, 6);
+                advBtns.Children.Add(diagBtn);
+                adv.Children.Add(advBtns);
+
+                advExpander = new Expander
+                {
+                    Header = new TextBlock
+                    {
+                        Text = "高级设置 · 中继服务器与自建私有中继（当前：" + (string.IsNullOrEmpty(activeRelay) ? "纯局域网" : activeHost) + "）",
+                        FontSize = 12.2, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextPrimary)
+                    },
+                    IsExpanded = !string.IsNullOrEmpty(sync.RelayUrl),
+                    Content = adv
+                };
+                syncRoot.Children.Add(mt.CardBox(advExpander));
+
+                // Card 3: privacy statement (§9.1 / §16)
+                var disc = new StackPanel();
+                disc.Children.Add(new TextBlock { Text = "🔒 隐私与中继说明（Protocol v3）", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), Margin = new Thickness(0, 0, 0, 4) });
+                disc.Children.Add(new TextBlock
+                {
+                    Text = "所有内容在本机端到端加密后才发出；内置公共中继（" + RelayConfig.DefaultRelayUrl + "）或自建中继只转发密文，看不到内容、设备名和局域网地址。组密钥仅保存在本机凭据库中；同一 Wi-Fi 的设备自动走局域网高速直连。",
+                    FontSize = 11.3, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, LineHeight = 18
+                });
+                syncRoot.Children.Add(mt.CardBox(disc, new Thickness(14, 11, 14, 11)));
+            }
+            else
             {
-                Text = "所有内容在本机用 AES-256-GCM 加密后才发出；内置公共中继（" + RelayConfig.DefaultRelayUrl + "）或自建中继只转发密文，看不到内容、设备名和局域网地址。组密钥仅保存在本机 DPAPI 中；同一 Wi-Fi 的设备自动走局域网 Hub 直连。",
-                FontSize = 11.3, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, LineHeight = 18
-            });
-            syncRoot.Children.Add(mt.CardBox(disc, new Thickness(14, 11, 14, 11)));
+                syncRoot.Children.Add(BuildExpandAdvancedCard("高级视图包含：同步密钥常驻条目、自定义中继服务器、本机设备名与诊断信息。"));
+            }
 
             RefreshStatus();
         }
@@ -1608,9 +1859,13 @@ namespace PolaClip
                 c1.Children.Add(Subtle(pair));
             }
 
-            c1.Children.Add(Caption("组内设备" + (g == null ? "" : "（epoch " + g.Epoch + " · " + g.Roster.Count + " 台）")));
+            var devHead = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            if (Privacy.IsUpdateBadgeUnread(SettingsCatalog.BadgeLanLightningStatus))
+                devHead.Children.Add(MakeNewBadge("新", "同局域网设备现以绿色闪电 ⚡ 标识，版本过低或连接异常以黄点提示。", SettingsCatalog.BadgeLanLightningStatus));
+            devHead.Children.Add(Caption("组内设备" + (g == null ? "" : "（epoch " + g.Epoch + " · " + g.Roster.Count + " 台）")));
+            c1.Children.Add(WrapAcknowledgeArea(devHead, SettingsCatalog.BadgeLanLightningStatus));
             devicesPanel = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
-            c1.Children.Add(devicesPanel);
+            c1.Children.Add(WrapAcknowledgeArea(devicesPanel, SettingsCatalog.BadgeLanLightningStatus));
 
             var bottomRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
             var leaveBtn = mt.DangerButton(sync.IsOwner ? "解散此组" : "退出同步组", ConfirmLeave, 32);
@@ -1634,9 +1889,14 @@ namespace PolaClip
                 var r = sync.CreateGroup(relay, admin);
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    if (r == CreateResult.AdminRequired && advExpander != null) advExpander.IsExpanded = true;
+                    if (r == CreateResult.AdminRequired && !Privacy.AdvancedSettingsMode)
+                    {
+                        Privacy.AdvancedSettingsMode = true;
+                        RefreshModeToggle();
+                    }
                     SetFeedback(sync.LastActionMessage, r != CreateResult.Ok);
                     RebuildSyncCards();
+                    if (r == CreateResult.AdminRequired && advExpander != null) advExpander.IsExpanded = true;
                     SetFeedback(sync.LastActionMessage, r != CreateResult.Ok);
                 }));
             });
@@ -1914,42 +2174,47 @@ namespace PolaClip
         UIElement BuildPinboardPrivacyTab()
         {
             var root = new StackPanel();
+            var banner = BuildTabUpdateBanner(4);
+            if (banner != null) root.Children.Add(banner);
 
             // Card 1: Restrained Top-Edge Breathing Glow
             var c1 = new StackPanel();
             c1.Children.Add(mt.SectionHeader("防投屏提醒与顶边微光呼吸"));
-            c1.Children.Add(mt.SubText("暗盒默认不自动弹出。需要会议共享屏幕或录屏时，可在下方或托盘菜单一键开启「防投屏隐藏窗口（WDA_EXCLUDEFROMCAPTURE）」（默认关闭以兼容 UU 远程等远控软件）。"));
+            c1.Children.Add(mt.SubText("暗盒默认不自动弹出。需要会议共享屏幕或录屏时，可在下方或托盘菜单一键开启「防投屏隐藏窗口」（默认关闭以兼容 UU 远程等远控软件）。"));
 
             int fbIdx = Privacy.Mode == SyncFeedbackMode.BreathOnly ? 0 : (Privacy.Mode == SyncFeedbackMode.Capsule ? 1 : 2);
             var fbSeg = mt.SegmentedControl(new[] { "顶边微光呼吸（默认）", "微光 + 脱敏胶囊", "完全静音" }, fbIdx, idx =>
             {
                 Privacy.Mode = idx == 0 ? SyncFeedbackMode.BreathOnly : (idx == 1 ? SyncFeedbackMode.Capsule : SyncFeedbackMode.Silent);
             });
-            fbSeg.Margin = new Thickness(0, 2, 0, 12);
+            fbSeg.Margin = new Thickness(0, 2, 0, 10);
             c1.Children.Add(fbSeg);
 
-            CheckBox gText, gImg, gRem;
-            c1.Children.Add(mt.ToggleRow("本机复制文字时轻闪", "默认关闭，保持日常写作打字零打扰", Privacy.GlowOnLocalText, v => Privacy.GlowOnLocalText = v, out gText));
-            c1.Children.Add(mt.Hairline());
-            c1.Children.Add(mt.ToggleRow("本机截图 / 复制图片时轻闪", "默认开启：屏幕顶边正中轻柔呼吸 0.55 秒暖朱红细光带", Privacy.GlowOnLocalImage, v => Privacy.GlowOnLocalImage = v, out gImg));
-            c1.Children.Add(mt.Hairline());
-            c1.Children.Add(mt.ToggleRow("远端同步到达时轻闪", "默认开启：不弹出暗盒、不打断焦点", Privacy.GlowOnRemoteArrival, v => Privacy.GlowOnRemoteArrival = v, out gRem));
-            c1.Children.Add(mt.Hairline());
-
-            c1.Children.Add(new TextBlock { Text = "多屏呼吸位置", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextSecondary), Margin = new Thickness(0, 2, 0, 6) });
-            int scIdx = Privacy.GlowScreens == GlowScreenScope.All ? 1 : 0;
-            var scSeg = mt.SegmentedControl(new[] { "当前鼠标所在屏（默认）", "所有屏幕" }, scIdx, idx =>
+            if (Privacy.AdvancedSettingsMode)
             {
-                Privacy.GlowScreens = idx == 1 ? GlowScreenScope.All : GlowScreenScope.Pointer;
-            });
-            scSeg.Margin = new Thickness(0, 0, 0, 10);
-            c1.Children.Add(scSeg);
+                CheckBox gText, gImg, gRem;
+                c1.Children.Add(mt.ToggleRow("本机复制文字时轻闪", "默认关闭，保持日常写作打字零打扰", Privacy.GlowOnLocalText, v => Privacy.GlowOnLocalText = v, out gText));
+                c1.Children.Add(mt.Hairline());
+                c1.Children.Add(mt.ToggleRow("本机截图 / 复制图片时轻闪", "默认开启：屏幕顶边正中轻柔呼吸 0.55 秒暖朱红细光带", Privacy.GlowOnLocalImage, v => Privacy.GlowOnLocalImage = v, out gImg));
+                c1.Children.Add(mt.Hairline());
+                c1.Children.Add(mt.ToggleRow("远端同步到达时轻闪", "默认开启：不弹出暗盒、不打断焦点", Privacy.GlowOnRemoteArrival, v => Privacy.GlowOnRemoteArrival = v, out gRem));
+                c1.Children.Add(mt.Hairline());
 
-            Slider glowWidthSlider;
-            TextBlock glowWidthBadge;
-            c1.Children.Add(mt.SliderRow("顶边微光条长度（与「触发区域」同步）", 80, 360, cfg.GlowBarWidthDip, 4,
-                v => string.Format(CultureInfo.InvariantCulture, "{0:0} pt", v),
-                v => { cfg.GlowBarWidthDip = v; CommitTrigger(); }, out glowWidthSlider, out glowWidthBadge));
+                c1.Children.Add(new TextBlock { Text = "多屏呼吸位置", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextSecondary), Margin = new Thickness(0, 2, 0, 6) });
+                int scIdx = Privacy.GlowScreens == GlowScreenScope.All ? 1 : 0;
+                var scSeg = mt.SegmentedControl(new[] { "当前鼠标所在屏（默认）", "所有屏幕" }, scIdx, idx =>
+                {
+                    Privacy.GlowScreens = idx == 1 ? GlowScreenScope.All : GlowScreenScope.Pointer;
+                });
+                scSeg.Margin = new Thickness(0, 0, 0, 10);
+                c1.Children.Add(scSeg);
+
+                Slider glowWidthSlider;
+                TextBlock glowWidthBadge;
+                c1.Children.Add(mt.SliderRow("顶边微光条长度（与「触发区域」同步）", 80, 360, cfg.GlowBarWidthDip, 4,
+                    v => string.Format(CultureInfo.InvariantCulture, "{0:0} pt", v),
+                    v => { cfg.GlowBarWidthDip = v; CommitTrigger(); }, out glowWidthSlider, out glowWidthBadge));
+            }
 
             var previewGlow = mt.SecondaryButton("预览顶边微光呼吸", () => ctl.PreviewTopGlow(), 30);
             previewGlow.HorizontalAlignment = HorizontalAlignment.Left;
@@ -1961,22 +2226,35 @@ namespace PolaClip
             var c2 = new StackPanel();
             c2.Children.Add(mt.SectionHeader("隐私与同步边界"));
             CheckBox tCapture, tSec, tShot, tOtpPlain;
-            c2.Children.Add(mt.ToggleRow("防投屏 / 防录屏隐藏窗口（WDA_EXCLUDEFROMCAPTURE）", "开启后会议投屏与录屏不会捕获暗盒与设置页（注意：使用 UU 远程 / ToDesk 等远控时会同步隐藏窗口，远控请保持关闭）", Privacy.ExcludeFromCapture, v =>
+            string capLabel = Privacy.IsUpdateBadgeUnread(SettingsCatalog.BadgeOnboardCaptureGuard)
+                ? "防投屏 / 防录屏隐藏窗口  ● 必看" : "防投屏 / 防录屏隐藏窗口";
+            c2.Children.Add(WrapAcknowledgeArea(mt.ToggleRow(capLabel, "开启后会议投屏与录屏不会捕获暗盒与设置页（注意：使用 UU 远程 / ToDesk 等远控时会同步隐藏窗口，远控请保持关闭）", Privacy.ExcludeFromCapture, v =>
             {
                 Privacy.ExcludeFromCapture = v;
                 ctl.RefreshCaptureProtection();
-            }, out tCapture));
+                AcknowledgeBadge(SettingsCatalog.BadgeOnboardCaptureGuard, true);
+            }, out tCapture), SettingsCatalog.BadgeOnboardCaptureGuard));
             c2.Children.Add(mt.Hairline());
-            c2.Children.Add(mt.ToggleRow("允许跨设备同步密钥 / Token 内容", "默认关闭：识别为密码/API Key 的条目仅留在本机暗盒并固定全遮罩", Privacy.SyncSecrets, v => Privacy.SyncSecrets = v, out tSec));
+            string secLabel = Privacy.IsUpdateBadgeUnread(SettingsCatalog.BadgeOnboardSyncSecrets)
+                ? "允许跨设备同步密钥 / Token 内容  ● 必看" : "允许跨设备同步密钥 / Token 内容";
+            c2.Children.Add(WrapAcknowledgeArea(mt.ToggleRow(secLabel, "默认关闭：识别为密码/API Key 的条目仅留在本机暗盒并固定全遮罩", Privacy.SyncSecrets, v =>
+            {
+                Privacy.SyncSecrets = v;
+                AcknowledgeBadge(SettingsCatalog.BadgeOnboardSyncSecrets, true);
+            }, out tSec), SettingsCatalog.BadgeOnboardSyncSecrets));
             c2.Children.Add(mt.Hairline());
-            c2.Children.Add(mt.ToggleRow("自动同步本机截图与图片", "默认开启：本机截图与图片自动加密同步到其他设备，可随时关闭", Privacy.SyncScreenshots, v =>
+            string shotLabel = Privacy.IsUpdateBadgeUnread(SettingsCatalog.BadgeSyncScreenshotsDefault)
+                ? "自动同步本机截图与图片  ● 新" : "自动同步本机截图与图片";
+            c2.Children.Add(WrapAcknowledgeArea(mt.ToggleRow(shotLabel, "默认开启：本机截图与图片自动加密同步到其他设备，可随时关闭", Privacy.SyncScreenshots, v =>
             {
                 Privacy.SyncScreenshots = v;
-                Privacy.MarkUpdateBadgeSeen(SettingsCatalog.BadgeSyncScreenshotsDefault);
-                RefreshNavBadges();
-            }, out tShot));
-            c2.Children.Add(mt.Hairline());
-            c2.Children.Add(mt.ToggleRow("提示胶囊中显示明文验证码", "默认关闭：避免旁人看到屏幕上的验证码数字", Privacy.ShowPlaintextOtpInToast, v => Privacy.ShowPlaintextOtpInToast = v, out tOtpPlain));
+                AcknowledgeBadge(SettingsCatalog.BadgeSyncScreenshotsDefault, true);
+            }, out tShot), SettingsCatalog.BadgeSyncScreenshotsDefault));
+            if (Privacy.AdvancedSettingsMode)
+            {
+                c2.Children.Add(mt.Hairline());
+                c2.Children.Add(mt.ToggleRow("提示胶囊中显示明文验证码", "默认关闭：避免旁人看到屏幕上的验证码数字", Privacy.ShowPlaintextOtpInToast, v => Privacy.ShowPlaintextOtpInToast = v, out tOtpPlain));
+            }
             root.Children.Add(mt.CardBox(c2));
 
             // Card 0 (conditional): Vault lock banner — the file was NEVER overwritten.
@@ -2232,47 +2510,57 @@ namespace PolaClip
             pinFeedback.Foreground = ModernTheme.B(mt.TextMuted);
             c3.Children.Add(pinFeedback);
 
-            var ioRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
-            var expBtn = mt.SecondaryButton("导出 .pcvault 加密备份", ExportPcVaultFlow, 30);
-            expBtn.Margin = new Thickness(0, 0, 6, 6);
-            ioRow.Children.Add(expBtn);
-            var impBtn2 = mt.SecondaryButton("导入 .pcvault 加密备份", () =>
+            if (Privacy.AdvancedSettingsMode || pb0.IsLocked)
             {
-                ImportPcVaultFlow();
-                pageHost.Content = BuildPinboardPrivacyTab();
-            }, 30);
-            impBtn2.Margin = new Thickness(0, 0, 6, 6);
-            ioRow.Children.Add(impBtn2);
-            c3.Children.Add(ioRow);
+                var ioRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
+                var expBtn = mt.SecondaryButton("导出 .pcvault 加密备份", ExportPcVaultFlow, 30);
+                expBtn.Margin = new Thickness(0, 0, 6, 6);
+                ioRow.Children.Add(expBtn);
+                var impBtn2 = mt.SecondaryButton("导入 .pcvault 加密备份", () =>
+                {
+                    ImportPcVaultFlow();
+                    pageHost.Content = BuildPinboardPrivacyTab();
+                }, 30);
+                impBtn2.Margin = new Thickness(0, 0, 6, 6);
+                ioRow.Children.Add(impBtn2);
+                c3.Children.Add(ioRow);
+            }
             root.Children.Add(mt.CardBox(c3));
 
-            // Card 4: 常驻库保留策略 + 安全擦除
-            var c4 = new StackPanel();
-            c4.Children.Add(mt.SectionHeader("常驻库保留策略"));
-            string retention = (Settings.GetString("pinboard.retention") ?? PinboardRetention.Keep).Trim();
-            int rIdx = retention == PinboardRetention.ClearOnLaunch ? 1 : (retention == PinboardRetention.ClearOnUpgrade ? 2 : 0);
-            var rSeg = mt.SegmentedControl(new[] { "保留（默认，更新/重启不清空）", "每次启动清空本机常驻库", "版本升级后清空（高敏模式）" }, rIdx, idx =>
+            if (Privacy.AdvancedSettingsMode)
             {
-                Settings.SetString("pinboard.retention",
-                    idx == 1 ? PinboardRetention.ClearOnLaunch : (idx == 2 ? PinboardRetention.ClearOnUpgrade : PinboardRetention.Keep));
-            });
-            rSeg.Margin = new Thickness(0, 2, 0, 8);
-            c4.Children.Add(rSeg);
-            c4.Children.Add(mt.SubText("「每次启动清空」与「版本升级后清空」只影响本机常驻库，不会删除远端设备上已同步的内容。锁定的库不会被清空。"));
-
-            var wipeBtn = mt.DangerButton("安全擦除本机常驻库", () =>
-            {
-                if (ModernTheme.ShowConfirm(this, "安全擦除本机常驻库", "确定永久擦除本机常驻库？",
-                    "将删除 pinboard2.dat、旧版 pinboard.dat、全部滚动备份 (.bak1~.bak3) 与隔离文件。此操作只影响本机，不会擦除已配对的其他设备上的内容。", "永久擦除", true))
+                // Card 4: 常驻库保留策略 + 安全擦除
+                var c4 = new StackPanel();
+                c4.Children.Add(mt.SectionHeader("常驻库保留策略"));
+                string retention = (Settings.GetString("pinboard.retention") ?? PinboardRetention.Keep).Trim();
+                int rIdx = retention == PinboardRetention.ClearOnLaunch ? 1 : (retention == PinboardRetention.ClearOnUpgrade ? 2 : 0);
+                var rSeg = mt.SegmentedControl(new[] { "保留（默认，更新/重启不清空）", "每次启动清空本机常驻库", "版本升级后清空（高敏模式）" }, rIdx, idx =>
                 {
-                    ctl.Pinboard.WipeLocalVault();
-                    pageHost.Content = BuildPinboardPrivacyTab();
-                }
-            }, 30);
-            wipeBtn.HorizontalAlignment = HorizontalAlignment.Left;
-            wipeBtn.Margin = new Thickness(0, 6, 0, 0);
-            c4.Children.Add(wipeBtn);
-            root.Children.Add(mt.CardBox(c4));
+                    Settings.SetString("pinboard.retention",
+                        idx == 1 ? PinboardRetention.ClearOnLaunch : (idx == 2 ? PinboardRetention.ClearOnUpgrade : PinboardRetention.Keep));
+                });
+                rSeg.Margin = new Thickness(0, 2, 0, 8);
+                c4.Children.Add(rSeg);
+                c4.Children.Add(mt.SubText("「每次启动清空」与「版本升级后清空」只影响本机常驻库，不会删除远端设备上已同步的内容。锁定的库不会被清空。"));
+
+                var wipeBtn = mt.DangerButton("安全擦除本机常驻库", () =>
+                {
+                    if (ModernTheme.ShowConfirm(this, "安全擦除本机常驻库", "确定永久擦除本机常驻库？",
+                        "将删除 pinboard2.dat、旧版 pinboard.dat、全部滚动备份 (.bak1~.bak3) 与隔离文件。此操作只影响本机，不会擦除已配对的其他设备上的内容。", "永久擦除", true))
+                    {
+                        ctl.Pinboard.WipeLocalVault();
+                        pageHost.Content = BuildPinboardPrivacyTab();
+                    }
+                }, 30);
+                wipeBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                wipeBtn.Margin = new Thickness(0, 6, 0, 0);
+                c4.Children.Add(wipeBtn);
+                root.Children.Add(mt.CardBox(c4));
+            }
+            else
+            {
+                root.Children.Add(BuildExpandAdvancedCard("高级视图包含：微光触发细项、多屏呼吸位置、明文验证码开关、.pcvault 加密备份及常驻库保留与擦除策略。"));
+            }
             return root;
         }
 

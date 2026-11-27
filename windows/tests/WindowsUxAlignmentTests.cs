@@ -75,15 +75,28 @@ static class WindowsUxAlignmentTests
     {
         var screenshotHits = SettingsCatalog.Search("截图 同步");
         Check(screenshotHits.Any(e => e.Id == "sync.screenshots"), "settings search finds screenshot sync");
-        Check(SettingsCatalog.UnreadEntries("", null).Count == 2, "settings badges start unread");
-        string seenScreenshot = SettingsCatalog.MarkSeen("", SettingsCatalog.BadgeSyncScreenshotsDefault);
-        Check(SettingsCatalog.UnreadEntries(seenScreenshot, 2).Count == 1 &&
-            SettingsCatalog.UnreadEntries(seenScreenshot, 2)[0].Id == "sync.deviceStatus", "mark seen removes one badge");
-        string seenTab = SettingsCatalog.MarkTabSeen("", 2);
-        Check(SettingsCatalog.UnreadEntries(seenTab, 2).Count == 0 &&
-            SettingsCatalog.UnreadEntries(seenTab, null).Count == 0, "mark tab seen removes tab badges");
+        var advancedHits = SettingsCatalog.Search("明文 验证码");
+        Check(advancedHits.Any(e => e.Id == "privacy.otpPlaintext" && e.IsAdvanced), "settings search finds advanced items even in basic mode");
+        var initial = SettingsCatalog.UnreadEntries("", null);
+        Check(initial.Count == 6, "settings badges start with 6 curated unread items");
+        // Simulate user acknowledging items 1 and 2, leaving items 3..6 unread
+        string seen1 = SettingsCatalog.MarkSeen("", SettingsCatalog.BadgeOnboardShortcut);
+        string seen12 = SettingsCatalog.MarkSeen(seen1, SettingsCatalog.BadgeSyncScreenshotsDefault);
+        var remaining = SettingsCatalog.UnreadEntries(seen12, null);
+        Check(remaining.Count == 4, "acknowledging 2 items keeps remaining 4 unread");
+        Check(!SettingsCatalog.IsUnread(SettingsCatalog.BadgeOnboardShortcut, seen12) &&
+            !SettingsCatalog.IsUnread(SettingsCatalog.BadgeSyncScreenshotsDefault, seen12), "acknowledged items stay seen");
+        Check(SettingsCatalog.IsUnread(SettingsCatalog.BadgeLanLightningStatus, seen12) &&
+            SettingsCatalog.IsUnread(SettingsCatalog.BadgeOnboardCaptureGuard, seen12) &&
+            SettingsCatalog.IsUnread(SettingsCatalog.BadgeOnboardSyncSecrets, seen12) &&
+            SettingsCatalog.IsUnread(SettingsCatalog.BadgeOnboardEdgeTrigger, seen12), "unacknowledged items stay unread");
+        string seenTab2 = SettingsCatalog.MarkTabSeen(seen12, 2);
+        Check(SettingsCatalog.UnreadEntries(seenTab2, 2).Count == 0 &&
+            SettingsCatalog.UnreadEntries(seenTab2, 4).Count == 2, "mark tab seen only clears that tab");
         Check(SettingsCatalog.Entries.Any(e => e.Id == "sync.screenshots" &&
-            e.BadgeId == SettingsCatalog.BadgeSyncScreenshotsDefault), "screenshot default has update badge");
+            e.BadgeId == SettingsCatalog.BadgeSyncScreenshotsDefault && e.BadgeLabel == "新"), "screenshot default has new badge");
+        Check(SettingsCatalog.Entries.Any(e => e.Id == "privacy.excludeCapture" &&
+            e.BadgeId == SettingsCatalog.BadgeOnboardCaptureGuard && e.BadgeLabel == "必看"), "capture guard has onboard badge");
     }
 }
 static class CardMenuContract

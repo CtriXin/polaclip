@@ -27,7 +27,7 @@ enum SettingsToggleKey: String, Equatable, Hashable {
     case flashOnRemoteArrival
 }
 
-/// One searchable Settings entry, optionally carrying a Tesla-style "What's New" blue-dot badge.
+/// One searchable Settings entry, optionally carrying a Tesla-style per-item blue-dot badge.
 struct SettingsSearchItem: Identifiable, Equatable {
     let id: String
     let tab: SettingsTab
@@ -35,9 +35,13 @@ struct SettingsSearchItem: Identifiable, Equatable {
     let subtitle: String
     let keywords: String
     let toggleKey: SettingsToggleKey?
-    /// Non-nil when this setting was recently added or changed. Adding a new badgeID in a future
-    /// release automatically lights up the blue dot on the gear icon, tab bar, and setting row.
+    /// True when this setting belongs to Advanced mode (still searchable from Basic mode).
+    let isAdvanced: Bool
+    /// Unique, immutable badge ID persisted individually in `seenUpdateBadges`.
+    /// Adding a new badgeID in a future build lights up only the new item + any previously unread items.
     let badgeID: String?
+    /// Short label on the blue pill: e.g. "必看" (first-install essentials) or "新" (release update).
+    let badgeLabel: String?
     let changeNote: String?
 
     init(
@@ -47,7 +51,9 @@ struct SettingsSearchItem: Identifiable, Equatable {
         subtitle: String,
         keywords: String,
         toggleKey: SettingsToggleKey? = nil,
+        isAdvanced: Bool = false,
         badgeID: String? = nil,
+        badgeLabel: String? = nil,
         changeNote: String? = nil
     ) {
         self.id = id
@@ -56,15 +62,23 @@ struct SettingsSearchItem: Identifiable, Equatable {
         self.subtitle = subtitle
         self.keywords = keywords
         self.toggleKey = toggleKey
+        self.isAdvanced = isAdvanced
         self.badgeID = badgeID
+        self.badgeLabel = badgeLabel
         self.changeNote = changeNote
     }
 }
 
-/// Declarative catalog powering Settings live search (with direct 1-click toggles)
-/// and versioned Tesla-style blue-dot "What's New" indicators across tabs.
+/// Declarative catalog powering Settings search (with direct 1-click toggles),
+/// Basic vs Advanced progressive disclosure, and per-item persistent blue-dot guidance.
 enum SettingsCatalog {
     enum BadgeID {
+        // First-install must-know essentials
+        static let onboardShortcut = "onboard.shortcut"
+        static let onboardEdgeTrigger = "onboard.edge_trigger"
+        static let onboardCaptureGuard = "onboard.capture_guard"
+        static let onboardSyncSecrets = "onboard.sync_secrets"
+        // Build 9 release updates
         static let syncScreenshotsDefault = "b9.sync_screenshots_default"
         static let lanLightningStatus = "b9.lan_lightning_status"
     }
@@ -83,9 +97,12 @@ enum SettingsCatalog {
             id: "general.shortcut",
             tab: .general,
             title: "打开抽屉全局快捷键",
-            subtitle: "默认 ⌃⌥P 随时呼出或收起暗盒",
+            subtitle: "默认 ⌃⌥P 随时呼出或收起暗盒，可按习惯自定义",
             keywords: "快捷键 热键 键盘 shortcut hotkey",
-            toggleKey: nil
+            toggleKey: nil,
+            badgeID: BadgeID.onboardShortcut,
+            badgeLabel: "必看",
+            changeNote: "随时按 ⌃⌥P 一键呼出或收起暗盒，也可点击「更改」自定义快捷键。"
         ),
         SettingsSearchItem(
             id: "general.watchClipboard",
@@ -124,10 +141,13 @@ enum SettingsCatalog {
         SettingsSearchItem(
             id: "edge.enabled",
             tab: .edge,
-            title: "启用屏幕边缘触发",
-            subtitle: "鼠标触碰屏幕顶边或侧边自动滑出暗盒",
+            title: "屏幕边缘触发（顶边 / 侧边）",
+            subtitle: "鼠标触碰屏幕顶边或侧边自动滑出暗盒，可在迷你屏切换位置",
             keywords: "边缘 触发 顶边 侧边 悬停 呼出 edge trigger hover",
-            toggleKey: .edgeEnabled
+            toggleKey: .edgeEnabled,
+            badgeID: BadgeID.onboardEdgeTrigger,
+            badgeLabel: "必看",
+            changeNote: "鼠标轻触屏幕顶边或侧边即可滑出暗盒，点迷你屏可随时切换位置。"
         ),
         SettingsSearchItem(
             id: "edge.topGlide",
@@ -135,7 +155,8 @@ enum SettingsCatalog {
             title: "顶边顺滑展开",
             subtitle: "顶部暗盒平滑滑落，支持刘海屏与外接屏微光条调校",
             keywords: "顶边 刘海 微光 展开 动画 glide notch glow",
-            toggleKey: .topGlide
+            toggleKey: .topGlide,
+            isAdvanced: true
         ),
         SettingsSearchItem(
             id: "edge.livePreview",
@@ -143,7 +164,8 @@ enum SettingsCatalog {
             title: "触发区域实时联调预览",
             subtitle: "调整滑块时在屏幕边缘同步显示真实触发条与暗盒",
             keywords: "预览 联调 滑块 宽度 长度 preview",
-            toggleKey: .livePreview
+            toggleKey: .livePreview,
+            isAdvanced: true
         ),
 
         // 跨设备同步
@@ -169,7 +191,8 @@ enum SettingsCatalog {
             title: "远端内容自动写入本机剪贴板",
             subtitle: "默认关闭：远端内容先落入暗盒，不覆盖本机当前剪贴板",
             keywords: "远端 自动写入 覆盖 剪贴板 nonclobber remote clipboard",
-            toggleKey: .remoteAutoWriteClipboard
+            toggleKey: .remoteAutoWriteClipboard,
+            isAdvanced: true
         ),
         SettingsSearchItem(
             id: "sync.images",
@@ -187,6 +210,7 @@ enum SettingsCatalog {
             keywords: "截图 自动同步 图片 screenshot sync 默认",
             toggleKey: .syncScreenshots,
             badgeID: BadgeID.syncScreenshotsDefault,
+            badgeLabel: "新",
             changeNote: "电脑端现已默认开启截图自动同步，如不需要可随时直接关闭。"
         ),
         SettingsSearchItem(
@@ -197,6 +221,7 @@ enum SettingsCatalog {
             keywords: "闪电 局域网 状态 图标 绿点 黄点 离线 设备 lan lightning status",
             toggleKey: nil,
             badgeID: BadgeID.lanLightningStatus,
+            badgeLabel: "新",
             changeNote: "同局域网设备现以绿色闪电 ⚡ 标识，版本过低或连接异常以黄点提示。"
         ),
 
@@ -215,7 +240,8 @@ enum SettingsCatalog {
             title: "同步「密钥」分组条目",
             subtitle: "默认关闭：仅向同样开启此选项的设备同步密钥常驻库",
             keywords: "密钥 密码 常驻 同步 secret pin vault",
-            toggleKey: .pinSyncSecrets
+            toggleKey: .pinSyncSecrets,
+            isAdvanced: true
         ),
 
         // 隐私与提示
@@ -223,16 +249,19 @@ enum SettingsCatalog {
             id: "privacy.hideCapture",
             tab: .privacy,
             title: "防投屏 / 防录屏隐藏窗口",
-            subtitle: "会议共享屏幕或录屏时隐藏暗盒与设置窗口（远控如 UU/ToDesk 需关闭）",
+            subtitle: "会议共享屏幕或录屏时隐藏暗盒与设置窗口（使用 UU/ToDesk 等远控时请关闭）",
             keywords: "防投屏 录屏 隐身 共享屏幕 远控 screen capture sharing",
-            toggleKey: .hideFromScreenCapture
+            toggleKey: .hideFromScreenCapture,
+            badgeID: BadgeID.onboardCaptureGuard,
+            badgeLabel: "必看",
+            changeNote: "会议共享屏幕时自动保护隐私；若使用 UU 远程 / ToDesk 等远控软件请关闭此项。"
         ),
         SettingsSearchItem(
             id: "privacy.maskSecrets",
             tab: .privacy,
             title: "暗盒中自动遮罩密钥与密码",
-            subtitle: "检测为 API Key / 密码的卡片默认全遮罩，按住 ⌥ 可临时翻看",
-            keywords: "遮罩 密钥 密码 隐私 mask secret password",
+            subtitle: "检测为 API Key / 密码的卡片默认以 35mm 底片避光收卷，下拉显影",
+            keywords: "遮罩 密钥 密码 隐私 胶卷 mask secret password",
             toggleKey: .maskSecrets
         ),
         SettingsSearchItem(
@@ -241,7 +270,10 @@ enum SettingsCatalog {
             title: "允许跨设备同步密钥 / Token 内容",
             subtitle: "默认关闭：识别为敏感密钥的剪贴板条目仅留在本机",
             keywords: "密钥 token 密码 跨设备 同步 隐私 secret",
-            toggleKey: .syncSecrets
+            toggleKey: .syncSecrets,
+            badgeID: BadgeID.onboardSyncSecrets,
+            badgeLabel: "必看",
+            changeNote: "识别为密码/密钥的内容默认仅留在本机且避光保护，如需跨设备同步可在此开启。"
         ),
         SettingsSearchItem(
             id: "privacy.loadFavicons",
@@ -249,7 +281,8 @@ enum SettingsCatalog {
             title: "加载链接卡片网站图标（Favicon）",
             subtitle: "默认关闭：展开暗盒时不主动请求外部网站图标",
             keywords: "图标 网站 链接 favicon url 隐私",
-            toggleKey: .loadFavicons
+            toggleKey: .loadFavicons,
+            isAdvanced: true
         ),
         SettingsSearchItem(
             id: "privacy.otpPlaintext",
@@ -257,7 +290,8 @@ enum SettingsCatalog {
             title: "提示胶囊中显示明文验证码",
             subtitle: "默认关闭：避免旁人看到屏幕上的验证码数字",
             keywords: "验证码 otp 胶囊 明文 隐私 toast",
-            toggleKey: .showPlaintextOTPInToast
+            toggleKey: .showPlaintextOTPInToast,
+            isAdvanced: true
         ),
         SettingsSearchItem(
             id: "privacy.flashLocalText",
@@ -265,7 +299,8 @@ enum SettingsCatalog {
             title: "本机复制文字时顶边轻闪",
             subtitle: "默认关闭，保持日常写作打字零打扰",
             keywords: "微光 轻闪 呼吸 文字 提示 flash glow text",
-            toggleKey: .flashOnLocalText
+            toggleKey: .flashOnLocalText,
+            isAdvanced: true
         ),
         SettingsSearchItem(
             id: "privacy.flashLocalImage",
@@ -273,7 +308,8 @@ enum SettingsCatalog {
             title: "本机截图 / 复制图片时顶边轻闪",
             subtitle: "默认开启：屏幕顶边轻柔呼吸暖朱红光带",
             keywords: "微光 轻闪 呼吸 截图 图片 提示 flash glow image",
-            toggleKey: .flashOnLocalImage
+            toggleKey: .flashOnLocalImage,
+            isAdvanced: true
         ),
         SettingsSearchItem(
             id: "privacy.flashRemote",
@@ -281,11 +317,12 @@ enum SettingsCatalog {
             title: "远端同步到达时顶边轻闪",
             subtitle: "默认开启：静默到达提示，不弹出暗盒打断焦点",
             keywords: "微光 轻闪 呼吸 远端 到达 提示 flash glow remote",
-            toggleKey: .flashOnRemoteArrival
+            toggleKey: .flashOnRemoteArrival,
+            isAdvanced: true
         ),
     ]
 
-    /// All currently active update badge entries (in display order).
+    /// All currently active update/onboarding badge entries (in display order).
     static var badgedEntries: [SettingsSearchItem] {
         entries.filter { $0.badgeID != nil }
     }
@@ -315,7 +352,7 @@ enum SettingsCatalog {
         return !seen.contains(badgeID)
     }
 
-    /// Multi-token case-insensitive substring search across title, subtitle, keywords, tab name, and update notes.
+    /// Multi-token case-insensitive substring search across ALL settings (Basic + Advanced).
     static func search(_ rawQuery: String) -> [SettingsSearchItem] {
         let tokens = rawQuery
             .trimmingCharacters(in: .whitespacesAndNewlines)

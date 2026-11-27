@@ -197,21 +197,34 @@ final class PrivacyHardeningTests: XCTestCase {
         XCTAssertTrue(lanHits.contains(where: { $0.id == "sync.deviceStatus" }))
         XCTAssertTrue(SettingsCatalog.search("   ").isEmpty)
 
-        // Fresh suite starts with unread blue-dot badges, which clear cleanly per badge / per tab.
+        // Fresh suite starts in Basic (simplified) mode with per-item unread badges across tabs.
         let suiteName = "io.github.ctrixin.polaclip.test.badges.\(UUID().uuidString)"
         let ud = UserDefaults(suiteName: suiteName)!
         defer { ud.removePersistentDomain(forName: suiteName) }
         let s = PolaSettings(defaults: ud)
-        XCTAssertGreaterThan(s.unreadUpdateBadgeCount, 0)
+        XCTAssertFalse(s.advancedSettingsMode)
+        XCTAssertEqual(s.unreadUpdateBadgeCount, SettingsCatalog.allBadgeIDs.count)
+        XCTAssertTrue(s.hasUnreadUpdateBadges(for: .general))
+        XCTAssertTrue(s.hasUnreadUpdateBadges(for: .edge))
         XCTAssertTrue(s.hasUnreadUpdateBadges(for: .sync))
-        XCTAssertTrue(s.isUpdateBadgeUnread(SettingsCatalog.BadgeID.syncScreenshotsDefault))
+        XCTAssertTrue(s.hasUnreadUpdateBadges(for: .privacy))
 
+        // Per-item acknowledgment: clearing 1 & 2 keeps 3 & 4 unread across reload/upgrade!
+        s.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
         s.markUpdateBadgeSeen(SettingsCatalog.BadgeID.syncScreenshotsDefault)
+        XCTAssertFalse(s.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardShortcut))
         XCTAssertFalse(s.isUpdateBadgeUnread(SettingsCatalog.BadgeID.syncScreenshotsDefault))
+        XCTAssertTrue(s.isUpdateBadgeUnread(SettingsCatalog.BadgeID.lanLightningStatus))
+        XCTAssertTrue(s.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardCaptureGuard))
 
-        s.markTabBadgesSeen(.sync)
-        XCTAssertFalse(s.hasUnreadUpdateBadges(for: .sync))
-        XCTAssertEqual(s.unreadUpdateBadgeCount, 0)
+        // Reloading from same UserDefaults preserves acknowledged vs still-unread items.
+        let reloaded = PolaSettings(defaults: ud)
+        XCTAssertFalse(reloaded.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardShortcut))
+        XCTAssertTrue(reloaded.isUpdateBadgeUnread(SettingsCatalog.BadgeID.lanLightningStatus))
+        XCTAssertTrue(reloaded.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardCaptureGuard))
+
+        reloaded.markAllUpdateBadgesSeen()
+        XCTAssertEqual(reloaded.unreadUpdateBadgeCount, 0)
     }
 }
 

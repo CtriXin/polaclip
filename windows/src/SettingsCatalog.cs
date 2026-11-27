@@ -14,15 +14,21 @@ namespace PolaClip
         public string Subtitle;
         public string Keywords;
         public string ToggleKey;
+        public bool IsAdvanced;
         public string BadgeId;
+        public string BadgeLabel;
         public string ChangeNote;
     }
 
-    /// Declarative catalog powering Windows Settings search (with direct 1-click toggles)
-    /// and versioned Tesla-style blue-dot "What's New" update badges.
+    /// Declarative catalog powering Windows Settings search (with direct 1-click toggles),
+    /// Basic vs Advanced progressive disclosure, and per-item persistent blue-dot guidance.
     /// Pure C# 5 / UI-free so it is directly unit-tested.
     static class SettingsCatalog
     {
+        public const string BadgeOnboardShortcut = "onboard.shortcut";
+        public const string BadgeOnboardEdgeTrigger = "onboard.edge_trigger";
+        public const string BadgeOnboardCaptureGuard = "onboard.capture_guard";
+        public const string BadgeOnboardSyncSecrets = "onboard.sync_secrets";
         public const string BadgeSyncScreenshotsDefault = "b9.sync_screenshots_default";
         public const string BadgeLanLightningStatus = "b9.lan_lightning_status";
 
@@ -43,7 +49,8 @@ namespace PolaClip
                 Title = "远端内容仅进暗盒，不覆盖本机剪贴板",
                 Subtitle = "默认开启：避免远端内容意外打断本机正在粘贴的内容",
                 Keywords = "远端 覆盖 剪贴板 暗盒 nonclobber remote clipboard",
-                ToggleKey = "nonClobber"
+                ToggleKey = "nonClobber",
+                IsAdvanced = true
             },
             new SettingsSearchEntry
             {
@@ -51,7 +58,8 @@ namespace PolaClip
                 Title = "验证码自动写入剪贴板并 60 秒后焚毁",
                 Subtitle = "附带隐私排除标记，不写入 Win+V 历史与云剪贴板",
                 Keywords = "验证码 otp 自动复制 焚毁 剪贴板",
-                ToggleKey = "otpAutoCopy"
+                ToggleKey = "otpAutoCopy",
+                IsAdvanced = true
             },
             new SettingsSearchEntry
             {
@@ -75,7 +83,10 @@ namespace PolaClip
                 Title = "全局快捷键（Ctrl + Alt + P）",
                 Subtitle = "随时呼出或收起暗盒，Esc 立即收起",
                 Keywords = "快捷键 热键 键盘 shortcut hotkey",
-                ToggleKey = null
+                ToggleKey = null,
+                BadgeId = BadgeOnboardShortcut,
+                BadgeLabel = "必看",
+                ChangeNote = "随时按 Ctrl + Alt + P 一键呼出或收起暗盒，Esc 立即收起。"
             },
 
             // Tab 1: 触发区域
@@ -85,7 +96,10 @@ namespace PolaClip
                 Title = "屏幕边缘触发区域与顶边微光条",
                 Subtitle = "调整顶边 / 侧边触发区位置、长度与悬停延迟",
                 Keywords = "边缘 触发 顶边 侧边 悬停 呼出 微光 edge trigger hover",
-                ToggleKey = null
+                ToggleKey = null,
+                BadgeId = BadgeOnboardEdgeTrigger,
+                BadgeLabel = "必看",
+                ChangeNote = "鼠标轻触屏幕顶边或侧边自动滑出暗盒，可在「触发区域」直接调整位置。"
             },
 
             // Tab 2: 跨设备同步
@@ -113,6 +127,7 @@ namespace PolaClip
                 Keywords = "截图 图片 自动同步 screenshot image sync 默认",
                 ToggleKey = "syncScreenshots",
                 BadgeId = BadgeSyncScreenshotsDefault,
+                BadgeLabel = "新",
                 ChangeNote = "电脑端现已默认开启截图与图片自动同步，如不需要可随时直接关闭。"
             },
             new SettingsSearchEntry
@@ -121,7 +136,8 @@ namespace PolaClip
                 Title = "同步「密钥」常驻分组条目",
                 Subtitle = "默认关闭：仅向同样开启此设置的设备发送",
                 Keywords = "密钥 常驻 分组 同步 secret pin vault",
-                ToggleKey = "pinSyncSecrets"
+                ToggleKey = "pinSyncSecrets",
+                IsAdvanced = true
             },
             new SettingsSearchEntry
             {
@@ -131,6 +147,7 @@ namespace PolaClip
                 Keywords = "闪电 局域网 状态 图标 绿点 黄点 离线 设备 lan lightning status",
                 ToggleKey = null,
                 BadgeId = BadgeLanLightningStatus,
+                BadgeLabel = "新",
                 ChangeNote = "同局域网设备现以绿色闪电 ⚡ 标识，版本过低或连接异常以黄点提示。"
             },
 
@@ -141,7 +158,10 @@ namespace PolaClip
                 Title = "防投屏 / 防录屏隐藏窗口",
                 Subtitle = "会议共享屏幕或录屏时隐藏暗盒与设置页（远控如 UU/ToDesk 请保持关闭）",
                 Keywords = "防投屏 录屏 隐身 共享屏幕 远控 screen capture sharing",
-                ToggleKey = "excludeFromCapture"
+                ToggleKey = "excludeFromCapture",
+                BadgeId = BadgeOnboardCaptureGuard,
+                BadgeLabel = "必看",
+                ChangeNote = "会议共享屏幕时保护隐私；若使用 UU 远程 / ToDesk 等远控请保持关闭。"
             },
             new SettingsSearchEntry
             {
@@ -149,7 +169,10 @@ namespace PolaClip
                 Title = "允许跨设备同步密钥 / Token 内容",
                 Subtitle = "默认关闭：识别为密码/API Key 的剪贴条目仅留在本机暗盒并全遮罩",
                 Keywords = "密钥 token 密码 跨设备 同步 隐私 secret",
-                ToggleKey = "syncSecrets"
+                ToggleKey = "syncSecrets",
+                BadgeId = BadgeOnboardSyncSecrets,
+                BadgeLabel = "必看",
+                ChangeNote = "识别为密码/密钥的内容默认仅留在本机且避光保护，按需开启跨设备同步。"
             },
             new SettingsSearchEntry
             {
@@ -157,7 +180,8 @@ namespace PolaClip
                 Title = "提示胶囊中显示明文验证码",
                 Subtitle = "默认关闭：避免旁人看到屏幕上的验证码数字",
                 Keywords = "验证码 otp 胶囊 明文 隐私 toast",
-                ToggleKey = "showPlaintextOtp"
+                ToggleKey = "showPlaintextOtp",
+                IsAdvanced = true
             },
             new SettingsSearchEntry
             {
@@ -165,7 +189,8 @@ namespace PolaClip
                 Title = "本机复制文字时轻闪",
                 Subtitle = "默认关闭，保持日常写作打字零打扰",
                 Keywords = "微光 轻闪 呼吸 文字 提示 glow flash text",
-                ToggleKey = "glowLocalText"
+                ToggleKey = "glowLocalText",
+                IsAdvanced = true
             },
             new SettingsSearchEntry
             {
@@ -173,7 +198,8 @@ namespace PolaClip
                 Title = "本机截图 / 复制图片时轻闪",
                 Subtitle = "默认开启：屏幕顶边轻柔呼吸暖朱红细光带",
                 Keywords = "微光 轻闪 呼吸 截图 图片 提示 glow flash image",
-                ToggleKey = "glowLocalImage"
+                ToggleKey = "glowLocalImage",
+                IsAdvanced = true
             },
             new SettingsSearchEntry
             {
@@ -181,7 +207,8 @@ namespace PolaClip
                 Title = "远端同步到达时轻闪",
                 Subtitle = "默认开启：不弹出暗盒、不打断焦点",
                 Keywords = "微光 轻闪 呼吸 远端 到达 提示 glow flash remote",
-                ToggleKey = "glowRemoteArrival"
+                ToggleKey = "glowRemoteArrival",
+                IsAdvanced = true
             }
         };
 

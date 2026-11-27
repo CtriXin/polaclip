@@ -196,11 +196,18 @@ namespace PolaClip
             set { Settings.Set("sync.syncScreenshots", value); }
         }
 
-        /// Tesla-style "What's New" blue-dot acknowledged badge IDs (comma-separated).
+        /// Tesla-style per-item blue-dot acknowledged badge IDs (comma-separated).
         public static string SeenUpdateBadges
         {
             get { return Settings.GetString("settings.seenUpdateBadges") ?? ""; }
             set { Settings.SetString("settings.seenUpdateBadges", value ?? ""); }
+        }
+
+        /// Settings complexity tier: false = 常规/精简视图 (default), true = 高级设置.
+        public static bool AdvancedSettingsMode
+        {
+            get { return Settings.Get("settings.advancedMode", false); }
+            set { Settings.Set("settings.advancedMode", value); }
         }
 
         public static int UnreadUpdateBadgeCount
