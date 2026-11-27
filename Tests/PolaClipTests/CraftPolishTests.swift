@@ -416,4 +416,19 @@ final class ShiftMultiSelectTests: XCTestCase {
         XCTAssertEqual(r3.edge, .left)
         XCTAssertLessThan(r3.frame.maxX, midRightAnchor.minX)
     }
+
+    func testClearRecentEmptiesClipStoreWithoutTouchingPinnedGroups() {
+        let store = ClipStore(limit: 10)
+        let sender = ClipSender(name: "Mac", id: nil, platform: "mac")
+        _ = store.addText("https://example.com/recent-only", sender: sender, isRemote: false)
+        _ = store.addText("ordinary recent line", sender: sender, isRemote: false)
+        XCTAssertEqual(store.items.count, 2)
+
+        let model = DrawerModel()
+        let pinnedBefore = model.pinboard.items.count
+        model.clearRecent(store: store)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertEqual(model.pinboard.items.count, pinnedBefore)
+        XCTAssertTrue(SettingsCatalog.search("清空").contains { $0.id == "general.clearRecent" })
+    }
 }

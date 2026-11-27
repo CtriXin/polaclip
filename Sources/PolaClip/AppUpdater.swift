@@ -698,6 +698,32 @@ struct UpdateHeaderPill: View {
     }
 }
 
+/// Permanent top-bar update icon button for TopTray / Side Drawer:
+/// - At rest (up-to-date): compact monochrome `arrow.up.circle` icon matching Pin & Settings; clicking checks for updates immediately.
+/// - When an update is available: morphs into the vermilion `UpdateHeaderPill` (`↑ 有更新` / `45%` / `↻ 重启更新`).
+struct UpdateHeaderButton: View {
+    @ObservedObject var updater: AppUpdater
+    let onOpen: (_ checkNow: Bool) -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        if updater.topBarPillLabel != nil {
+            UpdateHeaderPill(updater: updater) { onOpen(false) }
+        } else {
+            Button { onOpen(true) } label: {
+                Image(systemName: "arrow.up.circle")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(hovering ? Color.primary : Color.secondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help("检查更新（当前 \(AppIdentity.versionDisplay)）")
+        }
+    }
+}
+
 // MARK: - Update Sheet View
 
 private struct AppUpdateSheetView: View {

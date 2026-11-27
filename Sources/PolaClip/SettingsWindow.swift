@@ -677,9 +677,11 @@ struct SettingsSearchResultsView: View {
 struct GeneralTab: View {
     @ObservedObject var settings: PolaSettings
     @ObservedObject private var updater = AppUpdater.shared
+    @ObservedObject private var store = ClipStore.shared
     var onRerunOnboarding: () -> Void
     var onShortcutChanged: () -> Void
     @State private var copiedVersion = false
+    @State private var clearedRecent = false
 
     var body: some View {
         Form {
@@ -741,6 +743,20 @@ struct GeneralTab: View {
                 Toggle("记录剪贴板", isOn: $settings.watchClipboard)
                 Toggle("收集新截图（系统截图文件夹）", isOn: $settings.watchScreenshots)
                 Toggle("复制 Markdown 文本时默认去除标记", isOn: $settings.stripMarkdownOnDefaultCopy)
+                LabeledContent {
+                    Button(clearedRecent ? "已清空 ✓" : "清空最近记录", role: .destructive) {
+                        store.clear()
+                        clearedRecent = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { clearedRecent = false }
+                    }
+                    .disabled(store.items.isEmpty && !clearedRecent)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("最近临时记录（当前 \(store.items.count) 项）")
+                        Text("仅清空本机「最近」临时记录，不会删除「常用」「密钥」等常驻分组。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 if settings.advancedSettingsMode {
                     HistoryLimitControl(settings: settings)
                     Text("所有内容只在内存与临时目录中，退出即清空。文字卡片右键可选「复制原文（含原格式）」「仅复制纯文字」「去 Markdown 标记复制」。")

@@ -122,6 +122,14 @@ enum SettingsCatalog {
             toggleKey: .watchClipboard
         ),
         SettingsSearchItem(
+            id: "general.clearRecent",
+            tab: .general,
+            title: "清空最近记录",
+            subtitle: "一键清空本机「最近」临时记录，不影响常驻「常用」与「密钥」分组",
+            keywords: "清空 清除 删除 历史 最近 clear delete recent",
+            toggleKey: nil
+        ),
+        SettingsSearchItem(
             id: "general.watchScreenshots",
             tab: .general,
             title: "收集新截图（系统截图文件夹）",

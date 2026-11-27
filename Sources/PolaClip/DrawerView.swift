@@ -58,7 +58,7 @@ final class DrawerModel: ObservableObject {
     var onDropProviders: (([NSItemProvider], CrossSync.RemoteDevice?) -> Void)?
     var onPinChanged: ((Bool) -> Void)?
     var onOpenSettings: (() -> Void)?
-    var onOpenUpdater: (() -> Void)?
+    var onOpenUpdater: ((Bool) -> Void)?
     var onCaptureScreenshot: (() -> Void)?
 
     private var lastShiftRange: Set<UUID> = []
@@ -173,6 +173,19 @@ final class DrawerModel: ObservableObject {
         } else {
             onToast?("trash", "已删除 \(total) 项", nil)
         }
+    }
+
+    /// Clears only the ephemeral 「最近」 strip (`ClipStore`), leaving all pinned
+    /// groups (「常用」「密钥」 and custom groups in `Pinboard`) completely untouched.
+    func clearRecent(store: ClipStore) {
+        let count = store.items.count
+        guard count > 0 else { return }
+        store.clear()
+        clearMultiSelect()
+        selectedID = nil
+        hoveredID = nil
+        revealedID = nil
+        onToast?("trash", "已清空「最近」\(count) 项", "常驻「常用」与「密钥」不受影响")
     }
 
     func visibleItems(_ store: ClipStore) -> [ClipItem] {
@@ -485,12 +498,28 @@ struct DrawerView: View {
             Text("PolaClip").font(.system(size: 13, weight: .bold, design: .rounded))
             Text("拍立贴").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             Spacer()
-            UpdateHeaderPill(updater: updater) {
-                if let open = model.onOpenUpdater { open() } else { UpdateWindowController.shared.showUpdate(checkNow: false) }
+            if model.shelf == .recent && !store.items.isEmpty {
+                Button { model.clearRecent(store: store) } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .help("清空「最近」全部 \(store.items.count) 项（不影响常驻常用与密钥）")
             }
-            SyncDot(state: sync.state,
-                    hasLan: sync.otherDevices.contains(where: \.isLanDirect),
-                    hasWarning: !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty))
+            let syncHasAlert: Bool = {
+                if case .error = sync.state { return true }
+                return !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty)
+            }()
+            if syncHasAlert {
+                SyncDot(state: sync.state,
+                        hasLan: sync.otherDevices.contains(where: \.isLanDirect),
+                        hasWarning: true)
+            }
+            UpdateHeaderButton(updater: updater) { checkNow in
+                if let open = model.onOpenUpdater { open(checkNow) } else { UpdateWindowController.shared.showUpdate(checkNow: checkNow) }
+            }
             Button { model.pinned.toggle(); model.onPinChanged?(model.pinned) } label: {
                 Image(systemName: model.pinned ? "pin.fill" : "pin")
                     .rotationEffect(.degrees(model.pinned ? 0 : 35))

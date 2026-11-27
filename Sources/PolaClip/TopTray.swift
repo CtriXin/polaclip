@@ -99,12 +99,29 @@ struct TopTrayView: View {
             DevicePortsBar(model: model, sync: sync, store: store)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if model.shelf == .recent { KindSwitcher(model: model) }
-            UpdateHeaderPill(updater: updater) {
-                if let open = model.onOpenUpdater { open() } else { UpdateWindowController.shared.showUpdate(checkNow: false) }
+            if model.shelf == .recent && !store.items.isEmpty {
+                Button { model.clearRecent(store: store) } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("清空「最近」全部 \(store.items.count) 项（不影响常驻常用与密钥）")
             }
-            SyncDot(state: sync.state,
-                    hasLan: sync.otherDevices.contains(where: \.isLanDirect),
-                    hasWarning: !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty))
+            let syncHasAlert: Bool = {
+                if case .error = sync.state { return true }
+                return !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty)
+            }()
+            if syncHasAlert {
+                SyncDot(state: sync.state,
+                        hasLan: sync.otherDevices.contains(where: \.isLanDirect),
+                        hasWarning: true)
+            }
+            UpdateHeaderButton(updater: updater) { checkNow in
+                if let open = model.onOpenUpdater { open(checkNow) } else { UpdateWindowController.shared.showUpdate(checkNow: checkNow) }
+            }
             Button { model.pinned.toggle(); model.onPinChanged?(model.pinned) } label: {
                 Image(systemName: model.pinned ? "pin.fill" : "pin")
                     .rotationEffect(.degrees(model.pinned ? 0 : 35))
