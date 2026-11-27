@@ -48,6 +48,7 @@ final class DrawerModel: ObservableObject {
     var onBatchDragStart: (() -> Void)?
     var onBatchCopy: (([ClipItem]) -> Void)?
     var onOCR: ((ClipItem) -> Void)?
+    var onOCRMarkdown: ((ClipItem) -> Void)?
     var onHover: ((ClipItem, Bool, CGRect) -> Void)?
     var onSendToDevice: ((ClipItem, CrossSync.RemoteDevice) -> Void)?
     var onDropProviders: (([NSItemProvider], CrossSync.RemoteDevice?) -> Void)?
@@ -91,6 +92,10 @@ final class DrawerModel: ObservableObject {
 
     func recognizeText(_ item: ClipItem) {
         onOCR?(item)
+    }
+
+    func recognizeMarkdown(_ item: ClipItem) {
+        onOCRMarkdown?(item)
     }
 
     func batchCopy(store: ClipStore) {

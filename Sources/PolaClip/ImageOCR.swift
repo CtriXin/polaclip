@@ -15,6 +15,12 @@ enum ImageOCR {
         }
     }
 
+    struct LineBlock: Equatable {
+        let text: String
+        /// Vision normalized bounding box (origin at bottom-left, 0...1).
+        let box: CGRect
+    }
+
     /// Recognizes text from an image file on a background queue and invokes
     /// `completion` on the main queue with the joined text (empty if none).
     static func recognize(url: URL, completion: @escaping @Sendable (Result<String, Error>) -> Void) {
@@ -26,7 +32,37 @@ enum ImageOCR {
         }
     }
 
+    /// Recognizes text from an image file and reconstructs lightweight Markdown
+    /// (headings, paragraphs, bullet/numbered lists) offline from Vision line geometry.
+    static func recognizeMarkdown(url: URL, completion: @escaping @Sendable (Result<String, Error>) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = recognizeMarkdownSync(url: url)
+            DispatchQueue.main.async {
+                completion(result)
+            }
+        }
+    }
+
     static func recognizeSync(url: URL) -> Result<String, Error> {
+        switch recognizeBlocksSync(url: url) {
+        case .success(let blocks):
+            let joined = blocks.map(\.text).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            return .success(joined)
+        case .failure(let err):
+            return .failure(err)
+        }
+    }
+
+    static func recognizeMarkdownSync(url: URL) -> Result<String, Error> {
+        switch recognizeBlocksSync(url: url) {
+        case .success(let blocks):
+            return .success(formatAsMarkdown(blocks))
+        case .failure(let err):
+            return .failure(err)
+        }
+    }
+
+    private static func recognizeBlocksSync(url: URL) -> Result<[LineBlock], Error> {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return .failure(OCRError.unreadableImage)
         }
@@ -40,11 +76,135 @@ enum ImageOCR {
         let handler = VNImageRequestHandler(url: url, options: [:])
         do {
             try handler.perform([request])
-            let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-            let joined = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            return .success(joined)
+            let blocks: [LineBlock] = (request.results ?? []).compactMap { obs in
+                guard let text = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !text.isEmpty else { return nil }
+                return LineBlock(text: text, box: obs.boundingBox)
+            }
+            return .success(blocks)
         } catch {
             return .failure(error)
         }
+    }
+
+    /// Pure offline geometric layout-to-Markdown formatter (no LLM required):
+    /// - Reconstructs headings from taller standalone lines
+    /// - Normalizes bullet markers (`•`, `●`, `·`, `▪`, `◦`) into Markdown `- ` items
+    /// - Joins soft-wrapped lines inside the same paragraph and separates paragraphs with blank lines
+    static func formatAsMarkdown(_ rawBlocks: [LineBlock]) -> String {
+        let blocks = rawBlocks
+            .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted { a, b in
+                if abs(a.box.maxY - b.box.maxY) > 0.008 { return a.box.maxY > b.box.maxY }
+                return a.box.minX < b.box.minX
+            }
+        guard !blocks.isEmpty else { return "" }
+
+        let heights = blocks.map { max($0.box.height, 0.001) }.sorted()
+        let medianH = heights[heights.count / 2]
+        let maxRight = blocks.map(\.box.maxX).max() ?? 1.0
+        let minLeft = blocks.map(\.box.minX).min() ?? 0.0
+        let colWidth = max(maxRight - minLeft, 0.1)
+
+        var output: [String] = []
+        var currentPara = ""
+        var prev: LineBlock?
+
+        func flushPara() {
+            let trimmed = currentPara.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { output.append(trimmed) }
+            currentPara = ""
+        }
+
+        for blk in blocks {
+            let text = blk.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isBullet = normalizeBullet(text)
+            let isNumbered = isNumberedList(text)
+            let isHeading = isBullet == nil && !isNumbered
+                && blk.box.height >= medianH * 1.32
+                && text.count <= 42
+
+            let gap: CGFloat = prev.map { max(0, $0.box.minY - blk.box.maxY) } ?? 0
+            let paragraphBreak = prev != nil && gap >= medianH * 0.95
+
+            if isHeading {
+                flushPara()
+                output.append("## " + text)
+                prev = blk
+                continue
+            }
+
+            if let bulletBody = isBullet {
+                flushPara()
+                currentPara = "- " + bulletBody
+                prev = blk
+                continue
+            }
+
+            if isNumbered {
+                flushPara()
+                currentPara = text
+                prev = blk
+                continue
+            }
+
+            if currentPara.isEmpty {
+                currentPara = text
+            } else if paragraphBreak {
+                flushPara()
+                currentPara = text
+            } else if let p = prev {
+                // Join soft-wrapped lines when previous line filled most of the column width
+                let prevFilled = (p.box.maxX - minLeft) >= colWidth * 0.72
+                let sameIndent = abs(blk.box.minX - p.box.minX) <= colWidth * 0.12
+                if prevFilled && sameIndent {
+                    currentPara = joinWrapped(currentPara, text)
+                } else {
+                    flushPara()
+                    currentPara = text
+                }
+            }
+            prev = blk
+        }
+        flushPara()
+        return output.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func normalizeBullet(_ s: String) -> String? {
+        let prefixes = ["• ", "● ", "▪ ", "◦ ", "· ", "- ", "* ", "•", "●", "▪", "◦", "·"]
+        for p in prefixes {
+            if s.hasPrefix(p) {
+                let rest = String(s.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)
+                if !rest.isEmpty { return rest }
+            }
+        }
+        return nil
+    }
+
+    private static func isNumberedList(_ s: String) -> Bool {
+        var idx = s.startIndex
+        var digits = 0
+        while idx < s.endIndex, s[idx].isNumber {
+            digits += 1
+            idx = s.index(after: idx)
+        }
+        guard digits > 0, digits <= 3, idx < s.endIndex else { return false }
+        let sep = s[idx]
+        return sep == "." || sep == "、" || sep == ")"
+    }
+
+    private static func joinWrapped(_ a: String, _ b: String) -> String {
+        guard let last = a.unicodeScalars.last, let first = b.unicodeScalars.first else { return a + b }
+        if last == "-" && first.properties.isAlphabetic {
+            return String(a.dropLast()) + b
+        }
+        let needsSpace = isAsciiWord(last) && isAsciiWord(first)
+        return needsSpace ? (a + " " + b) : (a + b)
+    }
+
+    private static func isAsciiWord(_ sc: UnicodeScalar) -> Bool {
+        (sc.value >= 0x30 && sc.value <= 0x39)
+            || (sc.value >= 0x41 && sc.value <= 0x5A)
+            || (sc.value >= 0x61 && sc.value <= 0x7A)
     }
 }

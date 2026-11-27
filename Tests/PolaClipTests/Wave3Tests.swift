@@ -96,6 +96,50 @@ final class Wave3Tests: XCTestCase {
         XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
     }
 
+    @MainActor func testTextDedupPromotesOriginalOCRCard() throws {
+        let store = ClipStore(limit: 10)
+        let sender = ClipSender(name: "test")
+        let original = try XCTUnwrap(store.addText("hello\nworld", sender: sender,
+                                                   isRemote: false, sourceApp: "OCR 识别"))
+        let other = try XCTUnwrap(store.addText("another card", sender: sender, isRemote: false))
+        XCTAssertEqual(store.items.first?.id, other.id)
+
+        let duplicate = store.addText("hello\r\nworld\n ", sender: sender,
+                                      isRemote: false, sourceApp: "Editor")
+        XCTAssertEqual(duplicate?.id, original.id)
+        XCTAssertEqual(store.items.map(\.id), [original.id, other.id])
+        XCTAssertEqual(store.items.first?.sourceApp, "OCR 识别")
+        XCTAssertEqual(store.items.first?.text, "hello\nworld")
+    }
+
+    func testOfflineMarkdownFormatting() {
+        func line(_ text: String, y: CGFloat, width: CGFloat = 0.8,
+                  height: CGFloat = 0.04) -> ImageOCR.LineBlock {
+            ImageOCR.LineBlock(text: text, box: CGRect(x: 0.1, y: y, width: width, height: height))
+        }
+
+        let blocks = [
+            line("Document title", y: 0.9, width: 0.4, height: 0.07),
+            line("中文段落", y: 0.8),
+            line("继续换行", y: 0.75, width: 0.3),
+            line("An English paragraph", y: 0.63),
+            line("continues here.", y: 0.58, width: 0.35),
+            line("• First item", y: 0.48, width: 0.4),
+            line("• Second item", y: 0.43, width: 0.4),
+        ]
+        XCTAssertEqual(ImageOCR.formatAsMarkdown(Array(blocks.reversed())), """
+        ## Document title
+
+        中文段落继续换行
+
+        An English paragraph continues here.
+
+        - First item
+
+        - Second item
+        """)
+    }
+
     func testOfflineOCR() throws {
         let image = NSImage(size: NSSize(width: 800, height: 160))
         image.lockFocus()

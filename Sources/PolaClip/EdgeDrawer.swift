@@ -174,7 +174,8 @@ final class DrawerController {
         model.onDragStart = { [weak self] _ in self?.dragOutActive = true; self?.policy.draggingOut = true; self?.hidePreview() }
         model.onBatchDragStart = { [weak self] in self?.dragOutActive = true; self?.policy.draggingOut = true; self?.hidePreview() }
         model.onBatchCopy = { [weak self] items in self?.batchCopy(items) }
-        model.onOCR = { [weak self] item in self?.recognizeText(item) }
+        model.onOCR = { [weak self] item in self?.recognizeText(item, asMarkdown: false) }
+        model.onOCRMarkdown = { [weak self] item in self?.recognizeText(item, asMarkdown: true) }
         model.onHover = { [weak self] item, inside, frame in self?.hoverChanged(item, inside: inside, cardFrame: frame) }
         model.onSendToDevice = { [weak self] item, dev in self?.send(item, to: dev) }
         model.onDropProviders = { [weak self] providers, dev in self?.ingest(providers, target: dev) }
@@ -764,15 +765,18 @@ final class DrawerController {
         } else {
             pb.setString(text, forType: .string)
         }
+        if pb === AppIdentity.pasteboard {
+            ClipboardWatcher.ownChangeCount = pb.changeCount
+        }
     }
 
-    private func recognizeText(_ item: ClipItem) {
+    private func recognizeText(_ item: ClipItem, asMarkdown: Bool = false) {
         let id = item.id
         guard item.kind == .image, let url = item.imageURL,
               !model.recognizingIDs.contains(id) else { return }
         model.recognizingIDs.insert(id)
-        toast?("text.viewfinder", "正在识别中，稍后将会直接复制到剪贴板中", nil)
-        ImageOCR.recognize(url: url) { [weak self] result in
+        toast?("text.viewfinder", asMarkdown ? "正在识别为 Markdown，稍后将直接复制到剪贴板" : "正在识别中，稍后将会直接复制到剪贴板中", nil)
+        let completion: @Sendable (Result<String, Error>) -> Void = { [weak self] result in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.model.recognizingIDs.remove(id)
@@ -782,14 +786,26 @@ final class DrawerController {
                         self.toast?("text.viewfinder", "未在图片中识别到文字", nil)
                         return
                     }
-                    Self.writeOCRText(text, concealed: Secrets.isSecret(text))
+                    let isSecret = Secrets.isSecret(text)
+                    Self.writeOCRText(text, concealed: isSecret)
+                    let me = ClipSender(name: self.sync.deviceName, id: self.sync.deviceID, platform: "macos")
+                    let sourceLabel = asMarkdown ? "OCR · Markdown" : "OCR 识别"
+                    self.store.addText(text, sender: me, isRemote: false, sourceApp: sourceLabel)
+                    if self.sync.isEnabled && self.settings.outboundSyncEnabled && (!isSecret || self.settings.syncSecrets) {
+                        _ = self.sync.pushText(text)
+                    }
                     let oneLine = text.replacingOccurrences(of: "\n", with: " ")
                     let snippet = oneLine.count > 36 ? String(oneLine.prefix(36)) + "…" : oneLine
-                    self.toast?("text.viewfinder", "已识别并复制文字（\(text.count) 字）", snippet)
+                    self.toast?("text.viewfinder", (asMarkdown ? "已识别为 Markdown 并复制（" : "已识别并复制文字（") + "\(text.count) 字）", snippet)
                 case .failure(let err):
                     self.toast?("exclamationmark.triangle", "文字识别失败", err.localizedDescription)
                 }
             }
+        }
+        if asMarkdown {
+            ImageOCR.recognizeMarkdown(url: url, completion: completion)
+        } else {
+            ImageOCR.recognize(url: url, completion: completion)
         }
     }
 

@@ -211,11 +211,20 @@ final class ClipStore: ObservableObject {
 
     // MARK: Adding
 
+    /// Normalizes line endings and outer whitespace/newlines so cutting & pasting the
+    /// same text across editors (e.g. a trailing newline added by a webview) deduplicates cleanly.
+    static func normalizedTextForHash(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     @discardableResult
     func addText(_ text: String, sender: ClipSender, isRemote: Bool, sourceApp: String? = nil,
                  rich: RichText = .none) -> ClipItem? {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let hash = Self.hash(Data(text.utf8), kind: "text")
+        let normalized = Self.normalizedTextForHash(text)
+        guard !normalized.isEmpty else { return nil }
+        let hash = Self.hash(Data(normalized.utf8), kind: "text")
         if let existing = bringToTopIfPresent(hash) { return existing }
         let kind = Self.classify(text)
         // Secrets and links never keep a formatted copy.

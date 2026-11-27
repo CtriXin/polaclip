@@ -204,7 +204,10 @@ final class ClipboardWatcher {
 
     private func source(of pb: NSPasteboard, front: NSRunningApplication?) -> String? {
         let pageType = NSPasteboard.PasteboardType("org.chromium.source-url")
-        if let page = pb.string(forType: pageType), let host = URL(string: page)?.host {
+        if let page = pb.string(forType: pageType),
+           let url = URL(string: page),
+           let scheme = url.scheme?.lowercased(), (scheme == "http" || scheme == "https"),
+           let host = url.host, host.contains(".") {
             return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
         guard let app = front, app.bundleIdentifier != Bundle.main.bundleIdentifier else { return nil }

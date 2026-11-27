@@ -310,6 +310,7 @@ struct CardPinMenu: View {
         }
         if item.kind == .image {
             Button("识别文字并复制（OCR）") { model.recognizeText(item) }
+            Button("识别为 Markdown（离线排版）") { model.recognizeMarkdown(item) }
             Divider()
         }
         if item.canMarkNotSecret {
