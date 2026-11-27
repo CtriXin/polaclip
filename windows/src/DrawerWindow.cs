@@ -525,12 +525,12 @@ namespace PolaClip
         {
             var lens = new Grid
             {
-                Width = 146, Height = 146, HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 44, 0),
-                RenderTransform = new TranslateTransform(0, 29), Opacity = 0.32
+                Width = 224, Height = 224, HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 108, 0),
+                RenderTransform = new TranslateTransform(0, -44), Opacity = 0.28
             };
             var etch = new SolidColorBrush(Color.FromArgb(125, 153, 116, 100));
-            foreach (int diameter in new[] { 146, 135, 111, 90, 58 })
+            foreach (int diameter in new[] { 224, 206, 166, 126, 84 })
                 lens.Children.Add(new Ellipse { Width = diameter, Height = diameter, Stroke = etch, StrokeThickness = 1 });
             return lens;
         }
