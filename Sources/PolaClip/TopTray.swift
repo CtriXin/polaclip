@@ -1,6 +1,62 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+final class TopBarTooltipController: ObservableObject {
+    static let shared = TopBarTooltipController()
+    @Published private(set) var dismissToken: UInt64 = 0
+    @Published var suppressed: Bool = false
+
+    private var mountCount = 0
+    private var eventMonitor: Any?
+    private var menuObserver: NSObjectProtocol?
+
+    func dismissAll() {
+        dismissToken &+= 1
+    }
+
+    func registerLayer() {
+        mountCount += 1
+        guard mountCount == 1 else { return }
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+            MainActor.assumeIsolated {
+                TopBarTooltipController.shared.dismissAll()
+            }
+            return event
+        }
+        menuObserver = NotificationCenter.default.addObserver(
+            forName: NSMenu.didBeginTrackingNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                TopBarTooltipController.shared.dismissAll()
+            }
+        }
+    }
+
+    func unregisterLayer() {
+        mountCount = max(0, mountCount - 1)
+        guard mountCount == 0 else { return }
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+            self.eventMonitor = nil
+        }
+        if let menuObserver {
+            NotificationCenter.default.removeObserver(menuObserver)
+            self.menuObserver = nil
+        }
+    }
+}
+
+struct KindMenuAnchorPreferenceKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
 struct TopBarHoverTooltipEntry: Equatable {
     let id: UUID
     let title: String
@@ -21,8 +77,10 @@ struct TopBarHoverTooltipPreferenceKey: PreferenceKey {
 private struct TopBarHoverTooltipModifier: ViewModifier {
     let title: String
     let detail: String
+    @ObservedObject private var controller = TopBarTooltipController.shared
     @State private var visible = false
     @State private var hovering = false
+    @State private var suppressedUntilExit = false
     @State private var showTask: Task<Void, Never>?
     @State private var id = UUID()
 
@@ -30,29 +88,48 @@ private struct TopBarHoverTooltipModifier: ViewModifier {
         content
             .onHover { isHovering in
                 showTask?.cancel()
+                showTask = nil
                 hovering = isHovering
                 if isHovering {
                     visible = false
+                    guard !suppressedUntilExit, !controller.suppressed else { return }
                     showTask = Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 1_200_000_000)
-                        guard !Task.isCancelled, hovering else { return }
+                        guard !Task.isCancelled, hovering, !suppressedUntilExit, !controller.suppressed else { return }
                         withAnimation(.easeOut(duration: 0.14)) { visible = true }
                     }
                 } else {
+                    suppressedUntilExit = false
+                    visible = false
+                }
+            }
+            .onChange(of: controller.dismissToken) { _ in
+                showTask?.cancel()
+                showTask = nil
+                visible = false
+                if hovering { suppressedUntilExit = true }
+            }
+            .onChange(of: controller.suppressed) { isSuppressed in
+                if isSuppressed {
+                    showTask?.cancel()
+                    showTask = nil
                     visible = false
                 }
             }
             .simultaneousGesture(TapGesture().onEnded {
                 showTask?.cancel()
-                hovering = false
+                showTask = nil
+                suppressedUntilExit = true
                 visible = false
             })
             .anchorPreference(key: TopBarHoverTooltipPreferenceKey.self, value: .bounds) { anchor in
-                visible ? [TopBarHoverTooltipEntry(id: id, title: title, detail: detail, anchor: anchor)] : []
+                (visible && !controller.suppressed) ? [TopBarHoverTooltipEntry(id: id, title: title, detail: detail, anchor: anchor)] : []
             }
             .onDisappear {
                 showTask?.cancel()
+                showTask = nil
                 hovering = false
+                suppressedUntilExit = false
                 visible = false
             }
     }
@@ -66,6 +143,7 @@ extension View {
 
 struct TopBarHoverTooltipLayer: View {
     let entries: [TopBarHoverTooltipEntry]
+    @ObservedObject private var controller = TopBarTooltipController.shared
     @Environment(\.colorScheme) private var scheme
 
     private var fill: Color { scheme == .dark ? color(0x1B1C20) : color(0xFAF8F4) }
@@ -75,7 +153,7 @@ struct TopBarHoverTooltipLayer: View {
 
     var body: some View {
         GeometryReader { proxy in
-            if let entry = entries.last, proxy.size.width > 20 {
+            if !controller.suppressed, let entry = entries.last, proxy.size.width > 20 {
                 let rect = proxy[entry.anchor]
                 let titleWidth = (entry.title as NSString).size(withAttributes: [.font: NSFont.boldSystemFont(ofSize: 11)]).width
                 let detailWidth = (entry.detail as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium)]).width
@@ -116,6 +194,8 @@ struct TopBarHoverTooltipLayer: View {
         .coordinateSpace(name: "topBarTooltipLayer")
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        .onAppear { controller.registerLayer() }
+        .onDisappear { controller.unregisterLayer() }
     }
 
     private func color(_ hex: UInt32) -> Color {
@@ -143,6 +223,7 @@ struct TopTrayView: View {
     @ObservedObject var model: DrawerModel
     @ObservedObject var store: ClipStore
     @ObservedObject var sync: CrossSync
+    @State private var kindMenuOpen = false
     @ObservedObject private var settings = PolaSettings.shared
     @ObservedObject private var updater = AppUpdater.shared
     let size: CGSize
@@ -259,8 +340,37 @@ struct TopTrayView: View {
             model.onDropProviders?(providers, nil)
             return true
         }
+        .overlayPreferenceValue(KindMenuAnchorPreferenceKey.self) { anchor in
+            if kindMenuOpen, let anchor {
+                KindFilterDropdownLayer(anchor: anchor, model: model, isOpen: $kindMenuOpen)
+            }
+        }
         .overlayPreferenceValue(TopBarHoverTooltipPreferenceKey.self) { entries in
             TopBarHoverTooltipLayer(entries: entries)
+        }
+        .onChange(of: kindMenuOpen) { open in
+            if open { TopBarTooltipController.shared.dismissAll() }
+            TopBarTooltipController.shared.suppressed = open || model.confirmClearRecent || model.pinPrompt != nil || model.inspectedSecretItem != nil
+        }
+        .onChange(of: model.confirmClearRecent) { open in
+            if open { kindMenuOpen = false; TopBarTooltipController.shared.dismissAll() }
+            TopBarTooltipController.shared.suppressed = kindMenuOpen || open || model.pinPrompt != nil || model.inspectedSecretItem != nil
+        }
+        .onChange(of: model.pinPrompt != nil) { open in
+            if open { kindMenuOpen = false; TopBarTooltipController.shared.dismissAll() }
+            TopBarTooltipController.shared.suppressed = kindMenuOpen || model.confirmClearRecent || open || model.inspectedSecretItem != nil
+        }
+        .onChange(of: model.inspectedSecretItem?.id) { id in
+            let open = id != nil
+            if open { kindMenuOpen = false; TopBarTooltipController.shared.dismissAll() }
+            TopBarTooltipController.shared.suppressed = kindMenuOpen || model.confirmClearRecent || model.pinPrompt != nil || open
+        }
+        .onChange(of: model.shelf) { _ in
+            kindMenuOpen = false
+        }
+        .onDisappear {
+            kindMenuOpen = false
+            TopBarTooltipController.shared.suppressed = false
         }
         .task(id: model.lensEjectCue?.id) { await playLensEject(model.lensEjectCue) }
         .demoAnchorRoot()
@@ -272,7 +382,8 @@ struct TopTrayView: View {
             DevicePortsBar(model: model, sync: sync, store: store)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if model.shelf == .recent {
-                KindSwitcher(model: model)
+                KindSwitcher(model: model, isOpen: $kindMenuOpen)
+                    .anchorPreference(key: KindMenuAnchorPreferenceKey.self, value: .bounds) { $0 }
                     .topBarHoverTooltip(title: "类型筛选", detail: "切换全部、文本、图片、链接或密钥")
             }
             if model.shelf == .recent && !store.items.isEmpty {
@@ -833,13 +944,21 @@ struct TrayPageButton: View {
 }
 
 /// The group switcher: every kind, or just photos / text / links / secrets.
+/// Uses a crisp custom PolaClip dropdown overlay (no AppKit/Liquid Glass double-bezel hover artifact)
+/// and immediately suppresses top-bar hover tooltips on press.
 struct KindSwitcher: View {
     @ObservedObject var model: DrawerModel
+    @Binding var isOpen: Bool
     @ObservedObject private var settings = PolaSettings.shared
     @Environment(\.colorScheme) private var scheme
-    @State private var anchorBox = PolaMenuAnchorBox()
+    @State private var hovering = false
 
-    private static let options: [(ClipKind?, String, String)] = [
+    init(model: DrawerModel, isOpen: Binding<Bool> = .constant(false)) {
+        self.model = model
+        self._isOpen = isOpen
+    }
+
+    static let options: [(ClipKind?, String, String)] = [
         (nil, "全部", "square.grid.2x2"),
         (.image, "照片", "photo"),
         (.text, "文字", "text.alignleft"),
@@ -852,14 +971,9 @@ struct KindSwitcher: View {
         let current = Self.options[currentIndex]
         let color = settings.accentTheme.color(for: scheme)
         Button {
-            anchorBox.present(
-                titles: Self.options.map(\.1),
-                symbols: Self.options.map(\.2),
-                selectedIndex: currentIndex,
-                minWidth: 108
-            ) { idx in
-                guard idx >= 0, idx < Self.options.count else { return }
-                model.kindFilter = Self.options[idx].0
+            TopBarTooltipController.shared.dismissAll()
+            withAnimation(.spring(response: 0.20, dampingFraction: 0.86)) {
+                isOpen.toggle()
             }
         } label: {
             HStack(spacing: 3.5) {
@@ -869,16 +983,112 @@ struct KindSwitcher: View {
                     .font(.system(size: 11.5, weight: .semibold))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .bold))
+                    .rotationEffect(.degrees(isOpen ? 180 : 0))
             }
             .foregroundStyle(color)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(color.opacity(isOpen ? (scheme == .dark ? 0.18 : 0.12) : (hovering ? (scheme == .dark ? 0.10 : 0.07) : 0)))
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(PolaMenuAnchorRepresentable(box: anchorBox))
+        .onHover { hovering = $0 }
         .fixedSize()
         .accessibilityHint("按类型分组查看")
+    }
+}
+
+/// Crisp custom dropdown menu for KindSwitcher rendered inside the tray overlay.
+/// Avoids macOS Liquid Glass NSMenu concave highlight glitches and overlaps cleanly above cards.
+private struct KindFilterDropdownLayer: View {
+    let anchor: Anchor<CGRect>
+    @ObservedObject var model: DrawerModel
+    @Binding var isOpen: Bool
+    @ObservedObject private var settings = PolaSettings.shared
+    @Environment(\.colorScheme) private var scheme
+    @State private var hoveredIdx: Int?
+
+    private var surface: Color {
+        scheme == .dark
+            ? Color(.sRGB, red: 0.125, green: 0.129, blue: 0.145, opacity: 0.98)
+            : Color(.sRGB, red: 0.985, green: 0.980, blue: 0.968, opacity: 0.98)
+    }
+    private var border: Color {
+        scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.11)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let rect = proxy[anchor]
+            let menuW: CGFloat = 124
+            let menuX = min(max(rect.midX - menuW / 2, 10), max(10, proxy.size.width - menuW - 10))
+            let menuY = rect.maxY + 5
+            let accent = settings.accentTheme.color(for: scheme)
+
+            ZStack(alignment: .topLeading) {
+                Color.black.opacity(0.001)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.12)) { isOpen = false }
+                    }
+
+                VStack(spacing: 2) {
+                    ForEach(Array(KindSwitcher.options.enumerated()), id: \.offset) { idx, option in
+                        let selected = option.0 == model.kindFilter
+                        let hovered = hoveredIdx == idx
+                        Button {
+                            model.kindFilter = option.0
+                            withAnimation(.easeOut(duration: 0.12)) { isOpen = false }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: option.2)
+                                    .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                                    .frame(width: 15, alignment: .center)
+                                Text(option.1)
+                                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                Spacer(minLength: 4)
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                }
+                            }
+                            .foregroundStyle(selected ? accent : (scheme == .dark ? Color.white.opacity(0.90) : Color.black.opacity(0.86)))
+                            .padding(.horizontal, 9)
+                            .frame(height: 27)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                    .fill(
+                                        selected
+                                            ? accent.opacity(scheme == .dark ? 0.22 : 0.13)
+                                            : (hovered ? (scheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06)) : Color.clear)
+                                    )
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { inside in
+                            if inside { hoveredIdx = idx }
+                            else if hoveredIdx == idx { hoveredIdx = nil }
+                        }
+                    }
+                }
+                .padding(5)
+                .frame(width: menuW)
+                .background(surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(border, lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(scheme == .dark ? 0.42 : 0.16), radius: 10, y: 5)
+                .offset(x: menuX, y: menuY)
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+            }
+        }
+        .zIndex(50)
     }
 }
 
