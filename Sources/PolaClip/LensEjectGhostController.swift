@@ -78,7 +78,7 @@ final class LensEjectGhostController {
         panel.setFrame(frame, display: true)
         panel.orderFrontRegardless()
         dismissTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(isIsland ? 720 : 640)) }
+            do { try await Task.sleep(for: .milliseconds(isIsland ? 720 : 600)) }
             catch { return }
             self?.cancel()
         }
@@ -119,7 +119,7 @@ private struct LensEjectStage: View {
         .task(id: cue.id) {
             startedAt = Date()
             if island { await animateIsland() }
-            else { try? await Task.sleep(for: .milliseconds(640)) }
+            else { try? await Task.sleep(for: .milliseconds(600)) }
         }
     }
 
@@ -146,41 +146,49 @@ private struct LensEjectStage: View {
 
     private var trayStage: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
-            let t = min(0.64, max(0, context.date.timeIntervalSince(startedAt)))
+            let t = min(0.60, max(0, context.date.timeIntervalSince(startedAt)))
             GeometryReader { geometry in
                 let bodySize = CGSize(width: max(1, geometry.size.width - TopTrayView.gripWidth - 0.75),
                                       height: max(1, geometry.size.height - TrayLayout.topBarHeight))
                 let optics = PolaroidOptics(stripSize: bodySize)
                 let lensCenter = CGPoint(x: optics.lensCenter.x,
                                          y: TrayLayout.topBarHeight + optics.lensCenter.y)
-                let slot = CGPoint(x: 22 + cardSize.width / 2,
-                                   y: TrayLayout.topBarHeight + TrayLayout.stripTopPadding + cardSize.height / 2)
-                let filmProgress = smoothStep((t - 0.10) / 0.28)
-                let slideProgress = smoothStep((t - 0.14) / 0.30)
-                let fade = 1 - smoothStep((t - 0.48) / 0.16)
-                let filmPosition = CGPoint(x: lensCenter.x + (slot.x - lensCenter.x) * slideProgress,
-                                           y: lensCenter.y + (slot.y - lensCenter.y) * slideProgress)
-                let filmScale = 0.22 + 0.78 * filmProgress
+                let coreDiam = optics.lensDiam * 0.386
+                // 1) Crisp Fresnel flash right after capture (0.02s..0.16s)
+                let isFlashing = t >= 0.02 && t <= 0.16
+                // 2) Screenshot shrinks smoothly from large (1.06x) straight INTO the small gray inner lens circle (0.14x)
+                let intro = smoothStep(t / 0.06)
+                let absorb = smoothStep((t - 0.08) / 0.34)
+                let filmScale = 1.06 - 0.92 * absorb
+                let filmY = lensCenter.y + 12 * (1 - absorb)
+                let filmDisappear = 1 - smoothStep((t - 0.34) / 0.09)
+                // Subtle aperture catch ring pulse right as the photo lands inside the small center circle
+                let catchIn = smoothStep((t - 0.33) / 0.06)
+                let catchOut = 1 - smoothStep((t - 0.39) / 0.11)
+                let catchRing = catchIn * catchOut
+                // 3) Restrained lens + flash silhouette fades out cleanly
+                let fade = 1 - smoothStep((t - 0.44) / 0.15)
 
                 ZStack {
-                    PolaroidBodyEtch(itemCount: 0, limit: 0, flashPulse: t >= 0.07 && t <= 0.20,
+                    PolaroidBodyEtch(itemCount: 0, limit: 0, flashPulse: isFlashing,
                                      showSpec: false)
                         .frame(width: bodySize.width, height: bodySize.height)
                         .position(x: bodySize.width / 2,
                                   y: TrayLayout.topBarHeight + bodySize.height / 2)
-                        .opacity(min(1, smoothStep(t / 0.08)) * fade)
+                        .opacity(intro * fade)
+
+                    // Inner gray-circle aperture catch pulse when the image finishes shrinking into the core
                     Circle()
-                        .fill(Paper.accent)
-                        .frame(width: 25, height: 25)
-                        .scaleEffect(shutterScale(at: t))
-                        .shadow(color: Paper.accent.opacity(0.48), radius: 5)
-                        .position(x: geometry.size.width - TopTrayView.gripWidth / 2 - 22,
-                                  y: geometry.size.height - 32)
-                        .opacity(min(1, smoothStep(t / 0.08)) * fade)
-                    LensEjectPrint(imageURL: cue.imageURL, size: cardSize, rounded: true, border: 7)
+                        .strokeBorder(Paper.accent.opacity(0.65 * catchRing), lineWidth: 1.6)
+                        .frame(width: coreDiam, height: coreDiam)
+                        .scaleEffect(0.86 + 0.22 * catchIn)
+                        .position(lensCenter)
+
+                    LensEjectPrint(imageURL: cue.imageURL, size: cardSize, rounded: absorb < 0.62, border: 7)
                         .scaleEffect(filmScale)
-                        .opacity(filmProgress * fade)
-                        .position(filmPosition)
+                        .opacity(intro * filmDisappear)
+                        .shadow(color: .black.opacity(0.22 * Double(1 - absorb)), radius: 10, y: 4)
+                        .position(x: lensCenter.x, y: filmY)
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 .clipped()

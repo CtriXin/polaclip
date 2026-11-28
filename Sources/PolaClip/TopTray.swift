@@ -395,18 +395,18 @@ struct TopTrayView: View {
 
     private func lensEjectOverlay(_ cue: LensEjectCue, in size: CGSize) -> some View {
         let optics = PolaroidOptics(stripSize: size)
-        let slot = CGPoint(x: 22 + cardSize.width / 2, y: TrayLayout.stripTopPadding + cardSize.height / 2)
         return ZStack {
             Circle()
-                .strokeBorder(.white.opacity(shutterFlashing ? 0.46 : 0), lineWidth: 1.2)
+                .strokeBorder(Paper.accent.opacity(filmLanded ? 0.55 : (shutterFlashing ? 0.42 : 0)), lineWidth: 1.5)
                 .frame(width: optics.lensDiam * 0.386, height: optics.lensDiam * 0.386)
-                .scaleEffect(filmLanded ? 1.13 : 0.94)
+                .scaleEffect(filmLanded ? 1.12 : 0.90)
                 .position(optics.lensCenter)
-                .animation(.easeOut(duration: 0.15), value: shutterFlashing)
-            LensEjectPrint(imageURL: cue.imageURL, size: cardSize, rounded: filmLanded)
-                .scaleEffect(filmLanded ? 1 : 0.24)
-                .opacity(filmVisible ? (filmLanded ? 1 : 0.15) : 0)
-                .position(filmLanded ? slot : optics.lensCenter)
+                .animation(.easeOut(duration: 0.16), value: filmLanded)
+                .animation(.easeOut(duration: 0.14), value: shutterFlashing)
+            LensEjectPrint(imageURL: cue.imageURL, size: cardSize, rounded: !filmLanded)
+                .scaleEffect(filmLanded ? 0.14 : 1.04)
+                .opacity(filmVisible ? (filmLanded ? 0.0 : 1.0) : 0)
+                .position(x: optics.lensCenter.x, y: optics.lensCenter.y + (filmLanded ? 0 : 10))
                 .id(cue.id)
         }
         .allowsHitTesting(false)
