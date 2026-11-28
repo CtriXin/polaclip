@@ -88,6 +88,8 @@ final class StickyDropDockController {
         p.setFrame(startFrame, display: true)
         p.alphaValue = 0
         p.orderFrontRegardless()
+        DispatchQueue.main.async { p.invalidateShadow() }
+        DispatchQueue.main.async { p.invalidateShadow() }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -424,7 +426,7 @@ private final class StickyNotePanel: NSPanel {
         super.init(contentRect: contentRect, styleMask: [.borderless], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = false
+        hasShadow = true
         level = .floating
         hidesOnDeactivate = false
         isMovable = true
@@ -485,6 +487,7 @@ private struct StickyWindowResizeHandle: NSViewRepresentable {
             // Anchor top-left corner: maxY stays fixed, so origin.y shifts by (oldH - newH)
             let newOriginY = dragStartFrame.maxY - newH
             w.setFrame(NSRect(x: dragStartFrame.origin.x, y: newOriginY, width: newW, height: newH), display: true)
+            w.invalidateShadow()
         }
     }
 }
@@ -508,6 +511,21 @@ private struct FloatingStickyNoteView: View {
     @State private var burnedLineIDs: Set<Int> = []
     @State private var burning = false
     @State private var burnProgress: CGFloat = 0
+    @State private var localAutoBurn: Bool
+
+    init(item: ClipItem, isSecret: Bool, initiallyOverflowing: Bool,
+         onCopyLine: @escaping (String, Bool) -> Void,
+         onCopyImage: @escaping (Bool) -> Void,
+         onOCR: (() -> Void)?, onBurnComplete: @escaping () -> Void) {
+        self.item = item
+        self.isSecret = isSecret
+        self.initiallyOverflowing = initiallyOverflowing
+        self.onCopyLine = onCopyLine
+        self.onCopyImage = onCopyImage
+        self.onOCR = onOCR
+        self.onBurnComplete = onBurnComplete
+        _localAutoBurn = State(initialValue: PolaSettings.shared.stickyAutoBurnOnCopy)
+    }
 
     private var lines: [SecretLine] {
         SecretLineParser.parse(item.text ?? "")
@@ -563,7 +581,7 @@ private struct FloatingStickyNoteView: View {
                             headerChip("OCR", symbol: "text.viewfinder", action: onOCR)
                         }
                         headerChip(copiedAll ? "已复制 ✓" : "复制", symbol: "doc.on.doc") {
-                            let autoBurn = settings.stickyAutoBurnOnCopy
+                            let autoBurn = localAutoBurn
                             onCopyImage(autoBurn)
                             copiedAll = true
                             if autoBurn {
@@ -616,18 +634,33 @@ private struct FloatingStickyNoteView: View {
                 // Subtle footer + bottom-right resize grip
                 HStack(spacing: 4) {
                     HStack(spacing: 4) {
-                        Text(isSecret ? "密文复制不入「最近」· 拖顶部/底部可移动" : "拖顶部/底部移动 · 右下角可调大小")
+                        Text(isSecret ? "密文 · 拖顶/底移动" : "拖顶/底移动")
                             .font(.system(size: 9))
                             .foregroundStyle(cardSecondary)
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        if settings.stickyAutoBurnOnCopy {
-                            Text(lines.count > 1 ? "逐行即焚 · 剩 \(visibleLines.count) 项" : "复制即焚")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(Paper.vermilion.opacity(0.88))
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) { localAutoBurn.toggle() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(localAutoBurn ? Paper.vermilion : Color.primary.opacity(0.28))
+                                    .frame(width: 6, height: 6)
+                                    .shadow(color: localAutoBurn ? Paper.vermilion.opacity(0.45) : .clear, radius: 3)
+                                Text(localAutoBurn && lines.count > 1
+                                     ? "逐行即焚 · 剩 \(visibleLines.count) 项"
+                                     : (lines.count > 1 ? "逐行即焚" : "复制即焚"))
+                                    .font(.system(size: 8.5, weight: .semibold))
+                            }
+                            .foregroundStyle(localAutoBurn ? Paper.vermilion : cardSecondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(localAutoBurn ? Paper.vermilion.opacity(0.14) : Color.primary.opacity(0.06)))
+                            .overlay(Capsule().strokeBorder(localAutoBurn ? Paper.vermilion.opacity(0.48) : Color.primary.opacity(0.10), lineWidth: 0.7))
                         }
+                        .buttonStyle(.plain)
+                        .help("仅对当前这张便利贴生效：开启后复制一行立刻销毁该行，不改全局默认设置")
                     }
-                    .allowsHitTesting(false)
 
                     // Subtle diagonal resize grip in the bottom-right corner
                     ZStack {
@@ -669,7 +702,7 @@ private struct FloatingStickyNoteView: View {
                         .allowsHitTesting(false)
                 }
             }
-            .shadow(color: (burning ? Paper.vermilion : Color.black).opacity(burning ? 0.42 : 0.26), radius: burning ? 16 : 12, y: 5)
+            .shadow(color: burning ? Paper.vermilion.opacity(0.35) : .clear, radius: burning ? 6 : 0, y: 0)
             .scaleEffect(burning ? (1.0 - 0.14 * burnProgress) : 1.0)
             .rotationEffect(.degrees(burning ? Double(-2.8 * burnProgress) : 0))
             .offset(y: burning ? (-16 * burnProgress) : 0)
@@ -784,7 +817,7 @@ private struct FloatingStickyNoteView: View {
     }
 
     private func handleTextCopy(_ text: String, lineID: Int) {
-        let autoBurn = settings.stickyAutoBurnOnCopy
+        let autoBurn = localAutoBurn
         let remainingNow = visibleLines.filter { !burningLineIDs.contains($0.id) }.count
         let outcome = FloatingStickyNoteManager.copyBurnOutcome(
             remainingVisibleLines: remainingNow,

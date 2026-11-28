@@ -1,6 +1,96 @@
 import AppKit
 import SwiftUI
 
+struct TopBarHoverTooltipEntry: Equatable {
+    let id: UUID
+    let title: String
+    let detail: String
+    let anchor: Anchor<CGRect>
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+}
+
+struct TopBarHoverTooltipPreferenceKey: PreferenceKey {
+    static var defaultValue: [TopBarHoverTooltipEntry] = []
+
+    static func reduce(value: inout [TopBarHoverTooltipEntry], nextValue: () -> [TopBarHoverTooltipEntry]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+private struct TopBarHoverTooltipModifier: ViewModifier {
+    let title: String
+    let detail: String
+    @State private var hovering = false
+    @State private var showTask: Task<Void, Never>?
+    private let id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { isHovering in
+                hovering = isHovering
+                showTask?.cancel()
+                if isHovering {
+                    showTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        guard !Task.isCancelled else { return }
+                        hovering = true
+                    }
+                }
+            }
+            .simultaneousGesture(TapGesture().onEnded {
+                hovering = false
+                showTask?.cancel()
+            })
+            .anchorPreference(key: TopBarHoverTooltipPreferenceKey.self, value: .bounds) { anchor in
+                hovering ? [TopBarHoverTooltipEntry(id: id, title: title, detail: detail, anchor: anchor)] : []
+            }
+            .onDisappear { showTask?.cancel() }
+    }
+}
+
+extension View {
+    func topBarHoverTooltip(title: String, detail: String) -> some View {
+        modifier(TopBarHoverTooltipModifier(title: title, detail: detail))
+    }
+}
+
+struct TopBarHoverTooltipLayer: View {
+    let entries: [TopBarHoverTooltipEntry]
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let entry = entries.last {
+                let rect = proxy[entry.anchor]
+                let width = min(286, max(190, proxy.size.width - 32))
+                let x = min(max(rect.midX, 16 + width / 2), proxy.size.width - 16 - width / 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.title)
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                    Text(entry.detail)
+                        .font(.system(size: 10, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(.secondary)
+                }
+                .foregroundStyle(Color.primary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .frame(width: width, alignment: .leading)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.8))
+                .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+                .position(x: x, y: min(proxy.size.height - 34, rect.maxY + 34))
+                .allowsHitTesting(false)
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+            }
+        }
+        .coordinateSpace(name: "topBarTooltipLayer")
+        .animation(.easeOut(duration: 0.14), value: entries)
+        .allowsHitTesting(false)
+    }
+}
+
 // MARK: - The floating glass film tray (形态 1)
 
 /// The top-centre tray's content: a top bar with the online device ports,
@@ -123,6 +213,9 @@ struct TopTrayView: View {
             model.onDropProviders?(providers, nil)
             return true
         }
+        .overlayPreferenceValue(TopBarHoverTooltipPreferenceKey.self) { entries in
+            TopBarHoverTooltipLayer(entries: entries)
+        }
         .demoAnchorRoot()
     }
 
@@ -131,7 +224,10 @@ struct TopTrayView: View {
             BrandMark().frame(width: 16, height: 16)
             DevicePortsBar(model: model, sync: sync, store: store)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if model.shelf == .recent { KindSwitcher(model: model) }
+            if model.shelf == .recent {
+                KindSwitcher(model: model)
+                    .topBarHoverTooltip(title: "类型筛选", detail: "切换全部、文本、图片、链接或密钥")
+            }
             if model.shelf == .recent && !store.items.isEmpty {
                 Button { model.confirmClearRecent = true } label: {
                     Image(systemName: "trash")
@@ -142,8 +238,10 @@ struct TopTrayView: View {
                 }
                 .buttonStyle(.plain)
                 .help("清空「最近」全部 \(store.items.count) 项（二次确认，不影响常驻常用与密钥）")
+                .topBarHoverTooltip(title: "清空最近", detail: "清空临时记录，不影响常驻常用与密钥")
             }
             TempSessionHeaderButton(iconSize: 12.5)
+                .topBarHoverTooltip(title: "临时互联", detail: "纯内存端到端临时会话，不影响永久同步组")
             let syncHasAlert: Bool = {
                 if case .error = sync.state { return true }
                 return !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty)
@@ -156,6 +254,10 @@ struct TopTrayView: View {
             UpdateHeaderButton(updater: updater) { checkNow in
                 if let open = model.onOpenUpdater { open(checkNow) } else { UpdateWindowController.shared.showUpdate(checkNow: checkNow) }
             }
+            .topBarHoverTooltip(
+                title: updater.topBarPillLabel == nil ? "检查更新" : "发现新版本",
+                detail: updater.topBarPillLabel == nil ? "当前已是最新版，点按检查" : "点按查看更新说明并一键升级"
+            )
             Button { model.pinned.toggle(); model.onPinChanged?(model.pinned) } label: {
                 Image(systemName: model.pinned ? "pin.fill" : "pin")
                     .rotationEffect(.degrees(model.pinned ? 0 : 35))
@@ -164,6 +266,10 @@ struct TopTrayView: View {
             }
             .buttonStyle(.plain)
             .help(model.pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开，便于连续复制")
+            .topBarHoverTooltip(
+                title: model.pinned ? "取消锁钉" : "锁钉常驻",
+                detail: model.pinned ? "移出后自动收起暗盒" : "保持暗盒展开，便于连续复制"
+            )
             Button { model.onOpenSettings?() } label: {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: "gearshape").foregroundStyle(.secondary).frame(width: 18, height: 18)
@@ -177,6 +283,7 @@ struct TopTrayView: View {
             }
             .buttonStyle(.plain)
             .help(settings.unreadUpdateBadgeCount > 0 ? "设置（有 \(settings.unreadUpdateBadgeCount) 项新改动）" : "设置")
+            .topBarHoverTooltip(title: "偏好设置", detail: "管理跨设备同步、快捷键与隐私")
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)

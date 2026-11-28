@@ -552,6 +552,9 @@ struct DrawerView: View {
             }
         }
         .animation(.spring(response: 0.24, dampingFraction: 0.82), value: model.multiSelectedIDs.isEmpty)
+        .overlayPreferenceValue(TopBarHoverTooltipPreferenceKey.self) { entries in
+            TopBarHoverTooltipLayer(entries: entries)
+        }
         .onDrop(of: Self.dropTypes, isTargeted: $model.drawerDropTargeted) { providers in
             guard model.draggingItemID == nil, model.shelf == .recent else { return false }
             model.onDropProviders?(providers, nil)
@@ -574,8 +577,10 @@ struct DrawerView: View {
                 }
                 .buttonStyle(.plain)
                 .help("清空「最近」全部 \(store.items.count) 项（二次确认，不影响常驻常用与密钥）")
+                .topBarHoverTooltip(title: "清空最近", detail: "清空临时记录，不影响常驻常用与密钥")
             }
             TempSessionHeaderButton(iconSize: 12)
+                .topBarHoverTooltip(title: "临时互联", detail: "纯内存端到端临时会话，不影响永久同步组")
             let syncHasAlert: Bool = {
                 if case .error = sync.state { return true }
                 return !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty)
@@ -588,6 +593,10 @@ struct DrawerView: View {
             UpdateHeaderButton(updater: updater) { checkNow in
                 if let open = model.onOpenUpdater { open(checkNow) } else { UpdateWindowController.shared.showUpdate(checkNow: checkNow) }
             }
+            .topBarHoverTooltip(
+                title: updater.topBarPillLabel == nil ? "检查更新" : "发现新版本",
+                detail: updater.topBarPillLabel == nil ? "当前已是最新版，点按检查" : "点按查看更新说明并一键升级"
+            )
             Button { model.pinned.toggle(); model.onPinChanged?(model.pinned) } label: {
                 Image(systemName: model.pinned ? "pin.fill" : "pin")
                     .rotationEffect(.degrees(model.pinned ? 0 : 35))
@@ -595,6 +604,10 @@ struct DrawerView: View {
             }
             .buttonStyle(.plain)
             .help(model.pinned ? "已锁钉：抽屉常驻" : "锁钉：保持抽屉展开")
+            .topBarHoverTooltip(
+                title: model.pinned ? "取消锁钉" : "锁钉常驻",
+                detail: model.pinned ? "移出后自动收起抽屉" : "保持抽屉展开，便于连续复制"
+            )
             Button { model.onOpenSettings?() } label: {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: "gearshape").foregroundStyle(.secondary)
@@ -608,6 +621,7 @@ struct DrawerView: View {
             }
                 .buttonStyle(.plain)
                 .help(settings.unreadUpdateBadgeCount > 0 ? "设置（有 \(settings.unreadUpdateBadgeCount) 项新改动）" : "设置")
+                .topBarHoverTooltip(title: "偏好设置", detail: "管理跨设备同步、快捷键与隐私")
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
