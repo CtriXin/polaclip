@@ -15,7 +15,7 @@ namespace PolaClip
     /// floating Polaroid tray, Pinboard persistent groups, restrained top glow, clipboard watcher and CrossSync.
     sealed class Controller
     {
-        const int MaxHistory = 30;
+        const int MaxHistory = 60;
 
         readonly List<ClipItem> history = new List<ClipItem>();
         readonly List<EdgeHandleWindow> handles = new List<EdgeHandleWindow>();
@@ -503,9 +503,20 @@ namespace PolaClip
 
         void AddHistory(ClipItem item)
         {
-            history.Insert(0, item);
-            while (history.Count > MaxHistory) history.RemoveAt(history.Count - 1);
+            HistoryDedup.Promote(history, item, ContentKey, MaxHistory);
             drawer.Refresh();
+        }
+
+        static string ContentKey(ClipItem item)
+        {
+            if (item == null) return "";
+            if (item.Kind == ClipKind.Image)
+                return HistoryDedup.ContentKey("image", null, item.Png);
+            if (item.Secret)
+                return HistoryDedup.ContentKey("secret", item.Text, null);
+            if (item.IsLink)
+                return HistoryDedup.ContentKey("link", item.Text, null);
+            return HistoryDedup.ContentKey("text", item.Text, null);
         }
 
         void HandleOcrText(string text)
