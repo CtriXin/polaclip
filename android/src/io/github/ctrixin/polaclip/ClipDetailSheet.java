@@ -170,29 +170,27 @@ final class ClipDetailSheet {
             status.setMinHeight(ui.dp(90));
             holder.addView(status, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
             holder.addView(iv, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
-            SyncEngine.get().fetchImage(act, it, uri -> {
-                File f = uri == null ? null : SyncEngine.get().cachedImageFile(act, it);
-                if (f == null) {
-                    status.setText("这张临时图片已过期（中继仅暂存 10 分钟），已自动移出列表");
-                    if (actionsView != null) actionsView.setVisibility(View.GONE);
-                    SyncEngine.get().store().removeHistory(it);
-                    SyncEngine.get().scheduleSave();
-                    h.postDelayed(() -> {
-                        if (dialog != null && dialog.isShowing()) dialog.dismiss();
-                        if (onChanged != null) onChanged.run();
-                    }, 1800);
-                    return;
-                }
-                final File file = f;
-                new Thread(() -> {
-                    final Bitmap b = ClipCards.decodeScaled(file, 1600);
-                    act.runOnUiThread(() -> {
-                        if (b == null) { status.setText("图片无法解码"); return; }
-                        status.setVisibility(View.GONE);
-                        iv.setImageBitmap(b);
-                    });
-                }, "PolaClipDecode").start();
-            });
+            File direct = SyncEngine.get().cachedImageFile(act, it);
+            if (direct == null) {
+                status.setText("这张图片已超出本机缓存上限（保留最近 24 张 / 30 MB），已自动移出列表");
+                if (actionsView != null) actionsView.setVisibility(View.GONE);
+                SyncEngine.get().store().removeHistory(it);
+                SyncEngine.get().scheduleSave();
+                h.postDelayed(() -> {
+                    if (dialog != null && dialog.isShowing()) dialog.dismiss();
+                    if (onChanged != null) onChanged.run();
+                }, 1800);
+                return holder;
+            }
+            final File file = direct;
+            new Thread(() -> {
+                final Bitmap b = ClipCards.decodeScaled(file, 1600);
+                act.runOnUiThread(() -> {
+                    if (b == null) { status.setText("图片无法解码"); return; }
+                    status.setVisibility(View.GONE);
+                    iv.setImageBitmap(b);
+                });
+            }, "PolaClipDecode").start();
             return holder;
         }
 

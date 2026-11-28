@@ -2,4 +2,5 @@
 <!-- Shared with other apps ONLY through io.github.ctrixin.polaclip.fileprovider (read-only, per-URI grants). -->
 <paths>
     <cache-path name="sync_images" path="sync_images/" />
+    <files-path name="img_cache" path="img_cache/" />
 </paths>

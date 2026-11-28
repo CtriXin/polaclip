@@ -153,7 +153,11 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         SyncEngine.get().addListener(syncListener);
+        int pruned = SyncEngine.get().pruneUncachedImages(this);
         refreshAll();
+        if (pruned > 0) {
+            Toast.makeText(this, "本机缓存仅保留最近 24 张图片，已自动过滤 " + pruned + " 条失效记录", Toast.LENGTH_LONG).show();
+        }
         SyncEngine.get().refreshHistory(this, false);
     }
 

@@ -980,11 +980,19 @@ public final class SyncEngine {
         try { imageCache(ctx).clear(); } catch (Exception ignored) {}
     }
 
-    /** Removes uncached image placeholders older than 12 minutes so expired relay shells never clutter the feed. */
+    /** Removes uncached image placeholders so evicted/expired shells never clutter the feed. */
     public void pruneExpiredImages(Context ctx) {
+        pruneUncachedImages(ctx);
+    }
+
+    /**
+     * Prunes history image entries whose local cached file is no longer present (e.g. evicted by the 24-file / 30 MB
+     * LRU cache). Returns the number of removed items so the UI can show a concise notice.
+     */
+    public int pruneUncachedImages(Context ctx) {
         PinboardStore st = store;
-        if (st == null || ctx == null) return;
-        long cutoff = System.currentTimeMillis() - 12L * 60_000L;
+        if (st == null || ctx == null) return 0;
+        long cutoff = System.currentTimeMillis() - 10_000L;
         List<ClipItem> expired = new ArrayList<>();
         for (ClipItem it : st.history()) {
             if (it.isImage() && it.timeMs < cutoff && cachedImageFile(ctx, it) == null) {
@@ -996,6 +1004,7 @@ public final class SyncEngine {
             scheduleSave();
             notifyListeners();
         }
+        return expired.size();
     }
 
     public File cachedImageFile(Context ctx, ClipItem it) {
@@ -1019,7 +1028,11 @@ public final class SyncEngine {
         File local = cachedImageFile(c, it);
         android.net.Uri u = null;
         if (local != null) {
-            try { u = FileProvider.uriFor(c, local); } catch (Exception ignored) {}
+            try {
+                u = FileProvider.uriFor(c, local);
+            } catch (Exception e) {
+                logDiag("FileProvider.uriFor failed: " + e.getMessage());
+            }
         }
         final android.net.Uri uu = u;
         main.post(() -> cb.onImage(uu));

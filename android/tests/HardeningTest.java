@@ -60,6 +60,13 @@ public class HardeningTest {
                 && (abs == null || abs.getPath().startsWith(root.getCanonicalPath() + File.separator)), "resolveInside rejects traversal (absolute paths stay inside the root)");
         check(ImageCache.resolveInside(root, "clip-1.png") != null, "resolveInside accepts a file in the root");
 
+        // ---- FileProvider paths must include files-path img_cache (matches SyncEngine imageCache dir)
+        File filePathsXml = new File("res/xml/file_paths.xml");
+        if (!filePathsXml.isFile()) filePathsXml = new File("android/res/xml/file_paths.xml");
+        String filePathsContent = new String(Files.readAllBytes(filePathsXml.toPath()), StandardCharsets.UTF_8);
+        check(filePathsContent.contains("<files-path") && filePathsContent.contains("img_cache/"),
+                "file_paths.xml declares files-path img_cache/ for FileProvider");
+
         System.out.println(fail == 0 ? "ALL PASS" : fail + " FAILED");
         System.exit(fail == 0 ? 0 : 1);
     }
