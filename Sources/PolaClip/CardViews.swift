@@ -504,18 +504,26 @@ struct PolaroidCardView: View {
                         Button {
                             model.toggleMarkdownStrip(for: item)
                         } label: {
+                            let accent = Paper.accent(for: scheme)
+                            let solidSurface = scheme == .dark
+                                ? Color(.sRGB, red: 0.12, green: 0.14, blue: 0.18)
+                                : Color.white
                             Label(markdownStripped ? "已去 MD · 还原" : "去 MD 格式",
                                   systemImage: markdownStripped ? "arrow.uturn.backward" : "sparkles")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(markdownStripped ? Paper.accentForeground(for: scheme) : Color.primary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(markdownStripped ? Paper.accentForeground(for: scheme) : accent)
+                                .padding(.horizontal, 9.5)
+                                .padding(.vertical, 4.5)
                                 .background(
-                                    Capsule().fill(markdownStripped ? Paper.accent(for: scheme) : Color.primary.opacity(0.10))
+                                    Capsule().fill(markdownStripped ? accent : solidSurface)
                                 )
                                 .overlay(
-                                    Capsule().strokeBorder(Paper.accentBorder(for: scheme), lineWidth: 0.8)
+                                    Capsule().strokeBorder(
+                                        markdownStripped ? Color.white.opacity(0.35) : accent.opacity(0.92),
+                                        lineWidth: 1.2
+                                    )
                                 )
+                                .shadow(color: .black.opacity(scheme == .dark ? 0.55 : 0.22), radius: 6, y: 2)
                         }
                         .buttonStyle(.plain)
                         .padding(.leading, 7)
@@ -722,19 +730,19 @@ struct PolaroidCardView: View {
                                 .font(.system(size: 11.8, weight: .bold))
                         }
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Paper.accentForeground(for: scheme))
                     .padding(.horizontal, 11)
                     .padding(.vertical, 5.5)
                     .background(
-                        Capsule().fill(Color.black.opacity(0.76))
+                        Capsule().fill(Paper.accent(for: scheme))
                     )
                     .overlay(
                         Capsule().strokeBorder(
-                            recognizing ? Paper.accent : Color.white.opacity(0.62),
-                            lineWidth: 1
+                            Color.white.opacity(recognizing ? 0.88 : 0.52),
+                            lineWidth: 1.2
                         )
                     )
-                    .shadow(color: .black.opacity(0.28), radius: 4, y: 1.5)
+                    .shadow(color: .black.opacity(0.46), radius: 6, y: 2)
                 }
                 .buttonStyle(.plain)
                 .disabled(recognizing)

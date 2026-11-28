@@ -264,7 +264,9 @@ final class AppUpdater: ObservableObject {
     // MARK: Download & Verify
 
     func startDownload() {
-        guard let info = currentInfo, let url = URL(string: info.artifact.url), url.scheme == "https" else {
+        guard let info = currentInfo,
+              let url = URL(string: info.artifact.url, relativeTo: Self.manifestURL)?.absoluteURL,
+              url.scheme == "https" else {
             state = .error("无效的更新下载地址", info: currentInfo)
             return
         }
@@ -412,6 +414,8 @@ final class AppUpdater: ObservableObject {
                     mv "$TARGET" "$BACKUP" 2>/dev/null || true
                 fi
                 if mv "$STAGING" "$TARGET" 2>/dev/null; then
+                    /usr/bin/touch "$TARGET" 2>/dev/null || true
+                    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET" >/dev/null 2>&1 || true
                     /usr/bin/open -n "$TARGET" >/dev/null 2>&1
                 elif [ -d "$BACKUP" ]; then
                     mv "$BACKUP" "$TARGET" 2>/dev/null || true
@@ -906,7 +910,12 @@ private struct AppUpdateSheetView: View {
                 case .error(_, let info) where info != nil:
                     Spacer()
                     Button("关闭", action: onClose)
-                    Button("重试下载") { updater.startDownload() }
+                    Button("重试下载") {
+                        Task {
+                            await updater.checkForUpdates(userInitiated: true)
+                            if updater.hasUpdate { updater.startDownload() }
+                        }
+                    }
                         .buttonStyle(.borderedProminent)
                         .tint(Paper.vermilion)
                 default:

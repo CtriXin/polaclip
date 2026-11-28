@@ -11,7 +11,7 @@ APP="build/PolaClip.app"
 NAME="PolaClip"
 BUNDLE_ID="io.github.ctrixin.polaclip"
 VERSION="1.0.0"
-BUILD_NUMBER="${BUILD_NUMBER:-29}"
+BUILD_NUMBER="${BUILD_NUMBER:-30}"
 GIT_COMMIT="${GIT_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo dev)}"
 ICON="assets/brand/PolaClip.icns"
 
@@ -55,7 +55,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>${NAME}</string>
   <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundleExecutable</key><string>${NAME}</string>
-  <key>CFBundleIconFile</key><string>${NAME}</string>
+  <key>CFBundleIconFile</key><string>${NAME}.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${BUILD_NUMBER}</string>

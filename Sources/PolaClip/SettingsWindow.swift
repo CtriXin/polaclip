@@ -153,6 +153,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             window = w
         }
         if let w = window { WindowPlacement.present(w, on: screen, isNew: isNew) }
+        AppDelegate.applyAppIcon()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -400,16 +401,16 @@ struct SettingsView: View {
     }
 }
 
-private final class PolaPassthroughAnchorView: NSView {
+final class PolaPassthroughAnchorView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 @MainActor
-private final class PolaMenuAnchorBox: NSObject {
+final class PolaMenuAnchorBox: NSObject {
     weak var view: NSView?
     private var handlers: [() -> Void] = []
 
-    func present(titles: [String], selectedIndex: Int?, minWidth: CGFloat, onSelect: @escaping (Int) -> Void) {
+    func present(titles: [String], symbols: [String]? = nil, selectedIndex: Int?, minWidth: CGFloat, onSelect: @escaping (Int) -> Void) {
         guard let anchor = view else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -420,6 +421,9 @@ private final class PolaMenuAnchorBox: NSObject {
             item.target = self
             item.tag = idx
             item.state = (idx == selectedIndex) ? .on : .off
+            if let symbols, idx < symbols.count {
+                item.image = NSImage(systemSymbolName: symbols[idx], accessibilityDescription: itemTitle)
+            }
             handlers.append { onSelect(idx) }
             menu.addItem(item)
         }
@@ -434,7 +438,7 @@ private final class PolaMenuAnchorBox: NSObject {
     }
 }
 
-private struct PolaMenuAnchorRepresentable: NSViewRepresentable {
+struct PolaMenuAnchorRepresentable: NSViewRepresentable {
     let box: PolaMenuAnchorBox
     func makeNSView(context: Context) -> NSView {
         let v = PolaPassthroughAnchorView(frame: .zero)

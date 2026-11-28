@@ -835,6 +835,9 @@ struct TrayPageButton: View {
 /// The group switcher: every kind, or just photos / text / links / secrets.
 struct KindSwitcher: View {
     @ObservedObject var model: DrawerModel
+    @ObservedObject private var settings = PolaSettings.shared
+    @Environment(\.colorScheme) private var scheme
+    @State private var anchorBox = PolaMenuAnchorBox()
 
     private static let options: [(ClipKind?, String, String)] = [
         (nil, "全部", "square.grid.2x2"),
@@ -845,19 +848,35 @@ struct KindSwitcher: View {
     ]
 
     var body: some View {
-        let current = Self.options.first { $0.0 == model.kindFilter } ?? Self.options[0]
-        Menu {
-            ForEach(Self.options, id: \.1) { opt in
-                Button { model.kindFilter = opt.0 } label: { Label(opt.1, systemImage: opt.2) }
+        let currentIndex = Self.options.firstIndex { $0.0 == model.kindFilter } ?? 0
+        let current = Self.options[currentIndex]
+        let color = settings.accentTheme.color(for: scheme)
+        Button {
+            anchorBox.present(
+                titles: Self.options.map(\.1),
+                symbols: Self.options.map(\.2),
+                selectedIndex: currentIndex,
+                minWidth: 108
+            ) { idx in
+                guard idx >= 0, idx < Self.options.count else { return }
+                model.kindFilter = Self.options[idx].0
             }
         } label: {
-            HStack(spacing: 3) {
-                Image(systemName: current.2).font(.system(size: 10, weight: .semibold))
-                Text(current.1).font(.system(size: 11, weight: .semibold))
+            HStack(spacing: 3.5) {
+                Image(systemName: current.2)
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(current.1)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
             }
+            .foregroundStyle(color)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.visible)
+        .buttonStyle(.plain)
+        .background(PolaMenuAnchorRepresentable(box: anchorBox))
         .fixedSize()
         .accessibilityHint("按类型分组查看")
     }

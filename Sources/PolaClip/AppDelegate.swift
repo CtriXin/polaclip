@@ -31,7 +31,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                      andEventID: AEEventID(kAEGetURL))
     }
 
+    static func applyAppIcon() {
+        if let url = Bundle.main.url(forResource: "PolaClip", withExtension: "icns"),
+           let img = NSImage(contentsOf: url) {
+            NSApp.applicationIconImage = img
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.applyAppIcon()
         ClipStore.wipeCache()
         // CrossSync and the drawer can load the pinboard during setup.
         Self.applyLaunchRetention(isDemo: DemoMode.isActive) {

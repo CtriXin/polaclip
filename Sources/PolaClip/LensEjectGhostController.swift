@@ -236,10 +236,10 @@ private struct LensEjectStage: View {
                     let thumbX = thumbStartX + (thumbEndX - thumbStartX) * ejectProgress
 
                     ZStack {
-                        HStack(spacing: 5) {
-                            shutterButton(diameter: 7.5, press: shutterPress, glow: flashIntensity)
-                            fresnel(width: 6.5, height: 15, intensity: flashIntensity)
-                            lens(diameter: 18, opacity: 0.82, ringGlow: flashIntensity)
+                        HStack(spacing: 4.5) {
+                            shutterButton(diameter: 6.5, press: shutterPress, glow: flashIntensity)
+                            fresnel(width: 4.2, height: 9.5, intensity: flashIntensity)
+                            lens(diameter: 20, opacity: 0.84, ringGlow: flashIntensity)
                         }
                         .position(x: rightClusterX, y: size.height / 2)
                         .opacity(contentAlpha)
@@ -269,10 +269,10 @@ private struct LensEjectStage: View {
                                 .position(x: thumbX, y: size.height / 2)
                         }
 
-                        HStack(spacing: 5.5) {
-                            shutterButton(diameter: 8, press: shutterPress, glow: flashIntensity)
-                            fresnel(width: 6.5, height: 15, intensity: flashIntensity)
-                            lens(diameter: 18, opacity: 0.84, ringGlow: flashIntensity)
+                        HStack(spacing: 4.5) {
+                            shutterButton(diameter: 6.5, press: shutterPress, glow: flashIntensity)
+                            fresnel(width: 4.2, height: 9.5, intensity: flashIntensity)
+                            lens(diameter: 20, opacity: 0.86, ringGlow: flashIntensity)
                         }
                         .position(x: cameraClusterX, y: size.height / 2)
                         .opacity(contentAlpha)
@@ -377,25 +377,26 @@ private struct LensEjectStage: View {
 
     private func fresnel(width: CGFloat, height: CGFloat, intensity: CGFloat) -> some View {
         let k = min(1, max(0, intensity))
-        return RoundedRectangle(cornerRadius: width / 4)
+        let corner = max(1.2, width * 0.28)
+        return RoundedRectangle(cornerRadius: corner)
             .fill(Color(white: 0.24))
             .overlay {
-                RoundedRectangle(cornerRadius: width / 4)
+                RoundedRectangle(cornerRadius: corner)
                     .fill(Color(red: 1, green: 0.96, blue: 0.87).opacity(Double(k)))
             }
             .overlay {
-                HStack(spacing: width / 10) {
+                HStack(spacing: max(0.5, width / 9)) {
                     ForEach(0..<3, id: \.self) { _ in
                         Capsule()
-                            .fill(.white.opacity(0.16 + 0.50 * Double(k)))
-                            .frame(width: width / 12)
+                            .fill(.white.opacity(0.16 + 0.48 * Double(k)))
+                            .frame(width: max(0.5, width / 10))
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, 1.5)
             }
             .frame(width: width, height: height)
-            .shadow(color: Color(red: 1, green: 0.95, blue: 0.84).opacity(0.75 * Double(k)),
-                    radius: 8 * k)
+            .shadow(color: Color(red: 1, green: 0.95, blue: 0.84).opacity(0.65 * Double(k)),
+                    radius: 4.5 * k)
     }
 
     private func lens(diameter: CGFloat, opacity: Double, ringGlow: CGFloat = 0) -> some View {
