@@ -1456,6 +1456,19 @@ namespace PolaClip
                     v => { if (!loading) sync.PinSyncSecretEnabled = v; }, out pinSecretToggle));
             }
             syncRoot.Children.Add(mt.CardBox(outbound));
+            var tempCard = new StackPanel();
+            tempCard.Children.Add(mt.SectionHeader("临时互联（临时会话邀请）"));
+            tempCard.Children.Add(mt.SubText(TempSession.Shared.Active
+                ? "临时房间进行中，可打开窗口复制邀请码、邀请链接或发送当前剪贴板。"
+                : "创建一个纯内存 E2EE 临时房间，不影响永久同步组。"));
+            var tempButton = mt.PrimaryButton(TempSession.Shared.Active ? "打开临时房间" : "发起临时互联", delegate
+            {
+                var window = new TempSessionWindow { Owner = this };
+                window.ShowDialog();
+            }, 32);
+            tempButton.HorizontalAlignment = HorizontalAlignment.Left;
+            tempCard.Children.Add(tempButton);
+            syncRoot.Children.Add(mt.CardBox(tempCard));
             pinBulkCard = new StackPanel();
             pinBulkText = mt.SubText("");
             pinBulkCard.Children.Add(pinBulkText);

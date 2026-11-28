@@ -95,6 +95,7 @@ targets:
           - V3SyncEngine.swift
           - RelayConfig.swift
           - V3PairingIntake.swift
+          - PolaClipDedup.swift
     info:
       path: PolaClipKeyboard/Info.plist
       properties:

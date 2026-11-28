@@ -26,6 +26,7 @@ swiftc -swift-version 5 -warnings-as-errors -O -o "$OUT/shared-logic-tests" \
   "$SHARED/V3Crypto.swift" "$SHARED/V3Net.swift" "$SHARED/V3SyncEngine.swift" "$SHARED/RelayConfig.swift" \
   "$SHARED/V3PairingIntake.swift" "$SHARED/PolaClipSecurity.swift" "$SHARED/PolaClipKeychain.swift" \
   "$SHARED/PolaClipSharedStore.swift" "$SHARED/PolaClipMarkdownStripper.swift" \
+  "$SHARED/PolaClipDedup.swift" \
   "$PINBOARD/PinboardModel.swift" "$PINBOARD/PinboardVault.swift" "$PINBOARD/PinboardPolicy.swift" \
   "$PINBOARD/PinboardBackup.swift" "$PINBOARD/PinboardStore.swift" "$PINBOARD/PinSyncCore.swift" "$PINBOARD/PinboardSync.swift" \
   ../PolaClip/NotSecretOverrides.swift ../PolaClip/RouteLabel.swift \

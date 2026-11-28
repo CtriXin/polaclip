@@ -38,7 +38,7 @@ final class PolaClipSyncClient: ObservableObject {
         let mime: String?
         /// Decrypted image bytes (memory or app-private Caches LRU, never written to the App Group).
         let imageData: Data?
-        /// `b64u(SHA-256(raw))` from the encrypted inner header (§4.3).
+        /// `b64u(SHA-256(normalized text or raw image bytes))` from the encrypted inner header (§4.3).
         let hash: String?
         let device: String
         let device_id: String?
@@ -317,7 +317,13 @@ final class PolaClipSyncClient: ObservableObject {
     private func ingest(kind: String, text: String?, image: Data?, mime: String?, sender: V3SyncEngine.Sender,
                         isSelfSent: Bool = false) {
         let now = Date()
-        let hash = V3.b64u(V3.sha256(image ?? Data((text ?? "").utf8)))
+        let hashInput: Data
+        if let image {
+            hashInput = image
+        } else {
+            hashInput = Data(PolaClipDedup.normalizedText(text ?? "").utf8)
+        }
+        let hash = V3.b64u(V3.sha256(hashInput))
         let linkish = text.map { t in
             let s = t.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             return !s.contains(" ") && (s.hasPrefix("http://") || s.hasPrefix("https://"))
@@ -338,8 +344,7 @@ final class PolaClipSyncClient: ObservableObject {
                         imageData: image, hash: hash, device: sender.name, device_id: sender.deviceID, platform: sender.platform,
                         receivedAt: now, isSelfSent: isSelfSent)
         nextClipID += 1
-        clips.insert(clip, at: 0)
-        clips = Array(clips.prefix(80))
+        PolaClipDedup.promote(clip, in: &clips, hash: hash, hashOf: { $0.hash }, limit: 80)
         // Secrets never reach the App Group container (keyboard / intents / backups).
         if let t = text, !PolaClipSecurity.looksSecret(t) {
             PolaClipSharedStore.remember(.init(id: clip.id, kind: clip.kind, text: t, device: clip.device))

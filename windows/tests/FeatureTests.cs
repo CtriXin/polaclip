@@ -23,7 +23,22 @@ static class FeatureTests
         failures = 0;
         MarkdownTests();
         PinboardTests();
+        HistoryDedupTests();
         return failures;
+    }
+
+    static void HistoryDedupTests()
+    {
+        var history = new List<string>();
+        Func<string, string> key = value => HistoryDedup.ContentKey(value, value, null);
+        HistoryDedup.Promote(history, "A", key, 60);
+        HistoryDedup.Promote(history, "B", key, 60);
+        HistoryDedup.Promote(history, "A", key, 60);
+        Check(history.Count == 2 && history[0] == "A" && history[1] == "B",
+            "History: A -> B -> A promotes A to the top without duplicates");
+
+        Check(HistoryDedup.NormalizeText("  A\r\nB\rC  ") == "A\nB\nC",
+            "History: text dedup normalizes line endings and outer whitespace");
     }
 
     static void MarkdownTests()

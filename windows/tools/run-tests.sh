@@ -47,6 +47,7 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/src/PinboardStore.cs" />
   <Compile Include="$PWD/src/PinSyncCore.cs" />
   <Compile Include="$PWD/src/CardActions.cs" />
+  <Compile Include="$PWD/src/HistoryDedup.cs" />
   <Compile Include="$PWD/src/HoverPreview.cs" />
   <Compile Include="$PWD/tests/ZipperTest.cs" />
   <Compile Include="$PWD/tests/PrivacyTests.cs" />

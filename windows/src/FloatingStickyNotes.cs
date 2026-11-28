@@ -93,6 +93,9 @@ namespace PolaClip
         readonly Brush ink;
         readonly Brush muted;
         readonly Brush accent = new SolidColorBrush(Color.FromRgb(218, 70, 44));
+        readonly Brush cardSecondary;
+        bool localAutoBurn;
+        TextBlock lampLabel;
         bool animating;
 
         public FloatingStickyNoteWindow(ClipItem item, bool dark, double workHeight, double workWidth, Action<ClipItem> ocr)
@@ -101,8 +104,10 @@ namespace PolaClip
             lines = SecretLineParser.Parse(item.Text);
             originalLineCount = lines.Count;
             burn = new StickyBurnState(Math.Max(1, lines.Count));
+            localAutoBurn = StickySettings.GetAutoBurn(new AppSettingsStore());
             ink = dark ? Brushes.WhiteSmoke : Brushes.Black;
             muted = dark ? Brushes.PeachPuff : Brushes.SaddleBrown;
+            cardSecondary = dark ? new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)) : new SolidColorBrush(Color.FromArgb(0x99, 0x4A, 0x3E, 0x36));
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -162,6 +167,21 @@ namespace PolaClip
             AddFooterButton(footer, item.Kind == ClipKind.Image ? "复制图片" : originalLineCount > 1 ? "全部" : "复制", CopyAll);
             if (!item.Secret && item.PinGroup != PinboardStore.SecretGroupName && originalLineCount == 1 && CardActions.IsHttpLink(item.Text))
                 AddFooterButton(footer, "打开链接", OpenLink);
+            var lamp = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(6, 3, 6, 3),
+                Margin = new Thickness(4, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                Background = new SolidColorBrush(localAutoBurn ? Color.FromArgb(0x22, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x10, 0x00, 0x00, 0x00)),
+                BorderBrush = new SolidColorBrush(localAutoBurn ? Color.FromArgb(0x78, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x22, 0x00, 0x00, 0x00)),
+                BorderThickness = new Thickness(0.7)
+            };
+            lampLabel = new TextBlock { FontSize = 8.5, FontWeight = FontWeights.SemiBold, Foreground = localAutoBurn ? accent : cardSecondary };
+            lamp.Child = lampLabel;
+            lamp.MouseLeftButtonUp += delegate { localAutoBurn = !localAutoBurn; UpdateBurnLamp(lamp); UpdateStatus(); };
+            DockPanel.SetDock(lamp, Dock.Left);
+            footer.Children.Add(lamp);
             status.Foreground = muted;
             status.VerticalAlignment = VerticalAlignment.Center;
             footer.Children.Add(status);
@@ -227,11 +247,19 @@ namespace PolaClip
             catch (InvalidOperationException) { }
         }
 
-        bool AutoBurn { get { return StickySettings.GetAutoBurn(new AppSettingsStore()); } }
+        bool AutoBurn { get { return localAutoBurn; } }
+
+        void UpdateBurnLamp(Border lamp)
+        {
+            lampLabel.Text = localAutoBurn && originalLineCount > 1 ? "● 逐行即焚 · 剩 " + burn.Remaining + " 项" : (localAutoBurn ? "● 逐行即焚" : (originalLineCount > 1 ? "○ 逐行即焚" : "○ 复制即焚"));
+            lampLabel.Foreground = localAutoBurn ? accent : cardSecondary;
+            lamp.Background = new SolidColorBrush(localAutoBurn ? Color.FromArgb(0x22, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x10, 0x00, 0x00, 0x00));
+            lamp.BorderBrush = new SolidColorBrush(localAutoBurn ? Color.FromArgb(0x78, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x22, 0x00, 0x00, 0x00));
+        }
 
         void UpdateStatus()
         {
-            status.Text = AutoBurn && originalLineCount > 1 ? "逐行即焚 · 剩 " + burn.Remaining + " 项" : "始终置顶";
+            status.Text = "始终置顶";
         }
 
         bool CopyText(string value)

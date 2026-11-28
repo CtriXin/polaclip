@@ -75,8 +75,8 @@ namespace PolaClip
     }
 
     /// Builds archival warm-paper Polaroid cards matching the macOS visual standard:
-    /// subtle ±1.1° tilt, ruled notebook paper texture with left coral margin rule,
-    /// single vermilion #FF5A36 bottom micro-dash, vermilion #FF5A36 bottom-right dog-ear corner,
+    /// upright 0° alignment, clean cotton/index wells,
+    /// single vermilion #FF5A36 bottom micro-dash and bottom-right peel,
     /// and Falbe-hardened uniform secret masking (fixed 12 bullets, re-masked by item.Id).
     sealed class CardFactory
     {
@@ -113,7 +113,7 @@ namespace PolaClip
 
         public FrameworkElement Build(ClipItem item, int index, bool horizontalTray, double cardWidth, double cardHeight, bool animateIn)
         {
-            double tilt = index % 2 == 0 ? -1.1 : 1.1;
+            double tilt = 0;
             var rot = new RotateTransform(tilt);
             var lift = new TranslateTransform(0, 0);
             var tg = new TransformGroup();
@@ -160,15 +160,17 @@ namespace PolaClip
 
             rootGrid.Children.Add(contentGrid);
 
-            // Signature vermilion #FF5A36 bottom-right folded corner triangle
+            // Signature vermilion #FF5A36 bottom-right folded corner triangle.
             var dogEar = new Polygon
             {
-                Points = new PointCollection(new[] { new Point(9, 0), new Point(9, 9), new Point(0, 9) }),
+                Points = new PointCollection(new[] { new Point(6, 0), new Point(6, 6), new Point(0, 6) }),
                 Fill = B(theme.Brand),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 IsHitTestVisible = false,
-                Opacity = 0.92
+                Opacity = item.Secret ? 0 : 0.92,
+                RenderTransformOrigin = new Point(1, 1),
+                RenderTransform = new ScaleTransform(1, 1)
             };
             rootGrid.Children.Add(dogEar);
 
@@ -180,8 +182,9 @@ namespace PolaClip
                 CornerRadius = new CornerRadius(4),
                 Background = B(Color.FromArgb(0xF2, theme.Paper.R, theme.Paper.G, theme.Paper.B)),
                 Padding = new Thickness(9, 3, 9, 3),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 10, 10, 0),
                 RenderTransformOrigin = new Point(0.5, 0.5),
                 RenderTransform = new RotateTransform(-8),
                 Opacity = 0,
@@ -197,7 +200,19 @@ namespace PolaClip
             };
             rootGrid.Children.Add(stamp);
 
-            var selected = new Border { Background = B(theme.Brand), CornerRadius = new CornerRadius(8), Padding = new Thickness(4, 1, 4, 1), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed, Child = new TextBlock { Text = "✓", Foreground = Brushes.White, FontWeight = FontWeights.Bold } };
+            var selected = new Border
+            {
+                Width = 22, Height = 22,
+                Background = B(theme.Brand), CornerRadius = new CornerRadius(11),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(8, 8, 0, 0), Visibility = Visibility.Collapsed,
+                Child = new TextBlock
+                {
+                    Text = "✓", Foreground = Brushes.White, FontWeight = FontWeights.Bold,
+                    FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center
+                }
+            };
             rootGrid.Children.Add(selected);
 
             card.Child = rootGrid;
@@ -212,14 +227,18 @@ namespace PolaClip
                 lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-5, TimeSpan.FromMilliseconds(120)));
                 cardShadow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(20, TimeSpan.FromMilliseconds(140)));
                 cardShadow.BeginAnimation(DropShadowEffect.OpacityProperty, new DoubleAnimation(Math.Min(0.85, baseShadowOpacity + 0.14), TimeSpan.FromMilliseconds(140)));
+                ((ScaleTransform)dogEar.RenderTransform).BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, item.Secret ? 1 : 2.5, TimeSpan.FromMilliseconds(180)));
+                ((ScaleTransform)dogEar.RenderTransform).BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1, item.Secret ? 1 : 2.5, TimeSpan.FromMilliseconds(180)));
             };
             card.MouseLeave += delegate
             {
                 if (onHover != null) onHover(item, false, card);
-                rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(tilt, TimeSpan.FromMilliseconds(160)));
+                rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)));
                 lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)));
                 cardShadow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(14, TimeSpan.FromMilliseconds(160)));
                 cardShadow.BeginAnimation(DropShadowEffect.OpacityProperty, new DoubleAnimation(baseShadowOpacity, TimeSpan.FromMilliseconds(160)));
+                ((ScaleTransform)dogEar.RenderTransform).BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(2.5, 1, TimeSpan.FromMilliseconds(200)));
+                ((ScaleTransform)dogEar.RenderTransform).BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(2.5, 1, TimeSpan.FromMilliseconds(200)));
             };
 
             Point? down = null;
@@ -340,30 +359,8 @@ namespace PolaClip
 
         FrameworkElement BuildText(ClipItem item, bool horizontalTray)
         {
-            // Archival ruled index paper: horizontal rule lines every 17 dip
-            var linePen = new Pen(B(theme.Rule), 0.75);
-            var tile = new DrawingBrush(new GeometryDrawing(null, linePen, new LineGeometry(new Point(0, 16.5), new Point(100, 16.5))))
-            {
-                TileMode = TileMode.Tile,
-                Viewport = new Rect(0, 0, 100, 17),
-                ViewportUnits = BrushMappingMode.Absolute,
-                Viewbox = new Rect(0, 0, 100, 17),
-                ViewboxUnits = BrushMappingMode.Absolute
-            };
-
             var inner = new Grid();
-            inner.Background = tile;
-            // Subtle coral left margin rule (as in macOS Polaroid index cards)
-            inner.Children.Add(new Rectangle
-            {
-                Width = 1,
-                Fill = B(theme.MarginRule),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(11, 0, 0, 0),
-                IsHitTestVisible = false
-            });
-
-            var stack = new StackPanel { Margin = new Thickness(16, 4, 6, 4) };
+            var stack = new StackPanel { Margin = new Thickness(10, 8, 8, 8) };
             if (!string.IsNullOrEmpty(item.Title))
             {
                 stack.Children.Add(new TextBlock
@@ -411,14 +408,24 @@ namespace PolaClip
             string host = url;
             try { host = new Uri(url).Host; } catch (Exception) { }
             var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            panel.Children.Add(new TextBlock
+            panel.Children.Add(new Border
             {
-                Text = "🔗 " + host,
-                FontFamily = ModernTheme.UiFont,
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = B(theme.Ink),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                Background = B(Color.FromArgb(theme.Dark ? (byte)0x28 : (byte)0x18, 0x3D, 0x8F, 0xFF)),
+                BorderBrush = B(Color.FromArgb(theme.Dark ? (byte)0x62 : (byte)0x45, 0x3D, 0x8F, 0xFF)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(7, 2, 7, 2),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Child = new TextBlock
+                {
+                    Text = host,
+                    FontFamily = ModernTheme.MonoFont,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = B(Color.FromRgb(0x3D, 0x8F, 0xFF)),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxWidth = 210
+                }
             });
             panel.Children.Add(new TextBlock
             {
@@ -437,7 +444,7 @@ namespace PolaClip
                 BorderBrush = B(theme.PaperEdge),
                 BorderThickness = new Thickness(0.75),
                 Padding = new Thickness(10, 10, 10, 10),
-                Background = new LinearGradientBrush(Color.FromArgb(0x1F, 0xFF, 0x5A, 0x36), Color.FromArgb(0x06, 0xFF, 0x5A, 0x36), 45),
+                Background = B(theme.Dark ? Color.FromRgb(0x1D, 0x22, 0x2B) : Color.FromRgb(0xF4, 0xF6, 0xFA)),
                 Child = panel
             };
         }
@@ -551,10 +558,10 @@ namespace PolaClip
 
             var back = new Border
             {
-                Background = B(theme.Dark ? Color.FromRgb(0x1D, 0x1C, 0x1A) : Color.FromRgb(0xF1, 0xEC, 0xE2)),
-                BorderBrush = B(theme.PaperEdge),
-                BorderThickness = new Thickness(0.75),
-                CornerRadius = new CornerRadius(2),
+                Background = B(Color.FromRgb(0x1E, 0x1D, 0x1B)),
+                BorderBrush = B(Color.FromRgb(0xB6, 0x70, 0x2B)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
                 Padding = new Thickness(8, 8, 8, 6),
                 Child = stack,
                 MinHeight = 76

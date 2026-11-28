@@ -110,6 +110,20 @@ struct SharedLogicTests {
         }
         s.check(PolaClipSharedStore.drainShareOutbox(defaults: outboxDefaults, containerURL: outboxContainer).isEmpty,
                 "share outbox clears queued records immediately")
+
+        var recent: [String] = []
+        PolaClipDedup.promote("A", in: &recent, hash: "hash-a", hashOf: { value in
+            value == "A" ? "hash-a" : "hash-b"
+        }, limit: 80)
+        PolaClipDedup.promote("B", in: &recent, hash: "hash-b", hashOf: { value in
+            value == "A" ? "hash-a" : "hash-b"
+        }, limit: 80)
+        PolaClipDedup.promote("A", in: &recent, hash: "hash-a", hashOf: { value in
+            value == "A" ? "hash-a" : "hash-b"
+        }, limit: 80)
+        s.check(recent == ["A", "B"], "recent clips: A -> B -> A promotes A without duplicates")
+        s.eq(PolaClipDedup.normalizedText("  A\r\nB\rC  "), "A\nB\nC",
+             "recent clips: text hash normalization preserves raw display text")
         return s
     }
 

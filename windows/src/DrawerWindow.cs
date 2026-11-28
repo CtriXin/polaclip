@@ -494,8 +494,21 @@ namespace PolaClip
                 layout.Children.Add(sep);
 
                 var stripHost = BuildHorizontalStrip(pinboard);
-                Grid.SetRow(stripHost, 2);
-                layout.Children.Add(stripHost);
+                var topBody = new Grid();
+                topBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                topBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(116) });
+                topBody.Children.Add(stripHost);
+                topBody.Children.Add(new Border
+                {
+                    Width = 0.75,
+                    Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00)),
+                    HorizontalAlignment = HorizontalAlignment.Right
+                });
+                var grip = BuildCameraControlGrip(pinboard);
+                Grid.SetColumn(grip, 1);
+                topBody.Children.Add(grip);
+                Grid.SetRow(topBody, 2);
+                layout.Children.Add(topBody);
             }
             else
             {
@@ -540,14 +553,14 @@ namespace PolaClip
         static void UpdateMacroLensGeometry(Grid lens, double containerHeight)
         {
             double h = containerHeight > 120 ? containerHeight : 228;
-            double diam = Math.Round(h * 1.02);
+            double diam = Math.Round(h * 1.18);
             double topCrop = -Math.Round(diam * 0.20);
-            double rightPad = Math.Max(96, Math.Round(h * 0.46));
+            double rightPad = Math.Max(74, Math.Round(h * 0.36));
             lens.Width = diam;
             lens.Height = diam;
             lens.Margin = new Thickness(0, 0, rightPad, 0);
             lens.RenderTransform = new TranslateTransform(0, topCrop);
-            double[] ratios = new[] { 1.0, 0.92, 0.74, 0.56, 0.375 };
+            double[] ratios = new[] { 1.0, 0.727, 0.56, 0.386, 0.20 };
             for (int i = 0; i < ratios.Length && i < lens.Children.Count; i++)
             {
                 var el = lens.Children[i] as Ellipse;
@@ -558,6 +571,79 @@ namespace PolaClip
                     el.Height = d;
                 }
             }
+        }
+
+        FrameworkElement BuildCameraControlGrip(PinboardStore pinboard)
+        {
+            var root = new Grid { Width = 116, Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x0C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x0A, 0x00, 0x00, 0x00)) };
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var shelves = new StackPanel { Margin = new Thickness(8, 8, 8, 6) };
+            shelves.Children.Add(MakeGripShelf("◷", "最近", "#FF5A36", activeShelf == PinboardStore.RecentTabName, null, delegate
+            {
+                activeShelf = PinboardStore.RecentTabName;
+                Rebuild();
+            }));
+            if (pinboard != null)
+            {
+                foreach (var g in pinboard.Groups)
+                {
+                    var group = g;
+                    string icon = group.IsSecretGroup ? "⌁" : (group.IsBuiltIn ? "★" : "•");
+                    shelves.Children.Add(MakeGripShelf(icon, group.Name, group.ColorHex, activeShelf == group.Name, pinboard.CountIn(group.Name), delegate
+                    {
+                        activeShelf = group.Name;
+                        Rebuild();
+                    }));
+                }
+                var add = new Border
+                {
+                    Height = 27, CornerRadius = new CornerRadius(8),
+                    BorderBrush = ModernTheme.B(theme.Dark ? Color.FromArgb(0x45, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x42, 0x00, 0x00, 0x00)),
+                    BorderThickness = new Thickness(1),
+                    Margin = new Thickness(0, 2, 0, 0),
+                    Cursor = Cursors.Hand,
+                    Child = new TextBlock { Text = "+ 新建", FontFamily = ModernTheme.UiFont, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(theme.Muted), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                };
+                add.MouseLeftButtonUp += delegate { PromptNewGroup(pinboard); };
+                shelves.Children.Add(add);
+            }
+            var shelfScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = shelves };
+            Grid.SetRow(shelfScroll, 0);
+            root.Children.Add(shelfScroll);
+            var sep = new Border { Height = 0.75, Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00)), Margin = new Thickness(8, 0) };
+            Grid.SetRow(sep, 1);
+            root.Children.Add(sep);
+            var shot = new Grid { Height = 58, Margin = new Thickness(6, 0, 6, 4), Cursor = Cursors.Hand };
+            var shotRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var coreBrush = new RadialGradientBrush { Center = new Point(0.2, 0.2), GradientOrigin = new Point(0.2, 0.2), RadiusX = 0.8, RadiusY = 0.8 };
+            coreBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0xFF, 0x7A, 0x5B), 0));
+            coreBrush.GradientStops.Add(new GradientStop(theme.Brand, 0.55));
+            coreBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0xD9, 0x3E, 0x22), 1));
+            var outer = new Border { Width = 36, Height = 36, CornerRadius = new CornerRadius(18), Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF)), BorderBrush = ModernTheme.B(theme.Dark ? Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x40, 0x00, 0x00, 0x00)), BorderThickness = new Thickness(1.2), Child = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = coreBrush } };
+            shotRow.Children.Add(outer);
+            var shotText = new StackPanel { Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            shotText.Children.Add(new TextBlock { Text = "截屏", FontFamily = ModernTheme.UiFont, FontSize = 10.5, FontWeight = FontWeights.Bold, Foreground = ModernTheme.B(theme.Ink) });
+            int count = VisibleItems(pinboard).Count;
+            shotText.Children.Add(new TextBlock { Text = count.ToString("00", CultureInfo.InvariantCulture) + "/60", FontFamily = ModernTheme.MonoFont, FontSize = 8.5, Foreground = ModernTheme.B(theme.Muted) });
+            shotRow.Children.Add(shotText);
+            shot.Children.Add(shotRow);
+            shot.MouseLeftButtonUp += delegate { CaptureInteractiveScreenshot(); };
+            Grid.SetRow(shot, 1);
+            root.Children.Add(shot);
+            return root;
+        }
+
+        Border MakeGripShelf(string icon, string label, string colorHex, bool selected, int? count, Action onClick)
+        {
+            Color accent = ModernTheme.ParseHex(colorHex, mt.Brand);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(new TextBlock { Text = icon, FontSize = 10, FontWeight = FontWeights.Bold, Foreground = selected ? Brushes.White : ModernTheme.B(accent), Width = 13, TextAlignment = TextAlignment.Center });
+            row.Children.Add(new TextBlock { Text = label, FontFamily = ModernTheme.UiFont, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = selected ? Brushes.White : ModernTheme.B(theme.Ink), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 56, VerticalAlignment = VerticalAlignment.Center });
+            if (count.HasValue) row.Children.Add(new TextBlock { Text = count.Value.ToString(CultureInfo.InvariantCulture), FontFamily = ModernTheme.MonoFont, FontSize = 8.5, Foreground = selected ? Brushes.White : ModernTheme.B(theme.Muted), Margin = new Thickness(3, 0, 0, 0) });
+            var pill = new Border { Height = 27, CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 0, 5, 0), Margin = new Thickness(0, 0, 0, 4), Background = selected ? ModernTheme.B(accent) : ModernTheme.B(theme.Dark ? Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x0E, 0x00, 0x00, 0x00)), Cursor = Cursors.Hand, Child = row };
+            pill.MouseLeftButtonUp += delegate { if (onClick != null) onClick(); };
+            return pill;
         }
 
         // ---- Top Tray Header Bar (mirrors macOS screenshot) ----
@@ -595,37 +681,14 @@ namespace PolaClip
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
             if (activeShelf == PinboardStore.RecentTabName)
                 right.Children.Add(BuildKindPill());
-
-            var sync = CrossSync.Instance;
-            if (sync.Enabled && sync.State == SyncState.Connected && !string.IsNullOrEmpty(sync.TransportLabel))
-            {
-                right.Children.Add(new Border
+            IList<ClipItem> recent = GetHistory == null ? new List<ClipItem>() : GetHistory();
+            if (activeShelf == PinboardStore.RecentTabName && recent.Count > 0)
+                right.Children.Add(MakeIconButton("trash", "清空最近", false, delegate
                 {
-                    CornerRadius = new CornerRadius(10),
-                    Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x30, 0x2B, 0xB6, 0x73) : Color.FromArgb(0x22, 0x22, 0xA0, 0x62)),
-                    Padding = new Thickness(7, 2, 7, 2),
-                    Margin = new Thickness(4, 0, 4, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock
-                    {
-                        Text = sync.TransportLabel, FontFamily = ModernTheme.UiFont, FontSize = 10.5,
-                        FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.Success)
-                    }
-                });
-            }
-
-            var shelves = new ScrollViewer
-            {
-                MaxWidth = Math.Max(248, DipWidth * 0.40),
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                VerticalAlignment = VerticalAlignment.Center, Content = BuildShelfTabs(pinboard)
-            };
-            WireHorizontalWheel(shelves);
-            right.Children.Add(shelves);
-            right.Children.Add(MakeShutterButton());
-            right.Children.Add(MakeIconButton("🤝", "临时互联", TempSession.Shared.Active, OpenTempSessionWindow));
-            right.Children.Add(MakeIconButton("📌", Pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开", Pinned, () => TogglePinned()));
+                    if (ClearRecent != null) SettingsWindow.ConfirmClearRecent(this, ClearRecent);
+                }));
+            right.Children.Add(MakeIconButton("temp", "临时互联", TempSession.Shared.Active, OpenTempSessionWindow));
+            right.Children.Add(MakeIconButton("pin", Pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开", Pinned, () => TogglePinned()));
             right.Children.Add(MakeSettingsIconButton());
             Grid.SetColumn(right, 2);
             bar.Children.Add(right);
@@ -654,8 +717,8 @@ namespace PolaClip
 
             var tools = new StackPanel { Orientation = Orientation.Horizontal };
             tools.Children.Add(MakeShutterButton());
-            tools.Children.Add(MakeIconButton("🤝", "临时互联", TempSession.Shared.Active, OpenTempSessionWindow));
-            tools.Children.Add(MakeIconButton("📌", "锁钉常驻", Pinned, () => TogglePinned()));
+            tools.Children.Add(MakeIconButton("temp", "临时互联", TempSession.Shared.Active, OpenTempSessionWindow));
+            tools.Children.Add(MakeIconButton("pin", "锁钉常驻", Pinned, () => TogglePinned()));
             tools.Children.Add(MakeSettingsIconButton());
             Grid.SetColumn(tools, 1);
             row1.Children.Add(tools);
@@ -894,7 +957,7 @@ namespace PolaClip
         {
             int unread = Privacy.UnreadUpdateBadgeCount;
             var tip = unread > 0 ? "设置（有 " + unread + " 项新改动）" : "设置";
-            var btn = MakeIconButton("⚙", tip, false, () => { if (OpenSettings != null) OpenSettings(); });
+            var btn = MakeIconButton("gear", tip, false, () => { if (OpenSettings != null) OpenSettings(); });
             if (unread <= 0) return btn;
             var host = new Grid { VerticalAlignment = VerticalAlignment.Center };
             host.Children.Add(btn);
@@ -1012,7 +1075,7 @@ namespace PolaClip
         Border BuildKindPill()
         {
             string[] keys = new[] { "all", "text", "image", "link", "secret" };
-            string[] names = new[] { "⊞ 全部", "¶ 文字", "🖼 图片", "🔗 链接", "🔒 密钥" };
+            string[] names = new[] { "全部", "文字", "图片", "链接", "密钥" };
             int cur = Array.IndexOf(keys, filterKind);
             if (cur < 0) cur = 0;
 
@@ -1023,11 +1086,13 @@ namespace PolaClip
                 Margin = new Thickness(0, 0, 4, 0),
                 Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00)),
                 Cursor = Cursors.Hand,
-                ToolTip = "点击切换类型筛选（全部 / 文字 / 图片 / 链接 / 密钥）",
                 Child = new TextBlock { Text = names[cur], FontFamily = ModernTheme.UiFont, FontSize = 11.5, Foreground = ModernTheme.B(theme.Ink) }
             };
+            pill.SetValue(ToolTipService.InitialShowDelayProperty, 1200);
+            pill.ToolTip = BuildDelayedToolTip("类型筛选");
             pill.MouseLeftButtonUp += delegate
             {
+                pill.ToolTip = null;
                 filterKind = keys[(cur + 1) % keys.Length];
                 Rebuild();
             };
@@ -1036,24 +1101,72 @@ namespace PolaClip
 
         Border MakeIconButton(string glyph, string tip, bool active, Action onClick)
         {
-            var tb = new TextBlock
-            {
-                Text = glyph, FontSize = 13.5,
-                Foreground = ModernTheme.B(active ? theme.Brand : theme.Muted),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-            };
+            FrameworkElement icon = BuildVectorIcon(glyph, active);
             var b = new Border
             {
                 Width = 28, Height = 28, CornerRadius = new CornerRadius(14),
                 Background = active ? ModernTheme.B(mt.VermilionSoft) : Brushes.Transparent,
-                Cursor = Cursors.Hand, ToolTip = tip, Margin = new Thickness(2, 0, 0, 0),
-                Child = tb
+                Cursor = Cursors.Hand, Margin = new Thickness(2, 0, 0, 0),
+                Child = icon
             };
+            b.SetValue(ToolTipService.InitialShowDelayProperty, 1200);
+            b.SetValue(ToolTipService.ShowDurationProperty, 12000);
+            b.ToolTip = BuildDelayedToolTip(tip);
             var hoverBg = ModernTheme.B(theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
             b.MouseEnter += delegate { if (!active) b.Background = hoverBg; };
             b.MouseLeave += delegate { if (!active) b.Background = Brushes.Transparent; };
-            b.MouseLeftButtonUp += delegate { if (onClick != null) onClick(); };
+            b.MouseLeftButtonUp += delegate
+            {
+                b.ToolTip = null;
+                if (onClick != null) onClick();
+                b.ToolTip = BuildDelayedToolTip(tip);
+            };
             return b;
+        }
+
+        FrameworkElement BuildDelayedToolTip(string title)
+        {
+            string detail = title == "清空最近" ? "清空临时记录，不影响常驻常用与密钥" :
+                title == "临时互联" ? "纯内存端到端临时会话，不影响永久同步组" :
+                title.IndexOf("锁钉", StringComparison.Ordinal) >= 0 ? "保持暗盒展开，便于连续复制" :
+                title.StartsWith("设置", StringComparison.Ordinal) ? "打开外观、触发、同步与隐私设置" : title;
+            var stack = new StackPanel { Margin = new Thickness(2) };
+            stack.Children.Add(new TextBlock { Text = title, FontFamily = ModernTheme.UiFont, FontSize = 11.5, FontWeight = FontWeights.SemiBold });
+            stack.Children.Add(new TextBlock { Text = detail, FontFamily = ModernTheme.UiFont, FontSize = 10.5, Margin = new Thickness(0, 2, 0, 0) });
+            return stack;
+        }
+
+        FrameworkElement BuildVectorIcon(string glyph, bool active)
+        {
+            Color color = active ? theme.Brand : theme.Muted;
+            if (glyph == "trash")
+            {
+                var p = new Path { Data = Geometry.Parse("M3,5 L13,5 M6,5 L6,3 L10,3 L10,5 M4,6 L5,14 L11,14 L12,6 M7,8 L7,12 M9,8 L9,12"), Stroke = ModernTheme.B(color), StrokeThickness = 1.25, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                return CenterIcon(p);
+            }
+            if (glyph == "pin")
+            {
+                var p = new Path { Data = Geometry.Parse("M6,2 L10,2 L10,6 L12,8 L9,8 L9,14 L7,14 L7,8 L4,8 L6,6 Z"), Fill = ModernTheme.B(color), RenderTransform = active ? new RotateTransform(0) : new RotateTransform(35, 8, 8) };
+                return CenterIcon(p);
+            }
+            if (glyph == "gear")
+            {
+                var p = new Path { Data = Geometry.Parse("M8,2 L9,3.2 L11,3.1 L11.8,4.8 L13.4,5.5 L13,7.3 L14,8.7 L13,10.1 L13.4,11.9 L11.8,12.6 L11,14.3 L9,14.2 L8,15.4 L7,14.2 L5,14.3 L4.2,12.6 L2.6,11.9 L3,10.1 L2,8.7 L3,7.3 L2.6,5.5 L4.2,4.8 L5,3.1 L7,3.2 Z M8,6 A2,2 0 1 0 8,10 A2,2 0 1 0 8,6"), Fill = ModernTheme.B(color) };
+                return CenterIcon(p);
+            }
+            if (glyph == "temp")
+            {
+                var p = new Path { Data = Geometry.Parse("M5,7 A3,3 0 1 1 11,7 M3,13 C3.5,10.5 5,9.5 8,9.5 C11,9.5 12.5,10.5 13,13 M8,5 L8,9 M6,7 L8,9 L10,7"), Stroke = ModernTheme.B(color), StrokeThickness = 1.25, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                return CenterIcon(p);
+            }
+            return CenterIcon(new Path { Data = Geometry.Parse("M3,8 L13,8"), Stroke = ModernTheme.B(color), StrokeThickness = 1.2 });
+        }
+
+        FrameworkElement CenterIcon(FrameworkElement icon)
+        {
+            var box = new Grid { Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            box.Children.Add(icon);
+            return box;
         }
 
         static bool IsSticky(RemoteDevice d)
