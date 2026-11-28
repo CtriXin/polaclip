@@ -916,7 +916,7 @@ final class TopHandleView: NSView {
             let pulse = 0.5 + 0.5 * sin(phase)
             let d: CGFloat = 5 + 2 * pulse
             let c = CGPoint(x: bar.midX, y: bounds.maxY - 14)
-            let color = NSColor.shutterVermilion.blended(withFraction: pulse * 0.6, of: .filmAmber) ?? .shutterVermilion
+            let color = Paper.accentNS.blended(withFraction: pulse * 0.6, of: .filmAmber) ?? Paper.accentNS
             ctx?.saveGState()
             ctx?.setShadow(offset: .zero, blur: 5 + 5 * pulse, color: color.withAlphaComponent(0.9).cgColor)
             color.setFill()
@@ -1025,6 +1025,7 @@ struct PolaroidBodyEtch: View {
     let itemCount: Int
     let limit: Int
     let flashPulse: Bool
+    var showSpec = true
     @Environment(\.colorScheme) private var scheme
 
     private var strokeTint: Color { scheme == .dark ? Color.white : Color.black }
@@ -1053,17 +1054,19 @@ struct PolaroidBodyEtch: View {
                     }
 
                 // Debossed PolaClip spec mark pinned strictly inside the visible bottom-right corner.
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text("PolaClip")
-                        .font(.system(size: 11.5, weight: .heavy, design: .rounded))
-                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.16 : 0.14))
-                    Text(String(format: "I-TYPE · %02d/%02d", itemCount, limit))
-                        .font(.system(size: 8.2, weight: .semibold, design: .monospaced))
-                        .tracking(0.7)
-                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.24 : 0.22))
+                if showSpec {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("PolaClip")
+                            .font(.system(size: 11.5, weight: .heavy, design: .rounded))
+                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.16 : 0.14))
+                        Text(String(format: "I-TYPE · %02d/%02d", itemCount, limit))
+                            .font(.system(size: 8.2, weight: .semibold, design: .monospaced))
+                            .tracking(0.7)
+                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.24 : 0.22))
+                    }
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
                 }
-                .padding(.trailing, 16)
-                .padding(.bottom, 12)
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
@@ -1251,6 +1254,7 @@ struct CameraControlGrip: View {
     @State private var shutterHover = false
     @State private var shutterPressed = false
     @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var settings = PolaSettings.shared
 
     private var isCompact: Bool { cardHeight <= 170 }
     private var isLarge: Bool { cardHeight >= 220 }
@@ -1405,7 +1409,7 @@ struct CameraControlGrip: View {
                     Circle()
                         .fill(
                             RadialGradient(
-                                colors: [Color(red: 1.0, green: 0.48, blue: 0.35), Paper.vermilion, Color(red: 0.85, green: 0.25, blue: 0.12)],
+                                colors: settings.accentTheme.shutterGradientColors.map(Color.init(nsColor:)),
                                 center: .topLeading, startRadius: 2, endRadius: 18
                             )
                         )

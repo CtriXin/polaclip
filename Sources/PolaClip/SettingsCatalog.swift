@@ -182,7 +182,21 @@ enum SettingsCatalog {
             tab: .general,
             title: "截屏出片动效",
             subtitle: ScreenshotAnimationStyle.detail,
-            keywords: "灵动岛 刘海 截图 动效 拍立得 镜头 dynamic island notch animation"
+            keywords: "灵动岛收片 快门拍照动效 截图 动效 拍立得 镜头 dynamic island shutter animation"
+        ),
+        SettingsSearchItem(
+            id: "appearance.accentTheme",
+            tab: .general,
+            title: "主题色",
+            subtitle: "徕卡橙、光学钴蓝、胶片森绿、暗房琥珀、徕卡酒红、极简石墨",
+            keywords: "主题色 配色 徕卡橙 蓝色 绿色 琥珀 酒红 石墨 theme accent color"
+        ),
+        SettingsSearchItem(
+            id: "appearance.highContrast",
+            tab: .general,
+            title: "高对比度增强",
+            subtitle: "增强卡片、悬浮预览、暗盒和设置行的边框与次级文字对比度",
+            keywords: "高对比度 contrast border ink card preview settings"
         ),
 
         // 触发区域

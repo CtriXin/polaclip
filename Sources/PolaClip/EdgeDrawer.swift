@@ -110,6 +110,7 @@ final class DrawerController {
     private var revealWork: DispatchWorkItem?
     private var previewWork: DispatchWorkItem?
     private var previewItemID: UUID?
+    private var lastScreenshotFeedback: (hash: String, uptime: TimeInterval)?
     private var dragOutActive = false
     private var maskRadius: CGFloat = -1
     /// A right-click menu over the tray is being tracked.
@@ -1027,6 +1028,12 @@ final class DrawerController {
     }
 
     func screenshotEnteredStore(_ item: ClipItem) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastScreenshotFeedback,
+           last.hash == item.contentHash, now - last.uptime < 0.6 {
+            return
+        }
+        lastScreenshotFeedback = (item.contentHash, now)
         SoundEngine.shared.playShutter()
         let style = settings.screenshotAnimationStyle
         guard style != .off else {
@@ -1035,7 +1042,13 @@ final class DrawerController {
             return
         }
         let cue = LensEjectCue(imageURL: item.imageURL)
-        if isOpen, !closing, model.layout == .top {
+        if style == .ghostLens {
+            let pointer = NSEvent.mouseLocation
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) })
+                    ?? NSScreen.main else { return }
+            let openTrayFrame = isOpen && !closing && model.layout == .top ? panel.frame : nil
+            lensEjectGhost.play(cue, style: style, on: screen, trayFrame: openTrayFrame)
+        } else if isOpen, !closing, model.layout == .top {
             lensEjectGhost.cancel()
             model.lensEjectCue = cue
         } else {
@@ -1046,7 +1059,8 @@ final class DrawerController {
     }
 
     private func copy(_ item: ClipItem, mode: CopyMode? = nil) {
-        ClipboardWatcher.copy(item, mode: mode)
+        let effectiveMode = mode ?? (model.isMarkdownStripped(for: item) ? .stripMarkdown : nil)
+        ClipboardWatcher.copy(item, mode: effectiveMode)
         model.selectedID = item.id
         if item.isEffectiveSecret {
             toast?("doc.on.doc", "已复制「\(item.title ?? "密钥")」· 60 秒后清除", nil)
@@ -1252,7 +1266,7 @@ final class DrawerController {
     private func showPreview(_ item: ClipItem, cardFrame: CGRect) {
         guard isOpen, !closing, !dragOutActive else { return }
         previewItemID = item.id
-        let host = NSHostingView(rootView: PreviewView(item: item, revealed: model.revealedID == item.id))
+        let host = NSHostingView(rootView: PreviewView(item: item, model: model, revealed: model.revealedID == item.id))
         let size = host.fittingSize
         host.frame = NSRect(origin: .zero, size: size)
         previewPanel.contentView = host

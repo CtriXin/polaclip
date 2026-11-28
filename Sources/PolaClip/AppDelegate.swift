@@ -406,7 +406,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clipboard.excludedApps = { [weak self] in self?.settings.excludedApps ?? [] }
         clipboard.onCaptured = { [weak self] text, png, item in
             guard let self else { return }
-            if png != nil { self.announce(.localCapture) } else if text != nil { self.announce(.localTextCapture) }
+            if let item, png != nil {
+                self.drawer.screenshotEnteredStore(item)
+                self.announce(.localCapture, screenshotIngested: true)
+            } else if text != nil {
+                self.announce(.localTextCapture)
+            }
             self.pushLocal(text: text, png: png, item: item)
         }
         clipboard.start()

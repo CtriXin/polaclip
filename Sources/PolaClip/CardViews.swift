@@ -13,16 +13,42 @@ enum Paper {
     static let stampRed = Color(red: 0.78, green: 0.16, blue: 0.14)
     static let lineBlue = Color(red: 0.55, green: 0.70, blue: 0.90)
     static let sepia = Color(red: 0.44, green: 0.32, blue: 0.20)
-    /// The one PolaClip accent: vermilion #FF5A36, the shutter LED, the COPIED
-    /// stamp and the logo's chin dash. Settings, popups, drawer pills, toggles,
-    /// sliders and primary buttons all tint with it instead of system blue.
-    static let accent = vermilion
-    /// The AppKit twin, for NSAlert / NSButton bezels.
-    static let accentNS = NSColor(srgbRed: 1.0, green: 0x5A / 255.0, blue: 0x36 / 255.0, alpha: 1)
-    /// The accent as a 24-bit hex, shared with the logo, Windows and Android.
-    static let accentHex: UInt32 = 0xFF5A36
-    /// Shutter LED / COPIED stamp vermilion #FF5A36.
-    static let vermilion = Color(.sRGB, red: 1.0, green: 0x5A / 255, blue: 0x36 / 255, opacity: 1)
+    /// The live accent selected in Settings, shared by all macOS surfaces.
+    static var accent: Color { accent(for: currentScheme) }
+    static var vermilion: Color { accent }
+    static var accentNS: NSColor { accentTheme.nsColor(for: currentAppearance) }
+    static var accentHex: UInt32 { accentTheme.baseHex }
+
+    static func accent(for scheme: ColorScheme) -> Color {
+        accentTheme.color(for: scheme)
+    }
+
+    static func accentSoft(for scheme: ColorScheme) -> Color {
+        accent(for: scheme).opacity(scheme == .dark ? 0.18 : 0.13)
+    }
+
+    static func accentBorder(for scheme: ColorScheme) -> Color {
+        accent(for: scheme).opacity(scheme == .dark ? 0.42 : 0.34)
+    }
+
+    static func accentForeground(for scheme: ColorScheme) -> Color {
+        accentTheme.onAccentForeground(for: scheme)
+    }
+
+    private static var accentTheme: AccentTheme {
+        MainActor.assumeIsolated { PolaSettings.shared.accentTheme }
+    }
+
+    private static var currentScheme: ColorScheme {
+        let dark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return dark ? .dark : .light
+    }
+
+    private static var currentAppearance: NSAppearance.Name? {
+        NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) ?? .aqua
+    }
+
+    /// Shutter LED / COPIED stamp follows the selected accent.
     static let filmRed = Color(nsColor: .filmRed)
     static let filmAmber = Color(nsColor: .filmAmber)
     static let filmBlue = Color(nsColor: .filmBlue)
@@ -138,6 +164,13 @@ struct PolaroidCardView: View {
     private var effectiveSecret: Bool { item.isEffectiveSecret }
     private var isMultiSelected: Bool { model.multiSelectedIDs.contains(item.id) }
     private var revealed: Bool { model.revealedID == item.id }
+    private var markdownStripped: Bool { model.isMarkdownStripped(for: item) }
+    private var displayedText: String {
+        guard item.looksLikeMarkdown, markdownStripped, let text = item.text else {
+            return item.displayText
+        }
+        return MarkdownStripper.strip(text)
+    }
     private var peel: CGFloat { hovering ? Self.peelHover : Self.peelRest }
     private var innerWidth: CGFloat { width - Self.border * 2 }
 
@@ -454,9 +487,9 @@ struct PolaroidCardView: View {
                     .frame(width: width, height: 1)
 
                 ZStack(alignment: .topLeading) {
-                    Text(item.displayText.replacingOccurrences(of: "\t", with: "  "))
+                    Text(displayedText.replacingOccurrences(of: "\t", with: "  "))
                         .font(.system(size: compact ? 10.2 : 10.8, weight: .regular))
-                        .foregroundStyle(ink.opacity(0.90))
+                        .foregroundStyle(ink.opacity(settings.highContrastMode ? 0.98 : 0.90))
                         .lineSpacing(2.6)
                         .multilineTextAlignment(.leading)
                         .lineLimit(max(2, Int((bodyHeight - 10) / 15.5)))
@@ -466,18 +499,42 @@ struct PolaroidCardView: View {
                 }
                 .frame(width: width, height: bodyHeight, alignment: .topLeading)
                 .clipped()
+                .overlay(alignment: .bottomLeading) {
+                    if item.looksLikeMarkdown && !effectiveSecret && hovering {
+                        Button {
+                            model.toggleMarkdownStrip(for: item)
+                        } label: {
+                            Label(markdownStripped ? "已去 MD · 还原" : "去 MD 格式",
+                                  systemImage: markdownStripped ? "arrow.uturn.backward" : "sparkles")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(markdownStripped ? Paper.accentForeground(for: scheme) : Color.primary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule().fill(markdownStripped ? Paper.accent(for: scheme) : Color.primary.opacity(0.10))
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(Paper.accentBorder(for: scheme), lineWidth: 0.8)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.leading, 7)
+                        .padding(.bottom, 6)
+                        .help(markdownStripped ? "还原 Markdown 原文" : "去除 Markdown 标记")
+                    }
+                }
 
                 HStack(spacing: 4) {
                     if let t = item.text {
                         Text((item.looksLikeMarkdown ? "MD · " : "") + "\(t.count) 字")
                             .font(.system(size: 7.8, weight: .medium, design: .monospaced))
-                            .foregroundStyle(ink.opacity(0.50))
+                            .foregroundStyle(ink.opacity(settings.highContrastMode ? 0.72 : 0.50))
                             .lineLimit(1)
                     }
                     Spacer(minLength: 2)
                     Text(Self.time(item.date))
                         .font(.system(size: 8, weight: .medium, design: .monospaced))
-                        .foregroundStyle(ink.opacity(0.52))
+                        .foregroundStyle(ink.opacity(settings.highContrastMode ? 0.72 : 0.52))
                         .fixedSize()
                     if index < 9 {
                         Text("⌘\(index + 1)")
@@ -653,31 +710,31 @@ struct PolaroidCardView: View {
                 Button {
                     model.recognizeText(item)
                 } label: {
-                    HStack(spacing: 4.5) {
+                    HStack(spacing: 5) {
                         Image(systemName: "text.viewfinder")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 12.5, weight: .bold))
                         if recognizing {
                             Text("识别中")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 11.8, weight: .bold))
                             OcrWaveDots()
                         } else {
                             Text("识别文字")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 11.8, weight: .bold))
                         }
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 8.5)
-                    .padding(.vertical, 4.5)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5.5)
                     .background(
-                        Capsule().fill(Color.black.opacity(recognizing ? 0.80 : 0.68))
+                        Capsule().fill(Color.black.opacity(0.76))
                     )
                     .overlay(
                         Capsule().strokeBorder(
-                            recognizing ? Paper.accent.opacity(0.65) : Color.white.opacity(0.24),
-                            lineWidth: 0.8
+                            recognizing ? Paper.accent : Color.white.opacity(0.62),
+                            lineWidth: 1
                         )
                     )
-                    .shadow(color: .black.opacity(0.22), radius: 4, y: 1.5)
+                    .shadow(color: .black.opacity(0.28), radius: 4, y: 1.5)
                 }
                 .buttonStyle(.plain)
                 .disabled(recognizing)

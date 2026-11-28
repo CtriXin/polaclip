@@ -253,7 +253,7 @@ final class NotchShutterView: NSView {
             let c = CGPoint(x: lip.minX + 14, y: stripY)
             ctx.saveGState()
             ctx.setAlpha(alpha * led)
-            ctx.setFillColor(NSColor.shutterVermilion.cgColor)
+            ctx.setFillColor(Paper.accentNS.cgColor)
             ctx.fillEllipse(in: CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d))
             ctx.restoreGState()
         }
@@ -303,7 +303,7 @@ final class NotchShutterView: NSView {
             ctx.fill(photo)
             // The vermilion corner at the print's bottom-right.
             let corner = 6 * scale
-            ctx.setFillColor(NSColor.shutterVermilion.cgColor)
+            ctx.setFillColor(Paper.accentNS.cgColor)
             ctx.move(to: CGPoint(x: rect.maxX - corner, y: rect.minY))
             ctx.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
             ctx.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + corner))
@@ -347,7 +347,7 @@ final class NotchShutterView: NSView {
         ctx.saveGState()
         ctx.setAlpha(level * 0.85)
         ctx.setShadow(offset: .zero, blur: 3, color: TopGlowRenderer.pulseHalo.withAlphaComponent(0.8).cgColor)
-        ctx.setFillColor(NSColor.shutterVermilion.cgColor)
+        ctx.setFillColor(Paper.accentNS.cgColor)
         ctx.fillEllipse(in: CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d))
         ctx.restoreGState()
     }

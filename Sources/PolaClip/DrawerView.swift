@@ -18,6 +18,7 @@ final class DrawerModel: ObservableObject {
     @Published var lensEjectCue: LensEjectCue?
     @Published var revealedID: UUID?
     @Published var recognizingIDs: Set<UUID> = []
+    @Published var mdStrippedOverrides: [UUID: Bool] = [:]
     @Published var side: EdgeSide = .left
     /// The top floating film tray (default) or the side edge drawer.
     @Published var layout: DrawerLayout = .top
@@ -143,6 +144,17 @@ final class DrawerModel: ObservableObject {
 
     func recognizeMarkdown(_ item: ClipItem) {
         onOCRMarkdown?(item)
+    }
+
+    func isMarkdownStripped(for item: ClipItem) -> Bool {
+        guard item.looksLikeMarkdown else { return false }
+        return mdStrippedOverrides[item.id] ?? PolaSettings.shared.stripMarkdownOnDefaultCopy
+    }
+
+    func toggleMarkdownStrip(for item: ClipItem) {
+        guard item.looksLikeMarkdown else { return }
+        mdStrippedOverrides[item.id] = !isMarkdownStripped(for: item)
+        objectWillChange.send()
     }
 
     func batchCopy(store: ClipStore) {
@@ -1180,8 +1192,18 @@ struct BrandMark: View {
 
 struct PreviewView: View {
     @ObservedObject var item: ClipItem
+    @ObservedObject var model: DrawerModel
+    @ObservedObject private var settings = PolaSettings.shared
     let revealed: Bool
     @Environment(\.colorScheme) private var scheme
+
+    private var previewText: String {
+        if item.isEffectiveSecret && !revealed { return item.displayText }
+        if item.looksLikeMarkdown && model.isMarkdownStripped(for: item), let text = item.text {
+            return MarkdownStripper.strip(text)
+        }
+        return PolaSettings.shared.maskSecrets ? item.displayText : (item.text ?? "")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1194,8 +1216,7 @@ struct PreviewView: View {
                 }
             case .text, .link, .secret:
                 ScrollView {
-                    Text(item.isEffectiveSecret && !revealed ? item.displayText
-                         : (PolaSettings.shared.maskSecrets ? item.displayText : (item.text ?? "")))
+                    Text(previewText)
                         .font(.system(size: 12, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
@@ -1212,9 +1233,13 @@ struct PreviewView: View {
                 }
                 // A secret's length is part of what it hides (A6).
                 if let t = item.text, item.kind != .image, !item.isEffectiveSecret || revealed { Text("· \(t.count) 字") }
+                if item.looksLikeMarkdown {
+                    Text(model.isMarkdownStripped(for: item) ? "· 已去 MD 格式" : "· MD 原文")
+                        .foregroundStyle(Paper.accent)
+                }
             }
             .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(settings.highContrastMode ? Color.primary.opacity(0.86) : Color.secondary)
         }
         .padding(12)
         .frame(width: item.kind == .image ? nil : 360)

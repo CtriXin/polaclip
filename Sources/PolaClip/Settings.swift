@@ -3,6 +3,87 @@ import Carbon
 import Combine
 import CryptoKit
 import ServiceManagement
+import SwiftUI
+
+enum AccentTheme: String, CaseIterable, Identifiable, Hashable {
+    case leicaOrange
+    case cobaltBlue
+    case forestFilm
+    case amberGold
+    case burgundyRed
+    case graphiteInk
+
+    var id: String { rawValue }
+
+    var baseHex: UInt32 {
+        switch self {
+        case .leicaOrange: return 0xFF5A36
+        case .cobaltBlue: return 0x2F7CF6
+        case .forestFilm: return 0x1E9E63
+        case .amberGold: return 0xD98218
+        case .burgundyRed: return 0xC93852
+        case .graphiteInk: return 0x3F4652
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .leicaOrange: return "徕卡橙"
+        case .cobaltBlue: return "光学钴蓝"
+        case .forestFilm: return "胶片森绿"
+        case .amberGold: return "暗房琥珀"
+        case .burgundyRed: return "徕卡酒红"
+        case .graphiteInk: return "极简石墨"
+        }
+    }
+
+    func color(for scheme: ColorScheme) -> Color {
+        let hex: UInt32 = self == .graphiteInk && scheme == .dark ? 0xC2C8D4 : baseHex
+        return Color(.sRGB,
+                     red: Double((hex >> 16) & 0xFF) / 255,
+                     green: Double((hex >> 8) & 0xFF) / 255,
+                     blue: Double(hex & 0xFF) / 255,
+                     opacity: 1)
+    }
+
+    func nsColor(for scheme: NSAppearance.Name? = nil) -> NSColor {
+        let dark = scheme == .darkAqua || scheme == .vibrantDark
+        let hex: UInt32 = self == .graphiteInk && dark ? 0xC2C8D4 : baseHex
+        return NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                       green: CGFloat((hex >> 8) & 0xFF) / 255,
+                       blue: CGFloat(hex & 0xFF) / 255,
+                       alpha: 1)
+    }
+
+    func onAccentForeground(for scheme: ColorScheme) -> Color {
+        if self == .graphiteInk {
+            return scheme == .dark ? Color(.sRGB, red: 0x16 / 255, green: 0x18 / 255, blue: 0x1C / 255)
+                                  : .white
+        }
+        switch self {
+        case .amberGold: return Color(.sRGB, red: 0.12, green: 0.08, blue: 0.03)
+        default: return .white
+        }
+    }
+
+    var shutterGradientColors: [NSColor] {
+        let values: [UInt32]
+        switch self {
+        case .leicaOrange: values = [0xFF987D, 0xFF5A36, 0xD93618]
+        case .cobaltBlue: values = [0x8DB6FF, 0x2F7CF6, 0x1553C7]
+        case .forestFilm: values = [0x7AD6A8, 0x1E9E63, 0x0F6D43]
+        case .amberGold: values = [0xFFC66E, 0xD98218, 0x9D5608]
+        case .burgundyRed: values = [0xF18A9A, 0xC93852, 0x8F2037]
+        case .graphiteInk: values = [0xE5E8EE, 0x3F4652, 0x202631]
+        }
+        return values.map {
+            NSColor(srgbRed: CGFloat(($0 >> 16) & 0xFF) / 255,
+                    green: CGFloat(($0 >> 8) & 0xFF) / 255,
+                    blue: CGFloat($0 & 0xFF) / 255,
+                    alpha: 1)
+        }
+    }
+}
 
 enum ScreenshotAnimationStyle: String, CaseIterable, Identifiable {
     case dynamicIsland, ghostLens, off
@@ -10,13 +91,13 @@ enum ScreenshotAnimationStyle: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .dynamicIsland: return "灵动岛克制收片（默认）"
-        case .ghostLens: return "幽灵大镜头出片（大动效）"
+        case .dynamicIsland: return "灵动岛收片"
+        case .ghostLens: return "快门拍照动效"
         case .off: return "关闭动效"
         }
     }
 
-    static let detail = "未锁钉时：默认沿刘海左右无缝扩展纯黑灵动岛（右翼闪光灯+小镜头，左翼微缩截图收片），也可切换大镜头剪影或完全关闭；暗盒已锁钉展开时，非关闭模式下直接在大镜头内吐片显影"
+    static let detail = "未锁钉时：灵动岛收片或快门拍照动效均会显示当前屏幕的真实暗盒比例；暗盒已锁钉展开时，动效仍覆盖在真实暗盒的原位。"
 }
 
 /// Every user preference, in the PolaClip preferences domain only.
@@ -87,6 +168,8 @@ final class PolaSettings: ObservableObject {
         static let shutterSoundStyle = "feedback.shutterSoundStyle"
         static let copySoundStyle = "feedback.copySoundStyle"
         static let screenshotAnimationStyle = "appearance.screenshotAnimationStyle"
+        static let accentTheme = "appearance.accentTheme"
+        static let highContrast = "appearance.highContrast"
         static let hideMenuBarIcon = "ui.hideMenuBarIcon"
         static let stickyAutoBurnOnCopy = "ui.stickyAutoBurnOnCopy"
         static let onboardingDone = "onboarding.done"
@@ -302,6 +385,12 @@ final class PolaSettings: ObservableObject {
     @Published var screenshotAnimationStyle: ScreenshotAnimationStyle {
         didSet { d.set(screenshotAnimationStyle.rawValue, forKey: K.screenshotAnimationStyle) }
     }
+    @Published var accentTheme: AccentTheme {
+        didSet { d.set(accentTheme.rawValue, forKey: K.accentTheme) }
+    }
+    @Published var highContrastMode: Bool {
+        didSet { d.set(highContrastMode, forKey: K.highContrast) }
+    }
     @Published var hideMenuBarIcon: Bool { didSet { d.set(hideMenuBarIcon, forKey: K.hideMenuBarIcon) } }
     @Published var stickyAutoBurnOnCopy: Bool { didSet { d.set(stickyAutoBurnOnCopy, forKey: K.stickyAutoBurnOnCopy) } }
     @Published var onboardingDone: Bool { didSet { d.set(onboardingDone, forKey: K.onboardingDone) } }
@@ -401,6 +490,8 @@ final class PolaSettings: ObservableObject {
         shutterSoundStyle = d.string(forKey: K.shutterSoundStyle).flatMap(ShutterSoundStyle.init(rawValue:)) ?? .leica
         copySoundStyle = d.string(forKey: K.copySoundStyle).flatMap(CopySoundStyle.init(rawValue:)) ?? .paperPen
         screenshotAnimationStyle = d.string(forKey: K.screenshotAnimationStyle).flatMap(ScreenshotAnimationStyle.init(rawValue:)) ?? .dynamicIsland
+        accentTheme = d.string(forKey: K.accentTheme).flatMap(AccentTheme.init(rawValue:)) ?? .leicaOrange
+        highContrastMode = bool(K.highContrast, false)
         hideMenuBarIcon = bool(K.hideMenuBarIcon, false)
         stickyAutoBurnOnCopy = bool(K.stickyAutoBurnOnCopy, false)
         onboardingDone = d.bool(forKey: K.onboardingDone)

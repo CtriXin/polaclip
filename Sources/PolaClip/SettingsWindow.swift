@@ -400,6 +400,100 @@ struct SettingsView: View {
     }
 }
 
+struct PolaSelectMenu<Option: Identifiable & Hashable>: View {
+    @Binding var selection: Option
+    let options: [Option]
+    let label: String
+    let title: (Option) -> String
+    var minWidth: CGFloat = 136
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            ForEach(options) { option in
+                Button {
+                    selection = option
+                } label: {
+                    HStack {
+                        Text(title(option))
+                        Spacer(minLength: 18)
+                        if option == selection {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Text(title(selection))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(scheme == .dark ? Color.white.opacity(0.96) : Paper.inkLight)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.primary.opacity(0.72))
+            }
+            .padding(.horizontal, 9)
+            .frame(minWidth: minWidth, minHeight: 28, maxHeight: 28, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(scheme == .dark
+                          ? Color(.sRGB, red: 0x26 / 255, green: 0x28 / 255, blue: 0x2F / 255)
+                          : .white)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Paper.accentBorder(for: scheme).opacity(
+                        settingsHighContrast ? 1 : (hovering ? 1 : 0.62)), lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(label)
+    }
+
+    private var settingsHighContrast: Bool { PolaSettings.shared.highContrastMode }
+}
+
+struct PolaSettingsActionButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+    var disabled = false
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            .foregroundStyle(disabled ? Color.secondary : Paper.accentForeground(for: scheme))
+            .frame(minWidth: 62, minHeight: 28)
+            .padding(.horizontal, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(disabled ? Color.primary.opacity(0.06) : Paper.accent(for: scheme))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Paper.accentBorder(for: scheme), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+}
+
 /// Crisp Tesla-style blue dot + "必看/新" badge shown next to unread settings.
 /// Clicking the badge itself marks ONLY that individual item as seen.
 struct SettingsNewBadge: View {
@@ -696,6 +790,58 @@ struct GeneralTab: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("主题色")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 86), spacing: 7), count: 3),
+                              spacing: 7) {
+                        ForEach(AccentTheme.allCases) { theme in
+                            Button {
+                                settings.accentTheme = theme
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(theme.color(for: .light))
+                                        .frame(width: 16, height: 16)
+                                        .overlay {
+                                            Circle()
+                                                .strokeBorder(settings.accentTheme == theme ? Color.primary : .clear,
+                                                              lineWidth: 2)
+                                                .padding(-3)
+                                        }
+                                    Text(theme.displayName)
+                                        .font(.system(size: 11, weight: settings.accentTheme == theme ? .bold : .medium))
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                    if settings.accentTheme == theme {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 10, weight: .bold))
+                                    }
+                                }
+                                .foregroundStyle(settings.accentTheme == theme
+                                                 ? Paper.accentForeground(for: .light)
+                                                 : Color.primary)
+                                .padding(.horizontal, 8)
+                                .frame(height: 28)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(settings.accentTheme == theme
+                                              ? theme.color(for: .light)
+                                              : Color.primary.opacity(0.055))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(settings.accentTheme == theme
+                                                      ? theme.color(for: .light)
+                                                      : Color.primary.opacity(0.12),
+                                                      lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                Toggle("高对比度增强", isOn: $settings.highContrastMode)
                 Text("切换后立即作用于暗盒、侧边抽屉、悬浮预览与设置窗口。")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -780,36 +926,34 @@ struct GeneralTab: View {
             }
             Section("反馈") {
                 Toggle("触发时播放轻提示音", isOn: $settings.sound)
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("截图快门声")
-                        HStack {
-                            Picker("截图快门声", selection: $settings.shutterSoundStyle) {
-                                ForEach(ShutterSoundStyle.allCases) { Text($0.title).tag($0) }
-                            }
-                            .labelsHidden()
-                            Button("试听") { SoundEngine.shared.previewShutter() }
-                                .accessibilityLabel("试听快门")
-                                .disabled(!settings.sound || settings.shutterSoundStyle == .none)
-                        }
+                LabeledContent("截图快门声") {
+                    HStack(spacing: 8) {
+                        PolaSelectMenu(selection: $settings.shutterSoundStyle,
+                                       options: ShutterSoundStyle.allCases,
+                                       label: "截图快门声",
+                                       title: \.title)
+                        PolaSettingsActionButton(title: "试听", symbol: "speaker.wave.2",
+                                                action: { SoundEngine.shared.previewShutter() },
+                                                disabled: !settings.sound || settings.shutterSoundStyle == .none)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("复制内容声")
-                        HStack {
-                            Picker("复制内容声", selection: $settings.copySoundStyle) {
-                                ForEach(CopySoundStyle.allCases) { Text($0.title).tag($0) }
-                            }
-                            .labelsHidden()
-                            Button("试听") { SoundEngine.shared.previewCopy() }
-                                .accessibilityLabel("试听复制")
-                                .disabled(!settings.sound || settings.copySoundStyle == .none)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Picker("截屏出片动效", selection: $settings.screenshotAnimationStyle) {
-                    ForEach(ScreenshotAnimationStyle.allCases) { Text($0.title).tag($0) }
+                LabeledContent("复制内容声") {
+                    HStack(spacing: 8) {
+                        PolaSelectMenu(selection: $settings.copySoundStyle,
+                                       options: CopySoundStyle.allCases,
+                                       label: "复制内容声",
+                                       title: \.title)
+                        PolaSettingsActionButton(title: "试听", symbol: "speaker.wave.2",
+                                                action: { SoundEngine.shared.previewCopy() },
+                                                disabled: !settings.sound || settings.copySoundStyle == .none)
+                    }
+                }
+                LabeledContent("截屏出片动效") {
+                    PolaSelectMenu(selection: $settings.screenshotAnimationStyle,
+                                   options: ScreenshotAnimationStyle.allCases,
+                                   label: "截屏出片动效",
+                                   title: \.title,
+                                   minWidth: 190)
                 }
                 Text(ScreenshotAnimationStyle.detail)
                     .font(.caption).foregroundStyle(.secondary)
@@ -2680,8 +2824,12 @@ struct PrivacyTab: View {
                         Toggle("本机复制文字时提示", isOn: $settings.flashOnLocalText)
                         Toggle("本机截图或复制图片时提示", isOn: $settings.flashOnLocalImage)
                         Toggle("远端内容到达时提示", isOn: $settings.flashOnRemoteArrival)
-                        Picker("提示显示在", selection: $settings.feedbackScreenScope) {
-                            ForEach(FeedbackScreenScope.allCases) { Text($0.label).tag($0) }
+                        LabeledContent("提示显示在") {
+                            PolaSelectMenu(selection: $settings.feedbackScreenScope,
+                                           options: FeedbackScreenScope.allCases,
+                                           label: "提示显示在",
+                                           title: \.label,
+                                           minWidth: 170)
                         }
                     }
                 }
@@ -2964,8 +3112,12 @@ struct FeedbackModePicker: View {
     @ObservedObject var settings: PolaSettings
 
     var body: some View {
-        Picker("新内容到达提示", selection: $settings.syncFeedbackMode) {
-            ForEach(SyncFeedbackMode.allCases) { Text($0.label).tag($0) }
+        LabeledContent("新内容到达提示") {
+            PolaSelectMenu(selection: $settings.syncFeedbackMode,
+                           options: SyncFeedbackMode.allCases,
+                           label: "新内容到达提示",
+                           title: \.label,
+                           minWidth: 180)
         }
     }
 }
