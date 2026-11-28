@@ -112,12 +112,13 @@ namespace PolaClip
             stack.Children.Add(mt.SectionHeader("加入临时房间"));
             stack.Children.Add(mt.SubText("输入 6 位码或粘贴 polaclip://temp 链接。"));
             var inputHost = mt.RoundedInput(out input, "输入 6 位码或粘贴 polaclip://temp 链接", 36, true);
+            var joinInput = input;
             stack.Children.Add(inputHost);
             var buttons = new Grid { Margin = new Thickness(0, 8, 0, 0) };
             buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            buttons.Children.Add(mt.SecondaryButton("粘贴", delegate { if (Clipboard.ContainsText()) input.Text = Clipboard.GetText(); }, 32));
-            var join = mt.PrimaryButton("加入房间", delegate { JoinSmart(input.Text); }, 32);
+            buttons.Children.Add(mt.SecondaryButton("粘贴", delegate { if (Clipboard.ContainsText()) joinInput.Text = Clipboard.GetText(); }, 32));
+            var join = mt.PrimaryButton("加入房间", delegate { JoinSmart(joinInput.Text); }, 32);
             join.Margin = new Thickness(8, 0, 0, 0);
             Grid.SetColumn(join, 1);
             buttons.Children.Add(join);

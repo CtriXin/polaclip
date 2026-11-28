@@ -611,7 +611,7 @@ namespace PolaClip
             var shelfScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = shelves };
             Grid.SetRow(shelfScroll, 0);
             root.Children.Add(shelfScroll);
-            var sep = new Border { Height = 0.75, Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00)), Margin = new Thickness(8, 0) };
+            var sep = new Border { Height = 0.75, Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00)), Margin = new Thickness(8, 0, 8, 0) };
             Grid.SetRow(sep, 1);
             root.Children.Add(sep);
             var shot = new Grid { Height = 58, Margin = new Thickness(6, 0, 6, 4), Cursor = Cursors.Hand };
@@ -1141,25 +1141,25 @@ namespace PolaClip
             Color color = active ? theme.Brand : theme.Muted;
             if (glyph == "trash")
             {
-                var p = new Path { Data = Geometry.Parse("M3,5 L13,5 M6,5 L6,3 L10,3 L10,5 M4,6 L5,14 L11,14 L12,6 M7,8 L7,12 M9,8 L9,12"), Stroke = ModernTheme.B(color), StrokeThickness = 1.25, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                var p = new System.Windows.Shapes.Path { Data = Geometry.Parse("M3,5 L13,5 M6,5 L6,3 L10,3 L10,5 M4,6 L5,14 L11,14 L12,6 M7,8 L7,12 M9,8 L9,12"), Stroke = ModernTheme.B(color), StrokeThickness = 1.25, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
                 return CenterIcon(p);
             }
             if (glyph == "pin")
             {
-                var p = new Path { Data = Geometry.Parse("M6,2 L10,2 L10,6 L12,8 L9,8 L9,14 L7,14 L7,8 L4,8 L6,6 Z"), Fill = ModernTheme.B(color), RenderTransform = active ? new RotateTransform(0) : new RotateTransform(35, 8, 8) };
+                var p = new System.Windows.Shapes.Path { Data = Geometry.Parse("M6,2 L10,2 L10,6 L12,8 L9,8 L9,14 L7,14 L7,8 L4,8 L6,6 Z"), Fill = ModernTheme.B(color), RenderTransform = active ? new RotateTransform(0) : new RotateTransform(35, 8, 8) };
                 return CenterIcon(p);
             }
             if (glyph == "gear")
             {
-                var p = new Path { Data = Geometry.Parse("M8,2 L9,3.2 L11,3.1 L11.8,4.8 L13.4,5.5 L13,7.3 L14,8.7 L13,10.1 L13.4,11.9 L11.8,12.6 L11,14.3 L9,14.2 L8,15.4 L7,14.2 L5,14.3 L4.2,12.6 L2.6,11.9 L3,10.1 L2,8.7 L3,7.3 L2.6,5.5 L4.2,4.8 L5,3.1 L7,3.2 Z M8,6 A2,2 0 1 0 8,10 A2,2 0 1 0 8,6"), Fill = ModernTheme.B(color) };
+                var p = new System.Windows.Shapes.Path { Data = Geometry.Parse("M8,2 L9,3.2 L11,3.1 L11.8,4.8 L13.4,5.5 L13,7.3 L14,8.7 L13,10.1 L13.4,11.9 L11.8,12.6 L11,14.3 L9,14.2 L8,15.4 L7,14.2 L5,14.3 L4.2,12.6 L2.6,11.9 L3,10.1 L2,8.7 L3,7.3 L2.6,5.5 L4.2,4.8 L5,3.1 L7,3.2 Z M8,6 A2,2 0 1 0 8,10 A2,2 0 1 0 8,6"), Fill = ModernTheme.B(color) };
                 return CenterIcon(p);
             }
             if (glyph == "temp")
             {
-                var p = new Path { Data = Geometry.Parse("M5,7 A3,3 0 1 1 11,7 M3,13 C3.5,10.5 5,9.5 8,9.5 C11,9.5 12.5,10.5 13,13 M8,5 L8,9 M6,7 L8,9 L10,7"), Stroke = ModernTheme.B(color), StrokeThickness = 1.25, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                var p = new System.Windows.Shapes.Path { Data = Geometry.Parse("M5,7 A3,3 0 1 1 11,7 M3,13 C3.5,10.5 5,9.5 8,9.5 C11,9.5 12.5,10.5 13,13 M8,5 L8,9 M6,7 L8,9 L10,7"), Stroke = ModernTheme.B(color), StrokeThickness = 1.25, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
                 return CenterIcon(p);
             }
-            return CenterIcon(new Path { Data = Geometry.Parse("M3,8 L13,8"), Stroke = ModernTheme.B(color), StrokeThickness = 1.2 });
+            return CenterIcon(new System.Windows.Shapes.Path { Data = Geometry.Parse("M3,8 L13,8"), Stroke = ModernTheme.B(color), StrokeThickness = 1.2 });
         }
 
         FrameworkElement CenterIcon(FrameworkElement icon)
