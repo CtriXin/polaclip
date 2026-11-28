@@ -5,7 +5,9 @@
     "latestBuild": 25,
     "commit": "64bcaf0102aa7df2d68e01cc4c10eb9cf14005e6",
     "url": "/downloads/PolaClip-1.0.0.dmg",
-    "minOS": "14.0"
+    "minOS": "14.0",
+    "sha256": "e5fb8b972757c47ab93fc129b91afc3b7f415c4f840abb8f2e59c4daa5dbd48e",
+    "sizeBytes": 7778512
   },
   "releases": [
     {
