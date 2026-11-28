@@ -40,6 +40,24 @@ namespace PolaClip
         public int Count { get { return selected.Count; } }
         public IList<long> SelectedIds { get { return new List<long>(selected); } }
 
+        public void Toggle(IList<long> ids, long id)
+        {
+            if (ids == null || !ids.Contains(id)) return;
+            order.Clear(); order.AddRange(ids);
+            if (!selected.Add(id)) selected.Remove(id);
+            anchor = id;
+        }
+
+        public void SelectAll(IList<long> ids)
+        {
+            selected.Clear();
+            order.Clear();
+            if (ids == null) { anchor = 0; return; }
+            order.AddRange(ids);
+            for (int i = 0; i < order.Count; i++) selected.Add(order[i]);
+            anchor = order.Count == 0 ? 0 : order[0];
+        }
+
         public void Click(IList<long> ids, long id, bool ctrl, bool shift)
         {
             if (ids == null) return;

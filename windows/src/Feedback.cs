@@ -3,6 +3,22 @@ using System.Text;
 
 namespace PolaClip
 {
+    enum AccentTheme { LeicaOrange, CobaltBlue, ForestFilm, AmberGold, BurgundyRed, GraphiteInk }
+    static partial class Feedback
+    {
+        public static string AccentHex(AccentTheme value)
+        {
+            switch (value)
+            {
+                case AccentTheme.CobaltBlue: return "#2F7CF6";
+                case AccentTheme.ForestFilm: return "#1E9E63";
+                case AccentTheme.AmberGold: return "#D98218";
+                case AccentTheme.BurgundyRed: return "#C93852";
+                case AccentTheme.GraphiteInk: return "#3F4652";
+                default: return "#FF5A36";
+            }
+        }
+    }
     /// Privacy tiers for sync & capture feedback. Default is BreathOnly (restrained top-edge glow).
     enum SyncFeedbackMode
     {
@@ -16,7 +32,7 @@ namespace PolaClip
 
     /// Pure (UI-free) rules for what discreet feedback may say. Never receives clip content:
     /// capsules show a device name and a fixed phrase, never a thumbnail, excerpt or code.
-    static class Feedback
+    static partial class Feedback
     {
         public const string LocalCapsule = "已收入拍立贴";
         public const int LocalCapsuleMs = 1200;

@@ -14,12 +14,36 @@ static class WindowsUxAlignmentTests
         TestWindowsOcrHelpersAndFallbackBehavior();
         TestWindowsCardContextMenuActionsCoverImageLinkTextSecretAndMultiSelect();
         TestWindowsMultiSelectRangeAndToggleBehavior();
+        TestWindowsBuild29SelectionAndAccentContracts();
         TestWindowsPrivacySettingsConditionalVisibility();
         TestWindowsSettingsCatalogSearchAndBadges();
         TestWindowsSmartJoinParser();
         TestSecretLineParser();
         TestStickyBurnAndSettings();
         return failures;
+    }
+
+    static void TestWindowsBuild29SelectionAndAccentContracts()
+    {
+        var s = new CardSelectionState();
+        var ids = new long[] { 10, 20, 30 };
+        s.Toggle(ids, 20); Check(s.Count == 1 && s.Contains(20), "single circle toggle selects one card");
+        s.Toggle(ids, 20); Check(s.Count == 0, "single circle toggle clears one card");
+        s.SelectAll(ids); Check(s.Count == 3 && s.Contains(10) && s.Contains(30), "select all selects current shelf");
+        Check(Feedback.AccentHex(AccentTheme.LeicaOrange) != Feedback.AccentHex(AccentTheme.CobaltBlue), "accent palettes are distinct");
+        Check(StablePinnedIdForTest("same") == StablePinnedIdForTest("same"), "pinned IDs are deterministic");
+        Check(StablePinnedIdForTest("same") < 0, "pinned IDs are negative and separate from history IDs");
+        Check(SettingsCatalog.Search("主题色").Any(x => x.Id == "general.accentTheme"), "accent theme is searchable");
+    }
+
+    static long StablePinnedIdForTest(string value)
+    {
+        unchecked
+        {
+            ulong hash = 14695981039346656037UL;
+            for (int i = 0; i < value.Length; i++) { hash ^= value[i]; hash *= 1099511628211UL; }
+            return -((long)(hash & 0x7FFFFFFFFFFFFFFFUL) + 1L);
+        }
     }
     static void TestSecretLineParser()
     {

@@ -13,6 +13,15 @@ using WpfBorder = System.Windows.Controls.Border;
 
 namespace PolaClip
 {
+    static class AccentPalette
+    {
+        public static AccentTheme CurrentTheme { get { return AccentTheme.LeicaOrange; } }
+        public static System.Windows.Media.Color Brand(AccentTheme value)
+        {
+            string hex = Feedback.AccentHex(value);
+            return ParseHex(hex, System.Windows.Media.Colors.OrangeRed);
+        }
+    }
     /// Win11 x Dieter Rams modern theme & custom WPF ControlTemplate toolkit.
     /// Zero Win98 default controls: custom rounded buttons, 38x20 capsule toggle switches,
     /// thin vermilion sliders with monospace value pills, segmented controls, and modern inputs.

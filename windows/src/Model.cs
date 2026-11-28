@@ -30,7 +30,7 @@ namespace PolaClip
     sealed class ClipItem
     {
         static long counter;
-        public readonly long Id = System.Threading.Interlocked.Increment(ref counter);
+        public long Id = System.Threading.Interlocked.Increment(ref counter);
         public ClipKind Kind;
         public string Text = "";
         public byte[] Png;

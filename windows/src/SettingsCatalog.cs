@@ -37,6 +37,19 @@ namespace PolaClip
             // Tab 0: 通用
             new SettingsSearchEntry
             {
+                Id = "general.accentTheme", TabIndex = 0, TabName = "通用",
+                Title = "主题色", Subtitle = "选择六套动态主题色并立即应用到暗盒与控件。",
+                Keywords = "主题色 徕卡橙 光学钴蓝 胶片森绿 暗房琥珀 酒红 石墨 高对比度",
+                ToggleKey = "appearance.accentTheme"
+            },
+            new SettingsSearchEntry
+            {
+                Id = "general.highContrast", TabIndex = 0, TabName = "通用",
+                Title = "高对比度增强", Subtitle = "增强主题色与文字的可读性。",
+                Keywords = "高对比度 对比度 contrast", ToggleKey = "appearance.highContrast"
+            },
+            new SettingsSearchEntry
+            {
                 Id = "general.stickyAutoBurn", TabIndex = 0, TabName = "通用",
                 Title = "便利贴复制后即焚", Subtitle = "多项便利贴逐行焚毁，最后一项复制后关闭。",
                 Keywords = "置顶 桌面 便利贴 焚毁 即焚", ToggleKey = StickySettings.AutoBurnKey

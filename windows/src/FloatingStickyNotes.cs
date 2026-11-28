@@ -187,6 +187,7 @@ namespace PolaClip
             footer.Children.Add(status);
             Grid.SetRow(footer, 2);
             root.Children.Add(footer);
+            UpdateBurnLamp(lamp);
             UpdateStatus();
         }
 
@@ -272,6 +273,7 @@ namespace PolaClip
         {
             if (!CopyText(line.CopyValue)) return;
             var outcome = burn.OnCopied(AutoBurn, false);
+            UpdateBurnLampFromCopy();
             if (outcome == StickyBurnOutcome.Whole) BurnWhole();
             else if (outcome == StickyBurnOutcome.Line)
             {
@@ -280,6 +282,12 @@ namespace PolaClip
                 UpdateStatus();
                 AnimateBurn(row, row, delegate { rows.Children.Remove(row); animating = false; });
             }
+        }
+
+        void UpdateBurnLampFromCopy()
+        {
+            if (lampLabel == null) return;
+            lampLabel.Text = localAutoBurn && originalLineCount > 1 ? "● 逐行即焚 · 剩 " + burn.Remaining + " 项" : (localAutoBurn ? "● 逐行即焚" : (originalLineCount > 1 ? "○ 逐行即焚" : "○ 复制即焚"));
         }
 
         void CopyAll()

@@ -1191,6 +1191,7 @@ namespace PolaClip
                     var dt = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(p.CreatedAtUnix).ToLocalTime();
                     res.Add(new ClipItem
                     {
+                        Id = StablePinnedId(p.Id),
                         Kind = ClipKind.Text,
                         Text = p.Text,
                         IsLocal = true,
@@ -1219,6 +1220,17 @@ namespace PolaClip
                 filtered.Add(it);
             }
             return filtered;
+        }
+
+        internal static long StablePinnedId(string pinnedId)
+        {
+            unchecked
+            {
+                ulong hash = 14695981039346656037UL;
+                string value = pinnedId ?? "";
+                for (int i = 0; i < value.Length; i++) { hash ^= value[i]; hash *= 1099511628211UL; }
+                return -((long)(hash & 0x7FFFFFFFFFFFFFFFUL) + 1L);
+            }
         }
 
         void DetachScroller()

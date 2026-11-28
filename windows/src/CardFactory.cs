@@ -25,6 +25,7 @@ namespace PolaClip
         public static Theme Current()
         {
             bool dark = SystemIsDark();
+            Color brand = AccentPalette.Brand(AccentPalette.CurrentTheme);
             return dark
                 ? new Theme
                 {
@@ -39,7 +40,7 @@ namespace PolaClip
                     Rule = Color.FromArgb(0x26, 0xE6, 0xDF, 0xD2),
                     MarginRule = Color.FromArgb(0x45, 0xFF, 0x5A, 0x36),
                     Table = Color.FromRgb(0x18, 0x1A, 0x20),
-                    Brand = Color.FromRgb(0xFF, 0x5A, 0x36)
+                    Brand = brand
                 }
                 : new Theme
                 {
@@ -54,7 +55,7 @@ namespace PolaClip
                     Rule = Color.FromRgb(0xE8, 0xDF, 0xD0),
                     MarginRule = Color.FromArgb(0x55, 0xEB, 0x4D, 0x38),
                     Table = Color.FromRgb(0xEC, 0xEC, 0xEB),
-                    Brand = Color.FromRgb(0xFF, 0x5A, 0x36)
+                    Brand = brand
                 };
         }
     }

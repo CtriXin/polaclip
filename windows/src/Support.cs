@@ -89,6 +89,12 @@ namespace PolaClip
             store.SetString(key, value);
         }
 
+        public static bool HighContrast
+        {
+            get { return Get("appearance.highContrast", false); }
+            set { Set("appearance.highContrast", value); }
+        }
+
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
         public static bool OpensAtLogin
