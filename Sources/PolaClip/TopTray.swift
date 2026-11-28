@@ -21,29 +21,31 @@ struct TopBarHoverTooltipPreferenceKey: PreferenceKey {
 private struct TopBarHoverTooltipModifier: ViewModifier {
     let title: String
     let detail: String
-    @State private var hovering = false
+    @State private var visible = false
     @State private var showTask: Task<Void, Never>?
     private let id = UUID()
 
     func body(content: Content) -> some View {
         content
             .onHover { isHovering in
-                hovering = isHovering
                 showTask?.cancel()
                 if isHovering {
+                    visible = false
                     showTask = Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 1_200_000_000)
                         guard !Task.isCancelled else { return }
-                        hovering = true
+                        withAnimation(.easeOut(duration: 0.14)) { visible = true }
                     }
+                } else {
+                    visible = false
                 }
             }
             .simultaneousGesture(TapGesture().onEnded {
-                hovering = false
                 showTask?.cancel()
+                visible = false
             })
             .anchorPreference(key: TopBarHoverTooltipPreferenceKey.self, value: .bounds) { anchor in
-                hovering ? [TopBarHoverTooltipEntry(id: id, title: title, detail: detail, anchor: anchor)] : []
+                visible ? [TopBarHoverTooltipEntry(id: id, title: title, detail: detail, anchor: anchor)] : []
             }
             .onDisappear { showTask?.cancel() }
     }
