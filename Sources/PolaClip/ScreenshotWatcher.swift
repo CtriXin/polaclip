@@ -106,8 +106,8 @@ final class ScreenshotWatcher {
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.scan() }
         pending = work
-        // macOS writes a hidden temp file and renames it; give it a moment.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+        // macOS writes a hidden temp file and renames it; scan quickly and rely on watchIncomplete retries if still flushing.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02, execute: work)
     }
 
     private func scan() {

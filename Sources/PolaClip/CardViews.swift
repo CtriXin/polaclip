@@ -915,10 +915,12 @@ struct PeeledCardShape: Shape {
 struct PeelFlap: View {
     var peel: CGFloat
     var lifted: Bool
+    @ObservedObject private var settings = PolaSettings.shared
 
     var body: some View {
+        let stops = settings.accentTheme.shutterGradientColors
         FlapTriangle(peel: peel)
-            .fill(LinearGradient(colors: [Paper.vermilion, Color(red: 0.86, green: 0.27, blue: 0.16)],
+            .fill(LinearGradient(colors: [Color(nsColor: stops[1]), Color(nsColor: stops[2])],
                                  startPoint: .topLeading, endPoint: .bottomTrailing))
             .overlay(FoldCrease(peel: peel).stroke(Color.white.opacity(0.55), lineWidth: 0.6))
             .shadow(color: .black.opacity(lifted ? 0.28 : 0.12), radius: lifted ? 2.5 : 0.8, x: -0.5, y: lifted ? -1 : 0)

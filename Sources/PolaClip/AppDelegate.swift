@@ -267,7 +267,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 dot = existing
             } else {
                 let d = CALayer()
-                d.backgroundColor = Paper.accentNS.cgColor
                 d.cornerRadius = 3.25
                 d.borderWidth = 0.85
                 d.borderColor = NSColor.white.withAlphaComponent(0.92).cgColor
@@ -279,6 +278,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 statusUpdateBadgeLayer = d
                 dot = d
             }
+            dot.backgroundColor = Paper.accentNS.cgColor
             let b = button.bounds
             dot.frame = CGRect(x: max(0, b.width - 8.5), y: max(0, b.height - 8.5), width: 6.5, height: 6.5)
             dot.isHidden = false

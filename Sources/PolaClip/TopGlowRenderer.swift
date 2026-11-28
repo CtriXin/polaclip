@@ -6,8 +6,12 @@ enum TopGlowRenderer {
     /// Luminous cyan-white core and its bloom, for the hover dwell.
     static let traceCore = NSColor(srgbRed: 0.90, green: 0.98, blue: 1.0, alpha: 1)
     static let traceBloom = NSColor(srgbRed: 0.42, green: 0.84, blue: 1.0, alpha: 1)
-    /// Warm halo around the vermilion capture pulse.
-    static let pulseHalo = NSColor.shutterVermilion.blended(withFraction: 0.35, of: .filmAmber) ?? .shutterVermilion
+    /// Live capture-pulse accent and bright halo following the active AccentTheme.
+    static var pulseAccent: NSColor { Paper.accentNS }
+    static var pulseHalo: NSColor {
+        let base = Paper.accentNS
+        return base.blended(withFraction: 0.35, of: .white) ?? base
+    }
 
     /// Hover dwell: both halves trace outward from the bottom centre (bar:
     /// grows from its centre) to `progress` (0.08 → 1).
@@ -34,16 +38,18 @@ enum TopGlowRenderer {
     /// warm halo at `level` (0…1).
     static func drawPulse(_ ctx: CGContext, _ g: TopGlowGeometry, level: CGFloat) {
         guard level > 0.01 else { return }
+        let core = pulseAccent
+        let halo = pulseHalo
         if g.shape == .notch {
-            drawTaperedNotch(ctx, g, maxLength: nil, core: .shutterVermilion, bloom: pulseHalo, alpha: level)
+            drawTaperedNotch(ctx, g, maxLength: nil, core: core, bloom: halo, alpha: level)
         } else if let h = TopGlowPath.halves(for: g) {
             for half in [h.left, h.right] {
                 stroke(ctx, half, dash: nil, total: h.halfLength, lineWidth: g.lineWidth,
-                       core: .shutterVermilion, bloom: pulseHalo, alpha: level)
+                       core: core, bloom: halo, alpha: level)
             }
         } else {
             fillBar(ctx, TopGlowPath.barPath(g.rect), lineWidth: g.lineWidth,
-                    core: .shutterVermilion, bloom: pulseHalo, alpha: level)
+                    core: core, bloom: halo, alpha: level)
         }
     }
 

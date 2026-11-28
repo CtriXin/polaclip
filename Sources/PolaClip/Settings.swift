@@ -97,7 +97,7 @@ enum ScreenshotAnimationStyle: String, CaseIterable, Identifiable {
         }
     }
 
-    static let detail = "未锁钉时：灵动岛收片或快门拍照动效均会显示当前屏幕的真实暗盒比例；暗盒已锁钉展开时，动效仍覆盖在真实暗盒的原位。"
+    static let detail = "未锁钉时：「灵动岛收片」会自动识别鼠标所在屏幕——有刘海或灵动岛时沿两侧展开，普通显示器则收紧为顶部精致小长条；「快门拍照动效」按真实暗盒比例覆盖原位。"
 }
 
 /// Every user preference, in the PolaClip preferences domain only.

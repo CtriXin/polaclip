@@ -992,15 +992,17 @@ final class DrawerController {
                     guard let self else { return }
                     self.restorePinnedTray(pinnedFrame)
                     if let png, !png.isEmpty {
+                        let me = ClipSender(name: self.sync.deviceName, id: self.sync.deviceID, platform: "macos")
+                        if let item = self.store.addImage(data: png, sender: me, isRemote: false) {
+                            // Fire shutter sound + flash animation immediately on crosshair release,
+                            // before synchronous pasteboard / outbound sync IPC.
+                            self.screenshotEnteredStore(item)
+                        }
                         let pb = AppIdentity.pasteboard
                         pb.clearContents()
                         pb.setData(png, forType: .png)
                         if pb === AppIdentity.pasteboard {
                             ClipboardWatcher.ownChangeCount = pb.changeCount
-                        }
-                        let me = ClipSender(name: self.sync.deviceName, id: self.sync.deviceID, platform: "macos")
-                        if let item = self.store.addImage(data: png, sender: me, isRemote: false) {
-                            self.screenshotEnteredStore(item)
                         }
                         if self.sync.isEnabled && self.settings.outboundSyncEnabled && self.sync.syncImages {
                             self.sync.pushImage(png)

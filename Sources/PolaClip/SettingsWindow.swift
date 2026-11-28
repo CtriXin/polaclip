@@ -400,65 +400,110 @@ struct SettingsView: View {
     }
 }
 
+private final class PolaPassthroughAnchorView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+@MainActor
+private final class PolaMenuAnchorBox: NSObject {
+    weak var view: NSView?
+    private var handlers: [() -> Void] = []
+
+    func present(titles: [String], selectedIndex: Int?, minWidth: CGFloat, onSelect: @escaping (Int) -> Void) {
+        guard let anchor = view else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.minimumWidth = max(minWidth, anchor.bounds.width)
+        handlers = []
+        for (idx, itemTitle) in titles.enumerated() {
+            let item = NSMenuItem(title: itemTitle, action: #selector(handlePick(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = idx
+            item.state = (idx == selectedIndex) ? .on : .off
+            handlers.append { onSelect(idx) }
+            menu.addItem(item)
+        }
+        let origin = NSPoint(x: 0, y: anchor.isFlipped ? anchor.bounds.height + 4 : -4)
+        menu.popUp(positioning: nil, at: origin, in: anchor)
+    }
+
+    @objc private func handlePick(_ sender: NSMenuItem) {
+        let idx = sender.tag
+        guard idx >= 0, idx < handlers.count else { return }
+        handlers[idx]()
+    }
+}
+
+private struct PolaMenuAnchorRepresentable: NSViewRepresentable {
+    let box: PolaMenuAnchorBox
+    func makeNSView(context: Context) -> NSView {
+        let v = PolaPassthroughAnchorView(frame: .zero)
+        box.view = v
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {
+        box.view = nsView
+    }
+}
+
 struct PolaSelectMenu<Option: Identifiable & Hashable>: View {
     @Binding var selection: Option
     let options: [Option]
     let label: String
     let title: (Option) -> String
-    var minWidth: CGFloat = 136
+    var minWidth: CGFloat = 152
 
+    @ObservedObject private var settings = PolaSettings.shared
     @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
+    @State private var anchorBox = PolaMenuAnchorBox()
 
     var body: some View {
-        Menu {
-            ForEach(options) { option in
-                Button {
-                    selection = option
-                } label: {
-                    HStack {
-                        Text(title(option))
-                        Spacer(minLength: 18)
-                        if option == selection {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .bold))
-                        }
-                    }
-                }
+        let accent = settings.accentTheme.color(for: scheme)
+        let highContrast = settings.highContrastMode
+        Button {
+            let titles = options.map(title)
+            let selectedIndex = options.firstIndex(of: selection)
+            anchorBox.present(titles: titles, selectedIndex: selectedIndex, minWidth: minWidth) { idx in
+                guard idx >= 0, idx < options.count else { return }
+                selection = options[idx]
             }
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 Text(title(selection))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(scheme == .dark ? Color.white.opacity(0.96) : Paper.inkLight)
                     .lineLimit(1)
-                Spacer(minLength: 4)
+                Spacer(minLength: 6)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Color.primary.opacity(0.72))
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(hovering ? accent : Color.secondary.opacity(0.85))
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 10)
             .frame(minWidth: minWidth, minHeight: 28, maxHeight: 28, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(scheme == .dark
                           ? Color(.sRGB, red: 0x26 / 255, green: 0x28 / 255, blue: 0x2F / 255)
                           : .white)
+                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.22 : 0.05), radius: 1.5, y: 0.75)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Paper.accentBorder(for: scheme).opacity(
-                        settingsHighContrast ? 1 : (hovering ? 1 : 0.62)), lineWidth: 1)
+                    .strokeBorder(
+                        hovering || highContrast
+                            ? accent.opacity(highContrast ? 0.95 : 0.78)
+                            : Color.primary.opacity(scheme == .dark ? 0.16 : 0.14),
+                        lineWidth: highContrast ? 1.25 : 1
+                    )
             )
             .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
-        .menuStyle(.borderlessButton)
         .buttonStyle(.plain)
+        .background(PolaMenuAnchorRepresentable(box: anchorBox))
         .onHover { hovering = $0 }
         .accessibilityLabel(label)
     }
-
-    private var settingsHighContrast: Bool { PolaSettings.shared.highContrastMode }
 }
 
 struct PolaSettingsActionButton: View {
@@ -467,9 +512,11 @@ struct PolaSettingsActionButton: View {
     let action: () -> Void
     var disabled = false
 
+    @ObservedObject private var settings = PolaSettings.shared
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let accent = settings.accentTheme.color(for: scheme)
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
@@ -477,16 +524,16 @@ struct PolaSettingsActionButton: View {
                 Text(title)
                     .font(.system(size: 11.5, weight: .semibold))
             }
-            .foregroundStyle(disabled ? Color.secondary : Paper.accentForeground(for: scheme))
+            .foregroundStyle(disabled ? Color.secondary : settings.accentTheme.onAccentForeground(for: scheme))
             .frame(minWidth: 62, minHeight: 28)
             .padding(.horizontal, 8)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(disabled ? Color.primary.opacity(0.06) : Paper.accent(for: scheme))
+                    .fill(disabled ? Color.primary.opacity(0.06) : accent)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Paper.accentBorder(for: scheme), lineWidth: 1)
+                    .strokeBorder(disabled ? Color.primary.opacity(0.12) : accent.opacity(scheme == .dark ? 0.55 : 0.42), lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -774,6 +821,7 @@ struct GeneralTab: View {
     @ObservedObject var settings: PolaSettings
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var store = ClipStore.shared
+    @Environment(\.colorScheme) private var scheme
     var onRerunOnboarding: () -> Void
     var onShortcutChanged: () -> Void
     @State private var copiedVersion = false
@@ -796,44 +844,41 @@ struct GeneralTab: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 86), spacing: 7), count: 3),
                               spacing: 7) {
                         ForEach(AccentTheme.allCases) { theme in
+                            let selected = settings.accentTheme == theme
+                            let swatchColor = theme.color(for: scheme)
+                            let fgColor = theme.onAccentForeground(for: scheme)
                             Button {
                                 settings.accentTheme = theme
                             } label: {
                                 HStack(spacing: 6) {
                                     Circle()
-                                        .fill(theme.color(for: .light))
-                                        .frame(width: 16, height: 16)
+                                        .fill(swatchColor)
+                                        .frame(width: 14, height: 14)
                                         .overlay {
                                             Circle()
-                                                .strokeBorder(settings.accentTheme == theme ? Color.primary : .clear,
-                                                              lineWidth: 2)
-                                                .padding(-3)
+                                                .strokeBorder(selected ? fgColor.opacity(0.88) : Color.primary.opacity(0.14),
+                                                              lineWidth: selected ? 1.8 : 0.8)
+                                                .padding(selected ? -2.2 : 0)
                                         }
                                     Text(theme.displayName)
-                                        .font(.system(size: 11, weight: settings.accentTheme == theme ? .bold : .medium))
+                                        .font(.system(size: 11.2, weight: selected ? .bold : .medium))
                                         .lineLimit(1)
                                     Spacer(minLength: 0)
-                                    if settings.accentTheme == theme {
+                                    if selected {
                                         Image(systemName: "checkmark")
                                             .font(.system(size: 10, weight: .bold))
                                     }
                                 }
-                                .foregroundStyle(settings.accentTheme == theme
-                                                 ? Paper.accentForeground(for: .light)
-                                                 : Color.primary)
-                                .padding(.horizontal, 8)
-                                .frame(height: 28)
+                                .foregroundStyle(selected ? fgColor : Color.primary)
+                                .padding(.horizontal, 9)
+                                .frame(height: 29)
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(settings.accentTheme == theme
-                                              ? theme.color(for: .light)
-                                              : Color.primary.opacity(0.055))
+                                        .fill(selected ? swatchColor : Color.primary.opacity(0.055))
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(settings.accentTheme == theme
-                                                      ? theme.color(for: .light)
-                                                      : Color.primary.opacity(0.12),
+                                        .strokeBorder(selected ? swatchColor : Color.primary.opacity(0.12),
                                                       lineWidth: 1)
                                 )
                             }
@@ -931,7 +976,8 @@ struct GeneralTab: View {
                         PolaSelectMenu(selection: $settings.shutterSoundStyle,
                                        options: ShutterSoundStyle.allCases,
                                        label: "截图快门声",
-                                       title: \.title)
+                                       title: \.title,
+                                       minWidth: 168)
                         PolaSettingsActionButton(title: "试听", symbol: "speaker.wave.2",
                                                 action: { SoundEngine.shared.previewShutter() },
                                                 disabled: !settings.sound || settings.shutterSoundStyle == .none)
@@ -942,7 +988,8 @@ struct GeneralTab: View {
                         PolaSelectMenu(selection: $settings.copySoundStyle,
                                        options: CopySoundStyle.allCases,
                                        label: "复制内容声",
-                                       title: \.title)
+                                       title: \.title,
+                                       minWidth: 168)
                         PolaSettingsActionButton(title: "试听", symbol: "speaker.wave.2",
                                                 action: { SoundEngine.shared.previewCopy() },
                                                 disabled: !settings.sound || settings.copySoundStyle == .none)
@@ -953,7 +1000,7 @@ struct GeneralTab: View {
                                    options: ScreenshotAnimationStyle.allCases,
                                    label: "截屏出片动效",
                                    title: \.title,
-                                   minWidth: 190)
+                                   minWidth: 238)
                 }
                 Text(ScreenshotAnimationStyle.detail)
                     .font(.caption).foregroundStyle(.secondary)
@@ -995,6 +1042,7 @@ struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
+        .id(settings.accentTheme)
     }
 }
 
@@ -2802,6 +2850,7 @@ struct PinboardTab: View {
             PinboardSettingsSection(pinboard: .shared, settings: settings, sync: sync)
         }
         .formStyle(.grouped)
+        .id(settings.accentTheme)
     }
 }
 
@@ -2829,7 +2878,7 @@ struct PrivacyTab: View {
                                            options: FeedbackScreenScope.allCases,
                                            label: "提示显示在",
                                            title: \.label,
-                                           minWidth: 170)
+                                           minWidth: 238)
                         }
                     }
                 }
@@ -3117,7 +3166,7 @@ struct FeedbackModePicker: View {
                            options: SyncFeedbackMode.allCases,
                            label: "新内容到达提示",
                            title: \.label,
-                           minWidth: 180)
+                           minWidth: 238)
         }
     }
 }

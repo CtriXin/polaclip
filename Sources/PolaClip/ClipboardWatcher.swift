@@ -79,7 +79,7 @@ final class ClipboardWatcher {
     func start() {
         stop()
         lastCount = AppIdentity.pasteboard.changeCount
-        let t = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 0.06, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
         }
         RunLoop.main.add(t, forMode: .common)

@@ -97,7 +97,8 @@ struct MiniMonitorView: View {
     // MARK: Drawing
 
     private func draw(_ g: inout GraphicsContext, phase: Double) {
-        let accent = Color(nsColor: EdgeHandleView.adjustAccent)
+        let baseNS = settings.accentTheme.nsColor()
+        let accent = Color(nsColor: baseNS)
         let s = screenRect
         // Bezel and stand.
         g.fill(Path(roundedRect: CGRect(x: 0, y: 0, width: width, height: height - 12), cornerRadius: 14),
@@ -151,7 +152,7 @@ struct MiniMonitorView: View {
 
         // The live trigger, to scale.
         let pulse = 0.5 + 0.5 * sin(phase * 2 * .pi)
-        let dotColor = Color(nsColor: NSColor.shutterVermilion.blended(withFraction: pulse * 0.6, of: .filmAmber) ?? .shutterVermilion)
+        let dotColor = Color(nsColor: baseNS.blended(withFraction: pulse * 0.35, of: .white) ?? baseNS)
         if isTop {
             let b = topBar
             var hit = CGRect(x: b.minX, y: s.minY, width: b.width, height: max(10, CGFloat(settings.topConfig.hitHeight) * scale + 8))
@@ -287,7 +288,7 @@ struct MiniMonitorView: View {
             corner.addLine(to: CGPoint(x: c.maxX, y: c.maxY))
             corner.addLine(to: CGPoint(x: c.maxX, y: c.maxY - k))
             corner.closeSubpath()
-            g.fill(corner, with: .color(Paper.vermilion))
+            g.fill(corner, with: .color(settings.accentTheme.color(for: .light)))
             x += cw + gap
         }
         let label = Text("暗盒 \(Int((settings.trayWidthRatio * 100).rounded()))% · \(settings.cardSize.title)卡")

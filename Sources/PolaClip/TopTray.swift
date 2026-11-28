@@ -372,7 +372,8 @@ struct TopTrayView: View {
         withTransaction(reset) {
             flyingCue = cue
             filmLanded = false
-            filmVisible = cue != nil
+            // Beat 1: Flash fires immediately at 0ms while photo stays hidden
+            filmVisible = false
             shutterFlashing = cue != nil
         }
         guard let cue else { return }
@@ -381,13 +382,17 @@ struct TopTrayView: View {
             model.stripScroller.scroll(to: 0, duration: 0.30)
         }
         do {
-            try await Task.sleep(for: .milliseconds(30))
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) { filmLanded = true }
-            try await Task.sleep(for: .milliseconds(120))
+            // Beat 2: Photo develops cleanly as flash peaks
+            try await Task.sleep(for: .milliseconds(100))
+            withAnimation(.easeOut(duration: 0.10)) { filmVisible = true }
+            try await Task.sleep(for: .milliseconds(35))
             shutterFlashing = false
-            try await Task.sleep(for: .milliseconds(210))
-            withAnimation(.easeOut(duration: 0.04)) { filmVisible = false }
-            try await Task.sleep(for: .milliseconds(40))
+            // Beat 3: Shrink large -> small straight into the center gray lens circle
+            try await Task.sleep(for: .milliseconds(65))
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { filmLanded = true }
+            try await Task.sleep(for: .milliseconds(280))
+            withAnimation(.easeOut(duration: 0.06)) { filmVisible = false }
+            try await Task.sleep(for: .milliseconds(60))
             flyingCue = nil
             if model.lensEjectCue?.id == cue.id { model.lensEjectCue = nil }
         } catch { /* The next cue resets every phase before starting. */ }
@@ -912,11 +917,11 @@ final class TopHandleView: NSView {
             accent.withAlphaComponent(0.55).setStroke()
             outline.stroke()
 
-            // Breathing red/orange viewfinder dot under the bar's centre.
+            // Breathing viewfinder dot under the bar's centre in the active theme colour.
             let pulse = 0.5 + 0.5 * sin(phase)
             let d: CGFloat = 5 + 2 * pulse
             let c = CGPoint(x: bar.midX, y: bounds.maxY - 14)
-            let color = Paper.accentNS.blended(withFraction: pulse * 0.6, of: .filmAmber) ?? Paper.accentNS
+            let color = accent.blended(withFraction: pulse * 0.35, of: .white) ?? accent
             ctx?.saveGState()
             ctx?.setShadow(offset: .zero, blur: 5 + 5 * pulse, color: color.withAlphaComponent(0.9).cgColor)
             color.setFill()
@@ -1189,7 +1194,7 @@ struct PolaroidShutterButton: View {
                     Circle()
                         .fill(
                             RadialGradient(
-                                colors: [Color(red: 1.0, green: 0.48, blue: 0.35), Paper.vermilion, Color(red: 0.85, green: 0.25, blue: 0.12)],
+                                colors: PolaSettings.shared.accentTheme.shutterGradientColors.map(Color.init(nsColor:)),
                                 center: .topLeading, startRadius: 2, endRadius: 20
                             )
                         )

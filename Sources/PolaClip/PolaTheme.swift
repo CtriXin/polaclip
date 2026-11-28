@@ -2,11 +2,23 @@ import SwiftUI
 
 // MARK: - One accent everywhere
 
+private struct ReactivePolaTint: ViewModifier {
+    @ObservedObject private var settings = PolaSettings.shared
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let accent = settings.accentTheme.color(for: scheme)
+        content
+            .tint(accent)
+            .accentColor(accent)
+    }
+}
+
 extension View {
     /// Tints every control under this view (Toggle switches, sliders,
-    /// pickers, prominent / bordered buttons, links, focus) with the PolaClip
-    /// vermilion #FF5A36 instead of the system accent blue.
+    /// pickers, prominent / bordered buttons, links, focus) with the active
+    /// PolaClip AccentTheme dynamically.
     func polaTint() -> some View {
-        tint(Paper.accent)
+        modifier(ReactivePolaTint())
     }
 }

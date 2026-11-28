@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import QuartzCore
 
 /// Draws one handle: the near-invisible daily bar with its breathing
@@ -27,9 +28,8 @@ final class EdgeHandleView: NSView {
     override var isFlipped: Bool { false }
     override var isOpaque: Bool { false }
 
-    /// The one adjust-mode / light-trail colour: PolaClip vermilion #FF5A36,
-    /// same as the accent everywhere else (was system blue).
-    static let adjustAccent = Paper.accentNS
+    /// The live adjust-mode / light-trail colour, synced with the active AccentTheme.
+    static var adjustAccent: NSColor { Paper.accentNS }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let zone, let window else { return }
@@ -233,6 +233,7 @@ final class EdgeTriggerController {
     private var pollTimer: Timer?
     private var breathTimer: Timer?
     private var absorbTimer: Timer?
+    private var themeCancellable: AnyCancellable?
     private var dragPBCountAtPress: Int?
     private var lastDragPeek: TimeInterval = 0
     private var buttonsWereDown = false
@@ -243,6 +244,18 @@ final class EdgeTriggerController {
 
     init(settings: PolaSettings) {
         self.settings = settings
+        self.themeCancellable = settings.$accentTheme
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.refreshAppearance()
+            }
+    }
+
+    /// Repaints live edge / top handle panels immediately (e.g. after AccentTheme changes).
+    func refreshAppearance() {
+        for p in panels { p.handleView.needsDisplay = true }
+        for p in topPanels { p.handleView.needsDisplay = true }
     }
 
     var zones: [EdgeZone] { trigger.zones }
