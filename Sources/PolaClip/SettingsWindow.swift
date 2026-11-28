@@ -2008,7 +2008,7 @@ struct SyncTab: View {
                 .padding(.vertical, 4)
             }
         } header: {
-            Text("🤝 临时互联（临时会话邀请）")
+            Label("临时互联（临时会话邀请）", systemImage: "person.2.wave.2.fill")
         }
     }
 

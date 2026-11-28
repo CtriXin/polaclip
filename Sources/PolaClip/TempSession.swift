@@ -457,80 +457,482 @@ final class TempSessionManager: ObservableObject {
     }
 }
 
-struct TempSessionPopover: View {
+/// Unified monochrome SF Symbol top-bar button (matches trash / checkmark / pin / gearshape),
+/// morphing into a high-contrast emerald pill while an ephemeral session is active.
+struct TempSessionHeaderButton: View {
     @ObservedObject var manager = TempSessionManager.shared
-    @State private var codeInput = ""
-    @State private var linkInput = ""
+    @State private var showPopover = false
+    var iconSize: CGFloat = 12.5
+
+    var body: some View {
+        Button {
+            showPopover.toggle()
+        } label: {
+            if manager.isActive {
+                HStack(spacing: 4) {
+                    Image(systemName: "person.2.wave.2.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("\(TempCrypto.formatCode(manager.code)) · \(max(1, manager.members.count))人")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                }
+                .foregroundStyle(Color(red: 0.08, green: 0.56, blue: 0.30))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.green.opacity(0.14)))
+                .overlay(Capsule().strokeBorder(Color.green.opacity(0.38), lineWidth: 0.9))
+            } else {
+                Image(systemName: "person.2.wave.2")
+                    .font(.system(size: iconSize, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showPopover, arrowEdge: .bottom) {
+            TempSessionPopover()
+        }
+        .help(manager.isActive ? "临时互联进行中（\(TempCrypto.formatCode(manager.code))）" : "临时互联（临时会话房间）")
+    }
+}
+
+struct TempSessionPopover: View {
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject var manager = TempSessionManager.shared
+    @State private var joinInput = ""
     @State private var ttl = 1800
+    @State private var copiedFeedback: String?
+
+    private var surfaceBg: Color {
+        scheme == .dark ? Color(red: 0x19 / 255, green: 0x1A / 255, blue: 0x1E / 255)
+                        : Color(red: 0xFA / 255, green: 0xF8 / 255, blue: 0xF4 / 255)
+    }
+
+    private var cardBg: Color {
+        scheme == .dark ? Color(red: 0x24 / 255, green: 0x26 / 255, blue: 0x2C / 255)
+                        : Color.white
+    }
+
+    private var fieldBg: Color {
+        scheme == .dark ? Color(red: 0x14 / 255, green: 0x15 / 255, blue: 0x18 / 255)
+                        : Color.white
+    }
+
+    private var ink: Color {
+        scheme == .dark ? Color(red: 0.96, green: 0.95, blue: 0.93)
+                        : Color(red: 0.10, green: 0.10, blue: 0.09)
+    }
+
+    private var muted: Color {
+        scheme == .dark ? Color(red: 0.72, green: 0.70, blue: 0.67)
+                        : Color(red: 0.36, green: 0.34, blue: 0.32)
+    }
+
+    private var borderStrong: Color {
+        scheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.16)
+    }
+
+    private var borderSubtle: Color {
+        scheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.10)
+    }
+
+    private var secondaryActionBg: Color {
+        scheme == .dark ? Color(red: 0xF2 / 255, green: 0xEE / 255, blue: 0xE6 / 255)
+                        : Color(red: 0x1C / 255, green: 0x1B / 255, blue: 0x19 / 255)
+    }
+
+    private var secondaryActionFg: Color {
+        scheme == .dark ? Color(red: 0.11, green: 0.11, blue: 0.10)
+                        : Color.white
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("🤝 临时互联").font(.headline)
+            // Header
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(manager.isActive ? Color.green.opacity(0.16) : Paper.accent.opacity(0.14))
+                        .frame(width: 26, height: 26)
+                    Image(systemName: "person.2.wave.2.fill")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(manager.isActive ? Color(red: 0.10, green: 0.64, blue: 0.34) : Paper.accent)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("临时互联")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(ink)
+                    Text("纯内存 E2EE · 不影响永久同步组")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(muted)
+                }
+                Spacer()
+                if manager.isActive, let exp = manager.expiresAt {
+                    TimelineView(.periodic(from: .now, by: 15)) { ctx in
+                        let mins = max(1, Int(ceil(exp.timeIntervalSince(ctx.date) / 60)))
+                        Text("\(mins)m")
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color(red: 0.08, green: 0.56, blue: 0.30))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.green.opacity(0.14)))
+                            .overlay(Capsule().strokeBorder(Color.green.opacity(0.32), lineWidth: 0.8))
+                    }
+                }
+            }
+
             if manager.isActive {
-                HStack(alignment: .center, spacing: 8) {
-                    Text(TempCrypto.formatCode(manager.code))
-                        .font(.system(.title, design: .monospaced)).bold()
+                activeSessionBody
+            } else {
+                idleSessionBody
+            }
+
+            if let feedback = copiedFeedback {
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                    Text(feedback)
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(Color(red: 0.08, green: 0.56, blue: 0.30))
+            } else if let error = manager.lastError {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                    Text(error)
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(Color(red: 0.85, green: 0.18, blue: 0.16))
+            }
+        }
+        .padding(14)
+        .frame(width: 304)
+        .background(surfaceBg)
+    }
+
+    private var idleSessionBody: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            // Card 1: Create ephemeral room
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Text("有效期")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(muted)
                     Spacer()
-                    Button("复制码") {
+                    HStack(spacing: 3) {
+                        durationPill("30 分钟", value: 1800)
+                        durationPill("2 小时", value: 7200)
+                    }
+                    .padding(2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(scheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.06))
+                    )
+                }
+
+                Button {
+                    manager.createSession(ttlSeconds: ttl)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 12.5, weight: .bold))
+                        Text(manager.isConnecting ? "正在创建房间…" : "发起临时房间")
+                            .font(.system(size: 13, weight: .bold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(Paper.accent)
+                    )
+                    .shadow(color: Paper.accent.opacity(0.28), radius: 6, y: 2)
+                }
+                .buttonStyle(.plain)
+                .disabled(manager.isConnecting)
+            }
+            .padding(11)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(borderSubtle, lineWidth: 1))
+
+            // Divider with label
+            HStack(spacing: 8) {
+                Rectangle().fill(borderSubtle).frame(height: 1)
+                Text("或加入他人房间")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(muted)
+                Rectangle().fill(borderSubtle).frame(height: 1)
+            }
+
+            // Card 2: Smart Join (6-char code OR polaclip://temp link in one crisp input)
+            VStack(alignment: .leading, spacing: 8) {
+                TextField(
+                    "",
+                    text: $joinInput,
+                    prompt: Text("输入 6 位码（如 K7P-4M9）或粘贴链接")
+                        .foregroundStyle(muted.opacity(0.75))
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fieldBg))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(borderStrong, lineWidth: 1))
+                .onSubmit { joinSmart() }
+
+                HStack(spacing: 8) {
+                    Button {
+                        if let paste = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !paste.isEmpty {
+                            joinInput = paste
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.on.clipboard")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("粘贴")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundStyle(ink)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fieldBg))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(borderStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+
+                    let canJoin = !joinInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !manager.isConnecting
+                    Button {
+                        joinSmart()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.right.circle.fill")
+                                .font(.system(size: 12, weight: .bold))
+                            Text("加入房间")
+                                .font(.system(size: 12.5, weight: .bold))
+                        }
+                        .foregroundStyle(canJoin ? secondaryActionFg : muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(canJoin ? secondaryActionBg : (scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canJoin)
+                }
+            }
+            .padding(11)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(borderSubtle, lineWidth: 1))
+        }
+    }
+
+    private var activeSessionBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Code & QR card
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("6 位临时邀请码")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(muted)
+                        Text(TempCrypto.formatCode(manager.code))
+                            .font(.system(size: 24, weight: .black, design: .monospaced))
+                            .foregroundStyle(ink)
+                            .textSelection(.enabled)
+                    }
+                    Spacer()
+                    Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(TempCrypto.formatCode(manager.code), forType: .string)
+                        flash("已复制 6 位邀请码")
+                    } label: {
+                        Label("复制码", systemImage: "doc.on.doc")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(secondaryActionFg)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(secondaryActionBg))
                     }
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
                 }
-                if let exp = manager.expiresAt {
-                    let mins = max(1, Int(ceil(exp.timeIntervalSinceNow / 60)))
-                    Text("剩余约 \(mins) 分钟 · 纯内存 E2EE · 不影响永久组")
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
+
                 if !manager.inviteLink.isEmpty {
-                    HStack {
-                        Button("复制链接") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(manager.inviteLink, forType: .string)
+                    HStack(spacing: 12) {
+                        if let qr = Self.qrImage(manager.inviteLink) {
+                            Image(nsImage: qr)
+                                .interpolation(.none)
+                                .resizable()
+                                .frame(width: 96, height: 96)
+                                .padding(5)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(borderSubtle, lineWidth: 1))
                         }
-                        Text(manager.inviteLink)
-                            .font(.caption2).lineLimit(1).truncationMode(.middle)
-                    }
-                    if let qr = Self.qrImage(manager.inviteLink) {
-                        Image(nsImage: qr).interpolation(.none).resizable().frame(width: 120, height: 120)
+                        VStack(alignment: .leading, spacing: 7) {
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(manager.inviteLink, forType: .string)
+                                flash("已复制邀请链接")
+                            } label: {
+                                Label("复制邀请链接", systemImage: "link")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(ink)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6.5)
+                                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(fieldBg))
+                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(borderStrong, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                sendClipboard()
+                            } label: {
+                                Label("发当前剪贴板", systemImage: "paperplane.fill")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6.5)
+                                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Paper.accent))
+                            }
+                            .buttonStyle(.plain)
+
+                            if !manager.statusMessage.isEmpty {
+                                Text(manager.statusMessage)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(muted)
+                                    .lineLimit(2)
+                            }
+                        }
                     }
                 }
-                Text(manager.statusMessage).font(.caption).foregroundStyle(.secondary)
-                ForEach(manager.members) { member in
-                    HStack {
-                        Circle().fill(member.online ? Color.green : Color.gray).frame(width: 7, height: 7)
-                        Text(member.name)
-                        Spacer()
-                        Text(member.platform).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Toggle("双向自动互传（自动拦截密钥）", isOn: $manager.autoBidirectional)
-                Button("发当前剪贴板（文本 / 图片）") {
-                    if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
-                        manager.sendText(text, manual: true)
-                    } else if let img = NSImage(pasteboard: .general),
-                              let tiff = img.tiffRepresentation,
-                              let rep = NSBitmapImageRep(data: tiff),
-                              let png = rep.representation(using: .png, properties: [:]) {
-                        manager.sendImage(png, mime: "image/png", manual: true)
-                    }
-                }
-                Button("结束/退出临时互联", role: .destructive) { Task { await manager.leaveOrClose() } }
-            } else {
-                Picker("时长", selection: $ttl) {
-                    Text("30 分钟").tag(1800)
-                    Text("2 小时").tag(7200)
-                }
-                Button("发起临时房间") { manager.createSession(ttlSeconds: ttl) }
-                TextField("6 位代码", text: $codeInput)
-                Button("加入临时房间") { manager.joinByCode(codeInput) }
-                TextField("或粘贴临时链接", text: $linkInput)
-                Button("从链接加入") { manager.joinByLink(linkInput) }
             }
-            if let error = manager.lastError { Text(error).foregroundStyle(.red).font(.caption) }
+            .padding(11)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(borderSubtle, lineWidth: 1))
+
+            // Members & auto toggle card
+            VStack(alignment: .leading, spacing: 8) {
+                if !manager.members.isEmpty {
+                    Text("在线成员（\(manager.members.count)）")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(muted)
+                    ForEach(manager.members) { member in
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(member.online ? Color(red: 0.12, green: 0.72, blue: 0.38) : muted.opacity(0.45))
+                                .frame(width: 7, height: 7)
+                            Text(member.name)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(ink)
+                                .lineLimit(1)
+                            if member.isHost {
+                                Text("房主")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(Paper.accent)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Paper.accent.opacity(0.14)))
+                            }
+                            Spacer()
+                            Text(member.platform)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(muted)
+                        }
+                    }
+                    Divider().overlay(borderSubtle)
+                }
+
+                Toggle(isOn: $manager.autoBidirectional) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("双向自动互传")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(ink)
+                        Text("自动拦截密码与密钥，不碰常驻库")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(muted)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(Paper.accent)
+            }
+            .padding(11)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(borderSubtle, lineWidth: 1))
+
+            Button {
+                Task { await manager.leaveOrClose() }
+            } label: {
+                Text(manager.isHost ? "结束临时房间" : "退出临时房间")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color(red: 0.85, green: 0.18, blue: 0.16))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.red.opacity(scheme == .dark ? 0.16 : 0.09))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.red.opacity(0.32), lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
         }
-        .padding(16)
-        .frame(width: 270)
+    }
+
+    private func durationPill(_ title: String, value: Int) -> some View {
+        let selected = ttl == value
+        return Button {
+            ttl = value
+        } label: {
+            Text(title)
+                .font(.system(size: 11.5, weight: selected ? .bold : .medium))
+                .foregroundStyle(selected ? secondaryActionFg : muted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(selected ? secondaryActionBg : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func joinSmart() {
+        let trimmed = joinInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if TempCrypto.parseInviteLink(trimmed) != nil || trimmed.lowercased().hasPrefix("polaclip://temp") {
+            manager.joinByLink(trimmed)
+        } else {
+            manager.joinByCode(trimmed)
+        }
+    }
+
+    private func sendClipboard() {
+        if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
+            manager.sendText(text, manual: true)
+            flash("已发送文本到临时房间")
+        } else if let img = NSImage(pasteboard: .general),
+                  let tiff = img.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) {
+            manager.sendImage(png, mime: "image/png", manual: true)
+            flash("已发送图片到临时房间")
+        } else {
+            flash("剪贴板暂无可发送内容")
+        }
+    }
+
+    private func flash(_ msg: String) {
+        copiedFeedback = msg
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            if copiedFeedback == msg { copiedFeedback = nil }
+        }
     }
 
     static func qrImage(_ value: String) -> NSImage? {

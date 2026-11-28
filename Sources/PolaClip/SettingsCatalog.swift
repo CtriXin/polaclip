@@ -253,7 +253,7 @@ enum SettingsCatalog {
         SettingsSearchItem(
             id: "sync.tempSession",
             tab: .sync,
-            title: "🤝 临时互联（临时会话邀请）",
+            title: "临时互联（临时会话邀请）",
             subtitle: "不拆散永久同步组，通过 6 位邀请码或二维码开启纯内存端到端临时互传房间",
             keywords: "临时 互联 会话 邀请 房间 协作 6位码 二维码 temp session invite",
             toggleKey: nil

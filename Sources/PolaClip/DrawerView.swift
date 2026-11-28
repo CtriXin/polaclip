@@ -575,13 +575,7 @@ struct DrawerView: View {
                 .buttonStyle(.plain)
                 .help("清空「最近」全部 \(store.items.count) 项（二次确认，不影响常驻常用与密钥）")
             }
-            Button { showTempSession.toggle() } label: {
-                Text("🤝")
-                    .foregroundStyle(TempSessionManager.shared.isActive ? Color.green : .secondary)
-            }
-            .buttonStyle(.plain)
-            .popover(isPresented: $showTempSession) { TempSessionPopover() }
-            .help("临时互联")
+            TempSessionHeaderButton(iconSize: 12)
             let syncHasAlert: Bool = {
                 if case .error = sync.state { return true }
                 return !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty)

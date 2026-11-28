@@ -143,16 +143,7 @@ struct TopTrayView: View {
                 .buttonStyle(.plain)
                 .help("清空「最近」全部 \(store.items.count) 项（二次确认，不影响常驻常用与密钥）")
             }
-            Button { showTempSession.toggle() } label: {
-                HStack(spacing: 3) {
-                    Text("🤝")
-                    if manager.isActive { Text("\(TempCrypto.formatCode(manager.code)) · \(manager.members.count)人").font(.system(size: 9, design: .monospaced)) }
-                }
-                .foregroundStyle(manager.isActive ? Color.green : .secondary)
-            }
-            .buttonStyle(.plain)
-            .popover(isPresented: $showTempSession) { TempSessionPopover() }
-            .help("临时互联")
+            TempSessionHeaderButton(iconSize: 12.5)
             let syncHasAlert: Bool = {
                 if case .error = sync.state { return true }
                 return !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty)

@@ -625,14 +625,18 @@ struct CardPinMenu: View {
         }
         if TempSessionManager.shared.isActive && !item.isPinned && !item.isEffectiveSecret {
             if item.kind == .image, let url = item.imageURL {
-                Button("🤝 发送到临时房间") {
+                Button {
                     if let data = try? Data(contentsOf: url) {
                         TempSessionManager.shared.sendImage(data, mime: "image/png", manual: true)
                     }
+                } label: {
+                    Label("发送到临时房间", systemImage: "person.2.wave.2")
                 }
             } else if let text = item.text, !text.isEmpty {
-                Button("🤝 发送到临时房间") {
+                Button {
                     TempSessionManager.shared.sendText(text, manual: true)
+                } label: {
+                    Label("发送到临时房间", systemImage: "person.2.wave.2")
                 }
             }
             Divider()
