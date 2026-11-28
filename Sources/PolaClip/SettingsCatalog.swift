@@ -158,9 +158,31 @@ enum SettingsCatalog {
             id: "general.sound",
             tab: .general,
             title: "触发时播放轻提示音",
-            subtitle: "胶片显影轻响与抽屉滑出反馈音",
+            subtitle: "控制截图、复制和暗盒触发等应用内声音",
             keywords: "声音 音效 提示音 静音 sound audio",
             toggleKey: .sound
+        ),
+
+        SettingsSearchItem(
+            id: "feedback.shutterSoundStyle",
+            tab: .general,
+            title: "截图快门声",
+            subtitle: "独立选择并试听徕卡、拍立得、系统轻响或静音",
+            keywords: "声效主题 音效 快门 徕卡 拍立得 截屏 截图 声音 shutter sound theme"
+        ),
+        SettingsSearchItem(
+            id: "feedback.copySoundStyle",
+            tab: .general,
+            title: "复制内容声",
+            subtitle: "独立选择并试听纸笔、印章、系统轻响或静音",
+            keywords: "声效主题 音效 复制 纸笔 盖章 声音 copy sound theme"
+        ),
+        SettingsSearchItem(
+            id: "appearance.screenshotAnimationStyle",
+            tab: .general,
+            title: "截屏出片动效",
+            subtitle: ScreenshotAnimationStyle.detail,
+            keywords: "灵动岛 刘海 截图 动效 拍立得 镜头 dynamic island notch animation"
         ),
 
         // 触发区域

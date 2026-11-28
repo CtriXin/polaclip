@@ -22,18 +22,20 @@ private struct TopBarHoverTooltipModifier: ViewModifier {
     let title: String
     let detail: String
     @State private var visible = false
+    @State private var hovering = false
     @State private var showTask: Task<Void, Never>?
-    private let id = UUID()
+    @State private var id = UUID()
 
     func body(content: Content) -> some View {
         content
             .onHover { isHovering in
                 showTask?.cancel()
+                hovering = isHovering
                 if isHovering {
                     visible = false
                     showTask = Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 1_200_000_000)
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled, hovering else { return }
                         withAnimation(.easeOut(duration: 0.14)) { visible = true }
                     }
                 } else {
@@ -42,12 +44,17 @@ private struct TopBarHoverTooltipModifier: ViewModifier {
             }
             .simultaneousGesture(TapGesture().onEnded {
                 showTask?.cancel()
+                hovering = false
                 visible = false
             })
             .anchorPreference(key: TopBarHoverTooltipPreferenceKey.self, value: .bounds) { anchor in
                 visible ? [TopBarHoverTooltipEntry(id: id, title: title, detail: detail, anchor: anchor)] : []
             }
-            .onDisappear { showTask?.cancel() }
+            .onDisappear {
+                showTask?.cancel()
+                hovering = false
+                visible = false
+            }
     }
 }
 
@@ -59,37 +66,71 @@ extension View {
 
 struct TopBarHoverTooltipLayer: View {
     let entries: [TopBarHoverTooltipEntry]
+    @Environment(\.colorScheme) private var scheme
+
+    private var fill: Color { scheme == .dark ? color(0x1B1C20) : color(0xFAF8F4) }
+    private var edge: Color { scheme == .dark ? .white.opacity(0.18) : .black.opacity(0.16) }
+    private var ink: Color { scheme == .dark ? color(0xF5F3EE) : color(0x181715) }
+    private var detailInk: Color { scheme == .dark ? color(0xA8A49D) : color(0x4E4A44) }
 
     var body: some View {
         GeometryReader { proxy in
-            if let entry = entries.last {
+            if let entry = entries.last, proxy.size.width > 20 {
                 let rect = proxy[entry.anchor]
-                let width = min(286, max(190, proxy.size.width - 32))
-                let x = min(max(rect.midX, 16 + width / 2), proxy.size.width - 16 - width / 2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title)
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                    Text(entry.detail)
-                        .font(.system(size: 10, weight: .medium))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .foregroundStyle(.secondary)
+                let titleWidth = (entry.title as NSString).size(withAttributes: [.font: NSFont.boldSystemFont(ofSize: 11)]).width
+                let detailWidth = (entry.detail as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium)]).width
+                let bubbleW = min(204, proxy.size.width - 20, max(116, ceil(max(titleWidth, detailWidth)) + 22))
+                let halfW = bubbleW / 2
+                let bubbleX = min(max(rect.midX, 10 + halfW), proxy.size.width - 10 - halfW)
+                let caretLimit = max(0, halfW - 14)
+                let caret = min(max(rect.midX - bubbleX, -caretLimit), caretLimit)
+                VStack(spacing: -1) {
+                    TooltipCaret()
+                        .fill(fill)
+                        .overlay(TooltipCaret().stroke(edge, lineWidth: 1))
+                        .frame(width: 10, height: 6)
+                        .offset(x: caret)
+                        .zIndex(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.title)
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(ink)
+                        Text(entry.detail)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(detailInk)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(width: bubbleW, alignment: .leading)
+                    .background(fill, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(edge, lineWidth: 1))
                 }
-                .foregroundStyle(Color.primary)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
-                .frame(width: width, alignment: .leading)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.8))
-                .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
-                .position(x: x, y: min(proxy.size.height - 34, rect.maxY + 34))
-                .allowsHitTesting(false)
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                .shadow(color: .black.opacity(0.22), radius: 6, y: 3)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .offset(x: bubbleX - halfW, y: rect.maxY + 2)
+                .animation(.spring(response: 0.22, dampingFraction: 0.82), value: rect.midX)
+                .transition(.opacity)
             }
         }
         .coordinateSpace(name: "topBarTooltipLayer")
-        .animation(.easeOut(duration: 0.14), value: entries)
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func color(_ hex: UInt32) -> Color {
+        Color(.sRGB, red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255,
+              blue: Double(hex & 255) / 255)
+    }
+}
+
+private struct TooltipCaret: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        }
     }
 }
 
@@ -114,6 +155,9 @@ struct TopTrayView: View {
     @State private var scrollBarPulse = false
     @State private var scrollFadeTask: Task<Void, Never>?
     @State private var shutterFlashing = false
+    @State private var flyingCue: LensEjectCue?
+    @State private var filmLanded = false
+    @State private var filmVisible = false
     @State private var showTempSession = false
 
     /// Fixed width of the right-hand camera control grip (scrollable vertical shelves + permanent shutter).
@@ -218,6 +262,7 @@ struct TopTrayView: View {
         .overlayPreferenceValue(TopBarHoverTooltipPreferenceKey.self) { entries in
             TopBarHoverTooltipLayer(entries: entries)
         }
+        .task(id: model.lensEjectCue?.id) { await playLensEject(model.lensEjectCue) }
         .demoAnchorRoot()
     }
 
@@ -239,7 +284,7 @@ struct TopTrayView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("清空「最近」全部 \(store.items.count) 项（二次确认，不影响常驻常用与密钥）")
+                .accessibilityHint("清空「最近」全部 \(store.items.count) 项（二次确认，不影响常驻常用与密钥）")
                 .topBarHoverTooltip(title: "清空最近", detail: "清空临时记录，不影响常驻常用与密钥")
             }
             TempSessionHeaderButton(iconSize: 12.5)
@@ -267,10 +312,10 @@ struct TopTrayView: View {
                     .frame(width: 18, height: 18)
             }
             .buttonStyle(.plain)
-            .help(model.pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开，便于连续复制")
+            .accessibilityHint(model.pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开，便于连续复制")
             .topBarHoverTooltip(
                 title: model.pinned ? "取消锁钉" : "锁钉常驻",
-                detail: model.pinned ? "移出后自动收起暗盒" : "保持暗盒展开，便于连续复制"
+                detail: model.pinned ? "移出后自动收起暗盒" : "保持暗盒展开，便于连续复制卡片"
             )
             Button { model.onOpenSettings?() } label: {
                 ZStack(alignment: .topTrailing) {
@@ -284,7 +329,7 @@ struct TopTrayView: View {
                 }
             }
             .buttonStyle(.plain)
-            .help(settings.unreadUpdateBadgeCount > 0 ? "设置（有 \(settings.unreadUpdateBadgeCount) 项新改动）" : "设置")
+            .accessibilityHint(settings.unreadUpdateBadgeCount > 0 ? "设置（有 \(settings.unreadUpdateBadgeCount) 项新改动）" : "设置")
             .topBarHoverTooltip(title: "偏好设置", detail: "管理跨设备同步、快捷键与隐私")
         }
         .padding(.horizontal, 16)
@@ -315,11 +360,57 @@ struct TopTrayView: View {
     }
 
     private func triggerShutter() {
-        withAnimation(.easeOut(duration: 0.08)) { shutterFlashing = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-            withAnimation(.easeOut(duration: 0.16)) { shutterFlashing = false }
             model.onCaptureScreenshot?()
         }
+    }
+
+    @MainActor
+    private func playLensEject(_ cue: LensEjectCue?) async {
+        var reset = Transaction()
+        reset.disablesAnimations = true
+        withTransaction(reset) {
+            flyingCue = cue
+            filmLanded = false
+            filmVisible = cue != nil
+            shutterFlashing = cue != nil
+        }
+        guard let cue else { return }
+        if model.shelf == .recent, model.visibleItems(store).first?.imageURL == cue.imageURL,
+           (model.stripScroller.liveOffset ?? 0) > 0 {
+            model.stripScroller.scroll(to: 0, duration: 0.30)
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(30))
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) { filmLanded = true }
+            try await Task.sleep(for: .milliseconds(120))
+            shutterFlashing = false
+            try await Task.sleep(for: .milliseconds(210))
+            withAnimation(.easeOut(duration: 0.04)) { filmVisible = false }
+            try await Task.sleep(for: .milliseconds(40))
+            flyingCue = nil
+            if model.lensEjectCue?.id == cue.id { model.lensEjectCue = nil }
+        } catch { /* The next cue resets every phase before starting. */ }
+    }
+
+    private func lensEjectOverlay(_ cue: LensEjectCue, in size: CGSize) -> some View {
+        let optics = PolaroidOptics(stripSize: size)
+        let slot = CGPoint(x: 22 + cardSize.width / 2, y: TrayLayout.stripTopPadding + cardSize.height / 2)
+        return ZStack {
+            Circle()
+                .strokeBorder(.white.opacity(shutterFlashing ? 0.46 : 0), lineWidth: 1.2)
+                .frame(width: optics.lensDiam * 0.386, height: optics.lensDiam * 0.386)
+                .scaleEffect(filmLanded ? 1.13 : 0.94)
+                .position(optics.lensCenter)
+                .animation(.easeOut(duration: 0.15), value: shutterFlashing)
+            LensEjectPrint(imageURL: cue.imageURL, size: cardSize, rounded: filmLanded)
+                .scaleEffect(filmLanded ? 1 : 0.24)
+                .opacity(filmVisible ? (filmLanded ? 1 : 0.15) : 0)
+                .position(filmLanded ? slot : optics.lensCenter)
+                .id(cue.id)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var stripView: some View {
@@ -390,6 +481,13 @@ struct TopTrayView: View {
                     flashPulse: shutterFlashing
                 )
                 .allowsHitTesting(false)
+            }
+            .overlay {
+                if let cue = flyingCue {
+                    GeometryReader { geometry in lensEjectOverlay(cue, in: geometry.size) }
+                        .allowsHitTesting(false)
+                        .clipped()
+                }
             }
             .onPreferenceChange(StripFrameKey.self) { frame in
                 // Keep contentWidth updated from SwiftUI layout while preserving real AppKit scroll offset.
@@ -756,7 +854,7 @@ struct KindSwitcher: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.visible)
         .fixedSize()
-        .help("按类型分组查看")
+        .accessibilityHint("按类型分组查看")
     }
 }
 
@@ -912,6 +1010,17 @@ final class TopHandlePanel: NSPanel {
 /// Borderless translucent camera body etch integrated directly onto the frosted TopTray glass
 /// (no inner card box, no rainbow stripe). Adapts naturally to light/dark/colored backgrounds,
 /// and cards seamlessly float over it as the strip fills.
+struct PolaroidOptics {
+    let stripSize: CGSize
+    var h: CGFloat { max(140, stripSize.height) }
+    var lensDiam: CGFloat { (h * 1.18).rounded() }
+    var lensOffsetY: CGFloat { -(lensDiam * 0.10).rounded() }
+    var trailingPad: CGFloat { max(74, (h * 0.36).rounded()) }
+    var lensCenter: CGPoint {
+        CGPoint(x: stripSize.width - trailingPad - lensDiam / 2, y: stripSize.height / 2 + lensOffsetY)
+    }
+}
+
 struct PolaroidBodyEtch: View {
     let itemCount: Int
     let limit: Int
@@ -922,10 +1031,11 @@ struct PolaroidBodyEtch: View {
 
     var body: some View {
         GeometryReader { geo in
-            let h = max(140, geo.size.height)
-            let lensDiam = (h * 1.18).rounded()
-            let lensOffsetY = -(lensDiam * 0.10).rounded()
-            let trailingPad = max(96, (h * 0.48).rounded())
+            let optics = PolaroidOptics(stripSize: geo.size)
+            let h = optics.h
+            let lensDiam = optics.lensDiam
+            let lensOffsetY = optics.lensOffsetY
+            let trailingPad = optics.trailingPad
             let spacing = max(20, (h * 0.125).rounded())
             ZStack(alignment: .bottomTrailing) {
                 // Keep layout bounds strictly locked to geo.size so the proportional oversized lens
@@ -937,9 +1047,9 @@ struct PolaroidBodyEtch: View {
                         HStack(spacing: spacing) {
                             fresnelFlash(trayHeight: h)
                             etchedLens(diameter: lensDiam)
-                                .offset(y: lensOffsetY)
                         }
                         .padding(.trailing, trailingPad)
+                        .offset(y: lensOffsetY)
                     }
 
                 // Debossed PolaClip spec mark pinned strictly inside the visible bottom-right corner.
@@ -979,7 +1089,7 @@ struct PolaroidBodyEtch: View {
         }
         .frame(width: fw, height: fh)
         .shadow(color: flashPulse ? Color.white.opacity(0.65) : .clear, radius: 16)
-        .animation(.easeOut(duration: 0.14), value: flashPulse)
+        .animation(.easeOut(duration: flashPulse ? 0.02 : 0.13), value: flashPulse)
     }
 
     private func etchedLens(diameter d: CGFloat) -> some View {

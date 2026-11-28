@@ -84,6 +84,7 @@ final class FloatingPanel: NSPanel {
 @MainActor
 final class DrawerController {
     let model = DrawerModel()
+    private let lensEjectGhost = LensEjectGhostController()
     private let store: ClipStore
     private let sync: CrossSync
     private let settings: PolaSettings
@@ -137,6 +138,7 @@ final class DrawerController {
         let t = ScreenCaptureProtection.sharingType(hide: hide)
         panel.sharingType = t
         previewPanel.sharingType = t
+        lensEjectGhost.applyScreenCaptureProtection(hide)
     }
 
     init(store: ClipStore, sync: CrossSync, settings: PolaSettings) {
@@ -175,6 +177,15 @@ final class DrawerController {
             .dropFirst(2)
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.relayoutTop() }
+            .store(in: &bag)
+
+        settings.$screenshotAnimationStyle
+            .removeDuplicates()
+            .filter { $0 == .off }
+            .sink { [weak self] _ in
+                self?.model.lensEjectCue = nil
+                self?.lensEjectGhost.cancel()
+            }
             .store(in: &bag)
 
         model.onCopy = { [weak self] item, mode in self?.copy(item, mode: mode) }
@@ -355,7 +366,8 @@ final class DrawerController {
         store.unreadRemote = 0
     }
 
-    private func presentPanel(duration: TimeInterval) {
+    private func presentPanel(duration: TimeInterval, takeFocus: Bool = true) {
+        lensEjectGhost.cancel()
         let targetRadius = model.layout == .top ? TrayLayout.cornerRadius : DrawerView.cornerRadius
         panel.setFrame(finalFrame, display: false)
         container.frame = NSRect(origin: .zero, size: finalFrame.size)
@@ -367,9 +379,16 @@ final class DrawerController {
         panel.alphaValue = 1
         panel.orderFrontRegardless()
         // The Settings preview never steals key focus from the sliders.
-        if !settingsPreviewMode { panel.makeKey() }
+        if takeFocus && !settingsPreviewMode { panel.makeKey() }
         installMonitors()
-        runMorph(duration: duration, opening: true)
+        if duration > 0 {
+            runMorph(duration: duration, opening: true)
+        } else {
+            effect.layer?.removeAllAnimations()
+            apply(progress: 1, opening: true)
+            model.presented = true
+            panel.invalidateShadow()
+        }
         onOpened?()
     }
 
@@ -471,6 +490,7 @@ final class DrawerController {
     func close() {
         guard isOpen, !closing else { return }
         closing = true
+        model.lensEjectCue = nil
         hidePreview()
         removeMonitors()
         model.presented = false
@@ -926,6 +946,7 @@ final class DrawerController {
     /// Screen Recording permissions work immediately without restarting PolaClip; if still
     /// denied, shows a floating draggable-app guide alongside System Settings.
     private func captureInteractiveScreenshot() {
+        let pinnedFrame = model.pinned && model.layout == .top && isOpen ? finalFrame : nil
         close()
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -936,16 +957,15 @@ final class DrawerController {
                 ScreenCapturePermissionGuideController.shared.present { [weak self] in
                     guard let self else { return }
                     self.toast?("checkmark.circle.fill", "录屏权限已实时生效", "正在启动框选截屏…")
-                    self.launchInteractiveScreencapture()
+                    self.launchInteractiveScreencapture(restoring: pinnedFrame)
                 }
                 return
             }
-            self.launchInteractiveScreencapture()
+            self.launchInteractiveScreencapture(restoring: pinnedFrame)
         }
     }
 
-    private func launchInteractiveScreencapture() {
-        let wantSound = settings.sound
+    private func launchInteractiveScreencapture(restoring pinnedFrame: CGRect?) {
         let tmpURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("polaclip-shutter-\(UUID().uuidString).png")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
@@ -953,13 +973,14 @@ final class DrawerController {
                 let p = Process()
                 let errPipe = Pipe()
                 p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-                p.arguments = wantSound ? ["-i", tmpURL.path] : ["-i", "-x", tmpURL.path]
+                p.arguments = ["-i", "-x", tmpURL.path]
                 p.standardError = errPipe
                 do {
                     try p.run()
                     p.waitUntilExit()
                 } catch {
                     try? FileManager.default.removeItem(at: tmpURL)
+                    DispatchQueue.main.async { self?.restorePinnedTray(pinnedFrame) }
                     return
                 }
                 let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
@@ -968,6 +989,7 @@ final class DrawerController {
                 try? FileManager.default.removeItem(at: tmpURL)
                 DispatchQueue.main.async {
                     guard let self else { return }
+                    self.restorePinnedTray(pinnedFrame)
                     if let png, !png.isEmpty {
                         let pb = AppIdentity.pasteboard
                         pb.clearContents()
@@ -976,7 +998,9 @@ final class DrawerController {
                             ClipboardWatcher.ownChangeCount = pb.changeCount
                         }
                         let me = ClipSender(name: self.sync.deviceName, id: self.sync.deviceID, platform: "macos")
-                        _ = self.store.addImage(data: png, sender: me, isRemote: false)
+                        if let item = self.store.addImage(data: png, sender: me, isRemote: false) {
+                            self.screenshotEnteredStore(item)
+                        }
                         if self.sync.isEnabled && self.settings.outboundSyncEnabled && self.sync.syncImages {
                             self.sync.pushImage(png)
                         }
@@ -985,11 +1009,39 @@ final class DrawerController {
                         _ = CGRequestScreenCaptureAccess()
                         ScreenCaptureAccess.openSystemSettings()
                         ScreenCapturePermissionGuideController.shared.present { [weak self] in
-                            self?.launchInteractiveScreencapture()
+                            self?.launchInteractiveScreencapture(restoring: pinnedFrame)
                         }
                     }
                 }
             }
+        }
+    }
+
+    private func restorePinnedTray(_ frame: CGRect?) {
+        guard let frame, model.pinned, !isOpen else { return }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) else { return }
+        prepareOpen(layout: .top, reason: .menu)
+        finalFrame = topTrayFrame(screen: screen, anchorX: frame.midX)
+        startFrame = topCapsule(for: finalFrame, screen: screen)
+        presentPanel(duration: 0, takeFocus: false)
+    }
+
+    func screenshotEnteredStore(_ item: ClipItem) {
+        SoundEngine.shared.playShutter()
+        let style = settings.screenshotAnimationStyle
+        guard style != .off else {
+            model.lensEjectCue = nil
+            lensEjectGhost.cancel()
+            return
+        }
+        let cue = LensEjectCue(imageURL: item.imageURL)
+        if isOpen, !closing, model.layout == .top {
+            lensEjectGhost.cancel()
+            model.lensEjectCue = cue
+        } else {
+            let pointer = NSEvent.mouseLocation
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main else { return }
+            lensEjectGhost.play(cue, style: style, on: screen)
         }
     }
 
@@ -1013,7 +1065,10 @@ final class DrawerController {
             objects.append(texts.joined(separator: "\n") as NSString)
         }
         guard !objects.isEmpty else { return }
-        pb.writeObjects(objects)
+        if pb.writeObjects(objects) {
+            if texts.isEmpty { SoundEngine.shared.playCopyImage() }
+            else { SoundEngine.shared.playCopyText() }
+        }
         toast?("doc.on.doc", "已批量复制 \(items.count) 项", nil)
         model.clearMultiSelect()
         policy.cardCopied(at: ProcessInfo.processInfo.systemUptime, keepOpen: false)

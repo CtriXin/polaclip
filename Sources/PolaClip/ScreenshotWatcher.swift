@@ -153,7 +153,9 @@ final class ScreenshotWatcher {
     }
 
     private func isCandidate(_ url: URL) -> Bool {
-        guard Self.imageExtensions.contains(url.pathExtension.lowercased()) else { return false }
+        // The interactive capture is ingested from its temporary file by the drawer.
+        guard !url.lastPathComponent.hasPrefix("polaclip-shutter-"),
+              Self.imageExtensions.contains(url.pathExtension.lowercased()) else { return false }
         return onlyTaggedScreenshots ? isScreenCapture(url) : true
     }
 

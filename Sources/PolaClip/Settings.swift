@@ -4,6 +4,21 @@ import Combine
 import CryptoKit
 import ServiceManagement
 
+enum ScreenshotAnimationStyle: String, CaseIterable, Identifiable {
+    case dynamicIsland, ghostLens, off
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .dynamicIsland: return "灵动岛克制收片（默认）"
+        case .ghostLens: return "幽灵大镜头出片（大动效）"
+        case .off: return "关闭动效"
+        }
+    }
+
+    static let detail = "未锁钉时：默认沿刘海左右无缝扩展纯黑灵动岛（右翼闪光灯+小镜头，左翼微缩截图收片），也可切换大镜头剪影或完全关闭；暗盒已锁钉展开时，非关闭模式下直接在大镜头内吐片显影"
+}
+
 /// Every user preference, in the PolaClip preferences domain only.
 @MainActor
 final class PolaSettings: ObservableObject {
@@ -69,6 +84,9 @@ final class PolaSettings: ObservableObject {
         static let blockedDevices = "groups.blockedDevices"
         static let deviceAliases = "groups.deviceAliases"
         static let sound = "feedback.sound"
+        static let shutterSoundStyle = "feedback.shutterSoundStyle"
+        static let copySoundStyle = "feedback.copySoundStyle"
+        static let screenshotAnimationStyle = "appearance.screenshotAnimationStyle"
         static let hideMenuBarIcon = "ui.hideMenuBarIcon"
         static let stickyAutoBurnOnCopy = "ui.stickyAutoBurnOnCopy"
         static let onboardingDone = "onboarding.done"
@@ -273,7 +291,17 @@ final class PolaSettings: ObservableObject {
     @Published var blockedDevices: [String] { didSet { d.set(blockedDevices, forKey: K.blockedDevices) } }
     @Published var deviceAliases: [String: String] { didSet { d.set(deviceAliases, forKey: K.deviceAliases) } }
 
-    @Published var sound: Bool { didSet { d.set(sound, forKey: K.sound) } }
+    @Published var sound: Bool {
+        didSet {
+            d.set(sound, forKey: K.sound)
+            if !sound { SoundEngine.shared.stop() }
+        }
+    }
+    @Published var shutterSoundStyle: ShutterSoundStyle { didSet { d.set(shutterSoundStyle.rawValue, forKey: K.shutterSoundStyle) } }
+    @Published var copySoundStyle: CopySoundStyle { didSet { d.set(copySoundStyle.rawValue, forKey: K.copySoundStyle) } }
+    @Published var screenshotAnimationStyle: ScreenshotAnimationStyle {
+        didSet { d.set(screenshotAnimationStyle.rawValue, forKey: K.screenshotAnimationStyle) }
+    }
     @Published var hideMenuBarIcon: Bool { didSet { d.set(hideMenuBarIcon, forKey: K.hideMenuBarIcon) } }
     @Published var stickyAutoBurnOnCopy: Bool { didSet { d.set(stickyAutoBurnOnCopy, forKey: K.stickyAutoBurnOnCopy) } }
     @Published var onboardingDone: Bool { didSet { d.set(onboardingDone, forKey: K.onboardingDone) } }
@@ -370,6 +398,9 @@ final class PolaSettings: ObservableObject {
         blockedDevices = d.stringArray(forKey: K.blockedDevices) ?? []
         deviceAliases = (d.dictionary(forKey: K.deviceAliases) as? [String: String]) ?? [:]
         sound = bool(K.sound, true)
+        shutterSoundStyle = d.string(forKey: K.shutterSoundStyle).flatMap(ShutterSoundStyle.init(rawValue:)) ?? .leica
+        copySoundStyle = d.string(forKey: K.copySoundStyle).flatMap(CopySoundStyle.init(rawValue:)) ?? .paperPen
+        screenshotAnimationStyle = d.string(forKey: K.screenshotAnimationStyle).flatMap(ScreenshotAnimationStyle.init(rawValue:)) ?? .dynamicIsland
         hideMenuBarIcon = bool(K.hideMenuBarIcon, false)
         stickyAutoBurnOnCopy = bool(K.stickyAutoBurnOnCopy, false)
         onboardingDone = d.bool(forKey: K.onboardingDone)

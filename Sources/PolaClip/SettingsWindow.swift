@@ -780,6 +780,39 @@ struct GeneralTab: View {
             }
             Section("反馈") {
                 Toggle("触发时播放轻提示音", isOn: $settings.sound)
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("截图快门声")
+                        HStack {
+                            Picker("截图快门声", selection: $settings.shutterSoundStyle) {
+                                ForEach(ShutterSoundStyle.allCases) { Text($0.title).tag($0) }
+                            }
+                            .labelsHidden()
+                            Button("试听") { SoundEngine.shared.previewShutter() }
+                                .accessibilityLabel("试听快门")
+                                .disabled(!settings.sound || settings.shutterSoundStyle == .none)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("复制内容声")
+                        HStack {
+                            Picker("复制内容声", selection: $settings.copySoundStyle) {
+                                ForEach(CopySoundStyle.allCases) { Text($0.title).tag($0) }
+                            }
+                            .labelsHidden()
+                            Button("试听") { SoundEngine.shared.previewCopy() }
+                                .accessibilityLabel("试听复制")
+                                .disabled(!settings.sound || settings.copySoundStyle == .none)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Picker("截屏出片动效", selection: $settings.screenshotAnimationStyle) {
+                    ForEach(ScreenshotAnimationStyle.allCases) { Text($0.title).tag($0) }
+                }
+                Text(ScreenshotAnimationStyle.detail)
+                    .font(.caption).foregroundStyle(.secondary)
                 if settings.advancedSettingsMode {
                     FeedbackModePicker(settings: settings)
                 }

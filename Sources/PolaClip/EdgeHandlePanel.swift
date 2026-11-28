@@ -575,10 +575,7 @@ final class EdgeTriggerController {
 
     private func feedback() {
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-        if settings.sound, let s = NSSound(named: "Tink") {
-            s.volume = 0.12
-            s.play()
-        }
+        SoundEngine.shared.playCopyText()
     }
 
     /// The zone the user is most likely looking at: the one on the screen

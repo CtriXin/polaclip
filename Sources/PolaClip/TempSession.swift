@@ -492,7 +492,7 @@ struct TempSessionHeaderButton: View {
         .popover(isPresented: $showPopover, arrowEdge: .bottom) {
             TempSessionPopover()
         }
-        .help(manager.isActive ? "临时互联进行中（\(TempCrypto.formatCode(manager.code))）" : "临时互联（临时会话房间）")
+        .accessibilityHint(manager.isActive ? "临时互联进行中（\(TempCrypto.formatCode(manager.code))）" : "临时互联（临时会话房间）")
     }
 }
 

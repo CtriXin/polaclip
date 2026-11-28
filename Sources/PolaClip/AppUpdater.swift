@@ -719,7 +719,7 @@ struct UpdateHeaderButton: View {
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
-            .help("已是最新版（当前 \(AppIdentity.versionDisplay)）· 点击检查更新")
+            .accessibilityHint("已是最新版（当前 \(AppIdentity.versionDisplay)）· 点击检查更新")
         }
     }
 }

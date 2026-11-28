@@ -246,6 +246,7 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
                     pb.clearContents()
                     pb.setString(text, forType: .string)
                     ClipboardWatcher.ownChangeCount = pb.changeCount
+                    SoundEngine.shared.playCopyText()
                 }
                 if burnAfter {
                     self?.onToast?("flame.fill", "已复制并阅后即焚", isSecret ? "原密码本仍安全留在「密钥」" : nil)

@@ -15,6 +15,7 @@ final class DrawerModel: ObservableObject {
     /// Drives the 40 ms staggered landing of the cards.
     @Published var presented = false
     @Published var pinned = false
+    @Published var lensEjectCue: LensEjectCue?
     @Published var revealedID: UUID?
     @Published var recognizingIDs: Set<UUID> = []
     @Published var side: EdgeSide = .left

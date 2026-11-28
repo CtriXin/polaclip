@@ -203,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Discreet feedback (DESIGN_SPEC §5: never auto-open the drawer)
 
-    private func announce(_ event: DiscreetEvent) {
+    private func announce(_ event: DiscreetEvent, screenshotIngested: Bool = false) {
         // Settings → 到达提示: 本机复制文字 / 本机截图·复制图片 / 远端同步到达.
         guard DiscreetFeedback.isTriggerEnabled(event, flashOnLocalText: settings.flashOnLocalText,
                                                 flashOnLocalImage: settings.flashOnLocalImage,
@@ -221,7 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                          showPlaintextOTP: settings.showPlaintextOTPInToast,
                                          drawerOpen: drawer.isOpen)
         if plan.absorbPulse { edge.absorbPulse() }
-        let kind = NotchFeedback.kind(for: event, mode: settings.syncFeedbackMode, drawerOpen: drawer.isOpen)
+        let kind = screenshotIngested ? nil : NotchFeedback.kind(for: event, mode: settings.syncFeedbackMode, drawerOpen: drawer.isOpen)
         if let kind { playShutter(kind) }
         guard let c = plan.capsule else { return }
         if kind == .shutter && settings.placement == .top {
@@ -449,7 +449,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return false }
             guard self.settings.watchScreenshots else { return true }
             guard let item = self.store.addImageFile(url, sender: me) else { return false }
-            self.announce(.localCapture)
+            self.drawer.screenshotEnteredStore(item)
+            self.announce(.localCapture, screenshotIngested: true)
             // Screenshots stay on this Mac unless the user opted in (A13).
             if self.settings.syncScreenshots, let data = try? Data(contentsOf: url),
                let png = ClipboardWatcher.pngData(data) {

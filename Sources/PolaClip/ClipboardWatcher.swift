@@ -247,6 +247,7 @@ final class ClipboardWatcher {
         pb.setString("", forType: transientType)
         ownChangeCount = pb.changeCount
         scheduleSecretClear(pasteboard: pb, expected: pb.changeCount)
+        if pb === AppIdentity.pasteboard { SoundEngine.shared.playCopyText() }
     }
 
     /// Copies a card to the clipboard. Secrets go out marked concealed.
@@ -284,6 +285,13 @@ final class ClipboardWatcher {
         }
         ownChangeCount = pb.changeCount
         item.copiedAt = Date()
+        if pb === AppIdentity.pasteboard {
+            if item.kind == .image {
+                if item.imageURL != nil { SoundEngine.shared.playCopyImage() }
+            } else {
+                SoundEngine.shared.playCopyText()
+            }
+        }
     }
 
     /// Saves copied image bytes into PolaClip's own readable Clips cache so
