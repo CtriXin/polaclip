@@ -60,17 +60,18 @@ namespace PolaClip
         }
     }
 
-    /// Single vermilion #FF5A36 micro-dash accent in the bottom-left Polaroid chin.
+    /// Single theme-accent micro-dash in the bottom-left Polaroid chin.
     sealed class TriColorStripe : StackPanel
     {
-        public TriColorStripe()
+        public TriColorStripe() : this(AccentPalette.Brand(AccentPalette.CurrentTheme, ModernTheme.SystemIsDark())) { }
+        public TriColorStripe(Color accent)
         {
             Orientation = Orientation.Horizontal;
             VerticalAlignment = VerticalAlignment.Center;
             Children.Add(new Border
             {
                 Width = 14, Height = 2.4, CornerRadius = new CornerRadius(1.2),
-                Background = ModernTheme.B(Color.FromRgb(0xFF, 0x5A, 0x36))
+                Background = ModernTheme.B(accent)
             });
         }
     }
@@ -95,6 +96,10 @@ namespace PolaClip
         readonly Func<long, bool> isRecognizing;
         readonly Func<ClipItem, bool> isSelected;
         readonly Action<ClipItem, bool, bool> onSelect;
+        public Func<bool> IsSelectionMode;
+        public Action<ClipItem> OnToggleSelect;
+        public Func<ClipItem, bool> IsMarkdownStripped;
+        public Action<ClipItem> OnToggleMarkdownStrip;
 
         // Shared across rebuilds so reveal expiry always finds and masks the LIVE card by item.Id (Falbe #4).
         static readonly Dictionary<long, DateTime> revealed = new Dictionary<long, DateTime>();
@@ -201,45 +206,84 @@ namespace PolaClip
             };
             rootGrid.Children.Add(stamp);
 
+            bool itemSelected = isSelected != null && isSelected(item);
+            bool inSelectionMode = IsSelectionMode != null && IsSelectionMode();
+            var checkGlyph = new TextBlock
+            {
+                Text = "✓",
+                Foreground = ModernTheme.B(itemSelected ? AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, theme.Dark) : theme.Muted),
+                FontWeight = FontWeights.Bold,
+                FontSize = 11.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                Opacity = itemSelected ? 1.0 : 0.72
+            };
             var selected = new Border
             {
                 Width = 22, Height = 22,
-                Background = B(theme.Brand), CornerRadius = new CornerRadius(11),
+                Background = ModernTheme.B(itemSelected ? theme.Brand : Color.FromArgb(theme.Dark ? (byte)0xD0 : (byte)0xE8, theme.Paper.R, theme.Paper.G, theme.Paper.B)),
+                BorderBrush = ModernTheme.B(itemSelected ? theme.Brand : theme.PaperEdge),
+                BorderThickness = new Thickness(1.3),
+                CornerRadius = new CornerRadius(11),
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(8, 8, 0, 0), Visibility = Visibility.Collapsed,
-                Child = new TextBlock
-                {
-                    Text = "✓", Foreground = Brushes.White, FontWeight = FontWeights.Bold,
-                    FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center
-                }
+                Margin = new Thickness(8, 8, 0, 0),
+                Cursor = Cursors.Hand,
+                Opacity = (itemSelected || inSelectionMode) ? 1.0 : 0.0,
+                IsHitTestVisible = true,
+                ToolTip = itemSelected ? "取消选择此卡片" : "单选 / 多选此卡片",
+                Child = checkGlyph
+            };
+            selected.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
+            selected.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                if (OnToggleSelect != null) OnToggleSelect(item);
+                else if (onSelect != null) onSelect(item, true, false);
             };
             rootGrid.Children.Add(selected);
 
             card.Child = rootGrid;
             card.Tag = new CardState { Item = item, Stamp = stamp, Photo = photo };
-            if (isSelected != null && isSelected(item)) { card.BorderBrush = B(theme.Brand); card.BorderThickness = new Thickness(2); selected.Visibility = Visibility.Visible; }
+            if (itemSelected) { card.BorderBrush = B(theme.Brand); card.BorderThickness = new Thickness(2); }
 
-            // Hover: straighten and lift subtly (never shows secret preview tooltip — Falbe #4)
+            // Hover: smooth lift, peel from current scale (never snaps!), and reveal top-left selection ring
+            var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
             card.MouseEnter += delegate
             {
                 if (onHover != null) onHover(item, true, card);
-                rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(120)));
-                lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-5, TimeSpan.FromMilliseconds(120)));
+                rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(120)) { EasingFunction = easeOut });
+                lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-5, TimeSpan.FromMilliseconds(140)) { EasingFunction = easeOut });
                 cardShadow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(20, TimeSpan.FromMilliseconds(140)));
                 cardShadow.BeginAnimation(DropShadowEffect.OpacityProperty, new DoubleAnimation(Math.Min(0.85, baseShadowOpacity + 0.14), TimeSpan.FromMilliseconds(140)));
-                ((ScaleTransform)dogEar.RenderTransform).BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, item.Secret ? 1 : 2.5, TimeSpan.FromMilliseconds(180)));
-                ((ScaleTransform)dogEar.RenderTransform).BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1, item.Secret ? 1 : 2.5, TimeSpan.FromMilliseconds(180)));
+                if (!item.Secret)
+                {
+                    var dogScale = (ScaleTransform)dogEar.RenderTransform;
+                    dogScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(2.5, TimeSpan.FromMilliseconds(180)) { EasingFunction = easeOut });
+                    dogScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(2.5, TimeSpan.FromMilliseconds(180)) { EasingFunction = easeOut });
+                }
+                if (!itemSelected)
+                {
+                    selected.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(130)) { EasingFunction = easeOut });
+                }
             };
             card.MouseLeave += delegate
             {
                 if (onHover != null) onHover(item, false, card);
-                rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)));
-                lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)));
+                rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = easeOut });
+                lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = easeOut });
                 cardShadow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(14, TimeSpan.FromMilliseconds(160)));
                 cardShadow.BeginAnimation(DropShadowEffect.OpacityProperty, new DoubleAnimation(baseShadowOpacity, TimeSpan.FromMilliseconds(160)));
-                ((ScaleTransform)dogEar.RenderTransform).BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(2.5, 1, TimeSpan.FromMilliseconds(200)));
-                ((ScaleTransform)dogEar.RenderTransform).BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(2.5, 1, TimeSpan.FromMilliseconds(200)));
+                if (!item.Secret)
+                {
+                    var dogScale = (ScaleTransform)dogEar.RenderTransform;
+                    dogScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = easeOut });
+                    dogScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = easeOut });
+                }
+                if (!itemSelected && !(IsSelectionMode != null && IsSelectionMode()))
+                {
+                    selected.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = easeOut });
+                }
             };
 
             Point? down = null;
@@ -313,11 +357,11 @@ namespace PolaClip
             bool rec = isRecognizing != null && isRecognizing(item.Id);
             var ocr = new Border
             {
-                Background = B(Color.FromArgb(rec ? (byte)0xD2 : (byte)0xB8, 0x10, 0x12, 0x16)),
-                BorderBrush = B(rec ? Color.FromArgb(0xB0, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x45, 0xFF, 0xFF, 0xFF)),
-                BorderThickness = new Thickness(0.8),
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(8, 3, 8, 3),
+                Background = B(Color.FromArgb(rec ? (byte)0xDC : (byte)0xC2, 0x10, 0x12, 0x16)),
+                BorderBrush = B(rec ? Color.FromArgb(0xC8, theme.Brand.R, theme.Brand.G, theme.Brand.B) : Color.FromArgb(0x58, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(0.9),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 4, 10, 4),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(6),
@@ -327,13 +371,13 @@ namespace PolaClip
             if (rec)
             {
                 var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                row.Children.Add(new TextBlock { Text = "识别中", Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+                row.Children.Add(new TextBlock { Text = "识别中", Foreground = Brushes.White, FontSize = 11.2, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
                 for (int di = 0; di < 3; di++)
                 {
                     var dot = new Ellipse
                     {
                         Width = 3.5, Height = 3.5,
-                        Fill = di == 1 ? B(Color.FromRgb(0xFF, 0x5A, 0x36)) : Brushes.White,
+                        Fill = di == 1 ? B(theme.Brand) : Brushes.White,
                         Margin = new Thickness(1, 0, 1, 0),
                         VerticalAlignment = VerticalAlignment.Center,
                         RenderTransform = new TranslateTransform()
@@ -352,8 +396,9 @@ namespace PolaClip
             }
             else
             {
-                ocr.Child = new TextBlock { Text = "识别文字", Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.SemiBold };
+                ocr.Child = new TextBlock { Text = "识别文字", Foreground = Brushes.White, FontSize = 11.2, FontWeight = FontWeights.SemiBold };
             }
+            ocr.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
             ocr.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (onOcr != null) onOcr(item); };
             wrap.Children.Add(ocr); return wrap;
         }
@@ -376,7 +421,10 @@ namespace PolaClip
                 });
             }
 
-            string preview = item.Text.Length > 320 ? item.Text.Substring(0, 320) : item.Text;
+            bool isMd = item.LooksMarkdown;
+            bool stripped = isMd && IsMarkdownStripped != null && IsMarkdownStripped(item);
+            string displayRaw = stripped ? MarkdownStripper.Strip(item.Text) : item.Text;
+            string preview = displayRaw.Length > 320 ? displayRaw.Substring(0, 320) : displayRaw;
             var tb = new TextBlock
             {
                 Text = preview,
@@ -391,6 +439,35 @@ namespace PolaClip
             };
             stack.Children.Add(tb);
             inner.Children.Add(stack);
+
+            if (isMd && OnToggleMarkdownStrip != null)
+            {
+                var mdPill = new Border
+                {
+                    Background = B(stripped ? theme.Brand : Color.FromArgb(theme.Dark ? (byte)0xD4 : (byte)0xEA, theme.Paper.R, theme.Paper.G, theme.Paper.B)),
+                    BorderBrush = B(stripped ? theme.Brand : Color.FromArgb(0x55, theme.Brand.R, theme.Brand.G, theme.Brand.B)),
+                    BorderThickness = new Thickness(0.9),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(7, 2.5, 7, 2.5),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(0, 0, 5, 5),
+                    Cursor = Cursors.Hand,
+                    Opacity = stripped ? 1.0 : 0.86,
+                    ToolTip = stripped ? "已去除 Markdown 标记 · 点击还原原文" : "一键去除 Markdown 标记（同步影响悬浮预览与复制）",
+                    Child = new TextBlock
+                    {
+                        Text = stripped ? "还原 MD" : "去 MD 格式",
+                        FontFamily = ModernTheme.UiFont,
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = B(stripped ? AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, theme.Dark) : theme.Brand)
+                    }
+                };
+                mdPill.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
+                mdPill.MouseLeftButtonUp += (s, e) => { e.Handled = true; OnToggleMarkdownStrip(item); };
+                inner.Children.Add(mdPill);
+            }
 
             return new Border
             {
@@ -617,7 +694,7 @@ namespace PolaClip
                 ToolTip = who
             });
             left.Children.Add(whoRow);
-            var stripe = new TriColorStripe { Margin = new Thickness(0, 4, 0, 0) };
+            var stripe = new TriColorStripe(theme.Brand) { Margin = new Thickness(0, 4, 0, 0) };
             left.Children.Add(stripe);
             g.Children.Add(left);
 
@@ -655,6 +732,12 @@ namespace PolaClip
 
         void OnClick(ClipItem item, Border card)
         {
+            if (IsSelectionMode != null && IsSelectionMode())
+            {
+                if (OnToggleSelect != null) OnToggleSelect(item);
+                else if (onSelect != null) onSelect(item, true, false);
+                return;
+            }
             if (onSelect != null && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != ModifierKeys.None)
             { onSelect(item, (Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.None, (Keyboard.Modifiers & ModifierKeys.Shift) != ModifierKeys.None); return; }
             // Vault v2: primary click on a secret card = direct 1-click concealed copy.
@@ -762,29 +845,13 @@ namespace PolaClip
             if (item.IsPinnedEntry) return;
             if (!developed.Add(item.Id)) return;
             if ((DateTime.Now - item.At).TotalSeconds > 3) return;
-            var drop = new TranslateTransform(0, -18);
+            var drop = new TranslateTransform(0, -10);
             var tg = card.RenderTransform as TransformGroup;
             if (tg != null) tg.Children.Add(drop);
-            var begin = TimeSpan.FromMilliseconds(Math.Min(index, 6) * 35);
-            drop.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-18, 0, TimeSpan.FromMilliseconds(200)) { BeginTime = begin, EasingFunction = new BackEase { Amplitude = 0.25, EasingMode = EasingMode.EaseOut } });
-            card.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { BeginTime = begin });
-
-            var host = photo as Border;
-            if (host == null) return;
-            var inner = host.Child;
-            var wrap = new Grid();
-            host.Child = null;
-            wrap.Children.Add(inner);
-            var negative = new Border { Background = B(Color.FromArgb(0xCC, 0x6B, 0x5B, 0x49)), CornerRadius = new CornerRadius(2), IsHitTestVisible = false };
-            wrap.Children.Add(negative);
-            host.Child = wrap;
-            var dev = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(950)) { BeginTime = begin, EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            dev.Completed += delegate
-            {
-                wrap.Children.Remove(inner);
-                host.Child = inner;
-            };
-            negative.BeginAnimation(UIElement.OpacityProperty, dev);
+            var begin = TimeSpan.FromMilliseconds(Math.Min(index, 6) * 28);
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            drop.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-10, 0, TimeSpan.FromMilliseconds(220)) { BeginTime = begin, EasingFunction = ease });
+            card.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { BeginTime = begin, EasingFunction = ease });
         }
     }
 }

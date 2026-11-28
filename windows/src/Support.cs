@@ -95,6 +95,30 @@ namespace PolaClip
             set { Set("appearance.highContrast", value); }
         }
 
+        public static AccentTheme AccentTheme
+        {
+            get { return Feedback.ParseAccentTheme(GetString("appearance.accentTheme")); }
+            set { SetString("appearance.accentTheme", Feedback.AccentKey(value)); }
+        }
+
+        public static ShutterSoundStyle ShutterSound
+        {
+            get { return Feedback.ParseShutterSound(GetString("feedback.shutterSoundStyle")); }
+            set { SetString("feedback.shutterSoundStyle", Feedback.ShutterSoundKey(value)); }
+        }
+
+        public static CopySoundStyle CopySound
+        {
+            get { return Feedback.ParseCopySound(GetString("feedback.copySoundStyle")); }
+            set { SetString("feedback.copySoundStyle", Feedback.CopySoundKey(value)); }
+        }
+
+        public static ScreenshotAnimationStyle ScreenshotAnimation
+        {
+            get { return Feedback.ParseScreenshotAnimation(GetString("feedback.screenshotAnimationStyle")); }
+            set { SetString("feedback.screenshotAnimationStyle", Feedback.ScreenshotAnimationKey(value)); }
+        }
+
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
         public static bool OpensAtLogin
@@ -384,18 +408,48 @@ namespace PolaClip
 
     static class Sounds
     {
-        static byte[] tink, pop, rustle;
+        static byte[] tink, pop, rustle, leica, polaroid, pen, stamp;
 
-        public static void Tink() { Play(ref tink, 0); }
-        public static void Pop() { Play(ref pop, 1); }
-        public static void Rustle() { Play(ref rustle, 2); }
+        public static void Tink() { Play(ref tink, 0, false); }
+        public static void Pop() { Play(ref pop, 1, false); }
+        public static void Rustle() { Play(ref rustle, 2, false); }
 
-        static void Play(ref byte[] cache, int kind)
+        public static void PlayShutter() { PlayShutterInternal(false); }
+        public static void PreviewShutter() { PlayShutterInternal(true); }
+        public static void PlayCopy() { PlayCopyInternal(false); }
+        public static void PreviewCopy() { PlayCopyInternal(true); }
+
+        static void PlayShutterInternal(bool force)
+        {
+            switch (Settings.ShutterSound)
+            {
+                case ShutterSoundStyle.Leica: Play(ref leica, 3, force); break;
+                case ShutterSoundStyle.Polaroid: Play(ref polaroid, 4, force); break;
+                case ShutterSoundStyle.Classic: Play(ref tink, 0, force); break;
+                default: break;
+            }
+        }
+
+        static void PlayCopyInternal(bool force)
+        {
+            switch (Settings.CopySound)
+            {
+                case CopySoundStyle.Pen: Play(ref pen, 5, force); break;
+                case CopySoundStyle.Stamp: Play(ref stamp, 6, force); break;
+                case CopySoundStyle.Classic: Play(ref tink, 0, force); break;
+                default: break;
+            }
+        }
+
+        static void Play(ref byte[] cache, int kind, bool force)
         {
             try
             {
-                if (!Settings.Get("sound", true)) return;
-                if (Privacy.Mode == SyncFeedbackMode.Silent) return;
+                if (!force)
+                {
+                    if (!Settings.Get("sound", true)) return;
+                    if (Privacy.Mode == SyncFeedbackMode.Silent) return;
+                }
                 if (cache == null) cache = Make(kind);
                 new SoundPlayer(new MemoryStream(cache)).Play();
             }
@@ -405,11 +459,12 @@ namespace PolaClip
         static byte[] Make(int kind)
         {
             const int rate = 44100;
-            double seconds = kind == 0 ? 0.18 : kind == 1 ? 0.09 : 0.28;
+            double seconds = kind == 0 ? 0.18 : kind == 1 ? 0.09 : kind == 2 ? 0.28 :
+                kind == 3 ? 0.11 : kind == 4 ? 0.26 : kind == 5 ? 0.14 : 0.13;
             int n = (int)(rate * seconds);
             var samples = new short[n];
-            var rnd = new Random(7);
-            double phase = 0, low = 0;
+            var rnd = new Random(7 + kind * 31);
+            double phase = 0, low = 0, prev = 0;
             for (int i = 0; i < n; i++)
             {
                 double t = (double)i / rate, v;
@@ -425,11 +480,48 @@ namespace PolaClip
                     double env = Math.Sin(Math.PI * Math.Min(1, t / seconds)) * Math.Exp(-t * 18);
                     v = 0.28 * env * Math.Sin(phase);
                 }
-                else
+                else if (kind == 2)
                 {
                     low += (rnd.NextDouble() * 2 - 1 - low) * 0.35;
                     double env = Math.Sin(Math.PI * t / seconds) * (0.6 + 0.4 * Math.Sin(t * 90));
                     v = 0.22 * env * low;
+                }
+                else if (kind == 3)
+                {
+                    // Leica mechanical two-curtain shutter click
+                    double white = rnd.NextDouble() * 2 - 1;
+                    double hp = white - prev; prev = white;
+                    double c1 = Math.Exp(-t * 115) * (0.65 * Math.Sin(2 * Math.PI * 2400 * t) + 0.45 * hp);
+                    double t2 = Math.Max(0, t - 0.038);
+                    double c2 = t >= 0.038 ? Math.Exp(-t2 * 95) * (0.55 * Math.Sin(2 * Math.PI * 1680 * t2) + 0.40 * hp) : 0;
+                    v = 0.44 * (c1 + c2);
+                }
+                else if (kind == 4)
+                {
+                    // Polaroid shutter click + soft motor film ejection whir
+                    double white = rnd.NextDouble() * 2 - 1;
+                    low += (white - low) * 0.18;
+                    double snap = Math.Exp(-t * 90) * Math.Sin(2 * Math.PI * 1250 * t) * 0.55;
+                    double motorEnv = t > 0.03 ? Math.Sin(Math.PI * Math.Min(1, (t - 0.03) / (seconds - 0.03))) : 0;
+                    double motor = motorEnv * (0.18 * Math.Sin(2 * Math.PI * (220 + 65 * t) * t) + 0.28 * low);
+                    v = 0.45 * (snap + motor);
+                }
+                else if (kind == 5)
+                {
+                    // Light paper-pen stroke scratch
+                    double white = rnd.NextDouble() * 2 - 1;
+                    double hp = white - prev; prev = white;
+                    low += (hp - low) * 0.42;
+                    double env = Math.Sin(Math.PI * Math.Min(1, t / seconds)) * (0.7 + 0.3 * Math.Sin(2 * Math.PI * 38 * t));
+                    v = 0.26 * env * low;
+                }
+                else
+                {
+                    // Crisp Polaroid rubber stamp thud
+                    double env = Math.Exp(-t * 48);
+                    double body = Math.Sin(2 * Math.PI * (190 - 90 * t) * t);
+                    double tap = Math.Exp(-t * 140) * (rnd.NextDouble() * 2 - 1) * 0.35;
+                    v = 0.46 * (env * body + tap);
                 }
                 samples[i] = (short)(Math.Max(-1, Math.Min(1, v)) * short.MaxValue);
             }

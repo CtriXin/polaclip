@@ -15,11 +15,52 @@ namespace PolaClip
 {
     static class AccentPalette
     {
-        public static AccentTheme CurrentTheme { get { return AccentTheme.LeicaOrange; } }
-        public static System.Windows.Media.Color Brand(AccentTheme value)
+        public static AccentTheme CurrentTheme { get { return Settings.AccentTheme; } }
+
+        public static Color Brand(AccentTheme value)
         {
-            string hex = Feedback.AccentHex(value);
-            return ParseHex(hex, System.Windows.Media.Colors.OrangeRed);
+            return Brand(value, ModernTheme.SystemIsDark());
+        }
+
+        public static Color Brand(AccentTheme value, bool dark)
+        {
+            string hex = Feedback.AccentHex(value, dark);
+            return ModernTheme.ParseHex(hex, Color.FromRgb(0xFF, 0x5A, 0x36));
+        }
+
+        public static Color[] ShutterGradient(AccentTheme value)
+        {
+            string[] hexes = Feedback.ShutterGradientHexes(value);
+            var fallback = Color.FromRgb(0xFF, 0x5A, 0x36);
+            return new[]
+            {
+                ModernTheme.ParseHex(hexes[0], fallback),
+                ModernTheme.ParseHex(hexes[1], fallback),
+                ModernTheme.ParseHex(hexes[2], fallback)
+            };
+        }
+
+        public static Color OnAccentForeground(AccentTheme value, bool dark)
+        {
+            return Feedback.UseDarkForegroundOnAccent(value, dark)
+                ? Color.FromRgb(0x16, 0x18, 0x1C)
+                : Colors.White;
+        }
+
+        public static Color Darken(Color c, double factor)
+        {
+            return Color.FromRgb(
+                (byte)Math.Max(0, Math.Min(255, Math.Round(c.R * factor))),
+                (byte)Math.Max(0, Math.Min(255, Math.Round(c.G * factor))),
+                (byte)Math.Max(0, Math.Min(255, Math.Round(c.B * factor))));
+        }
+
+        public static Color Lighten(Color c, double amount)
+        {
+            return Color.FromRgb(
+                (byte)Math.Max(0, Math.Min(255, Math.Round(c.R + (255 - c.R) * amount))),
+                (byte)Math.Max(0, Math.Min(255, Math.Round(c.G + (255 - c.G) * amount))),
+                (byte)Math.Max(0, Math.Min(255, Math.Round(c.B + (255 - c.B) * amount))));
         }
     }
     /// Win11 x Dieter Rams modern theme & custom WPF ControlTemplate toolkit.
@@ -47,8 +88,9 @@ namespace PolaClip
         public Color Brand;       // #FF5A36 primary interactive accent (switches, sliders, tabs, pills, buttons, focus)
         public Color BrandHover;  // #E64825 hover state
         public Color BrandPressed;
-        public Color BrandSoft;   // rgba(255, 90, 54, 0.12) soft badge tint
-        public Color Vermilion;   // #FF5A36 Dieter Rams signature accent
+        public Color BrandSoft;   // soft badge tint from active AccentTheme
+        public Color OnBrand;     // high-contrast foreground text/icon on Brand surface
+        public Color Vermilion;   // active AccentTheme primary color
         public Color VermilionSoft;
         public Color Cobalt;      // unified to #FF5A36 (field kept for compatibility)
         public Color Success;
@@ -76,6 +118,13 @@ namespace PolaClip
         public static ModernTheme Current()
         {
             bool dark = SystemIsDark();
+            bool hc = Settings.HighContrast;
+            AccentTheme accentTheme = AccentPalette.CurrentTheme;
+            Color brand = AccentPalette.Brand(accentTheme, dark);
+            Color brandHover = dark ? AccentPalette.Lighten(brand, 0.10) : AccentPalette.Darken(brand, 0.89);
+            Color brandPressed = AccentPalette.Darken(brand, 0.78);
+            Color brandSoft = Color.FromArgb(dark ? (byte)0x26 : (byte)0x1F, brand.R, brand.G, brand.B);
+            Color onBrand = AccentPalette.OnAccentForeground(accentTheme, dark);
             if (dark)
             {
                 return new ModernTheme
@@ -84,20 +133,21 @@ namespace PolaClip
                     Canvas = Color.FromRgb(0x16, 0x18, 0x1D),
                     Card = Color.FromRgb(0x20, 0x23, 0x2B),
                     CardSubtle = Color.FromRgb(0x28, 0x2C, 0x36),
-                    Border = Color.FromRgb(0x2F, 0x34, 0x41),
-                    Divider = Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF),
+                    Border = hc ? Color.FromRgb(0x52, 0x5B, 0x6E) : Color.FromRgb(0x2F, 0x34, 0x41),
+                    Divider = Color.FromArgb(hc ? (byte)0x42 : (byte)0x22, 0xFF, 0xFF, 0xFF),
                     InputBg = Color.FromRgb(0x18, 0x1B, 0x22),
                     NavBg = Color.FromRgb(0x1C, 0x1F, 0x26),
                     TextPrimary = Color.FromRgb(0xF3, 0xF4, 0xF6),
-                    TextSecondary = Color.FromRgb(0x9C, 0xA3, 0xAF),
-                    TextMuted = Color.FromRgb(0x6B, 0x72, 0x80),
-                    Brand = Color.FromRgb(0xFF, 0x5A, 0x36),
-                    BrandHover = Color.FromRgb(0xE6, 0x48, 0x25),
-                    BrandPressed = Color.FromRgb(0xCC, 0x3C, 0x1D),
-                    BrandSoft = Color.FromArgb(0x1F, 0xFF, 0x5A, 0x36),
-                    Vermilion = Color.FromRgb(0xFF, 0x5A, 0x36),
-                    VermilionSoft = Color.FromArgb(0x1F, 0xFF, 0x5A, 0x36),
-                    Cobalt = Color.FromRgb(0xFF, 0x5A, 0x36),
+                    TextSecondary = hc ? Color.FromRgb(0xC5, 0xCB, 0xD6) : Color.FromRgb(0x9C, 0xA3, 0xAF),
+                    TextMuted = hc ? Color.FromRgb(0x9A, 0xA2, 0xB2) : Color.FromRgb(0x6B, 0x72, 0x80),
+                    Brand = brand,
+                    BrandHover = brandHover,
+                    BrandPressed = brandPressed,
+                    BrandSoft = brandSoft,
+                    OnBrand = onBrand,
+                    Vermilion = brand,
+                    VermilionSoft = brandSoft,
+                    Cobalt = brand,
                     Success = Color.FromRgb(0x2B, 0xB6, 0x73),
                     Warning = Color.FromRgb(0xF5, 0xA6, 0x23),
                     Danger = Color.FromRgb(0xF0, 0x5A, 0x5A),
@@ -111,20 +161,21 @@ namespace PolaClip
                 Canvas = Color.FromRgb(0xF5, 0xF6, 0xF8),
                 Card = Color.FromRgb(0xFF, 0xFF, 0xFF),
                 CardSubtle = Color.FromRgb(0xF0, 0xF2, 0xF5),
-                Border = Color.FromRgb(0xE6, 0xE8, 0xEE),
-                Divider = Color.FromRgb(0xEC, 0xEE, 0xF3),
+                Border = hc ? Color.FromRgb(0xB4, 0xBC, 0xCA) : Color.FromRgb(0xE6, 0xE8, 0xEE),
+                Divider = hc ? Color.FromRgb(0xC8, 0xCF, 0xDC) : Color.FromRgb(0xEC, 0xEE, 0xF3),
                 InputBg = Color.FromRgb(0xFF, 0xFF, 0xFF),
                 NavBg = Color.FromRgb(0xEB, 0xEE, 0xF3),
                 TextPrimary = Color.FromRgb(0x1A, 0x1D, 0x24),
-                TextSecondary = Color.FromRgb(0x6B, 0x72, 0x80),
-                TextMuted = Color.FromRgb(0x9C, 0xA3, 0xAF),
-                Brand = Color.FromRgb(0xFF, 0x5A, 0x36),
-                BrandHover = Color.FromRgb(0xE6, 0x48, 0x25),
-                BrandPressed = Color.FromRgb(0xCC, 0x3C, 0x1D),
-                BrandSoft = Color.FromArgb(0x1F, 0xFF, 0x5A, 0x36),
-                Vermilion = Color.FromRgb(0xFF, 0x5A, 0x36),
-                VermilionSoft = Color.FromArgb(0x1F, 0xFF, 0x5A, 0x36),
-                Cobalt = Color.FromRgb(0xFF, 0x5A, 0x36),
+                TextSecondary = hc ? Color.FromRgb(0x3F, 0x46, 0x54) : Color.FromRgb(0x6B, 0x72, 0x80),
+                TextMuted = hc ? Color.FromRgb(0x5F, 0x67, 0x76) : Color.FromRgb(0x9C, 0xA3, 0xAF),
+                Brand = brand,
+                BrandHover = brandHover,
+                BrandPressed = brandPressed,
+                BrandSoft = brandSoft,
+                OnBrand = onBrand,
+                Vermilion = brand,
+                VermilionSoft = brandSoft,
+                Cobalt = brand,
                 Success = Color.FromRgb(0x22, 0xA0, 0x62),
                 Warning = Color.FromRgb(0xD9, 0x77, 0x06),
                 Danger = Color.FromRgb(0xDC, 0x26, 0x26),
@@ -208,7 +259,86 @@ namespace PolaClip
 
         public Button PrimaryButton(string text, Action onClick, double height = 34)
         {
-            return StyledButton(text, onClick, Brand, BrandHover, BrandPressed, Colors.White, Brand, height, FontWeights.SemiBold);
+            return StyledButton(text, onClick, Brand, BrandHover, BrandPressed, OnBrand, Brand, height, FontWeights.SemiBold);
+        }
+
+        /// Clean single-chevron custom dropdown pill with native WPF ContextMenu (no double arrows).
+        public Border SelectMenu(string[] options, int selectedIndex, Action<int> onSelect, double minWidth = 168)
+        {
+            int cur = (options != null && selectedIndex >= 0 && selectedIndex < options.Length) ? selectedIndex : 0;
+            string currentLabel = (options != null && options.Length > 0) ? options[cur] : "";
+            var text = new TextBlock
+            {
+                Text = currentLabel,
+                FontFamily = UiFont,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B(TextPrimary),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            var chevron = new Path
+            {
+                Data = Geometry.Parse("M1,2 L5,6 L9,2"),
+                Stroke = B(TextSecondary),
+                StrokeThickness = 1.4,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Width = 10,
+                Height = 8,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 1, 0, 0)
+            };
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(text);
+            Grid.SetColumn(chevron, 1);
+            row.Children.Add(chevron);
+
+            var pill = new Border
+            {
+                MinWidth = minWidth,
+                Height = 30,
+                CornerRadius = new CornerRadius(8),
+                Background = B(InputBg),
+                BorderBrush = B(Settings.HighContrast ? Brand : Border),
+                BorderThickness = new Thickness(Settings.HighContrast ? 1.2 : 1),
+                Padding = new Thickness(10, 0, 10, 0),
+                Cursor = Cursors.Hand,
+                Child = row
+            };
+            pill.MouseEnter += delegate
+            {
+                pill.BorderBrush = B(Brand);
+                chevron.Stroke = B(Brand);
+            };
+            pill.MouseLeave += delegate
+            {
+                pill.BorderBrush = B(Settings.HighContrast ? Brand : Border);
+                chevron.Stroke = B(TextSecondary);
+            };
+            pill.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                if (options == null || options.Length == 0) return;
+                var menu = new ContextMenu { PlacementTarget = pill, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, MinWidth = Math.Max(minWidth, pill.ActualWidth) };
+                for (int i = 0; i < options.Length; i++)
+                {
+                    int idx = i;
+                    var mi = new MenuItem { Header = options[i], IsCheckable = false, IsChecked = (idx == cur) };
+                    mi.Click += delegate
+                    {
+                        cur = idx;
+                        text.Text = options[idx];
+                        if (onSelect != null) onSelect(idx);
+                    };
+                    menu.Items.Add(mi);
+                }
+                menu.IsOpen = true;
+            };
+            return pill;
         }
 
         public Button SecondaryButton(string text, Action onClick, double height = 32)

@@ -4,9 +4,57 @@ using System.Text;
 namespace PolaClip
 {
     enum AccentTheme { LeicaOrange, CobaltBlue, ForestFilm, AmberGold, BurgundyRed, GraphiteInk }
+    enum ShutterSoundStyle { Leica, Polaroid, Classic, None }
+    enum CopySoundStyle { Pen, Stamp, Classic, None }
+    enum ScreenshotAnimationStyle { DynamicIsland, GhostLens, Off }
+
     static partial class Feedback
     {
+        public static AccentTheme ParseAccentTheme(string raw)
+        {
+            switch ((raw ?? "").Trim().ToLowerInvariant())
+            {
+                case "cobaltblue": return AccentTheme.CobaltBlue;
+                case "forestfilm": return AccentTheme.ForestFilm;
+                case "ambergold": return AccentTheme.AmberGold;
+                case "burgundyred": return AccentTheme.BurgundyRed;
+                case "graphiteink": return AccentTheme.GraphiteInk;
+                default: return AccentTheme.LeicaOrange;
+            }
+        }
+
+        public static string AccentKey(AccentTheme value)
+        {
+            switch (value)
+            {
+                case AccentTheme.CobaltBlue: return "cobaltBlue";
+                case AccentTheme.ForestFilm: return "forestFilm";
+                case AccentTheme.AmberGold: return "amberGold";
+                case AccentTheme.BurgundyRed: return "burgundyRed";
+                case AccentTheme.GraphiteInk: return "graphiteInk";
+                default: return "leicaOrange";
+            }
+        }
+
+        public static string AccentName(AccentTheme value)
+        {
+            switch (value)
+            {
+                case AccentTheme.CobaltBlue: return "光学钴蓝";
+                case AccentTheme.ForestFilm: return "胶片森绿";
+                case AccentTheme.AmberGold: return "暗房琥珀";
+                case AccentTheme.BurgundyRed: return "徕卡酒红";
+                case AccentTheme.GraphiteInk: return "极简石墨";
+                default: return "徕卡橙";
+            }
+        }
+
         public static string AccentHex(AccentTheme value)
+        {
+            return AccentHex(value, false);
+        }
+
+        public static string AccentHex(AccentTheme value, bool dark)
         {
             switch (value)
             {
@@ -14,8 +62,124 @@ namespace PolaClip
                 case AccentTheme.ForestFilm: return "#1E9E63";
                 case AccentTheme.AmberGold: return "#D98218";
                 case AccentTheme.BurgundyRed: return "#C93852";
-                case AccentTheme.GraphiteInk: return "#3F4652";
+                case AccentTheme.GraphiteInk: return dark ? "#C2C8D4" : "#3F4652";
                 default: return "#FF5A36";
+            }
+        }
+
+        public static string[] ShutterGradientHexes(AccentTheme value)
+        {
+            switch (value)
+            {
+                case AccentTheme.CobaltBlue: return new[] { "#8DB6FF", "#2F7CF6", "#1553C7" };
+                case AccentTheme.ForestFilm: return new[] { "#7AD6A8", "#1E9E63", "#0F6D43" };
+                case AccentTheme.AmberGold: return new[] { "#FFC66E", "#D98218", "#9D5608" };
+                case AccentTheme.BurgundyRed: return new[] { "#F18A9A", "#C93852", "#8F2037" };
+                case AccentTheme.GraphiteInk: return new[] { "#E5E8EE", "#3F4652", "#202631" };
+                default: return new[] { "#FF987D", "#FF5A36", "#D93618" };
+            }
+        }
+
+        public static bool UseDarkForegroundOnAccent(AccentTheme value, bool dark)
+        {
+            if (value == AccentTheme.AmberGold) return true;
+            if (value == AccentTheme.GraphiteInk && dark) return true;
+            return false;
+        }
+
+        public static ShutterSoundStyle ParseShutterSound(string raw)
+        {
+            switch ((raw ?? "").Trim().ToLowerInvariant())
+            {
+                case "polaroid": return ShutterSoundStyle.Polaroid;
+                case "classic": return ShutterSoundStyle.Classic;
+                case "none": return ShutterSoundStyle.None;
+                default: return ShutterSoundStyle.Leica;
+            }
+        }
+
+        public static string ShutterSoundKey(ShutterSoundStyle value)
+        {
+            switch (value)
+            {
+                case ShutterSoundStyle.Polaroid: return "polaroid";
+                case ShutterSoundStyle.Classic: return "classic";
+                case ShutterSoundStyle.None: return "none";
+                default: return "leica";
+            }
+        }
+
+        public static string ShutterSoundTitle(ShutterSoundStyle value)
+        {
+            switch (value)
+            {
+                case ShutterSoundStyle.Polaroid: return "拍立得吐片";
+                case ShutterSoundStyle.Classic: return "经典轻响";
+                case ShutterSoundStyle.None: return "静音";
+                default: return "徕卡机械快门";
+            }
+        }
+
+        public static CopySoundStyle ParseCopySound(string raw)
+        {
+            switch ((raw ?? "").Trim().ToLowerInvariant())
+            {
+                case "stamp": return CopySoundStyle.Stamp;
+                case "classic": return CopySoundStyle.Classic;
+                case "none": return CopySoundStyle.None;
+                default: return CopySoundStyle.Pen;
+            }
+        }
+
+        public static string CopySoundKey(CopySoundStyle value)
+        {
+            switch (value)
+            {
+                case CopySoundStyle.Stamp: return "stamp";
+                case CopySoundStyle.Classic: return "classic";
+                case CopySoundStyle.None: return "none";
+                default: return "pen";
+            }
+        }
+
+        public static string CopySoundTitle(CopySoundStyle value)
+        {
+            switch (value)
+            {
+                case CopySoundStyle.Stamp: return "拍立得盖章";
+                case CopySoundStyle.Classic: return "经典轻响";
+                case CopySoundStyle.None: return "静音";
+                default: return "纸笔轻划";
+            }
+        }
+
+        public static ScreenshotAnimationStyle ParseScreenshotAnimation(string raw)
+        {
+            switch ((raw ?? "").Trim().ToLowerInvariant())
+            {
+                case "ghostlens": return ScreenshotAnimationStyle.GhostLens;
+                case "off": return ScreenshotAnimationStyle.Off;
+                default: return ScreenshotAnimationStyle.DynamicIsland;
+            }
+        }
+
+        public static string ScreenshotAnimationKey(ScreenshotAnimationStyle value)
+        {
+            switch (value)
+            {
+                case ScreenshotAnimationStyle.GhostLens: return "ghostLens";
+                case ScreenshotAnimationStyle.Off: return "off";
+                default: return "dynamicIsland";
+            }
+        }
+
+        public static string ScreenshotAnimationTitle(ScreenshotAnimationStyle value)
+        {
+            switch (value)
+            {
+                case ScreenshotAnimationStyle.GhostLens: return "快门拍照动效";
+                case ScreenshotAnimationStyle.Off: return "关闭动效";
+                default: return "灵动岛收片（默认）";
             }
         }
     }

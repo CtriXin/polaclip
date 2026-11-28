@@ -21,8 +21,11 @@ namespace PolaClip
         readonly List<EdgeHandleWindow> handles = new List<EdgeHandleWindow>();
         readonly DrawerWindow drawer = new DrawerWindow();
         readonly TopGlowManager topGlow = new TopGlowManager();
+        readonly CaptureOverlayWindow captureOverlay = new CaptureOverlayWindow();
         readonly OtpToast toast = new OtpToast();
         readonly CapsuleToast capsule = new CapsuleToast();
+        string lastCaptureKey;
+        double lastCaptureSec;
         readonly PinboardStore pinboard = new PinboardStore(new PinboardVaultV2(PinboardVaultV2.DefaultPath));
         readonly ClipboardWatcher watcher;
         readonly ZipperGesture zipper = new ZipperGesture(new ZipperConfig());
@@ -197,6 +200,8 @@ namespace PolaClip
             foreach (var h in handles) h.Close();
             drawer.Close(true);
             topGlow.Shutdown();
+            captureOverlay.Cancel();
+            captureOverlay.Close();
             toast.Dismiss();
             capsule.Dismiss();
             SyncTemp.Store.Clean();
@@ -230,6 +235,12 @@ namespace PolaClip
             RebuildHandles();
         }
 
+        public void RefreshAppearance()
+        {
+            drawer.RefreshTheme();
+            foreach (var h in handles) h.RefreshTheme();
+        }
+
         public void SetAdjustMode(bool on)
         {
             adjust = on;
@@ -246,6 +257,8 @@ namespace PolaClip
             try
             {
                 ApplyWindowCapture(drawer);
+                ApplyWindowCapture(captureOverlay);
+                captureOverlay.RefreshCaptureProtection();
                 ApplyWindowCapture(toast);
                 ApplyWindowCapture(capsule);
                 drawer.RefreshCaptureProtection();
@@ -576,7 +589,7 @@ namespace PolaClip
         {
             TempSession.Shared.SendImage(png, "image/png", false);
             string appName = Native.ForegroundProcessName();
-            AddHistory(new ClipItem
+            var item = new ClipItem
             {
                 Kind = ClipKind.Image,
                 Png = png,
@@ -585,7 +598,23 @@ namespace PolaClip
                 DeviceId = sync.DeviceId,
                 Platform = "windows",
                 SourceApp = appName
-            });
+            };
+            string key = ContentKey(item);
+            double nowSec = clock.Elapsed.TotalSeconds;
+            bool dedup = CaptureAnimationMath.ShouldDedup(lastCaptureKey, lastCaptureSec, key, nowSec);
+            if (!dedup)
+            {
+                lastCaptureKey = key;
+                lastCaptureSec = nowSec;
+                Sounds.PlayShutter();
+                var animStyle = Settings.ScreenshotAnimation;
+                if (animStyle != ScreenshotAnimationStyle.Off)
+                {
+                    captureOverlay.Play(png, animStyle, Screens.UnderPointer(), cfg, drawer.OpenTrayBoundsPx());
+                }
+            }
+            AddHistory(item);
+            drawer.NotifyLocalImageCaptured();
             // Falbe audit #6: local screenshots stay local by default unless SyncScreenshots is enabled
             if (Privacy.OutboundSyncEnabled && Privacy.SyncScreenshots)
                 sync.PushImage(png);

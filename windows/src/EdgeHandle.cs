@@ -13,10 +13,8 @@ namespace PolaClip
     /// Shows 60fps dwell progress (8% -> 100%) in warm vermilion #FF5A36, and lights up in Settings adjust mode.
     sealed class EdgeHandleWindow : ScreenWindow
     {
-        // Unified PolaClip brand vermilion (#FF5A36); top mode remains 0px invisible at rest
-        static readonly Color Brand = Color.FromRgb(0xFF, 0x5A, 0x36);
-        static readonly Color BrandLight = Color.FromRgb(0xFF, 0x94, 0x7A);
-        static readonly Color Vermilion = Color.FromRgb(0xFF, 0x5A, 0x36);
+        static Color ActiveBrand() { return AccentPalette.Brand(AccentPalette.CurrentTheme, ModernTheme.SystemIsDark()); }
+        static Color ActiveBrandLight() { return AccentPalette.Lighten(ActiveBrand(), 0.28); }
 
         public EdgeZone Zone { get; private set; }
         readonly Grid root = new Grid();
@@ -60,10 +58,7 @@ namespace PolaClip
 
             line.Background = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
             dot.RenderTransform = dotScale;
-            glow.Background = new LinearGradientBrush(BrandLight, Brand, 0);
-            glow.Effect = new DropShadowEffect { Color = Brand, BlurRadius = 14, ShadowDepth = 0, Opacity = 0.9 };
-            progressBar.Background = new LinearGradientBrush(BrandLight, Brand, 0);
-            progressBar.Effect = new DropShadowEffect { Color = Brand, BlurRadius = 10, ShadowDepth = 0, Opacity = 0.85 };
+            ApplyAccentBrushes();
 
             root.Children.Add(hit);
             root.Children.Add(hitPreview);
@@ -258,10 +253,29 @@ namespace PolaClip
             UpdateVisuals();
         }
 
+        public void RefreshTheme()
+        {
+            ApplyAccentBrushes();
+            UpdateVisuals();
+        }
+
+        void ApplyAccentBrushes()
+        {
+            Color b = ActiveBrand();
+            Color bl = ActiveBrandLight();
+            glow.Background = new LinearGradientBrush(bl, b, 0);
+            glow.Effect = new DropShadowEffect { Color = b, BlurRadius = 14, ShadowDepth = 0, Opacity = 0.9 };
+            progressBar.Background = new LinearGradientBrush(bl, b, 0);
+            progressBar.Effect = new DropShadowEffect { Color = b, BlurRadius = 10, ShadowDepth = 0, Opacity = 0.85 };
+            band.Background = new SolidColorBrush(Color.FromArgb(0x88, b.R, b.G, b.B));
+            hitPreview.Stroke = new SolidColorBrush(Color.FromArgb(0xCC, b.R, b.G, b.B));
+            hitPreview.Fill = new SolidColorBrush(Color.FromArgb(0x1F, b.R, b.G, b.B));
+        }
+
         public bool AdjustMode
         {
             get { return adjust; }
-            set { adjust = value; UpdateVisuals(); }
+            set { adjust = value; ApplyAccentBrushes(); UpdateVisuals(); }
         }
 
         public void PulseAbsorb()
@@ -299,7 +313,7 @@ namespace PolaClip
                 if (adjust)
                 {
                     dot.Width = 5; dot.Height = 5;
-                    dot.Fill = new SolidColorBrush(Vermilion);
+                    dot.Fill = new SolidColorBrush(ActiveBrand());
                     dot.Visibility = Visibility.Visible;
                     dot.Opacity = 0.95;
                 }
@@ -323,9 +337,9 @@ namespace PolaClip
             }
             else if (unread)
             {
+                dot.Fill = new SolidColorBrush(ActiveBrand());
                 if (breathe == null)
                 {
-                    dot.Fill = new SolidColorBrush(Brand);
                     var a = new DoubleAnimation(0.45, 1.0, TimeSpan.FromSeconds(1.2)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
                     var sb = new Storyboard();
                     Storyboard.SetTarget(a, dot);

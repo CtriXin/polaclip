@@ -30,31 +30,38 @@ namespace PolaClip
             Focusable = false;
             IsHitTestVisible = false;
 
-            var grad = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
-            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0xFF, 0x5A, 0x36), 0.0));
-            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xF0, 0xFF, 0x5A, 0x36), 0.25));
-            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xFF, 0x8A, 0x65), 0.50));
-            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xF0, 0xFF, 0x5A, 0x36), 0.75));
-            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0xFF, 0x5A, 0x36), 1.0));
+            ApplyAccentBrush();
 
             bar.Height = 3.2;
             bar.CornerRadius = new CornerRadius(1.6);
-            bar.Background = grad;
             bar.VerticalAlignment = VerticalAlignment.Top;
             bar.HorizontalAlignment = HorizontalAlignment.Center;
             bar.RenderTransformOrigin = new Point(0.5, 0.5);
             bar.RenderTransform = scaleX;
             bar.Opacity = 0;
+
+            Content = new Grid { Children = { bar }, IsHitTestVisible = false };
+        }
+
+        void ApplyAccentBrush()
+        {
+            Color b = AccentPalette.Brand(AccentPalette.CurrentTheme, ModernTheme.SystemIsDark());
+            Color hi = AccentPalette.Lighten(b, 0.30);
+            var grad = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, b.R, b.G, b.B), 0.0));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xF0, b.R, b.G, b.B), 0.25));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, hi.R, hi.G, hi.B), 0.50));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xF0, b.R, b.G, b.B), 0.75));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, b.R, b.G, b.B), 1.0));
+            bar.Background = grad;
             bar.Effect = new DropShadowEffect
             {
-                Color = Color.FromRgb(0xFF, 0x5A, 0x36),
+                Color = b,
                 BlurRadius = 12,
                 ShadowDepth = 2,
                 Direction = 270,
                 Opacity = 0.85
             };
-
-            Content = new Grid { Children = { bar }, IsHitTestVisible = false };
         }
 
         protected override void OnSourceInitialized(EventArgs e)
@@ -72,6 +79,7 @@ namespace PolaClip
 
         public void Breathe(Forms.Screen screen, double barWidthDip, double lineWidthDip = 3.2, double centerPct = 50)
         {
+            ApplyAccentBrush();
             int gen = ++generation;
             double sc = Screens.ScaleOf(screen);
             double wDip = Math.Max(80, Math.Min(360, barWidthDip));

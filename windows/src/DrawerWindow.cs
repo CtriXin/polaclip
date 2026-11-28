@@ -19,22 +19,33 @@ namespace PolaClip
 {
     sealed class HoverPreviewWindow : Window
     {
-        readonly Border body = new Border(); readonly StackPanel stack = new StackPanel();
+        readonly Border body = new Border();
+        readonly StackPanel stack = new StackPanel();
+        readonly TranslateTransform shift = new TranslateTransform(0, 0);
+        int showGen;
+
         public HoverPreviewWindow()
         {
             WindowStyle = WindowStyle.None; AllowsTransparency = true; Topmost = true; ShowInTaskbar = false;
             ShowActivated = false; Focusable = false; IsHitTestVisible = false; Background = Brushes.Transparent;
-            SizeToContent = SizeToContent.WidthAndHeight; MaxWidth = 460; MaxHeight = 360;
-            body.Padding = new Thickness(12); body.CornerRadius = new CornerRadius(8); body.Child = stack; Content = body;
+            SizeToContent = SizeToContent.WidthAndHeight; MaxWidth = 460; MaxHeight = 380;
+            body.Padding = new Thickness(12, 11, 12, 10);
+            body.CornerRadius = new CornerRadius(10);
+            body.Margin = new Thickness(10);
+            body.RenderTransform = shift;
+            body.Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 18, ShadowDepth = 5, Direction = 270, Opacity = 0.24 };
+            body.Child = stack;
+            Content = body;
         }
         protected override void OnSourceInitialized(EventArgs e) { base.OnSourceInitialized(e); Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle); }
-        public SizeD PrepareAndMeasure(ClipItem item)
+        public SizeD PrepareAndMeasure(ClipItem item, bool stripMarkdown)
         {
             stack.Children.Clear();
             Theme t = Theme.Current();
             body.Background = new SolidColorBrush(t.Paper);
             body.BorderBrush = new SolidColorBrush(t.PaperEdge);
             body.BorderThickness = new Thickness(1);
+            string metaSize = "";
             if (item != null && item.Kind == ClipKind.Image && item.Png != null)
             {
                 try
@@ -45,35 +56,79 @@ namespace PolaClip
                     bi.StreamSource = new MemoryStream(item.Png);
                     bi.EndInit();
                     bi.Freeze();
-                    stack.Children.Add(new Image { Source = bi, MaxWidth = 420, MaxHeight = 300, Stretch = Stretch.Uniform });
+                    metaSize = bi.PixelWidth + "×" + bi.PixelHeight + " · " + Math.Max(1, item.Png.Length / 1024) + " KB";
+                    stack.Children.Add(new Image { Source = bi, MaxWidth = 420, MaxHeight = 290, Stretch = Stretch.Uniform });
                 }
                 catch (Exception) { }
             }
             else
             {
-                string text = item == null ? "" : (item.Secret ? "CONFIDENTIAL · ••••••••" : (item.Text ?? ""));
+                string rawText = item == null ? "" : (item.Secret ? "CONFIDENTIAL · ••••••••••••" : (item.Text ?? ""));
+                string text = (item != null && !item.Secret && stripMarkdown) ? MarkdownStripper.Strip(rawText) : rawText;
+                metaSize = item != null && item.Secret ? "密钥 · 已遮挡" : text.Length.ToString("N0", CultureInfo.InvariantCulture) + " 字" + (stripMarkdown ? " · 已去 MD" : "");
                 if (text.Length > 1200) text = text.Substring(0, 1200) + "…";
-                stack.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 420, Foreground = new SolidColorBrush(t.Ink), FontSize = 13 });
+                stack.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 420, Foreground = new SolidColorBrush(t.Ink), FontFamily = ModernTheme.UiFont, FontSize = 12.8, LineHeight = 19 });
+            }
+            if (item != null)
+            {
+                string who = item.IsPinnedEntry
+                    ? (string.IsNullOrEmpty(item.PinGroup) ? "常驻" : item.PinGroup)
+                    : (item.IsLocal ? (string.IsNullOrEmpty(item.SourceApp) ? "本机" : item.SourceApp) : (string.IsNullOrEmpty(item.Device) ? "其他设备" : item.Device));
+                stack.Children.Add(new Border
+                {
+                    Height = 0.75,
+                    Background = ModernTheme.B(t.Rule),
+                    Margin = new Thickness(0, 8, 0, 6)
+                });
+                var foot = new TextBlock
+                {
+                    Text = who + "  ·  " + item.At.ToString("HH:mm", CultureInfo.InvariantCulture) + (metaSize.Length > 0 ? "  ·  " + metaSize : ""),
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 10.5,
+                    Foreground = ModernTheme.B(t.Muted)
+                };
+                stack.Children.Add(foot);
             }
             body.Measure(new Size(MaxWidth, MaxHeight));
-            double w = Math.Max(120, Math.Min(MaxWidth, Math.Ceiling(body.DesiredSize.Width)));
-            double h = Math.Max(48, Math.Min(MaxHeight, Math.Ceiling(body.DesiredSize.Height)));
+            double w = Math.Max(140, Math.Min(MaxWidth, Math.Ceiling(body.DesiredSize.Width)));
+            double h = Math.Max(56, Math.Min(MaxHeight, Math.Ceiling(body.DesiredSize.Height)));
             return new SizeD(w, h);
+        }
+        public SizeD PrepareAndMeasure(ClipItem item)
+        {
+            return PrepareAndMeasure(item, false);
         }
         public void PresentAtDip(Point screenDip)
         {
+            int gen = ++showGen;
             UpdateLayout();
-            Left = screenDip.X;
-            Top = screenDip.Y;
-            if (!IsVisible) Show();
+            Left = screenDip.X - 10;
+            Top = screenDip.Y - 10;
+            if (!IsVisible)
+            {
+                body.Opacity = 0;
+                shift.Y = -5;
+                Show();
+            }
             Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle);
+            var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+            body.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+            shift.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(0.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+            if (gen != showGen) return;
         }
         public void Present(ClipItem item, Point screenDip)
         {
-            PrepareAndMeasure(item);
+            PrepareAndMeasure(item, false);
             PresentAtDip(screenDip);
         }
-        public void Dismiss() { Hide(); }
+        public void Dismiss()
+        {
+            int gen = ++showGen;
+            if (!IsVisible) return;
+            var anim = new System.Windows.Media.Animation.DoubleAnimation(0.0, TimeSpan.FromMilliseconds(95));
+            anim.Completed += delegate { if (gen == showGen) Hide(); };
+            body.BeginAnimation(UIElement.OpacityProperty, anim);
+        }
         public void RefreshCaptureProtection() { if (IsVisible) Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle); }
     }
 
@@ -119,6 +174,13 @@ namespace PolaClip
         readonly HoverPreviewWindow hoverPreview = new HoverPreviewWindow();
         readonly CardSelectionState selection = new CardSelectionState();
         readonly HashSet<long> recognizingIds = new HashSet<long>();
+        readonly Dictionary<long, bool> markdownStripOverrides = new Dictionary<long, bool>();
+        readonly Dictionary<long, int> prevSlotById = new Dictionary<long, int>();
+        string prevSlotShelf = "";
+        bool selectionMode;
+        bool restorePinnedAfterSnip;
+        EdgeZone restorePinnedZone;
+        DispatcherTimer snipRestoreFallback;
         ClipItem hoverItem;
         FrameworkElement hoverCard;
         readonly DropShadowEffect shadow = new DropShadowEffect { Color = Colors.Black, ShadowDepth = 6, Direction = 270 };
@@ -170,6 +232,7 @@ namespace PolaClip
 
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
@@ -179,7 +242,7 @@ namespace PolaClip
             var lens = BuildMacroLens();
             var lensCrop = new Grid { ClipToBounds = true, IsHitTestVisible = false };
             lensCrop.Children.Add(lens);
-            lensCrop.SizeChanged += delegate { UpdateMacroLensGeometry(lens, lensCrop.ActualHeight); };
+            lensCrop.SizeChanged += delegate { UpdateMacroLensGeometry(lens, lensCrop.ActualWidth, lensCrop.ActualHeight); };
             inner.Children.Add(lensCrop);
             inner.Children.Add(layout);
             inner.Children.Add(dropOverlay);
@@ -203,7 +266,7 @@ namespace PolaClip
                                     Zone.Screen.WorkingArea.Width / scale, Zone.Screen.WorkingArea.Height / scale);
                     var panelFrame = new RectD(Left + ShadowPad, Top + ShadowPad,
                         Math.Max(0, ActualWidth - ShadowPad * 2), Math.Max(0, ActualHeight - ShadowPad * 2));
-                    SizeD previewSize = hoverPreview.PrepareAndMeasure(hoverItem);
+                    SizeD previewSize = hoverPreview.PrepareAndMeasure(hoverItem, IsMarkdownStrippedFor(hoverItem));
                     double rawMidX = p.X / scale;
                     double cardMidX = Math.Max(panelFrame.Left, Math.Min(rawMidX, panelFrame.Right));
                     double pointerY = p.Y / scale;
@@ -268,8 +331,54 @@ namespace PolaClip
 
             shadow.Opacity = theme.Dark ? 0.62 : 0.24;
             cards = new CardFactory(theme, OnCopyCard, OnCardContextMenu, OnDragState, OnCardHover, OnOcrClick, id => recognizingIds.Contains(id), item => selection.Contains(item.Id), OnCardSelect);
+            cards.IsSelectionMode = () => selectionMode || selection.Count > 0;
+            cards.OnToggleSelect = OnToggleCardSelect;
+            cards.IsMarkdownStripped = IsMarkdownStrippedFor;
+            cards.OnToggleMarkdownStrip = OnToggleMarkdownStrip;
             cards.ShowStickyDropDock = ShowStickyDropDock;
             cards.OnNotSecret = Rebuild;
+        }
+
+        public void RefreshTheme()
+        {
+            ApplyTheme();
+            if (IsOpen) Rebuild();
+        }
+
+        public System.Drawing.Rectangle? OpenTrayBoundsPx()
+        {
+            if (!IsOpen || !IsTopMode) return null;
+            var r = PixelBounds;
+            int padPx = (int)Math.Round(ShadowPad * Scale);
+            return new System.Drawing.Rectangle(r.Left + padPx, r.Top + padPx, Math.Max(1, r.Width - padPx * 2), Math.Max(1, r.Height - padPx * 2));
+        }
+
+        bool IsMarkdownStrippedFor(ClipItem item)
+        {
+            if (item == null || item.Kind != ClipKind.Text || item.Secret || !item.LooksMarkdown) return false;
+            bool ov;
+            if (markdownStripOverrides.TryGetValue(item.Id, out ov)) return ov;
+            return Privacy.StripMarkdownByDefault;
+        }
+
+        void OnToggleMarkdownStrip(ClipItem item)
+        {
+            if (item == null || !item.LooksMarkdown) return;
+            markdownStripOverrides[item.Id] = !IsMarkdownStrippedFor(item);
+            if (hoverItem != null && hoverItem.Id == item.Id && hoverPreview.IsVisible)
+            {
+                hoverPreview.PrepareAndMeasure(item, IsMarkdownStrippedFor(item));
+            }
+            Rebuild();
+        }
+
+        void OnToggleCardSelect(ClipItem item)
+        {
+            if (item == null) return;
+            var visible = VisibleItems(GetPinboard == null ? null : GetPinboard());
+            selection.Toggle(visible.Select(x => x.Id).ToList(), item.Id);
+            if (selection.Count > 0) selectionMode = true;
+            Rebuild();
         }
 
         void GetCardSizeDip(out double w, out double h)
@@ -374,16 +483,15 @@ namespace PolaClip
             tick = delegate
             {
                 if (token != animToken) { CompositionTarget.Rendering -= tick; return; }
-                double t = Math.Min(1, (DateTime.UtcNow - start).TotalMilliseconds / 210.0);
-                double p = EaseOutBack(t, 0.55);
-                double c = Math.Max(0, Math.Min(1, t));
-                panel.CornerRadius = new CornerRadius(top ? 22 : (4 + 18 * Math.Min(1, p)));
-                panelScale.ScaleX = top ? (0.96 + 0.04 * p) : (0.92 + 0.08 * p);
-                panelScale.ScaleY = top ? (0.90 + 0.10 * p) : (0.97 + 0.03 * p);
-                panelShift.X = dirX * 30 * (1 - p);
-                panelShift.Y = top ? -22 * (1 - p) : 0;
-                panel.Opacity = Math.Min(1, c * 3.2);
-                shadow.BlurRadius = 6 + 18 * c;
+                double t = Math.Min(1, (DateTime.UtcNow - start).TotalMilliseconds / 185.0);
+                double p = CaptureAnimationMath.EaseOutCubic(t);
+                panel.CornerRadius = new CornerRadius(top ? 22 : (6 + 16 * p));
+                panelScale.ScaleX = top ? (0.985 + 0.015 * p) : (0.96 + 0.04 * p);
+                panelScale.ScaleY = top ? (0.965 + 0.035 * p) : (0.985 + 0.015 * p);
+                panelShift.X = dirX * 24 * (1 - p);
+                panelShift.Y = top ? -18 * (1 - p) : 0;
+                panel.Opacity = Math.Min(1, p * 1.45);
+                shadow.BlurRadius = 8 + 16 * p;
                 if (t >= 1)
                 {
                     CompositionTarget.Rendering -= tick;
@@ -406,12 +514,12 @@ namespace PolaClip
             tick = delegate
             {
                 if (token != animToken) { CompositionTarget.Rendering -= tick; return; }
-                double t = Math.Min(1, (DateTime.UtcNow - start).TotalMilliseconds / 150.0);
-                double p = t * t;
-                panelScale.ScaleX = top ? (1 - 0.03 * p) : (1 - 0.07 * p);
-                panelScale.ScaleY = top ? (1 - 0.08 * p) : 1;
-                panelShift.X = dirX * 26 * p;
-                panelShift.Y = top ? -18 * p : 0;
+                double t = Math.Min(1, (DateTime.UtcNow - start).TotalMilliseconds / 140.0);
+                double p = CaptureAnimationMath.EaseInOutCubic(t);
+                panelScale.ScaleX = top ? (1 - 0.015 * p) : (1 - 0.04 * p);
+                panelScale.ScaleY = top ? (1 - 0.04 * p) : 1;
+                panelShift.X = dirX * 20 * p;
+                panelShift.Y = top ? -14 * p : 0;
                 panel.Opacity = 1 - p;
                 if (t >= 1)
                 {
@@ -493,6 +601,13 @@ namespace PolaClip
                 Grid.SetRow(sep, 1);
                 layout.Children.Add(sep);
 
+                if (selectionMode || selection.Count > 0)
+                {
+                    var selBar = BuildSelectionActionBar(pinboard);
+                    Grid.SetRow(selBar, 2);
+                    layout.Children.Add(selBar);
+                }
+
                 var stripHost = BuildHorizontalStrip(pinboard);
                 var topBody = new Grid();
                 topBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -507,7 +622,7 @@ namespace PolaClip
                 var grip = BuildCameraControlGrip(pinboard);
                 Grid.SetColumn(grip, 1);
                 topBody.Children.Add(grip);
-                Grid.SetRow(topBody, 2);
+                Grid.SetRow(topBody, 3);
                 layout.Children.Add(topBody);
             }
             else
@@ -520,55 +635,213 @@ namespace PolaClip
                 Grid.SetRow(sep, 1);
                 layout.Children.Add(sep);
 
+                if (selectionMode || selection.Count > 0)
+                {
+                    var selBar = BuildSelectionActionBar(pinboard);
+                    Grid.SetRow(selBar, 2);
+                    layout.Children.Add(selBar);
+                }
+
                 var vStream = BuildVerticalStream(pinboard);
-                Grid.SetRow(vStream, 2);
+                Grid.SetRow(vStream, 3);
                 layout.Children.Add(vStream);
 
                 var foot = new TextBlock
                 {
-                    Text = "点按复制  ·  右键更多/收入常驻  ·  拖到设备口定向发送",
+                    Text = "点按复制  ·  悬停左上角可单选/多选  ·  拖到设备口定向发送",
                     FontFamily = ModernTheme.UiFont, FontSize = 10.5, Foreground = ModernTheme.B(theme.Muted),
                     Margin = new Thickness(16, 4, 16, 10), TextTrimming = TextTrimming.CharacterEllipsis
                 };
-                Grid.SetRow(foot, 3);
+                Grid.SetRow(foot, 4);
                 layout.Children.Add(foot);
             }
         }
 
-        static Grid BuildMacroLens()
+        FrameworkElement BuildSelectionActionBar(PinboardStore pinboard)
         {
-            var lens = new Grid
+            var visible = VisibleItems(pinboard);
+            var bar = new DockPanel { Margin = new Thickness(16, 5, 16, 3) };
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(actions, Dock.Right);
+
+            Func<string, bool, Action, Border> makePill = (text, primary, onClick) =>
             {
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top,
-                Opacity = 0.28
+                var bg = primary ? theme.Brand : (theme.Dark ? Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x14, 0x00, 0x00, 0x00));
+                var fg = primary ? AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, theme.Dark) : theme.Ink;
+                var pill = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(9, 3, 9, 3),
+                    Margin = new Thickness(5, 0, 0, 0),
+                    Background = ModernTheme.B(bg),
+                    Cursor = Cursors.Hand,
+                    Child = new TextBlock { Text = text, FontFamily = ModernTheme.UiFont, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(fg) }
+                };
+                pill.MouseLeftButtonUp += delegate { if (onClick != null) onClick(); };
+                return pill;
             };
-            var etch = new SolidColorBrush(Color.FromArgb(125, 153, 116, 100));
-            for (int i = 0; i < 5; i++)
-                lens.Children.Add(new Ellipse { Stroke = etch, StrokeThickness = 1 });
-            UpdateMacroLensGeometry(lens, 228);
-            return lens;
+
+            if (selection.Count > 0)
+            {
+                actions.Children.Add(makePill("批量复制", true, BatchCopySelection));
+                actions.Children.Add(makePill("发送全部设备", false, BatchSendSelection));
+                actions.Children.Add(makePill(activeShelf == PinboardStore.RecentTabName ? "删除" : "移出分组", false, () => BatchRemoveSelection(pinboard)));
+            }
+            if (visible.Count > 0 && selection.Count < visible.Count)
+            {
+                actions.Children.Add(makePill("全选", false, delegate
+                {
+                    selection.SelectAll(visible.Select(x => x.Id).ToList());
+                    selectionMode = true;
+                    Rebuild();
+                }));
+            }
+            actions.Children.Add(makePill("完成", false, delegate
+            {
+                selection.Clear();
+                selectionMode = false;
+                Rebuild();
+            }));
+            bar.Children.Add(actions);
+
+            var label = new TextBlock
+            {
+                Text = selection.Count > 0 ? ("已选 " + selection.Count + " 项") : "选择模式：点击卡片或左上角圆圈进行单选 / 多选",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(selection.Count > 0 ? theme.Brand : theme.Muted),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            bar.Children.Add(label);
+            return new Border
+            {
+                Background = ModernTheme.B(Color.FromArgb(theme.Dark ? (byte)0x18 : (byte)0x10, theme.Brand.R, theme.Brand.G, theme.Brand.B)),
+                BorderBrush = ModernTheme.B(Color.FromArgb(0x28, theme.Brand.R, theme.Brand.G, theme.Brand.B)),
+                BorderThickness = new Thickness(0, 0, 0, 0.75),
+                Child = bar
+            };
         }
 
-        static void UpdateMacroLensGeometry(Grid lens, double containerHeight)
+        void BatchSendSelection()
         {
+            var ids = selection.SelectedIds;
+            var items = VisibleItems(GetPinboard == null ? null : GetPinboard()).Where(x => ids.Contains(x.Id)).ToList();
+            if (SendItem != null)
+            {
+                foreach (var it in items) SendItem(it, null);
+            }
+            int n = items.Count;
+            selection.Clear();
+            selectionMode = false;
+            Rebuild();
+            if (ShowToast != null && n > 0) ShowToast("已批量发送 " + n + " 项");
+        }
+
+        void BatchRemoveSelection(PinboardStore pinboard)
+        {
+            var ids = selection.SelectedIds;
+            var items = VisibleItems(pinboard).Where(x => ids.Contains(x.Id)).ToList();
+            foreach (var it in items)
+            {
+                if (it.IsPinnedEntry && pinboard != null) pinboard.RemoveItem(it.PinnedId);
+                else if (RemoveHistoryItem != null) RemoveHistoryItem(it);
+            }
+            int n = items.Count;
+            selection.Clear();
+            selectionMode = false;
+            Rebuild();
+            if (ShowToast != null && n > 0) ShowToast("已移除 " + n + " 项");
+        }
+
+        static Canvas BuildMacroLens()
+        {
+            var canvas = new Canvas { IsHitTestVisible = false, Opacity = 0.34 };
+            var etch = new SolidColorBrush(Color.FromArgb(120, 145, 138, 132));
+            var coreFill = new SolidColorBrush(Color.FromArgb(38, 145, 138, 132));
+
+            // Ribbed vertical Fresnel flash bar aligned vertically with lens optical center
+            var ribs = new Grid { Margin = new Thickness(4, 5, 4, 5) };
+            for (int r = 0; r < 4; r++)
+            {
+                ribs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var bar = new Border { Width = 1.2, Background = new SolidColorBrush(Color.FromArgb(80, 145, 138, 132)), CornerRadius = new CornerRadius(0.6), HorizontalAlignment = HorizontalAlignment.Center };
+                Grid.SetColumn(bar, r);
+                ribs.Children.Add(bar);
+            }
+            var flash = new Border
+            {
+                Tag = "flash",
+                CornerRadius = new CornerRadius(5),
+                BorderBrush = etch,
+                BorderThickness = new Thickness(1),
+                Background = new SolidColorBrush(Color.FromArgb(20, 145, 138, 132)),
+                Child = ribs
+            };
+            canvas.Children.Add(flash);
+
+            // Concentric macro lens barrels + dashed ring + matte center core
+            var lensGroup = new Grid { Tag = "lens" };
+            for (int i = 0; i < 4; i++)
+            {
+                var el = new Ellipse
+                {
+                    Stroke = etch,
+                    StrokeThickness = i == 2 ? 1.2 : 1.0,
+                    Fill = i == 2 ? coreFill : Brushes.Transparent
+                };
+                if (i == 1) el.StrokeDashArray = new DoubleCollection(new[] { 4.0, 4.0 });
+                lensGroup.Children.Add(el);
+            }
+            canvas.Children.Add(lensGroup);
+
+            UpdateMacroLensGeometry(canvas, 680, 228);
+            return canvas;
+        }
+
+        static void UpdateMacroLensGeometry(Canvas canvas, double containerWidth, double containerHeight)
+        {
+            double w = containerWidth > 200 ? containerWidth : 680;
             double h = containerHeight > 120 ? containerHeight : 228;
+            double bodyW = Math.Max(220, w - 116);
             double diam = Math.Round(h * 1.18);
             double topCrop = -Math.Round(diam * 0.20);
             double rightPad = Math.Max(74, Math.Round(h * 0.36));
-            lens.Width = diam;
-            lens.Height = diam;
-            lens.Margin = new Thickness(0, 0, rightPad, 0);
-            lens.RenderTransform = new TranslateTransform(0, topCrop);
-            double[] ratios = new[] { 1.0, 0.727, 0.56, 0.386, 0.20 };
-            for (int i = 0; i < ratios.Length && i < lens.Children.Count; i++)
+            double lensLeft = bodyW - rightPad - diam;
+            double lensCenterY = 24 + diam / 2.0 + topCrop;
+
+            foreach (UIElement child in canvas.Children)
             {
-                var el = lens.Children[i] as Ellipse;
-                if (el != null)
+                var fe = child as FrameworkElement;
+                if (fe == null) continue;
+                string tag = fe.Tag as string;
+                if (tag == "lens")
                 {
-                    double d = Math.Round(diam * ratios[i]);
-                    el.Width = d;
-                    el.Height = d;
+                    var lens = (Grid)fe;
+                    lens.Width = diam;
+                    lens.Height = diam;
+                    Canvas.SetLeft(lens, lensLeft);
+                    Canvas.SetTop(lens, lensCenterY - diam / 2.0);
+                    double[] ratios = new[] { 1.0, 0.727, 0.386, 0.20 };
+                    for (int i = 0; i < ratios.Length && i < lens.Children.Count; i++)
+                    {
+                        var el = lens.Children[i] as Ellipse;
+                        if (el != null)
+                        {
+                            double d = Math.Round(diam * ratios[i]);
+                            el.Width = d;
+                            el.Height = d;
+                        }
+                    }
+                }
+                else if (tag == "flash")
+                {
+                    double fw = Math.Max(22, Math.Round(h * 0.125));
+                    double fh = Math.Max(78, Math.Round(h * 0.44));
+                    fe.Width = fw;
+                    fe.Height = fh;
+                    Canvas.SetLeft(fe, Math.Max(20, lensLeft - fw - 26));
+                    Canvas.SetTop(fe, lensCenterY - fh / 2.0);
                 }
             }
         }
@@ -579,9 +852,11 @@ namespace PolaClip
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var shelves = new StackPanel { Margin = new Thickness(8, 8, 8, 6) };
-            shelves.Children.Add(MakeGripShelf("◷", "最近", "#FF5A36", activeShelf == PinboardStore.RecentTabName, null, delegate
+            shelves.Children.Add(MakeGripShelf("clock", "最近", Feedback.AccentHex(AccentPalette.CurrentTheme, theme.Dark), activeShelf == PinboardStore.RecentTabName, null, delegate
             {
                 activeShelf = PinboardStore.RecentTabName;
+                selection.Clear();
+                selectionMode = false;
                 Rebuild();
             }));
             if (pinboard != null)
@@ -589,10 +864,12 @@ namespace PolaClip
                 foreach (var g in pinboard.Groups)
                 {
                     var group = g;
-                    string icon = group.IsSecretGroup ? "⌁" : (group.IsBuiltIn ? "★" : "•");
-                    shelves.Children.Add(MakeGripShelf(icon, group.Name, group.ColorHex, activeShelf == group.Name, pinboard.CountIn(group.Name), delegate
+                    string iconKind = group.IsSecretGroup ? "key" : (group.IsBuiltIn ? "star" : "dot");
+                    shelves.Children.Add(MakeGripShelf(iconKind, group.Name, group.ColorHex, activeShelf == group.Name, pinboard.CountIn(group.Name), delegate
                     {
                         activeShelf = group.Name;
+                        selection.Clear();
+                        selectionMode = false;
                         Rebuild();
                     }));
                 }
@@ -616,10 +893,11 @@ namespace PolaClip
             root.Children.Add(sep);
             var shot = new Grid { Height = 58, Margin = new Thickness(6, 0, 6, 4), Cursor = Cursors.Hand };
             var shotRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var shutterStops = AccentPalette.ShutterGradient(AccentPalette.CurrentTheme);
             var coreBrush = new RadialGradientBrush { Center = new Point(0.2, 0.2), GradientOrigin = new Point(0.2, 0.2), RadiusX = 0.8, RadiusY = 0.8 };
-            coreBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0xFF, 0x7A, 0x5B), 0));
-            coreBrush.GradientStops.Add(new GradientStop(theme.Brand, 0.55));
-            coreBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0xD9, 0x3E, 0x22), 1));
+            coreBrush.GradientStops.Add(new GradientStop(shutterStops[0], 0));
+            coreBrush.GradientStops.Add(new GradientStop(shutterStops[1], 0.55));
+            coreBrush.GradientStops.Add(new GradientStop(shutterStops[2], 1));
             var outer = new Border { Width = 36, Height = 36, CornerRadius = new CornerRadius(18), Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF)), BorderBrush = ModernTheme.B(theme.Dark ? Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x40, 0x00, 0x00, 0x00)), BorderThickness = new Thickness(1.2), Child = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = coreBrush } };
             shotRow.Children.Add(outer);
             var shotText = new StackPanel { Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -634,16 +912,40 @@ namespace PolaClip
             return root;
         }
 
-        Border MakeGripShelf(string icon, string label, string colorHex, bool selected, int? count, Action onClick)
+        Border MakeGripShelf(string iconKind, string label, string colorHex, bool selected, int? count, Action onClick)
         {
             Color accent = ModernTheme.ParseHex(colorHex, mt.Brand);
+            Color fgColor = selected ? AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, theme.Dark) : theme.Ink;
+            Color iconColor = selected ? fgColor : accent;
             var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            row.Children.Add(new TextBlock { Text = icon, FontSize = 10, FontWeight = FontWeights.Bold, Foreground = selected ? Brushes.White : ModernTheme.B(accent), Width = 13, TextAlignment = TextAlignment.Center });
-            row.Children.Add(new TextBlock { Text = label, FontFamily = ModernTheme.UiFont, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = selected ? Brushes.White : ModernTheme.B(theme.Ink), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 56, VerticalAlignment = VerticalAlignment.Center });
-            if (count.HasValue) row.Children.Add(new TextBlock { Text = count.Value.ToString(CultureInfo.InvariantCulture), FontFamily = ModernTheme.MonoFont, FontSize = 8.5, Foreground = selected ? Brushes.White : ModernTheme.B(theme.Muted), Margin = new Thickness(3, 0, 0, 0) });
-            var pill = new Border { Height = 27, CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 0, 5, 0), Margin = new Thickness(0, 0, 0, 4), Background = selected ? ModernTheme.B(accent) : ModernTheme.B(theme.Dark ? Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x0E, 0x00, 0x00, 0x00)), Cursor = Cursors.Hand, Child = row };
+            row.Children.Add(BuildShelfVectorIcon(iconKind, iconColor));
+            row.Children.Add(new TextBlock { Text = label, FontFamily = ModernTheme.UiFont, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(fgColor), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 54, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) });
+            if (count.HasValue) row.Children.Add(new TextBlock { Text = count.Value.ToString(CultureInfo.InvariantCulture), FontFamily = ModernTheme.MonoFont, FontSize = 8.5, Foreground = ModernTheme.B(selected ? fgColor : theme.Muted), Margin = new Thickness(3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+            var pill = new Border { Height = 27, CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 0, 5, 0), Margin = new Thickness(0, 0, 0, 4), Background = selected ? ModernTheme.B(accent) : ModernTheme.B(theme.Dark ? Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x0E, 0x00, 0x00, 0x00)), Cursor = Cursors.Hand, Child = row };
             pill.MouseLeftButtonUp += delegate { if (onClick != null) onClick(); };
             return pill;
+        }
+
+        FrameworkElement BuildShelfVectorIcon(string kind, Color color)
+        {
+            var box = new Grid { Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center };
+            if (kind == "clock")
+            {
+                box.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse("M6,1 A5,5 0 1 0 6,11 A5,5 0 1 0 6,1 M6,3.2 L6,6 L8.1,7.3"), Stroke = ModernTheme.B(color), StrokeThickness = 1.25, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
+            }
+            else if (kind == "star")
+            {
+                box.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse("M6,1.2 L7.4,4.2 L10.7,4.6 L8.2,6.8 L8.9,10.1 L6,8.4 L3.1,10.1 L3.8,6.8 L1.3,4.6 L4.6,4.2 Z"), Fill = ModernTheme.B(color) });
+            }
+            else if (kind == "key")
+            {
+                box.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse("M4.2,2 A2.4,2.4 0 1 0 4.2,6.8 A2.4,2.4 0 1 0 4.2,2 M6.2,5.6 L10.6,10 M8.2,7.6 L9.6,6.2 M9.4,8.8 L10.8,7.4"), Stroke = ModernTheme.B(color), StrokeThickness = 1.2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
+            }
+            else
+            {
+                box.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = ModernTheme.B(color) });
+            }
+            return box;
         }
 
         // ---- Top Tray Header Bar (mirrors macOS screenshot) ----
@@ -688,6 +990,12 @@ namespace PolaClip
                     if (ClearRecent != null) SettingsWindow.ConfirmClearRecent(this, ClearRecent);
                 }));
             right.Children.Add(MakeIconButton("temp", "临时互联", TempSession.Shared.Active, OpenTempSessionWindow));
+            right.Children.Add(MakeIconButton("select", selectionMode ? "退出多选" : "单选 / 批量选择", selectionMode || selection.Count > 0, delegate
+            {
+                if (selectionMode || selection.Count > 0) { selectionMode = false; selection.Clear(); }
+                else { selectionMode = true; }
+                Rebuild();
+            }));
             right.Children.Add(MakeIconButton("pin", Pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开", Pinned, () => TogglePinned()));
             right.Children.Add(MakeSettingsIconButton());
             Grid.SetColumn(right, 2);
@@ -718,6 +1026,12 @@ namespace PolaClip
             var tools = new StackPanel { Orientation = Orientation.Horizontal };
             tools.Children.Add(MakeShutterButton());
             tools.Children.Add(MakeIconButton("temp", "临时互联", TempSession.Shared.Active, OpenTempSessionWindow));
+            tools.Children.Add(MakeIconButton("select", selectionMode ? "退出多选" : "单选 / 批量选择", selectionMode || selection.Count > 0, delegate
+            {
+                if (selectionMode || selection.Count > 0) { selectionMode = false; selection.Clear(); }
+                else { selectionMode = true; }
+                Rebuild();
+            }));
             tools.Children.Add(MakeIconButton("pin", "锁钉常驻", Pinned, () => TogglePinned()));
             tools.Children.Add(MakeSettingsIconButton());
             Grid.SetColumn(tools, 1);
@@ -762,7 +1076,7 @@ namespace PolaClip
                 Child = new Ellipse
                 {
                     Width = 12, Height = 12,
-                    Fill = ModernTheme.B(Color.FromRgb(0xFF, 0x5A, 0x36))
+                    Fill = ModernTheme.B(theme.Brand)
                 }
             };
             outer.MouseLeftButtonUp += (s, e) =>
@@ -782,6 +1096,9 @@ namespace PolaClip
 
         void CaptureInteractiveScreenshot()
         {
+            restorePinnedAfterSnip = Pinned;
+            restorePinnedZone = Zone;
+            if (snipRestoreFallback != null) { snipRestoreFallback.Stop(); snipRestoreFallback = null; }
             Close(false);
             var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
             t.Tick += delegate
@@ -791,9 +1108,42 @@ namespace PolaClip
                 {
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-screenclip:") { UseShellExecute = true });
                 }
-                catch (Exception) { }
+                catch (Exception)
+                {
+                    RestorePinnedAfterSnipIfNeeded();
+                    return;
+                }
+                if (restorePinnedAfterSnip)
+                {
+                    // Cancel-safe fallback: if user presses Esc in Snipping Tool, restore pinned tray once focus settles.
+                    snipRestoreFallback = new DispatcherTimer { Interval = TimeSpan.FromSeconds(18) };
+                    snipRestoreFallback.Tick += delegate
+                    {
+                        if (snipRestoreFallback != null) { snipRestoreFallback.Stop(); snipRestoreFallback = null; }
+                        RestorePinnedAfterSnipIfNeeded();
+                    };
+                    snipRestoreFallback.Start();
+                }
             };
             t.Start();
+        }
+
+        public void NotifyLocalImageCaptured()
+        {
+            if (snipRestoreFallback != null) { snipRestoreFallback.Stop(); snipRestoreFallback = null; }
+            RestorePinnedAfterSnipIfNeeded();
+        }
+
+        void RestorePinnedAfterSnipIfNeeded()
+        {
+            if (!restorePinnedAfterSnip) return;
+            var z = restorePinnedZone ?? Zone;
+            restorePinnedAfterSnip = false;
+            restorePinnedZone = null;
+            if (Pinned && !IsOpen && z != null)
+            {
+                OpenAt(z, false);
+            }
         }
 
         /// Horizontal pill strips: let a plain mouse wheel pan them left/right.
@@ -839,7 +1189,7 @@ namespace PolaClip
             var photo = new Rectangle
             {
                 Width = 6.8, Height = 8.0, RadiusX = 0.8, RadiusY = 0.8,
-                Fill = ModernTheme.B(Color.FromRgb(0xFF, 0x5A, 0x36))
+                Fill = ModernTheme.B(theme.Brand)
             };
             Canvas.SetLeft(photo, 3.6);
             Canvas.SetTop(photo, 5.8);
@@ -1128,7 +1478,8 @@ namespace PolaClip
         {
             string detail = title == "清空最近" ? "清空临时记录，不影响常驻常用与密钥" :
                 title == "临时互联" ? "纯内存端到端临时会话，不影响永久同步组" :
-                title.IndexOf("锁钉", StringComparison.Ordinal) >= 0 ? "保持暗盒展开，便于连续复制" :
+                title.IndexOf("选择", StringComparison.Ordinal) >= 0 || title.IndexOf("多选", StringComparison.Ordinal) >= 0 ? "鼠标点击卡片或左上角圆圈，支持单选与批量操作" :
+                title.IndexOf("锁钉", StringComparison.Ordinal) >= 0 ? "保持暗盒展开，便于连续复制与截屏后自动恢复" :
                 title.StartsWith("设置", StringComparison.Ordinal) ? "打开外观、触发、同步与隐私设置" : title;
             var stack = new StackPanel { Margin = new Thickness(2) };
             stack.Children.Add(new TextBlock { Text = title, FontFamily = ModernTheme.UiFont, FontSize = 11.5, FontWeight = FontWeights.SemiBold });
@@ -1146,8 +1497,37 @@ namespace PolaClip
             }
             if (glyph == "pin")
             {
-                var p = new System.Windows.Shapes.Path { Data = Geometry.Parse("M6,2 L10,2 L10,6 L12,8 L9,8 L9,14 L7,14 L7,8 L4,8 L6,6 Z"), Fill = ModernTheme.B(color), RenderTransform = active ? new RotateTransform(0) : new RotateTransform(35, 8, 8) };
+                var p = new System.Windows.Shapes.Path
+                {
+                    Data = Geometry.Parse("M5.5,2.5 L10.5,2.5 L9.8,6.3 L12.2,8.5 L8.6,8.5 L8,14.2 L7.4,8.5 L3.8,8.5 L6.2,6.3 Z"),
+                    Fill = active ? ModernTheme.B(color) : Brushes.Transparent,
+                    Stroke = ModernTheme.B(color),
+                    StrokeThickness = active ? 0.6 : 1.25,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    RenderTransform = active ? new RotateTransform(0, 8, 8) : new RotateTransform(35, 8, 8)
+                };
                 return CenterIcon(p);
+            }
+            if (glyph == "select")
+            {
+                var g = new Grid { Width = 16, Height = 16 };
+                g.Children.Add(new Ellipse
+                {
+                    Width = 13, Height = 13,
+                    Stroke = ModernTheme.B(color),
+                    StrokeThickness = 1.25,
+                    Fill = active ? ModernTheme.B(Color.FromArgb(0x22, color.R, color.G, color.B)) : Brushes.Transparent
+                });
+                g.Children.Add(new System.Windows.Shapes.Path
+                {
+                    Data = Geometry.Parse("M5.2,8.2 L7.2,10.2 L11.0,6.0"),
+                    Stroke = ModernTheme.B(color),
+                    StrokeThickness = 1.4,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    StrokeLineJoin = PenLineJoin.Round
+                });
+                return g;
             }
             if (glyph == "gear")
             {
@@ -1264,8 +1644,29 @@ namespace PolaClip
             }
             else
             {
+                bool sameShelf = string.Equals(prevSlotShelf, activeShelf, StringComparison.Ordinal);
+                double stride = cw + 12.0;
+                var nextSlots = new Dictionary<long, int>();
+                var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
                 for (int i = 0; i < items.Count; i++)
-                    hStack.Children.Add(cards.Build(items[i], i, true, cw, ch, true));
+                {
+                    var cardEl = cards.Build(items[i], i, true, cw, ch, true);
+                    int oldIdx;
+                    if (sameShelf && prevSlotById.TryGetValue(items[i].Id, out oldIdx) && oldIdx != i)
+                    {
+                        double deltaX = (oldIdx - i) * stride;
+                        var shift = new TranslateTransform(deltaX, 0);
+                        var tg = cardEl.RenderTransform as TransformGroup;
+                        if (tg != null) tg.Children.Add(shift);
+                        else cardEl.RenderTransform = shift;
+                        shift.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(deltaX, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+                    }
+                    nextSlots[items[i].Id] = i;
+                    hStack.Children.Add(cardEl);
+                }
+                prevSlotById.Clear();
+                foreach (var kv in nextSlots) prevSlotById[kv.Key] = kv.Value;
+                prevSlotShelf = activeShelf;
             }
 
             stripHasCards = items.Count > 0;
@@ -1298,8 +1699,29 @@ namespace PolaClip
                 vStack.Children.Add(BuildEmpty(false));
             else
             {
+                bool sameShelf = string.Equals(prevSlotShelf, activeShelf, StringComparison.Ordinal);
+                const double strideY = 196.0;
+                var nextSlots = new Dictionary<long, int>();
+                var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
                 for (int i = 0; i < items.Count; i++)
-                    vStack.Children.Add(cards.Build(items[i], i, false, 330, 180, true));
+                {
+                    var cardEl = cards.Build(items[i], i, false, 330, 180, true);
+                    int oldIdx;
+                    if (sameShelf && prevSlotById.TryGetValue(items[i].Id, out oldIdx) && oldIdx != i)
+                    {
+                        double deltaY = (oldIdx - i) * strideY;
+                        var shift = new TranslateTransform(0, deltaY);
+                        var tg = cardEl.RenderTransform as TransformGroup;
+                        if (tg != null) tg.Children.Add(shift);
+                        else cardEl.RenderTransform = shift;
+                        shift.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(deltaY, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+                    }
+                    nextSlots[items[i].Id] = i;
+                    vStack.Children.Add(cardEl);
+                }
+                prevSlotById.Clear();
+                foreach (var kv in nextSlots) prevSlotById[kv.Key] = kv.Value;
+                prevSlotShelf = activeShelf;
             }
 
             scroller.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
@@ -1607,10 +2029,10 @@ namespace PolaClip
 
         void OnCopyCard(ClipItem item, FrameworkElement card)
         {
-            bool strip = item.Kind == ClipKind.Text && !item.Secret && Privacy.StripMarkdownByDefault && item.LooksMarkdown;
+            bool strip = IsMarkdownStrippedFor(item);
             if (CopyItem != null) CopyItem(item, strip);
             CardFactory.FlashStamp(card);
-            Sounds.Tink();
+            Sounds.PlayCopy();
             if (!Pinned)
             {
                 closeTimer.Stop();
@@ -1833,9 +2255,13 @@ namespace PolaClip
             var work = Zone.Screen.WorkingArea;
             double scale = Zone.Scale;
             var note = new FloatingStickyNoteWindow(item, theme.Dark, work.Height / scale, work.Width / scale, OnOcrClick);
+            note.Measure(new Size(note.Width, note.MaxHeight));
+            double naturalH = Math.Max(note.MinHeight, Math.Min(note.MaxHeight, note.DesiredSize.Height > 0 ? note.DesiredSize.Height : 220));
             var cursor = System.Windows.Forms.Cursor.Position;
-            int x = Math.Max(work.Left, Math.Min(work.Right - (int)Math.Ceiling(note.Width * scale), cursor.X - 18));
-            int y = Math.Max(work.Top, Math.Min(work.Bottom - (int)Math.Ceiling(note.MaxHeight * scale), cursor.Y + 12));
+            int wPx = (int)Math.Ceiling(note.Width * scale);
+            int hPx = (int)Math.Ceiling(naturalH * scale);
+            int x = Math.Max(work.Left, Math.Min(work.Right - wPx, cursor.X - wPx / 3));
+            int y = Math.Max(work.Top, Math.Min(work.Bottom - hPx, cursor.Y + 14));
             Native.SetWindowPos(new System.Windows.Interop.WindowInteropHelper(note).EnsureHandle(), Native.HWND_TOPMOST,
                 x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
             note.Show();

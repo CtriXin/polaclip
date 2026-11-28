@@ -28,22 +28,24 @@ namespace PolaClip
             ShowInTaskbar = false;
             Topmost = true;
             AllowDrop = true;
-            var accent = new SolidColorBrush(Color.FromRgb(233, 83, 55));
+            var brandColor = AccentPalette.Brand(AccentPalette.CurrentTheme, ModernTheme.SystemIsDark());
+            var accent = new SolidColorBrush(brandColor);
             var surface = new Grid { Background = Brushes.Transparent };
             var frame = new Rectangle
             {
-                RadiusX = 16, RadiusY = 16, Stroke = accent, StrokeThickness = 2,
-                StrokeDashArray = new DoubleCollection { 5, 3 }, Fill = new SolidColorBrush(Color.FromRgb(48, 29, 26))
+                RadiusX = 16, RadiusY = 16, Stroke = accent, StrokeThickness = 1.8,
+                StrokeDashArray = new DoubleCollection { 5, 3 },
+                Fill = new SolidColorBrush(Color.FromArgb(0xE8, 0x1E, 0x21, 0x29))
             };
             surface.Children.Add(frame);
             var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-            labels.Children.Add(new TextBlock { Text = "📌 拖到这里松手 · 贴成桌面置顶便利贴", FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextAlignment = TextAlignment.Center });
-            labels.Children.Add(new TextBlock { Text = "继续拖到其他应用可照常投放", Foreground = Brushes.PeachPuff, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 6, 0, 0) });
+            labels.Children.Add(new TextBlock { Text = "📌 拖到这里松手 · 贴成桌面置顶便利贴", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextAlignment = TextAlignment.Center });
+            labels.Children.Add(new TextBlock { Text = "继续拖到其他应用可照常投放", Foreground = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)), TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 6, 0, 0) });
             surface.Children.Add(labels);
             Content = surface;
-            DragEnter += (s, e) => { frame.Fill = new SolidColorBrush(Color.FromRgb(111, 45, 34)); MarkDrop(e); };
+            DragEnter += (s, e) => { frame.Fill = new SolidColorBrush(Color.FromArgb(0xEE, brandColor.R, brandColor.G, brandColor.B)); MarkDrop(e); };
             DragOver += (s, e) => MarkDrop(e);
-            DragLeave += delegate { frame.Fill = new SolidColorBrush(Color.FromRgb(48, 29, 26)); };
+            DragLeave += delegate { frame.Fill = new SolidColorBrush(Color.FromArgb(0xE8, 0x1E, 0x21, 0x29)); };
             Drop += (s, e) => { MarkDrop(e); if (e.Effects == DragDropEffects.Copy) pin(); };
         }
 
@@ -92,7 +94,8 @@ namespace PolaClip
         readonly TextBlock status = new TextBlock();
         readonly Brush ink;
         readonly Brush muted;
-        readonly Brush accent = new SolidColorBrush(Color.FromRgb(218, 70, 44));
+        readonly Color brandColor;
+        readonly Brush accent;
         readonly Brush cardSecondary;
         bool localAutoBurn;
         TextBlock lampLabel;
@@ -105,8 +108,10 @@ namespace PolaClip
             originalLineCount = lines.Count;
             burn = new StickyBurnState(Math.Max(1, lines.Count));
             localAutoBurn = StickySettings.GetAutoBurn(new AppSettingsStore());
-            ink = dark ? Brushes.WhiteSmoke : Brushes.Black;
-            muted = dark ? Brushes.PeachPuff : Brushes.SaddleBrown;
+            brandColor = AccentPalette.Brand(AccentPalette.CurrentTheme, dark);
+            accent = ModernTheme.B(brandColor);
+            ink = dark ? ModernTheme.B(Color.FromRgb(0xF0, 0xED, 0xE7)) : ModernTheme.B(Color.FromRgb(0x26, 0x24, 0x22));
+            muted = dark ? ModernTheme.B(Color.FromRgb(0xA6, 0xAB, 0xB5)) : ModernTheme.B(Color.FromRgb(0x6E, 0x6A, 0x64));
             cardSecondary = dark ? new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)) : new SolidColorBrush(Color.FromArgb(0x99, 0x4A, 0x3E, 0x36));
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -124,8 +129,15 @@ namespace PolaClip
 
             frame = new Border
             {
+                Margin = new Thickness(12),
                 CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1),
-                BorderBrush = accent, Background = dark ? new SolidColorBrush(Color.FromRgb(47, 36, 32)) : new SolidColorBrush(Color.FromRgb(255, 247, 226)),
+                BorderBrush = ModernTheme.B(Color.FromArgb(0x66, brandColor.R, brandColor.G, brandColor.B)),
+                Background = dark ? ModernTheme.B(Color.FromRgb(0x27, 0x2A, 0x32)) : ModernTheme.B(Color.FromRgb(0xF9, 0xF6, 0xF0)),
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = Colors.Black, BlurRadius = 18, ShadowDepth = 5, Direction = 270,
+                    Opacity = dark ? 0.50 : 0.20
+                },
                 Child = root
             };
             frame.MouseLeftButtonDown += MoveNote;
@@ -254,8 +266,8 @@ namespace PolaClip
         {
             lampLabel.Text = localAutoBurn && originalLineCount > 1 ? "● 逐行即焚 · 剩 " + burn.Remaining + " 项" : (localAutoBurn ? "● 逐行即焚" : (originalLineCount > 1 ? "○ 逐行即焚" : "○ 复制即焚"));
             lampLabel.Foreground = localAutoBurn ? accent : cardSecondary;
-            lamp.Background = new SolidColorBrush(localAutoBurn ? Color.FromArgb(0x22, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x10, 0x00, 0x00, 0x00));
-            lamp.BorderBrush = new SolidColorBrush(localAutoBurn ? Color.FromArgb(0x78, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x22, 0x00, 0x00, 0x00));
+            lamp.Background = new SolidColorBrush(localAutoBurn ? Color.FromArgb(0x22, brandColor.R, brandColor.G, brandColor.B) : Color.FromArgb(0x10, 0x00, 0x00, 0x00));
+            lamp.BorderBrush = new SolidColorBrush(localAutoBurn ? Color.FromArgb(0x78, brandColor.R, brandColor.G, brandColor.B) : Color.FromArgb(0x22, 0x00, 0x00, 0x00));
         }
 
         void UpdateStatus()

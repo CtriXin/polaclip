@@ -21,7 +21,7 @@ namespace PolaClip
 
         readonly Controller ctl;
         readonly CrossSync sync = CrossSync.Instance;
-        readonly ModernTheme mt = ModernTheme.Current();
+        ModernTheme mt = ModernTheme.Current();
         EdgeConfig cfg;
         bool loading;
         int activeTab;
@@ -782,6 +782,15 @@ namespace PolaClip
             };
         }
 
+        void RefreshSettingsTheme()
+        {
+            mt = ModernTheme.Current();
+            Background = ModernTheme.B(mt.Canvas);
+            RefreshModeToggle();
+            SwitchTab(activeTab);
+            ctl.RefreshAppearance();
+        }
+
         void SwitchTab(int tab)
         {
             activeTab = PrivacySettingsRules.ClampTab(tab);
@@ -790,11 +799,11 @@ namespace PolaClip
                 bool on = i == activeTab;
                 navButtons[i].Background = on ? ModernTheme.B(mt.Brand) : Brushes.Transparent;
                 navButtons[i].BorderBrush = on ? ModernTheme.B(mt.Brand) : Brushes.Transparent;
-                navLabels[i].Foreground = on ? Brushes.White : ModernTheme.B(mt.TextSecondary);
+                navLabels[i].Foreground = on ? ModernTheme.B(mt.OnBrand) : ModernTheme.B(mt.TextSecondary);
                 navLabels[i].FontWeight = on ? FontWeights.SemiBold : FontWeights.Medium;
                 var sp = navButtons[i].Child as StackPanel;
                 if (sp != null && sp.Children.Count > 0 && sp.Children[0] is TextBlock)
-                    ((TextBlock)sp.Children[0]).Foreground = on ? Brushes.White : ModernTheme.B(mt.TextSecondary);
+                    ((TextBlock)sp.Children[0]).Foreground = on ? ModernTheme.B(mt.OnBrand) : ModernTheme.B(mt.TextSecondary);
             }
 
             ctl.SetAdjustMode(activeTab == 1);
@@ -823,10 +832,90 @@ namespace PolaClip
             var banner = BuildTabUpdateBanner(0);
             if (banner != null) root.Children.Add(banner);
 
+            // Card 0: 6-Theme Accent Radio Swatches + High Contrast (macOS Build 29 parity)
+            var cTheme = new StackPanel();
+            cTheme.Children.Add(mt.SectionHeader("外观与主题色"));
+            cTheme.Children.Add(mt.SubText("6 套主题色即时作用于设置开关、按钮、暗盒折角、边缘触发条与桌面便利贴。"));
+            var swatchGrid = new Grid { Margin = new Thickness(0, 2, 0, 8) };
+            for (int col = 0; col < 3; col++)
+                swatchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            swatchGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            swatchGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var allThemes = new[]
+            {
+                AccentTheme.LeicaOrange, AccentTheme.CobaltBlue, AccentTheme.ForestFilm,
+                AccentTheme.AmberGold, AccentTheme.BurgundyRed, AccentTheme.GraphiteInk
+            };
+            AccentTheme activeAccent = Settings.AccentTheme;
+            for (int ti = 0; ti < allThemes.Length; ti++)
+            {
+                AccentTheme choice = allThemes[ti];
+                bool isSel = choice == activeAccent;
+                Color swatchColor = AccentPalette.Brand(choice, mt.Dark);
+                Color fgColor = isSel ? AccentPalette.OnAccentForeground(choice, mt.Dark) : mt.TextPrimary;
+                var innerRow = new DockPanel { LastChildFill = true };
+                if (isSel)
+                {
+                    var chk = new TextBlock { Text = "✓", FontSize = 11, FontWeight = FontWeights.Bold, Foreground = ModernTheme.B(fgColor), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+                    DockPanel.SetDock(chk, Dock.Right);
+                    innerRow.Children.Add(chk);
+                }
+                var dot = new Ellipse
+                {
+                    Width = 13, Height = 13,
+                    Fill = ModernTheme.B(swatchColor),
+                    Stroke = ModernTheme.B(isSel ? Color.FromArgb(0xDC, fgColor.R, fgColor.G, fgColor.B) : Color.FromArgb(0x30, 0x00, 0x00, 0x00)),
+                    StrokeThickness = isSel ? 1.5 : 0.8,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 7, 0)
+                };
+                DockPanel.SetDock(dot, Dock.Left);
+                innerRow.Children.Add(dot);
+                innerRow.Children.Add(new TextBlock
+                {
+                    Text = Feedback.AccentName(choice),
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 11.5,
+                    FontWeight = isSel ? FontWeights.Bold : FontWeights.Medium,
+                    Foreground = ModernTheme.B(fgColor),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                var tile = new Border
+                {
+                    Height = 32,
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(9, 0, 9, 0),
+                    Margin = new Thickness(ti % 3 == 0 ? 0 : 4, ti < 3 ? 0 : 4, ti % 3 == 2 ? 0 : 4, ti < 3 ? 4 : 0),
+                    Background = ModernTheme.B(isSel ? swatchColor : mt.CardSubtle),
+                    BorderBrush = ModernTheme.B(isSel ? swatchColor : mt.Border),
+                    BorderThickness = new Thickness(1),
+                    Cursor = Cursors.Hand,
+                    Child = innerRow
+                };
+                tile.MouseLeftButtonUp += delegate
+                {
+                    if (Settings.AccentTheme == choice) return;
+                    Settings.AccentTheme = choice;
+                    RefreshSettingsTheme();
+                };
+                Grid.SetRow(tile, ti / 3);
+                Grid.SetColumn(tile, ti % 3);
+                swatchGrid.Children.Add(tile);
+            }
+            cTheme.Children.Add(swatchGrid);
+            CheckBox tHc;
+            cTheme.Children.Add(mt.ToggleRow("高对比度增强", "强化边框、分割线与次要文字对比度，切换立即生效", Settings.HighContrast, v =>
+            {
+                Settings.HighContrast = v;
+                RefreshSettingsTheme();
+            }, out tHc));
+            root.Children.Add(mt.CardBox(cTheme));
+
             // Card 1: Tray appearance & copy behavior
             var c1 = new StackPanel();
             c1.Children.Add(mt.SectionHeader("拍立得暗盒外观与复制"));
-            c1.Children.Add(mt.SubText("卡片尺寸与默认复制行为（右键任意文字卡片随时可切换原文 / 去 Markdown 复制）。"));
+            c1.Children.Add(mt.SubText("卡片尺寸与默认复制行为（Markdown 卡片支持悬浮一键去格式/还原）。"));
 
             c1.Children.Add(new TextBlock { Text = "暗盒卡片尺寸", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextSecondary), Margin = new Thickness(0, 2, 0, 6) });
             int szIdx = cfg.CardSize == TrayCardSize.Small ? 0 : (cfg.CardSize == TrayCardSize.Large ? 2 : 1);
@@ -848,13 +937,65 @@ namespace PolaClip
                 c1.Children.Add(mt.ToggleRow("验证码自动写入剪贴板并 60 秒后焚毁", "附带 Windows 隐私排除标记，不写入 Win+V 历史与云剪贴板", Settings.Get("otp.autoCopy", true), v => Settings.Set("otp.autoCopy", v), out tOtp));
             }
             c1.Children.Add(mt.Hairline());
-            c1.Children.Add(mt.ToggleRow("胶片音效（显影轻响 / 滑出声）", "在完全静音模式下会自动关闭", Settings.Get("sound", true), v => Settings.Set("sound", v), out tSound));
-            c1.Children.Add(mt.Hairline());
             CheckBox stickyBurn;
             var settings = new AppSettingsStore();
-            c1.Children.Add(mt.ToggleRow("便利贴复制后即焚", "多项便利贴逐行焚毁，最后一项复制后关闭。", StickySettings.GetAutoBurn(settings), v => StickySettings.SetAutoBurn(settings, v), out stickyBurn));
+            c1.Children.Add(mt.ToggleRow("便利贴复制后即焚", "多项便利贴逐行焚毁，最后一项复制后关闭（每张便利贴底部可单独切换）。", StickySettings.GetAutoBurn(settings), v => StickySettings.SetAutoBurn(settings, v), out stickyBurn));
             c1.Children.Add(mt.DangerButton("清空最近…", () => ConfirmClearRecent(this, ctl.ClearRecentHistory), 30));
             root.Children.Add(mt.CardBox(c1));
+
+            // Card 1B: Feedback sounds & capture animation (macOS Build 29 parity)
+            var cFb = new StackPanel();
+            cFb.Children.Add(mt.SectionHeader("声音与截屏动效"));
+            cFb.Children.Add(mt.ToggleRow("触发时播放轻提示音", "关闭后所有快门声与复制声统一静音", Settings.Get("sound", true), v => Settings.Set("sound", v), out tSound));
+            cFb.Children.Add(mt.Hairline());
+
+            var shutterStyles = new[] { ShutterSoundStyle.Leica, ShutterSoundStyle.Polaroid, ShutterSoundStyle.Classic, ShutterSoundStyle.None };
+            var shutterNames = new[] { Feedback.ShutterSoundTitle(shutterStyles[0]), Feedback.ShutterSoundTitle(shutterStyles[1]), Feedback.ShutterSoundTitle(shutterStyles[2]), Feedback.ShutterSoundTitle(shutterStyles[3]) };
+            int shutterIdx = Array.IndexOf(shutterStyles, Settings.ShutterSound);
+            if (shutterIdx < 0) shutterIdx = 0;
+            var shutterRow = new DockPanel { Margin = new Thickness(0, 4, 0, 8) };
+            var shutterRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            shutterRight.Children.Add(mt.SelectMenu(shutterNames, shutterIdx, idx => Settings.ShutterSound = shutterStyles[idx], 164));
+            var shutterTest = mt.PrimaryButton("试听", () => Sounds.PreviewShutter(), 30);
+            shutterTest.MinWidth = 60;
+            shutterTest.Padding = new Thickness(10, 0, 10, 0);
+            shutterTest.Margin = new Thickness(8, 0, 0, 0);
+            shutterRight.Children.Add(shutterTest);
+            DockPanel.SetDock(shutterRight, Dock.Right);
+            shutterRow.Children.Add(shutterRight);
+            shutterRow.Children.Add(new TextBlock { Text = "截图快门声", FontFamily = ModernTheme.UiFont, FontSize = 12.5, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+            cFb.Children.Add(shutterRow);
+
+            var copyStyles = new[] { CopySoundStyle.Pen, CopySoundStyle.Stamp, CopySoundStyle.Classic, CopySoundStyle.None };
+            var copyNames = new[] { Feedback.CopySoundTitle(copyStyles[0]), Feedback.CopySoundTitle(copyStyles[1]), Feedback.CopySoundTitle(copyStyles[2]), Feedback.CopySoundTitle(copyStyles[3]) };
+            int copyIdx = Array.IndexOf(copyStyles, Settings.CopySound);
+            if (copyIdx < 0) copyIdx = 0;
+            var copyRow = new DockPanel { Margin = new Thickness(0, 2, 0, 8) };
+            var copyRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            copyRight.Children.Add(mt.SelectMenu(copyNames, copyIdx, idx => Settings.CopySound = copyStyles[idx], 164));
+            var copyTest = mt.PrimaryButton("试听", () => Sounds.PreviewCopy(), 30);
+            copyTest.MinWidth = 60;
+            copyTest.Padding = new Thickness(10, 0, 10, 0);
+            copyTest.Margin = new Thickness(8, 0, 0, 0);
+            copyRight.Children.Add(copyTest);
+            DockPanel.SetDock(copyRight, Dock.Right);
+            copyRow.Children.Add(copyRight);
+            copyRow.Children.Add(new TextBlock { Text = "复制内容声", FontFamily = ModernTheme.UiFont, FontSize = 12.5, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+            cFb.Children.Add(copyRow);
+
+            cFb.Children.Add(mt.Hairline());
+            var animStyles = new[] { ScreenshotAnimationStyle.DynamicIsland, ScreenshotAnimationStyle.GhostLens, ScreenshotAnimationStyle.Off };
+            var animNames = new[] { Feedback.ScreenshotAnimationTitle(animStyles[0]), Feedback.ScreenshotAnimationTitle(animStyles[1]), Feedback.ScreenshotAnimationTitle(animStyles[2]) };
+            int animIdx = Array.IndexOf(animStyles, Settings.ScreenshotAnimation);
+            if (animIdx < 0) animIdx = 0;
+            var animRow = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
+            var animPicker = mt.SelectMenu(animNames, animIdx, idx => Settings.ScreenshotAnimation = animStyles[idx], 232);
+            DockPanel.SetDock(animPicker, Dock.Right);
+            animRow.Children.Add(animPicker);
+            animRow.Children.Add(new TextBlock { Text = "截屏出片动效", FontFamily = ModernTheme.UiFont, FontSize = 12.5, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+            cFb.Children.Add(animRow);
+            cFb.Children.Add(mt.SubText("「灵动岛收片」在顶边居中展示紧凑纯黑小长条，松手即闪光并从镜头吐出缩略图；「快门拍照动效」按真实暗盒坐标闪光显影并吸入灰心镜头。", new Thickness(0, 0, 0, 2)));
+            root.Children.Add(mt.CardBox(cFb));
 
             // Card 2: System startup & shortcuts
             var c2 = new StackPanel();
@@ -896,8 +1037,8 @@ namespace PolaClip
             var verRow = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
             var verBadge = new Border
             {
-                Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x28, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x18, 0xFF, 0x5A, 0x36)),
-                BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x66, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x44, 0xFF, 0x5A, 0x36)),
+                Background = ModernTheme.B(Color.FromArgb(mt.Dark ? (byte)0x28 : (byte)0x18, mt.Brand.R, mt.Brand.G, mt.Brand.B)),
+                BorderBrush = ModernTheme.B(Color.FromArgb(mt.Dark ? (byte)0x66 : (byte)0x44, mt.Brand.R, mt.Brand.G, mt.Brand.B)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(8, 3, 8, 3),

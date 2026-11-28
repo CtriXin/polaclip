@@ -31,6 +31,11 @@ static class WindowsUxAlignmentTests
         s.Toggle(ids, 20); Check(s.Count == 0, "single circle toggle clears one card");
         s.SelectAll(ids); Check(s.Count == 3 && s.Contains(10) && s.Contains(30), "select all selects current shelf");
         Check(Feedback.AccentHex(AccentTheme.LeicaOrange) != Feedback.AccentHex(AccentTheme.CobaltBlue), "accent palettes are distinct");
+        Check(Feedback.ShutterGradientHexes(AccentTheme.CobaltBlue).Length == 3, "accent theme provides 3-stop shutter gradient");
+        Check(Feedback.ParseShutterSound("polaroid") == ShutterSoundStyle.Polaroid, "shutter sound style parses");
+        Check(Feedback.ParseCopySound("stamp") == CopySoundStyle.Stamp, "copy sound style parses");
+        Check(Feedback.ParseScreenshotAnimation("ghostLens") == ScreenshotAnimationStyle.GhostLens, "screenshot animation style parses");
+        Check(Feedback.ScreenshotAnimationTitle(ScreenshotAnimationStyle.GhostLens).IndexOf("幽灵", StringComparison.Ordinal) < 0, "no ghost wording in user-facing animation title");
         Check(StablePinnedIdForTest("same") == StablePinnedIdForTest("same"), "pinned IDs are deterministic");
         Check(StablePinnedIdForTest("same") < 0, "pinned IDs are negative and separate from history IDs");
         Check(SettingsCatalog.Search("主题色").Any(x => x.Id == "general.accentTheme"), "accent theme is searchable");
