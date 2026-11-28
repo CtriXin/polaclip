@@ -98,6 +98,7 @@ namespace PolaClip
         readonly Action<ClipItem, bool, bool> onSelect;
         public Func<bool> IsSelectionMode;
         public Action<ClipItem> OnToggleSelect;
+        public Func<ClipItem, IList<ClipItem>> GetDragItems;
         public Func<ClipItem, bool> IsMarkdownStripped;
         public Action<ClipItem> OnToggleMarkdownStrip;
 
@@ -357,11 +358,11 @@ namespace PolaClip
             bool rec = isRecognizing != null && isRecognizing(item.Id);
             var ocr = new Border
             {
-                Background = B(Color.FromArgb(rec ? (byte)0xDC : (byte)0xC2, 0x10, 0x12, 0x16)),
-                BorderBrush = B(rec ? Color.FromArgb(0xC8, theme.Brand.R, theme.Brand.G, theme.Brand.B) : Color.FromArgb(0x58, 0xFF, 0xFF, 0xFF)),
-                BorderThickness = new Thickness(0.9),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(10, 4, 10, 4),
+                Background = B(Color.FromArgb(rec ? (byte)0xD6 : (byte)0xB2, 0x10, 0x12, 0x16)),
+                BorderBrush = B(rec ? Color.FromArgb(0xC8, theme.Brand.R, theme.Brand.G, theme.Brand.B) : Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(0.85),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8, 3, 8, 3),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(6),
@@ -371,7 +372,7 @@ namespace PolaClip
             if (rec)
             {
                 var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                row.Children.Add(new TextBlock { Text = "识别中", Foreground = Brushes.White, FontSize = 11.2, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+                row.Children.Add(new TextBlock { Text = "识别中", Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
                 for (int di = 0; di < 3; di++)
                 {
                     var dot = new Ellipse
@@ -396,7 +397,7 @@ namespace PolaClip
             }
             else
             {
-                ocr.Child = new TextBlock { Text = "识别文字", Foreground = Brushes.White, FontSize = 11.2, FontWeight = FontWeights.SemiBold };
+                ocr.Child = new TextBlock { Text = "识别文字", Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.SemiBold };
             }
             ocr.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
             ocr.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (onOcr != null) onOcr(item); };
@@ -799,44 +800,72 @@ namespace PolaClip
 
         void StartDrag(ClipItem item, Border card)
         {
-            string pinned = null;
+            IList<ClipItem> batch = GetDragItems != null ? GetDragItems(item) : null;
+            if (batch == null || batch.Count == 0) batch = new[] { item };
+
+            var pinnedNames = new List<string>();
             var data = new DataObject();
             data.SetData("PolaClipItem", item.Id.ToString(CultureInfo.InvariantCulture));
-            if (item.Kind == ClipKind.Text) data.SetText(item.Text, TextDataFormat.UnicodeText);
-            else
+
+            var images = new List<ClipItem>();
+            var texts = new List<string>();
+            for (int i = 0; i < batch.Count; i++)
             {
-                try
+                var it = batch[i];
+                if (it == null) continue;
+                if (it.Kind == ClipKind.Image && it.Png != null && it.Png.Length > 0) images.Add(it);
+                else if (it.Kind == ClipKind.Text && !string.IsNullOrEmpty(it.Text))
                 {
-                    var bi = new BitmapImage();
-                    bi.BeginInit();
-                    bi.CacheOption = BitmapCacheOption.OnLoad;
-                    bi.StreamSource = new MemoryStream(item.Png);
-                    bi.EndInit();
-                    bi.Freeze();
-                    data.SetImage(bi);
+                    bool strip = it.LooksMarkdown && IsMarkdownStripped != null && IsMarkdownStripped(it);
+                    texts.Add(strip ? MarkdownStripper.Strip(it.Text) : it.Text);
                 }
-                catch (Exception) { }
+            }
+
+            if (images.Count > 0)
+            {
+                if (images.Count == 1)
+                {
+                    try
+                    {
+                        var bi = new BitmapImage();
+                        bi.BeginInit();
+                        bi.CacheOption = BitmapCacheOption.OnLoad;
+                        bi.StreamSource = new MemoryStream(images[0].Png);
+                        bi.EndInit();
+                        bi.Freeze();
+                        data.SetImage(bi);
+                    }
+                    catch (Exception) { }
+                }
                 try
                 {
-                    string path = SyncTemp.Store.PutPinned(item.TempName, item.Png, TimeSpan.FromMinutes(10));
                     var files = new System.Collections.Specialized.StringCollection();
-                    files.Add(path);
-                    data.SetFileDropList(files);
-                    pinned = item.TempName;
+                    for (int i = 0; i < images.Count; i++)
+                    {
+                        string path = SyncTemp.Store.PutPinned(images[i].TempName, images[i].Png, TimeSpan.FromMinutes(10));
+                        files.Add(path);
+                        pinnedNames.Add(images[i].TempName);
+                    }
+                    if (files.Count > 0) data.SetFileDropList(files);
                 }
                 catch (Exception) { }
             }
+            if (texts.Count > 0)
+            {
+                data.SetText(string.Join("\n", texts.ToArray()), TextDataFormat.UnicodeText);
+            }
+
             if (onDragState != null) onDragState(true);
             try
             {
-                if (ShowStickyDropDock != null) ShowStickyDropDock(item);
+                if (batch.Count == 1 && ShowStickyDropDock != null) ShowStickyDropDock(item);
                 DragDrop.DoDragDrop(card, data, DragDropEffects.Copy);
             }
             catch (Exception) { }
             finally
             {
                 if (onDragState != null) onDragState(false);
-                if (pinned != null) SyncTemp.Store.PinFor(pinned, TimeSpan.FromMinutes(2));
+                for (int i = 0; i < pinnedNames.Count; i++) SyncTemp.Store.PinFor(pinnedNames[i], TimeSpan.FromMinutes(2));
             }
         }
 

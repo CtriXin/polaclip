@@ -333,6 +333,7 @@ namespace PolaClip
             cards = new CardFactory(theme, OnCopyCard, OnCardContextMenu, OnDragState, OnCardHover, OnOcrClick, id => recognizingIds.Contains(id), item => selection.Contains(item.Id), OnCardSelect);
             cards.IsSelectionMode = () => selectionMode || selection.Count > 0;
             cards.OnToggleSelect = OnToggleCardSelect;
+            cards.GetDragItems = ResolveDragItems;
             cards.IsMarkdownStripped = IsMarkdownStrippedFor;
             cards.OnToggleMarkdownStrip = OnToggleMarkdownStrip;
             cards.ShowStickyDropDock = ShowStickyDropDock;
@@ -379,6 +380,19 @@ namespace PolaClip
             selection.Toggle(visible.Select(x => x.Id).ToList(), item.Id);
             if (selection.Count > 0) selectionMode = true;
             Rebuild();
+        }
+
+        IList<ClipItem> ResolveDragItems(ClipItem dragged)
+        {
+            if (dragged == null) return new List<ClipItem>();
+            if (selection.Count > 1 && selection.Contains(dragged.Id))
+            {
+                var ids = selection.SelectedIds;
+                var visible = VisibleItems(GetPinboard == null ? null : GetPinboard());
+                var selectedItems = visible.Where(x => ids.Contains(x.Id)).ToList();
+                if (selectedItems.Count > 0) return selectedItems;
+            }
+            return new List<ClipItem> { dragged };
         }
 
         void GetCardSizeDip(out double w, out double h)
@@ -601,13 +615,6 @@ namespace PolaClip
                 Grid.SetRow(sep, 1);
                 layout.Children.Add(sep);
 
-                if (selectionMode || selection.Count > 0)
-                {
-                    var selBar = BuildSelectionActionBar(pinboard);
-                    Grid.SetRow(selBar, 2);
-                    layout.Children.Add(selBar);
-                }
-
                 var stripHost = BuildHorizontalStrip(pinboard);
                 var topBody = new Grid();
                 topBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -655,6 +662,68 @@ namespace PolaClip
                 Grid.SetRow(foot, 4);
                 layout.Children.Add(foot);
             }
+        }
+
+        FrameworkElement BuildInlineTopSelectionStrip(PinboardStore pinboard)
+        {
+            var visible = VisibleItems(pinboard);
+            var row = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(actions, Dock.Right);
+
+            Func<string, bool, Action, Border> makePill = (text, primary, onClick) =>
+            {
+                var bg = primary ? theme.Brand : (theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00));
+                var fg = primary ? AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, theme.Dark) : theme.Ink;
+                var pill = new Border
+                {
+                    CornerRadius = new CornerRadius(11),
+                    Padding = new Thickness(9, 3, 9, 3),
+                    Margin = new Thickness(4, 0, 0, 0),
+                    Background = ModernTheme.B(bg),
+                    Cursor = Cursors.Hand,
+                    Child = new TextBlock { Text = text, FontFamily = ModernTheme.UiFont, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(fg) }
+                };
+                pill.MouseLeftButtonUp += delegate { if (onClick != null) onClick(); };
+                return pill;
+            };
+
+            if (selection.Count > 0)
+            {
+                actions.Children.Add(makePill("批量复制", true, BatchCopySelection));
+                actions.Children.Add(makePill("发送全部设备", false, BatchSendSelection));
+                actions.Children.Add(makePill(activeShelf == PinboardStore.RecentTabName ? "删除" : "移出", false, () => BatchRemoveSelection(pinboard)));
+            }
+            if (visible.Count > 0 && selection.Count < visible.Count)
+            {
+                actions.Children.Add(makePill("全选", false, delegate
+                {
+                    selection.SelectAll(visible.Select(x => x.Id).ToList());
+                    selectionMode = true;
+                    Rebuild();
+                }));
+            }
+            actions.Children.Add(makePill("完成", false, delegate
+            {
+                selection.Clear();
+                selectionMode = false;
+                Rebuild();
+            }));
+            row.Children.Add(actions);
+
+            row.Children.Add(new TextBlock
+            {
+                Text = selection.Count > 0
+                    ? ("已选 " + selection.Count + " 项 · 可直接拖拽任一选中卡片批量发微信")
+                    : "选择模式：点击卡片或左上角圆圈可单选 / 多选",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(selection.Count > 0 ? theme.Brand : theme.Muted),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            return row;
         }
 
         FrameworkElement BuildSelectionActionBar(PinboardStore pinboard)
@@ -967,15 +1036,24 @@ namespace PolaClip
             });
             bar.Children.Add(left);
 
-            // Middle: Device ports + sticky target cancel pill
-            var mid = new ScrollViewer
+            // Middle: inline Selection Action Bar when selecting (zero vertical card shift!), else Device ports
+            FrameworkElement mid;
+            if (selectionMode || selection.Count > 0)
             {
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                VerticalAlignment = VerticalAlignment.Center,
-                Content = BuildDevicePortsPanel(devs)
-            };
-            WireHorizontalWheel(mid);
+                mid = BuildInlineTopSelectionStrip(pinboard);
+            }
+            else
+            {
+                var sv = new ScrollViewer
+                {
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Content = BuildDevicePortsPanel(devs)
+                };
+                WireHorizontalWheel(sv);
+                mid = sv;
+            }
             Grid.SetColumn(mid, 1);
             bar.Children.Add(mid);
 
@@ -2216,10 +2294,33 @@ namespace PolaClip
 
         void BatchCopySelection()
         {
-            var ids = selection.SelectedIds; var items = VisibleItems(GetPinboard == null ? null : GetPinboard()).Where(x => ids.Contains(x.Id)).ToList();
-            if (items.Count == 1 && items[0].Kind == ClipKind.Image) SecureClipboard.WriteImage(items[0].Png, false);
-            else SecureClipboard.WriteText(string.Join("\n", items.Where(x => x.Kind == ClipKind.Text).Select(x => x.Text).ToArray()), false, 0);
-            int n = selection.Count; selection.Clear(); Rebuild(); if (ShowToast != null) ShowToast("已批量复制 " + n + " 项");
+            var ids = selection.SelectedIds;
+            var items = VisibleItems(GetPinboard == null ? null : GetPinboard()).Where(x => ids.Contains(x.Id)).ToList();
+            var images = items.Where(x => x.Kind == ClipKind.Image && x.Png != null && x.Png.Length > 0).ToList();
+            if (images.Count == 1 && items.Count == 1)
+            {
+                SecureClipboard.WriteImage(images[0].Png, false);
+            }
+            else if (images.Count > 0)
+            {
+                var files = new System.Collections.Specialized.StringCollection();
+                for (int i = 0; i < images.Count; i++)
+                {
+                    try { files.Add(SyncTemp.Store.PutPinned(images[i].TempName, images[i].Png, TimeSpan.FromMinutes(10))); }
+                    catch (Exception) { }
+                }
+                SecureClipboard.WriteFileDropList(files);
+            }
+            else
+            {
+                SecureClipboard.WriteText(string.Join("\n", items.Where(x => x.Kind == ClipKind.Text).Select(x => IsMarkdownStrippedFor(x) ? MarkdownStripper.Strip(x.Text) : x.Text).ToArray()), false, 0);
+            }
+            Sounds.PlayCopy();
+            int n = selection.Count;
+            selection.Clear();
+            selectionMode = false;
+            Rebuild();
+            if (ShowToast != null) ShowToast(images.Count > 1 ? ("已批量复制 " + images.Count + " 张图片（可直接 Ctrl+V 粘贴到微信）") : ("已批量复制 " + n + " 项"));
         }
 
         public void ResetRecentSelection()

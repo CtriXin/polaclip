@@ -118,7 +118,7 @@ namespace PolaClip
             Background = Brushes.Transparent;
             ShowInTaskbar = false;
             Topmost = true;
-            ResizeMode = ResizeMode.CanResizeWithGrip;
+            ResizeMode = ResizeMode.NoResize;
             SizeToContent = SizeToContent.Height;
             Width = Math.Min(workWidth, item.Kind == ClipKind.Image ? 468 : (item.Text ?? "").Length > 160 ? 468 : 348);
             MinWidth = Math.Min(220, Width);

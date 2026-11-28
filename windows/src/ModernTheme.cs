@@ -104,6 +104,9 @@ namespace PolaClip
 
         public static bool SystemIsDark()
         {
+            string mode = Settings.AppearanceMode;
+            if (mode == "dark") return true;
+            if (mode == "light") return false;
             try
             {
                 using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))

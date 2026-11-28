@@ -219,13 +219,13 @@ namespace PolaClip
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 int idx = i;
                 var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                var ic = new TextBlock { Text = icons[i], FontSize = 13, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
-                var lb = new TextBlock { Text = titles[i], FontFamily = ModernTheme.UiFont, FontSize = 12.2, VerticalAlignment = VerticalAlignment.Center };
+                var ic = new TextBlock { Text = icons[i], FontSize = 12, Margin = new Thickness(0, 0, 3.5, 0), VerticalAlignment = VerticalAlignment.Center };
+                var lb = new TextBlock { Text = titles[i], FontFamily = ModernTheme.UiFont, FontSize = 11.6, VerticalAlignment = VerticalAlignment.Center };
                 var dot = new Ellipse
                 {
-                    Width = 6, Height = 6,
+                    Width = 5.5, Height = 5.5,
                     Fill = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)),
-                    Margin = new Thickness(4, 0, 0, 0),
+                    Margin = new Thickness(3.5, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     Visibility = Privacy.HasUnreadUpdateBadges(i) ? Visibility.Visible : Visibility.Collapsed,
                     ToolTip = "此页有新改动"
@@ -237,7 +237,7 @@ namespace PolaClip
                 var btn = new Border
                 {
                     CornerRadius = new CornerRadius(7.5),
-                    Padding = new Thickness(6, 7, 6, 7),
+                    Padding = new Thickness(3, 7, 3, 7),
                     BorderThickness = new Thickness(1),
                     Cursor = Cursors.Hand,
                     Child = row
@@ -804,6 +804,8 @@ namespace PolaClip
                 var sp = navButtons[i].Child as StackPanel;
                 if (sp != null && sp.Children.Count > 0 && sp.Children[0] is TextBlock)
                     ((TextBlock)sp.Children[0]).Foreground = on ? ModernTheme.B(mt.OnBrand) : ModernTheme.B(mt.TextSecondary);
+                if (i < navDots.Count)
+                    navDots[i].Fill = on ? ModernTheme.B(mt.OnBrand) : ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF));
             }
 
             ctl.SetAdjustMode(activeTab == 1);
@@ -813,8 +815,8 @@ namespace PolaClip
                 case 0: pageHost.Content = BuildGeneralTab(); break;
                 case 1: pageHost.Content = BuildTriggerTab(); break;
                 case 2: pageHost.Content = BuildSyncTab(); RefreshSyncFromModel(); break;
-                case 3: pageHost.Content = BuildPinboardPrivacyTab(); break;
-                case 4: pageHost.Content = BuildPinboardPrivacyTab(); break;
+                case 3: pageHost.Content = BuildPinboardTab(); break;
+                case 4: pageHost.Content = BuildPrivacyTab(); break;
             }
         }
 
@@ -832,9 +834,21 @@ namespace PolaClip
             var banner = BuildTabUpdateBanner(0);
             if (banner != null) root.Children.Add(banner);
 
-            // Card 0: 6-Theme Accent Radio Swatches + High Contrast (macOS Build 29 parity)
+            // Card 0: Appearance Mode + 6-Theme Accent Radio Swatches + High Contrast (macOS Build 29 parity)
             var cTheme = new StackPanel();
             cTheme.Children.Add(mt.SectionHeader("外观与主题色"));
+            cTheme.Children.Add(new TextBlock { Text = "主题模式", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextSecondary), Margin = new Thickness(0, 2, 0, 6) });
+            string curMode = Settings.AppearanceMode;
+            int modeIdx = curMode == "light" ? 1 : (curMode == "dark" ? 2 : 0);
+            var modeSeg = mt.SegmentedControl(new[] { "跟随系统", "浅色", "深色" }, modeIdx, idx =>
+            {
+                Settings.AppearanceMode = idx == 1 ? "light" : (idx == 2 ? "dark" : "system");
+                RefreshSettingsTheme();
+            });
+            modeSeg.Margin = new Thickness(0, 0, 0, 10);
+            cTheme.Children.Add(modeSeg);
+
+            cTheme.Children.Add(new TextBlock { Text = "主题色", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextSecondary), Margin = new Thickness(0, 0, 0, 4) });
             cTheme.Children.Add(mt.SubText("6 套主题色即时作用于设置开关、按钮、暗盒折角、边缘触发条与桌面便利贴。"));
             var swatchGrid = new Grid { Margin = new Thickness(0, 2, 0, 8) };
             for (int col = 0; col < 3; col++)
@@ -1126,12 +1140,12 @@ namespace PolaClip
             var monScreen = new Border
             {
                 Width = monW, Height = monH,
-                CornerRadius = new CornerRadius(9),
+                CornerRadius = new CornerRadius(11),
                 Background = new LinearGradientBrush(
-                    mt.Dark ? Color.FromRgb(0x1E, 0x22, 0x2B) : Color.FromRgb(0xE8, 0xEE, 0xF4),
-                    mt.Dark ? Color.FromRgb(0x13, 0x16, 0x1D) : Color.FromRgb(0xD8, 0xE2, 0xEC), 90),
-                BorderBrush = ModernTheme.B(mt.Dark ? Color.FromRgb(0x3D, 0x42, 0x4E) : Color.FromRgb(0xB8, 0xC2, 0xCE)),
-                BorderThickness = new Thickness(3),
+                    Color.FromRgb(0x3E, 0x48, 0x6C),
+                    Color.FromRgb(0xB4, 0x86, 0x82), 38),
+                BorderBrush = ModernTheme.B(Color.FromRgb(0x1E, 0x20, 0x26)),
+                BorderThickness = new Thickness(5),
                 Cursor = Cursors.Hand,
                 Child = monCanvas
             };
@@ -2517,9 +2531,9 @@ namespace PolaClip
             }
         }
 
-        // ------------------------------------------------------------------ Tab 3: 常驻与隐私
+        // ------------------------------------------------------------------ Tab 4: 隐私与提示
 
-        UIElement BuildPinboardPrivacyTab()
+        UIElement BuildPrivacyTab()
         {
             var root = new StackPanel();
             var banner = BuildTabUpdateBanner(4);
@@ -2543,7 +2557,7 @@ namespace PolaClip
                 CheckBox gText, gImg, gRem;
                 c1.Children.Add(mt.ToggleRow("本机复制文字时轻闪", "默认关闭，保持日常写作打字零打扰", Privacy.GlowOnLocalText, v => Privacy.GlowOnLocalText = v, out gText));
                 c1.Children.Add(mt.Hairline());
-                c1.Children.Add(mt.ToggleRow("本机截图 / 复制图片时轻闪", "默认开启：屏幕顶边正中轻柔呼吸 0.55 秒暖朱红细光带", Privacy.GlowOnLocalImage, v => Privacy.GlowOnLocalImage = v, out gImg));
+                c1.Children.Add(mt.ToggleRow("本机截图 / 复制图片时轻闪", "默认开启：屏幕顶边正中轻柔呼吸 0.55 秒主题色细光带", Privacy.GlowOnLocalImage, v => Privacy.GlowOnLocalImage = v, out gImg));
                 c1.Children.Add(mt.Hairline());
                 c1.Children.Add(mt.ToggleRow("远端同步到达时轻闪", "默认开启：不弹出暗盒、不打断焦点", Privacy.GlowOnRemoteArrival, v => Privacy.GlowOnRemoteArrival = v, out gRem));
                 c1.Children.Add(mt.Hairline());
@@ -2605,6 +2619,21 @@ namespace PolaClip
             }
             root.Children.Add(mt.CardBox(c2));
 
+            if (!Privacy.AdvancedSettingsMode)
+            {
+                root.Children.Add(BuildExpandAdvancedCard("高级视图包含：微光触发细项、多屏呼吸位置与明文验证码开关。"));
+            }
+            return root;
+        }
+
+        // ------------------------------------------------------------------ Tab 3: 收藏分组（常驻库）
+
+        UIElement BuildPinboardTab()
+        {
+            var root = new StackPanel();
+            var banner = BuildTabUpdateBanner(3);
+            if (banner != null) root.Children.Add(banner);
+
             // Card 0 (conditional): Vault lock banner — the file was NEVER overwritten.
             var pb0 = ctl.Pinboard;
             if (pb0.IsLocked)
@@ -2622,7 +2651,7 @@ namespace PolaClip
                 var retry = mt.SecondaryButton("重试", () =>
                 {
                     ctl.Pinboard.RetryLoad();
-                    pageHost.Content = BuildPinboardPrivacyTab();
+                    pageHost.Content = BuildPinboardTab();
                 }, 30);
                 retry.Margin = new Thickness(0, 0, 6, 6);
                 btnRow.Children.Add(retry);
@@ -2632,7 +2661,7 @@ namespace PolaClip
                     string used = ctl.Pinboard.RecoverFromBackup();
                     if (used == null)
                         ModernTheme.ShowConfirm(this, "从备份恢复", "没有可用的滚动备份", ".bak1~.bak3 均不存在或同样无法读取。", "知道了", false);
-                    pageHost.Content = BuildPinboardPrivacyTab();
+                    pageHost.Content = BuildPinboardTab();
                 }, 30);
                 fromBak.Margin = new Thickness(0, 0, 6, 6);
                 btnRow.Children.Add(fromBak);
@@ -2640,7 +2669,7 @@ namespace PolaClip
                 var imp = mt.SecondaryButton("导入加密备份", () =>
                 {
                     ImportPcVaultFlow();
-                    pageHost.Content = BuildPinboardPrivacyTab();
+                    pageHost.Content = BuildPinboardTab();
                 }, 30);
                 imp.Margin = new Thickness(0, 0, 6, 6);
                 btnRow.Children.Add(imp);
@@ -2651,7 +2680,7 @@ namespace PolaClip
                         "无法读取的旧文件会被移为 pinboard2.dat.locked-<时间戳> 保留在 %APPDATA%\\PolaClip，不会被删除。之后新建的条目将写入新的加密库。", "新建空库", true))
                     {
                         ctl.Pinboard.NewEmptyVault();
-                        pageHost.Content = BuildPinboardPrivacyTab();
+                        pageHost.Content = BuildPinboardTab();
                     }
                 }, 30);
                 fresh.Margin = new Thickness(0, 0, 6, 6);
@@ -2673,7 +2702,7 @@ namespace PolaClip
                 {
                     var pb = ctl.Pinboard;
                     string hex = PinboardStore.PaletteHex[pb.Groups.Count % PinboardStore.PaletteHex.Length];
-                    if (pb.AddGroup(name, hex) != null) pageHost.Content = BuildPinboardPrivacyTab();
+                    if (pb.AddGroup(name, hex) != null) pageHost.Content = BuildPinboardTab();
                 }
             }, 26);
             addGrpBtn.FontSize = 11.5;
@@ -2711,7 +2740,7 @@ namespace PolaClip
                             "该分组中的已有条目不会丢失，会自动移入「常用」分组。", "删除分组", true))
                         {
                             ctl.Pinboard.DeleteGroup(captured.Id);
-                            pageHost.Content = BuildPinboardPrivacyTab();
+                            pageHost.Content = BuildPinboardTab();
                         }
                     }, 24);
                     del.FontSize = 11;
@@ -2774,7 +2803,7 @@ namespace PolaClip
                                 string err = PinboardStore.ValidateSecretTitle(nextTitle, item.Text);
                                 if (err != null) { SetPinFeedback(err, true); return; }
                             }
-                            if (ctl.Pinboard.RenameItem(item.Id, nextTitle)) pageHost.Content = BuildPinboardPrivacyTab();
+                            if (ctl.Pinboard.RenameItem(item.Id, nextTitle)) pageHost.Content = BuildPinboardTab();
                         }
                     }, 22);
                     renameBtn.FontSize = 10.5;
@@ -2794,7 +2823,7 @@ namespace PolaClip
                             mi.Click += delegate
                             {
                                 ctl.Pinboard.MoveItem(item.Id, target.Name);
-                                pageHost.Content = BuildPinboardPrivacyTab();
+                                pageHost.Content = BuildPinboardTab();
                             };
                             moveMenu.Items.Add(mi);
                         }
@@ -2817,7 +2846,7 @@ namespace PolaClip
                             "将从本机常驻库中移除（删除会记录为墓碑，不再出现在任何分组）。", "删除", true))
                         {
                             ctl.Pinboard.RemoveItem(item.Id);
-                            pageHost.Content = BuildPinboardPrivacyTab();
+                            pageHost.Content = BuildPinboardTab();
                         }
                     }, 22);
                     delBtn.FontSize = 10.5;
@@ -2867,7 +2896,7 @@ namespace PolaClip
                 var impBtn2 = mt.SecondaryButton("导入 .pcvault 加密备份", () =>
                 {
                     ImportPcVaultFlow();
-                    pageHost.Content = BuildPinboardPrivacyTab();
+                    pageHost.Content = BuildPinboardTab();
                 }, 30);
                 impBtn2.Margin = new Thickness(0, 0, 6, 6);
                 ioRow.Children.Add(impBtn2);
@@ -2897,7 +2926,7 @@ namespace PolaClip
                         "将删除 pinboard2.dat、旧版 pinboard.dat、全部滚动备份 (.bak1~.bak3) 与隔离文件。此操作只影响本机，不会擦除已配对的其他设备上的内容。", "永久擦除", true))
                     {
                         ctl.Pinboard.WipeLocalVault();
-                        pageHost.Content = BuildPinboardPrivacyTab();
+                        pageHost.Content = BuildPinboardTab();
                     }
                 }, 30);
                 wipeBtn.HorizontalAlignment = HorizontalAlignment.Left;
@@ -2907,7 +2936,7 @@ namespace PolaClip
             }
             else
             {
-                root.Children.Add(BuildExpandAdvancedCard("高级视图包含：微光触发细项、多屏呼吸位置、明文验证码开关、.pcvault 加密备份及常驻库保留与擦除策略。"));
+                root.Children.Add(BuildExpandAdvancedCard("高级视图包含：.pcvault 加密备份导入导出，以及常驻库保留与安全擦除策略。"));
             }
             return root;
         }

@@ -101,6 +101,21 @@ namespace PolaClip
             set { SetString("appearance.accentTheme", Feedback.AccentKey(value)); }
         }
 
+        /// "system" (default) | "light" | "dark"
+        public static string AppearanceMode
+        {
+            get
+            {
+                string raw = (GetString("appearance.mode") ?? "system").Trim().ToLowerInvariant();
+                return raw == "light" || raw == "dark" ? raw : "system";
+            }
+            set
+            {
+                string norm = (value ?? "system").Trim().ToLowerInvariant();
+                SetString("appearance.mode", norm == "light" || norm == "dark" ? norm : "system");
+            }
+        }
+
         public static ShutterSoundStyle ShutterSound
         {
             get { return Feedback.ParseShutterSound(GetString("feedback.shutterSoundStyle")); }
@@ -337,6 +352,24 @@ namespace PolaClip
             }
         }
 
+        public static bool WriteFileDropList(System.Collections.Specialized.StringCollection files)
+        {
+            if (files == null || files.Count == 0) return false;
+            ClipboardWatcher.IgnoreNext();
+            try
+            {
+                var data = new DataObject();
+                data.SetFileDropList(files);
+                Clipboard.SetDataObject(data, true);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Trace.Write("clipboard file drop write failed: " + ex.Message);
+                return false;
+            }
+        }
+
         public static bool WriteImage(byte[] png, bool concealed)
         {
             if (png == null || png.Length == 0) return false;
@@ -459,69 +492,83 @@ namespace PolaClip
         static byte[] Make(int kind)
         {
             const int rate = 44100;
-            double seconds = kind == 0 ? 0.18 : kind == 1 ? 0.09 : kind == 2 ? 0.28 :
-                kind == 3 ? 0.11 : kind == 4 ? 0.26 : kind == 5 ? 0.14 : 0.13;
+            double seconds = kind == 0 ? 0.12 : kind == 1 ? 0.08 : kind == 2 ? 0.18 :
+                kind == 3 ? 0.058 : kind == 4 ? 0.135 : kind == 5 ? 0.082 : 0.068;
             int n = (int)(rate * seconds);
             var samples = new short[n];
-            var rnd = new Random(7 + kind * 31);
-            double phase = 0, low = 0, prev = 0;
+            var rnd = new Random(17 + kind * 37);
+            double phase = 0, lp1 = 0, lp2 = 0, prev = 0;
             for (int i = 0; i < n; i++)
             {
                 double t = (double)i / rate, v;
                 if (kind == 0)
                 {
-                    double env = Math.Exp(-t * 32);
-                    v = 0.35 * env * (Math.Sin(2 * Math.PI * 1760 * t) * 0.7 + Math.Sin(2 * Math.PI * 3520 * t) * 0.3);
+                    // Restrained classic tick (softened so it never startles)
+                    double env = Math.Exp(-t * 42);
+                    v = 0.14 * env * (Math.Sin(2 * Math.PI * 1320 * t) * 0.72 + Math.Sin(2 * Math.PI * 2640 * t) * 0.28);
                 }
                 else if (kind == 1)
                 {
-                    double f = 420 - 2400 * t;
-                    phase += 2 * Math.PI * f / rate;
-                    double env = Math.Sin(Math.PI * Math.Min(1, t / seconds)) * Math.Exp(-t * 18);
-                    v = 0.28 * env * Math.Sin(phase);
+                    double f = 360 - 1800 * t;
+                    phase += 2 * Math.PI * Math.Max(90, f) / rate;
+                    double env = Math.Sin(Math.PI * Math.Min(1, t / seconds)) * Math.Exp(-t * 24);
+                    v = 0.14 * env * Math.Sin(phase);
                 }
                 else if (kind == 2)
                 {
-                    low += (rnd.NextDouble() * 2 - 1 - low) * 0.35;
-                    double env = Math.Sin(Math.PI * t / seconds) * (0.6 + 0.4 * Math.Sin(t * 90));
-                    v = 0.22 * env * low;
+                    lp1 += (rnd.NextDouble() * 2 - 1 - lp1) * 0.18;
+                    double env = Math.Sin(Math.PI * Math.Min(1, t / seconds));
+                    v = 0.11 * env * lp1;
                 }
                 else if (kind == 3)
                 {
-                    // Leica mechanical two-curtain shutter click
+                    // Leica M cloth focal-plane shutter: dry, understated, low-mid "thk" (zero shrill high sine!)
                     double white = rnd.NextDouble() * 2 - 1;
-                    double hp = white - prev; prev = white;
-                    double c1 = Math.Exp(-t * 115) * (0.65 * Math.Sin(2 * Math.PI * 2400 * t) + 0.45 * hp);
-                    double t2 = Math.Max(0, t - 0.038);
-                    double c2 = t >= 0.038 ? Math.Exp(-t2 * 95) * (0.55 * Math.Sin(2 * Math.PI * 1680 * t2) + 0.40 * hp) : 0;
-                    v = 0.44 * (c1 + c2);
+                    lp1 += (white - lp1) * 0.16;     // warm ~700 Hz body
+                    lp2 += (lp1 - lp2) * 0.12;       // deeper ~360 Hz damped cavity
+                    double band = lp1 - lp2 * 0.45;
+                    double bodyFreq = 510 - 240 * Math.Min(1, t / 0.025);
+                    phase += 2 * Math.PI * bodyFreq / rate;
+                    double c1 = Math.Exp(-t * 155) * (0.58 * band + 0.42 * Math.Sin(phase));
+                    double t2 = t - 0.024;
+                    double c2 = t2 >= 0 ? Math.Exp(-t2 * 180) * (0.28 * band) : 0;
+                    v = 0.16 * (c1 + c2);
                 }
                 else if (kind == 4)
                 {
-                    // Polaroid shutter click + soft motor film ejection whir
+                    // Polaroid velvet film-glide: only the gentle middle 135ms air/paper slide, zero harsh motor buzz
                     double white = rnd.NextDouble() * 2 - 1;
-                    low += (white - low) * 0.18;
-                    double snap = Math.Exp(-t * 90) * Math.Sin(2 * Math.PI * 1250 * t) * 0.55;
-                    double motorEnv = t > 0.03 ? Math.Sin(Math.PI * Math.Min(1, (t - 0.03) / (seconds - 0.03))) : 0;
-                    double motor = motorEnv * (0.18 * Math.Sin(2 * Math.PI * (220 + 65 * t) * t) + 0.28 * low);
-                    v = 0.45 * (snap + motor);
+                    lp1 += (white - lp1) * 0.14;
+                    lp2 += (lp1 - lp2) * 0.08;
+                    double silk = lp1 - lp2 * 0.55;
+                    double u = Math.Min(1.0, t / seconds);
+                    double env = Math.Sin(Math.PI * u);
+                    env = env * env; // smooth Hanning bell
+                    double microClick = Math.Exp(-t * 190) * 0.18 * lp2;
+                    v = 0.14 * (env * silk * 1.45 + microClick);
                 }
                 else if (kind == 5)
                 {
-                    // Light paper-pen stroke scratch
+                    // Subtle pencil/cotton-paper brush: very light, warm & non-intrusive
                     double white = rnd.NextDouble() * 2 - 1;
-                    double hp = white - prev; prev = white;
-                    low += (hp - low) * 0.42;
-                    double env = Math.Sin(Math.PI * Math.Min(1, t / seconds)) * (0.7 + 0.3 * Math.Sin(2 * Math.PI * 38 * t));
-                    v = 0.26 * env * low;
+                    double hp = white - prev * 0.55; prev = white;
+                    lp1 += (hp - lp1) * 0.18;
+                    lp2 += (lp1 - lp2) * 0.14;
+                    double u = Math.Min(1.0, t / seconds);
+                    double env = Math.Sin(Math.PI * u);
+                    env = env * env;
+                    v = 0.105 * env * lp2 * 1.8;
                 }
                 else
                 {
-                    // Crisp Polaroid rubber stamp thud
-                    double env = Math.Exp(-t * 48);
-                    double body = Math.Sin(2 * Math.PI * (190 - 90 * t) * t);
-                    double tap = Math.Exp(-t * 140) * (rnd.NextDouble() * 2 - 1) * 0.35;
-                    v = 0.46 * (env * body + tap);
+                    // Soft felt-pad rubber stamp thump
+                    double f = 145 - 65 * Math.Min(1, t / seconds);
+                    phase += 2 * Math.PI * f / rate;
+                    double env = Math.Exp(-t * 62);
+                    double white = rnd.NextDouble() * 2 - 1;
+                    lp1 += (white - lp1) * 0.15;
+                    double pad = Math.Exp(-t * 150) * lp1 * 0.25;
+                    v = 0.15 * (env * Math.Sin(phase) + pad);
                 }
                 samples[i] = (short)(Math.Max(-1, Math.Min(1, v)) * short.MaxValue);
             }
