@@ -533,7 +533,7 @@ struct TempSessionPopover: View {
         .frame(width: 270)
     }
 
-    private static func qrImage(_ value: String) -> NSImage? {
+    static func qrImage(_ value: String) -> NSImage? {
         guard let data = value.data(using: .utf8), let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
         filter.setValue(data, forKey: "inputMessage")
         filter.setValue("M", forKey: "inputCorrectionLevel")

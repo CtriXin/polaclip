@@ -1120,6 +1120,7 @@ struct SyncTab: View {
     @ObservedObject var settings: PolaSettings
     @ObservedObject var lan: LanDiscovery
     @ObservedObject private var reveal = PairingRevealState.shared
+    @ObservedObject private var tempSession = TempSessionManager.shared
     @State private var adminToken = ""
     @State private var creatingMode: CreateMode?
     @State private var pasteCode = ""
@@ -1134,6 +1135,9 @@ struct SyncTab: View {
     @State private var showPublicRelayTerms = false
     @State private var selfHostRelayInput = ""
     @State private var copiedSelfHostCmd = false
+    @State private var tempTTL = 1800
+    @State private var tempJoinInput = ""
+    @State private var tempCopiedNote: String?
 
     private enum CreateMode { case cloudE2EE, lanOnly }
     private enum SetupScenario: String, CaseIterable, Identifiable {
@@ -1182,6 +1186,7 @@ struct SyncTab: View {
                 }
             }
             if sync.isPaired { devicesSection }
+            tempSessionSection
             Section("偏好") {
                 if settings.advancedSettingsMode {
                     LabeledContent("本机名称") {
@@ -1812,6 +1817,232 @@ struct SyncTab: View {
         pasteIsError = false
         pasteResult = nil
         sync.join(.uri(uri))
+    }
+
+    // MARK: Ephemeral Co-Work Session (🤝 临时互联)
+
+    private var tempSessionSection: some View {
+        Section {
+            if tempSession.isActive {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        Circle().fill(Color.green).frame(width: 8, height: 8)
+                        Text(tempSession.isHost ? "临时会话房间已开启" : "已加入临时会话房间")
+                            .font(.callout.weight(.semibold))
+                        if let exp = tempSession.expiresAt {
+                            TimelineView(.periodic(from: .now, by: 15)) { ctx in
+                                let mins = max(1, Int(ceil(exp.timeIntervalSince(ctx.date) / 60)))
+                                Text("剩余约 \(mins) 分钟")
+                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .padding(.horizontal, 8).padding(.vertical, 2)
+                                    .background(Capsule().fill(Color.green.opacity(0.14)))
+                                    .foregroundStyle(.green)
+                            }
+                        }
+                        Spacer()
+                        Button(tempSession.isHost ? "结束房间" : "退出房间", role: .destructive) {
+                            Task { await tempSession.leaveOrClose() }
+                        }
+                    }
+
+                    HStack(alignment: .top, spacing: 16) {
+                        if !tempSession.inviteLink.isEmpty,
+                           let qr = TempSessionPopover.qrImage(tempSession.inviteLink) {
+                            Image(nsImage: qr)
+                                .interpolation(.none)
+                                .resizable()
+                                .frame(width: 112, height: 112)
+                                .padding(6)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("6 位临时邀请码")
+                                .font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                Text(TempCrypto.formatCode(tempSession.code))
+                                    .font(.system(size: 24, weight: .bold, design: .monospaced))
+                                    .textSelection(.enabled)
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(TempCrypto.formatCode(tempSession.code), forType: .string)
+                                    flashTempCopied("已复制 6 位邀请码")
+                                } label: {
+                                    Label("复制邀请码", systemImage: "doc.on.doc")
+                                }
+                                .controlSize(.small)
+                            }
+
+                            if !tempSession.inviteLink.isEmpty {
+                                HStack(spacing: 8) {
+                                    Button {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(tempSession.inviteLink, forType: .string)
+                                        flashTempCopied("已复制临时邀请链接")
+                                    } label: {
+                                        Label("复制邀请链接", systemImage: "link")
+                                    }
+                                    .controlSize(.small)
+
+                                    Button {
+                                        sendCurrentClipboardToTempSession()
+                                    } label: {
+                                        Label("发当前剪贴板", systemImage: "paperplane")
+                                    }
+                                    .controlSize(.small)
+                                }
+                            }
+
+                            if let note = tempCopiedNote {
+                                Text(note)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.green)
+                            } else if !tempSession.statusMessage.isEmpty {
+                                Text(tempSession.statusMessage)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+
+                    if !tempSession.members.isEmpty {
+                        Divider()
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("当前房间成员（\(tempSession.members.count)）")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            ForEach(tempSession.members) { member in
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(member.online ? Color.green : Color.secondary.opacity(0.4))
+                                        .frame(width: 7, height: 7)
+                                    Text(member.name)
+                                        .font(.callout)
+                                    if member.isHost {
+                                        Text("房主")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 6).padding(.vertical, 1)
+                                            .background(Capsule().fill(Paper.accent.opacity(0.14)))
+                                            .foregroundStyle(Paper.accent)
+                                    }
+                                    Spacer()
+                                    Text(member.platform)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+
+                    Divider()
+                    Toggle("双向自动互传（自动拦截密钥与密码）", isOn: $tempSession.autoBidirectional)
+                    Text("纯内存端到端加密：不会影响当前永久同步组，也不会同步「常用」「密钥」常驻库；到期或退出后立即清空。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("无需退出或合并各自永久同步组，临时生成一个纯内存端到端加密会话房间，通过 6 位邀请码或二维码即可与同事 / 朋友跨设备互传文本与截图。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 10) {
+                        Picker("有效期", selection: $tempTTL) {
+                            Text("30 分钟").tag(1800)
+                            Text("2 小时").tag(7200)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 156)
+
+                        Button {
+                            tempSession.createSession(ttlSeconds: tempTTL)
+                        } label: {
+                            Label(tempSession.isConnecting ? "正在创建…" : "发起临时会话邀请", systemImage: "person.2.wave.2.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(tempSession.isConnecting)
+
+                        Spacer()
+                    }
+
+                    Divider()
+
+                    HStack(spacing: 8) {
+                        TextField("", text: $tempJoinInput, prompt: Text("输入 6 位临时邀请码（如 K7P-4M9）或粘贴 polaclip://temp 链接"))
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13, design: .monospaced))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color(nsColor: .textBackgroundColor))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                            )
+
+                        Button("粘贴") {
+                            if let str = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !str.isEmpty {
+                                tempJoinInput = str
+                            }
+                        }
+
+                        Button("加入") {
+                            joinTempSessionSmart(tempJoinInput)
+                        }
+                        .disabled(tempJoinInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tempSession.isConnecting)
+                    }
+
+                    if let err = tempSession.lastError {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        } header: {
+            Text("🤝 临时互联（临时会话邀请）")
+        }
+    }
+
+    private func joinTempSessionSmart(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if TempCrypto.parseInviteLink(trimmed) != nil || trimmed.lowercased().hasPrefix("polaclip://temp") {
+            tempSession.joinByLink(trimmed)
+        } else {
+            tempSession.joinByCode(trimmed)
+        }
+    }
+
+    private func sendCurrentClipboardToTempSession() {
+        if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
+            tempSession.sendText(text, manual: true)
+            flashTempCopied("已发送当前文本到临时房间")
+        } else if let img = NSImage(pasteboard: .general),
+                  let tiff = img.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) {
+            tempSession.sendImage(png, mime: "image/png", manual: true)
+            flashTempCopied("已发送当前图片到临时房间")
+        } else {
+            flashTempCopied("当前剪贴板没有可发送的文本或图片")
+        }
+    }
+
+    private func flashTempCopied(_ message: String) {
+        tempCopiedNote = message
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.2))
+            if tempCopiedNote == message { tempCopiedNote = nil }
+        }
     }
 
     // MARK: Owner: add device (2-step guided wizard)
