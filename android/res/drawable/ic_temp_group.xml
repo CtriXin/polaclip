@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Left person (head + shoulders, exact same height as right person) -->
+    <path
+        android:pathData="M8.5,5.75 A2.75,2.75 0 1,0 8.5,11.25 A2.75,2.75 0 1,0 8.5,5.75 Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M3.5,18.5 C3.5,15.5 5.7,13.5 8.5,13.5 C11.3,13.5 13.5,15.5 13.5,18.5"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Right person (identical head diameter, Y position, and shoulder baseline) -->
+    <path
+        android:pathData="M15.5,5.75 A2.75,2.75 0 1,0 15.5,11.25 A2.75,2.75 0 1,0 15.5,5.75 Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M14.2,13.8 C14.6,13.6 15.05,13.5 15.5,13.5 C18.3,13.5 20.5,15.5 20.5,18.5"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

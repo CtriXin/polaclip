@@ -78,12 +78,13 @@ public final class MainActivity extends Activity {
     private ImageView statusBolt;
     private TextView statusText;
     private FrameLayout topCircleBtn;
-    private TextView tempSessionBtn;
+    private FrameLayout tempSessionBtn;
     private TextView updateBtn;
     private LinearLayout stickyTopBar;
     private View stickyStatusDot;
     private ImageView stickyStatusBolt;
     private TextView stickyStatusText;
+    private FrameLayout stickyTempBtn;
     private FrameLayout stickySettingsBtn;
     private boolean stickyTopVisible;
     private int lastScrollY;
@@ -390,18 +391,27 @@ public final class MainActivity extends Activity {
         header.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
 
         LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
-        tempSessionBtn = ui.label("临时组队", 11.5f, ui.text(), true);
-        tempSessionBtn.setGravity(Gravity.CENTER);
-        tempSessionBtn.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
-        tempSessionBtn.setOnClickListener(v -> TempSessionSheet.show(this));
-        actions.addView(tempSessionBtn);
+        actions.setClipChildren(false);
+        actions.setClipToPadding(false);
+
         updateBtn = ui.label("↑ 更新", 11.5f, Color.WHITE, true);
         updateBtn.setGravity(Gravity.CENTER);
-        updateBtn.setPadding(ui.dp(9), ui.dp(8), ui.dp(9), ui.dp(8));
-        updateBtn.setBackground(ui.round(Ui.CORAL, 18, 0, 0));
+        updateBtn.setPadding(ui.dp(11), ui.dp(9), ui.dp(11), ui.dp(9));
+        updateBtn.setBackground(ui.round(Ui.CORAL, 19, 0, 0));
+        ui.softCardShadow(updateBtn, 4);
         updateBtn.setOnClickListener(v -> AppUpdater.get().show(this, false));
-        actions.addView(updateBtn);
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(-2, -2);
+        ulp.rightMargin = ui.dp(8);
+        actions.addView(updateBtn, ulp);
+
+        tempSessionBtn = ui.floatingCircleBtn(R.drawable.ic_temp_group, 46, 19, ui.text(), 0, "临时组队");
+        tempSessionBtn.setOnClickListener(v -> TempSessionSheet.show(this));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+        tlp.rightMargin = ui.dp(6);
+        actions.addView(tempSessionBtn, tlp);
+
         topCircleBtn = ui.floatingCircleBtn(R.drawable.ic_settings, 46, 19, ui.text(), ui.faint(), "设置");
         topCircleBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         actions.addView(topCircleBtn);
@@ -449,9 +459,13 @@ public final class MainActivity extends Activity {
 
         bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
+        stickyTempBtn = ui.floatingCircleBtn(R.drawable.ic_temp_group, 40, 17.5f, ui.text(), 0, "临时组队");
+        stickyTempBtn.setOnClickListener(v -> TempSessionSheet.show(this));
+        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(-2, -2);
+        stlp.rightMargin = ui.dp(6);
+        bar.addView(stickyTempBtn, stlp);
+
         stickySettingsBtn = ui.floatingCircleBtn(R.drawable.ic_settings, 40, 17.5f, ui.text(), ui.faint(), "设置");
-        stickySettingsBtn.setBackground(ui.oval(glassFill, ui.border(), 1));
-        ui.softCardShadow(stickySettingsBtn, 6);
         stickySettingsBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         bar.addView(stickySettingsBtn);
 
@@ -1055,13 +1069,30 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshFeaturePills() {
-        if (tempSessionBtn != null) {
-            TempSessionManager m = TempSessionManager.get();
-            tempSessionBtn.setText(m.isActive() ? "临时组队 · " + Math.max(0, (m.getExpiresAt() - System.currentTimeMillis()) / 60000) + "分" : "临时组队");
-            tempSessionBtn.setTextColor(m.isActive() ? Color.WHITE : ui.text());
-            tempSessionBtn.setBackground(ui.round(m.isActive() ? Ui.EMERALD : ui.surface(), 18, m.isActive() ? 0 : ui.border(), m.isActive() ? 0 : 1));
-        }
+        TempSessionManager m = TempSessionManager.get();
+        boolean active = m.isActive();
+        long minsLeft = active ? Math.max(0, (m.getExpiresAt() - System.currentTimeMillis()) / 60000) : 0;
+        updateTempCircleBadge(tempSessionBtn, active, minsLeft);
+        updateTempCircleBadge(stickyTempBtn, active, minsLeft);
         if (updateBtn != null) updateBtn.setVisibility(AppUpdater.get().hasUpdate() ? View.VISIBLE : View.GONE);
+    }
+
+    private void updateTempCircleBadge(FrameLayout btn, boolean active, long minsLeft) {
+        if (btn == null) return;
+        btn.setContentDescription(active ? "临时组队进行中，剩余 " + minsLeft + " 分钟" : "临时组队");
+        Object[] refs = (Object[]) btn.getTag();
+        if (refs != null) {
+            ImageView iv = (ImageView) refs[0];
+            View dot = (View) refs[1];
+            iv.setImageResource(R.drawable.ic_temp_group);
+            iv.setColorFilter(active ? Ui.EMERALD : ui.text(), PorterDuff.Mode.SRC_IN);
+            if (active) {
+                dot.setBackground(ui.oval(Ui.EMERALD, ui.bg(), 2));
+                dot.setVisibility(View.VISIBLE);
+            } else {
+                dot.setVisibility(View.GONE);
+            }
+        }
     }
 
     private void updateSettingsCircleBadge(FrameLayout btn, boolean revoked) {

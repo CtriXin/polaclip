@@ -145,12 +145,18 @@ public final class SettingsActivity extends Activity {
     private static final int REQ_VAULT_IMPORT = 402;
     private static final int REQ_MEDIA_PERM = 403;
 
+    private TextView tempRoomBadge;
+    private TextView tempRoomDesc;
+    private LinearLayout tempRoomBtn;
+
     private final SyncEngine.Listener syncListener = this::refreshUi;
+    private final TempSessionManager.Listener tempListener = this::refreshTempSessionCard;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         SyncEngine.get().init(this);
+        TempSessionManager.get().init(this);
         ui = new Ui(this);
         screenWidthDp = getResources().getConfiguration().screenWidthDp;
         splitPane = screenWidthDp >= 680;
@@ -174,6 +180,7 @@ public final class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         SyncEngine.get().addListener(syncListener);
+        TempSessionManager.get().addListener(tempListener);
         startDiscovery();
         refreshUi();
     }
@@ -183,6 +190,7 @@ public final class SettingsActivity extends Activity {
         h.removeCallbacks(windowTicker);
         maskPairing();
         SyncEngine.get().removeListener(syncListener);
+        TempSessionManager.get().removeListener(tempListener);
         stopDiscovery();
         super.onPause();
     }
@@ -586,6 +594,32 @@ public final class SettingsActivity extends Activity {
         leaveBtn.setOnClickListener(v -> confirmLeave());
         sync.addView(leaveBtn, ui.fullWidth(12));
         col.addView(sync);
+
+        col.addView(sectionLabel("临时组队（临时互联）", 12));
+        LinearLayout tempCard = ui.panel();
+        LinearLayout tempHead = new LinearLayout(this);
+        tempHead.setOrientation(LinearLayout.HORIZONTAL);
+        tempHead.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView tempIc = ui.icon(R.drawable.ic_temp_group, 18, Ui.EMERALD);
+        ((LinearLayout.LayoutParams) tempIc.getLayoutParams()).rightMargin = ui.dp(8);
+        tempHead.addView(tempIc);
+        TextView tempTitle = ui.label("临时会话房间", 15f, ui.text(), true);
+        tempHead.addView(tempTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        tempRoomBadge = ui.label("未开启", 11.5f, ui.muted(), true);
+        tempRoomBadge.setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3));
+        tempRoomBadge.setBackground(ui.round(ui.subtleFill(), 10, ui.border(), 1));
+        tempHead.addView(tempRoomBadge);
+        tempCard.addView(tempHead);
+
+        tempRoomDesc = ui.label("不影响当前永久同步组 · 纯内存端到端加密 · 支持 6 位码、二维码与邀请链接加入，到期自动焚毁。", 12.5f, ui.muted(), false);
+        tempRoomDesc.setLineSpacing(ui.dp(3), 1f);
+        tempRoomDesc.setPadding(0, ui.dp(6), 0, ui.dp(12));
+        tempCard.addView(tempRoomDesc);
+
+        tempRoomBtn = ui.actionButton(R.drawable.ic_temp_group, "打开临时组队", 2);
+        tempRoomBtn.setOnClickListener(v -> TempSessionSheet.show(this));
+        tempCard.addView(tempRoomBtn, ui.fullWidth(0));
+        col.addView(tempCard);
 
         col.addView(sectionLabel("E2EE 同步组（Protocol v3 · 局域网优先）", 4));
         LinearLayout pair = ui.panel();
@@ -1598,7 +1632,26 @@ public final class SettingsActivity extends Activity {
 
     // ------------------------------------------------------------------ dynamic UI
 
+    private void refreshTempSessionCard() {
+        if (tempRoomBadge == null || tempRoomBtn == null) return;
+        TempSessionManager m = TempSessionManager.get();
+        boolean active = m.isActive();
+        if (active) {
+            long mins = Math.max(0, (m.getExpiresAt() - System.currentTimeMillis()) / 60000);
+            tempRoomBadge.setText("进行中 · 剩 " + mins + " 分钟");
+            tempRoomBadge.setTextColor(Ui.EMERALD);
+            tempRoomBadge.setBackground(ui.round(Ui.withAlpha(Ui.EMERALD, ui.dark ? 40 : 24), 10, Ui.withAlpha(Ui.EMERALD, 110), 1));
+            Ui.setActionText(tempRoomBtn, "管理临时房间");
+        } else {
+            tempRoomBadge.setText("未开启");
+            tempRoomBadge.setTextColor(ui.muted());
+            tempRoomBadge.setBackground(ui.round(ui.subtleFill(), 10, ui.border(), 1));
+            Ui.setActionText(tempRoomBtn, "打开临时组队");
+        }
+    }
+
     private void refreshUi() {
+        refreshTempSessionCard();
         if (enableSwitch == null) return;
         boolean paired = SyncPrefs.isPaired(this);
         V3Sync.Group group = SyncEngine.get().currentGroup();
