@@ -82,7 +82,10 @@ namespace PolaClip
     /// and Falbe-hardened uniform secret masking (fixed 12 bullets, re-masked by item.Id).
     sealed class CardFactory
     {
-        public const double SecretRevealSeconds = 3.0;
+        public static int SecretRevealSeconds
+        {
+            get { return EdgeConfig.Load().SecretRevealSeconds; }
+        }
         const string FixedSecretMask = "••••••••••••";
 
         readonly Theme theme;
@@ -101,6 +104,8 @@ namespace PolaClip
         public Func<ClipItem, IList<ClipItem>> GetDragItems;
         public Func<ClipItem, bool> IsMarkdownStripped;
         public Action<ClipItem> OnToggleMarkdownStrip;
+        public Action<ClipItem> ShowBigBang;
+        public Action<ClipItem> ShowOcrRegions;
 
         // Shared across rebuilds so reveal expiry always finds and masks the LIVE card by item.Id (Falbe #4).
         static readonly Dictionary<long, DateTime> revealed = new Dictionary<long, DateTime>();
@@ -401,7 +406,28 @@ namespace PolaClip
             }
             ocr.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
             ocr.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (onOcr != null) onOcr(item); };
-            wrap.Children.Add(ocr); return wrap;
+            wrap.Children.Add(ocr);
+            if (ShowOcrRegions != null && !rec)
+            {
+                var select = new Border
+                {
+                    Background = B(Color.FromArgb(0xB2, 0x10, 0x12, 0x16)),
+                    BorderBrush = B(Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF)),
+                    BorderThickness = new Thickness(0.85),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(8, 3, 8, 3),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(6),
+                    Cursor = Cursors.Hand,
+                    Child = new TextBlock { Text = "OCR 选区", Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.SemiBold }
+                };
+                select.Margin = new Thickness(6, 6, 76, 6);
+                select.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
+                select.MouseLeftButtonUp += (s, e) => { e.Handled = true; ShowOcrRegions(item); };
+                wrap.Children.Add(select);
+            }
+            return wrap;
         }
 
         FrameworkElement BuildText(ClipItem item, bool horizontalTray)
@@ -439,6 +465,18 @@ namespace PolaClip
                 Foreground = B(theme.Ink)
             };
             stack.Children.Add(tb);
+            if (ShowBigBang != null)
+            {
+                var actions = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Margin = new Thickness(0, 5, 0, 0)
+                };
+                actions.Children.Add(ActionPill("💥 分词炸开", theme.Brand, AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, theme.Dark),
+                    delegate { ShowBigBang(item); }));
+                stack.Children.Add(actions);
+            }
             inner.Children.Add(stack);
 
             if (isMd && OnToggleMarkdownStrip != null)
@@ -479,6 +517,36 @@ namespace PolaClip
                 ClipToBounds = true,
                 Child = inner
             };
+        }
+
+        Border ActionPill(string label, Color background, Color foreground, Action action)
+        {
+            var pill = new Border
+            {
+                Background = B(Color.FromArgb(0x26, background.R, background.G, background.B)),
+                BorderBrush = B(Color.FromArgb(0x88, background.R, background.G, background.B)),
+                BorderThickness = new Thickness(0.8),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(7, 2.5, 7, 2.5),
+                Cursor = Cursors.Hand,
+                Child = new TextBlock
+                {
+                    Text = label,
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = B(foreground)
+                }
+            };
+            pill.MouseEnter += delegate { pill.Background = B(Color.FromArgb(0x52, background.R, background.G, background.B)); };
+            pill.MouseLeave += delegate { pill.Background = B(Color.FromArgb(0x26, background.R, background.G, background.B)); };
+            pill.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e) { e.Handled = true; };
+            pill.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (action != null) action();
+            };
+            return pill;
         }
 
         FrameworkElement BuildLink(ClipItem item)
@@ -565,7 +633,9 @@ namespace PolaClip
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
                 Cursor = Cursors.Hand,
-                ToolTip = "显影明文 " + SecretRevealSeconds.ToString("0", CultureInfo.InvariantCulture) + " 秒",
+                ToolTip = SecretRevealSeconds == 0
+                    ? "显影明文（永久）"
+                    : "显影明文 " + SecretRevealSeconds.ToString("0", CultureInfo.InvariantCulture) + " 秒",
                 Background = B(theme.Dark ? Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x14, 0x00, 0x00, 0x00)),
                 Child = new TextBlock { Text = "👁", FontSize = 11, Foreground = B(theme.Muted) }
             };
@@ -607,26 +677,23 @@ namespace PolaClip
             liveMasks[item.Id] = new WeakReference(mask);
             stack.Children.Add(mask);
 
-            // Visible copy badge + caption: primary click = concealed copy, 60s burn
+            // Explicit secret actions: OTP and payload copy are both concealed.
             var foot = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-            foot.Children.Add(new Border
+            string otp = Secrets.ExtractOtp(item.Text);
+            if (!string.IsNullOrEmpty(otp))
+                foot.Children.Add(ActionPill("复制验证码", theme.Brand, AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, theme.Dark),
+                    delegate { SecureClipboard.WriteText(otp, true, SecretCopyPolicy.BurnSeconds); }));
+            string value = Secrets.ExtractSecretValue(item.Text);
+            if (!string.IsNullOrEmpty(value))
             {
-                CornerRadius = new CornerRadius(9),
-                Background = B(Color.FromArgb(0x2E, theme.Brand.R, theme.Brand.G, theme.Brand.B)),
-                Padding = new Thickness(8, 2, 8, 2),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    Text = "⧉ 复制",
-                    FontFamily = ModernTheme.UiFont,
-                    FontSize = 10.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = B(theme.Brand)
-                }
-            });
+                var copySecret = ActionPill("仅复制密文", theme.Brand, AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, theme.Dark),
+                    delegate { SecureClipboard.WriteText(value, true, SecretCopyPolicy.BurnSeconds); });
+                copySecret.Margin = new Thickness(5, 0, 0, 0);
+                foot.Children.Add(copySecret);
+            }
             foot.Children.Add(new TextBlock
             {
-                Text = "点按复制 · 60 秒焚毁",
+                Text = "点按卡片复制 · " + SecretCopyPolicy.BurnSeconds + " 秒焚毁",
                 FontFamily = ModernTheme.UiFont,
                 FontSize = 10,
                 Foreground = B(theme.Muted),
@@ -752,8 +819,12 @@ namespace PolaClip
         public static void RevealSecret(ClipItem item)
         {
             if (item == null || !item.Secret) return;
-            revealed[item.Id] = DateTime.UtcNow.AddSeconds(SecretRevealSeconds);
+            if (SecretRevealSeconds == 0)
+                revealed[item.Id] = DateTime.MaxValue;
+            else
+                revealed[item.Id] = DateTime.UtcNow.AddSeconds(SecretRevealSeconds);
             RefreshLiveMask(item);
+            if (SecretRevealSeconds == 0) return;
             var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(SecretRevealSeconds + 0.06) };
             t.Tick += delegate
             {

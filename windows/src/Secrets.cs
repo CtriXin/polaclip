@@ -7,6 +7,19 @@ using System.Text;
 
 namespace PolaClip
 {
+    static class Secrets
+    {
+        public static string ExtractOtp(string text)
+        {
+            return SecretDetector.ExtractOtp(text);
+        }
+
+        public static string ExtractSecretValue(string text)
+        {
+            return SecretDetector.ExtractSecretValue(text);
+        }
+    }
+
     static class SecretOverrides
     {
         public const string SettingsKey = "NotSecretHmacs";
@@ -114,6 +127,90 @@ namespace PolaClip
                 }
                 return d && l;
             }
+            return false;
+        }
+
+        /// Returns the first explicit one-time-password value in a clip.
+        /// Digits are intentionally ASCII-only to avoid matching dates or
+        /// non-ASCII numerals as an OTP.
+        public static string ExtractOtp(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            string source = text.Trim();
+            if (source.Length == 0 || source.Length > 4096) return null;
+
+            Match labelled = Regex.Match(source,
+                @"(?im)(?:otp|totp|2fa|mfa|one[\s-]*time(?:\s+password)?|验证码|动态码|安全码)\s*[:：=]\s*([0-9]{4,8})(?![0-9])",
+                RegexOptions.CultureInvariant);
+            if (labelled.Success) return labelled.Groups[1].Value;
+
+            Match codeLabel = Regex.Match(source, @"(?im)(?:code|码)\s*[:：=]\s*([0-9]{4,8})(?![0-9])",
+                RegexOptions.CultureInvariant);
+            if (codeLabel.Success) return codeLabel.Groups[1].Value;
+
+            Match standalone = Regex.Match(source, @"(?<![A-Za-z0-9])([0-9]{6,8})(?![A-Za-z0-9])",
+                RegexOptions.CultureInvariant);
+            if (!standalone.Success) return null;
+            string candidate = standalone.Groups[1].Value;
+            if (LooksLikeUuidOrDate(source, candidate)) return null;
+            return candidate;
+        }
+
+        /// Returns the secret payload after a common key/password label.
+        /// Standalone UUIDs, URLs, paths and namespaced UUIDs are excluded.
+        public static string ExtractSecretValue(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            string source = text.Trim();
+            if (source.Length == 0 || source.Length > 4096) return null;
+
+            Match labelled = Regex.Match(source,
+                @"(?im)^(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|密钥|口令|密码|令牌)\s*[:：=]\s*(.+?)\s*$",
+                RegexOptions.CultureInvariant);
+            if (!labelled.Success)
+            {
+                labelled = Regex.Match(source,
+                    @"(?im)(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|密钥|口令|密码|令牌)\s*[:：=]\s*([^\r\n]+)",
+                    RegexOptions.CultureInvariant);
+            }
+            string value = labelled.Success ? labelled.Groups[1].Value.Trim() : source;
+            value = TrimSecretDecorators(value);
+            if (value.Length == 0 || IsFalsePositiveSecretValue(value)) return null;
+            return value;
+        }
+
+        static string TrimSecretDecorators(string value)
+        {
+            string v = (value ?? "").Trim();
+            if (v.Length >= 2)
+            {
+                char left = v[0];
+                char right = v[v.Length - 1];
+                if ((left == '"' && right == '"') || (left == '\'' && right == '\'') ||
+                    (left == '`' && right == '`')) v = v.Substring(1, v.Length - 2).Trim();
+            }
+            return v;
+        }
+
+        static bool IsFalsePositiveSecretValue(string value)
+        {
+            if (Regex.IsMatch(value, @"^(?:https?|ftp)://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                return true;
+            if (Regex.IsMatch(value, @"^(?:urn:uuid:)?[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return true;
+            if (Regex.IsMatch(value, @"^(?:[a-zA-Z]:[\\/]|[\\/]{1,2})", RegexOptions.CultureInvariant))
+                return true;
+            if (value.IndexOf('\r') >= 0 || value.IndexOf('\n') >= 0) return true;
+            return false;
+        }
+
+        static bool LooksLikeUuidOrDate(string source, string candidate)
+        {
+            if (candidate == null) return true;
+            if (Regex.IsMatch(source, @"(?i)(?:urn:uuid:)?[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"))
+                return true;
+            if (Regex.IsMatch(candidate, @"^(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])$"))
+                return true;
             return false;
         }
     }

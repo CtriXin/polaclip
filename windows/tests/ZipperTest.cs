@@ -134,6 +134,7 @@ static class ZipperTest
         failures += PinboardVaultTests.Run();
         failures += FableRound2Tests.Run();
         failures += WindowsUxAlignmentTests.Run();
+        failures += WindowsBigBangTests.Run();
         Console.WriteLine(failures == 0 ? "ALL PASS" : failures + " FAILED");
         Environment.Exit(failures == 0 ? 0 : 1);
     }

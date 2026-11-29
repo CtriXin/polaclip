@@ -14,6 +14,13 @@ using System.Windows.Shapes;
 
 namespace PolaClip
 {
+    enum StickyNoteMode
+    {
+        Lines,
+        Whole,
+        Explode
+    }
+
     sealed class StickyDropDockWindow : Window
     {
         const string CardFormat = "PolaClipItem";
@@ -100,12 +107,25 @@ namespace PolaClip
         bool localAutoBurn;
         TextBlock lampLabel;
         bool animating;
+        StickyNoteMode noteMode;
+        readonly List<Border> tokenChips = new List<Border>();
+        readonly List<string> tokens = new List<string>();
+        bool paintingTokens;
+        bool paintTokenValue;
+        bool characterTokens;
 
         public FloatingStickyNoteWindow(ClipItem item, bool dark, double workHeight, double workWidth, Action<ClipItem> ocr)
+            : this(item, dark, workHeight, workWidth, ocr, null, StickyNoteMode.Lines)
+        {
+        }
+
+        public FloatingStickyNoteWindow(ClipItem item, bool dark, double workHeight, double workWidth, Action<ClipItem> ocr,
+            Action<byte[]> ocrRegion, StickyNoteMode initialMode)
         {
             this.item = item;
             lines = SecretLineParser.Parse(item.Text);
             originalLineCount = lines.Count;
+            noteMode = initialMode;
             burn = new StickyBurnState(Math.Max(1, lines.Count));
             localAutoBurn = StickySettings.GetAutoBurn(new AppSettingsStore());
             brandColor = AccentPalette.Brand(AccentPalette.CurrentTheme, dark);
@@ -140,42 +160,42 @@ namespace PolaClip
                 },
                 Child = root
             };
-            frame.MouseLeftButtonDown += MoveNote;
-            Content = frame;
+            var shell = new Grid();
+            shell.Children.Add(frame);
+            AddResizeHandles(shell, workWidth);
+            Content = shell;
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var header = new DockPanel { Background = Brushes.Transparent, Margin = new Thickness(12, 8, 12, 6) };
+            var header = new Grid { Background = Brushes.Transparent, Margin = new Thickness(12, 8, 12, 6) };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var burnButton = MakeButton("🔥 焚毁", BurnWhole);
-            DockPanel.SetDock(burnButton, Dock.Right);
+            Grid.SetColumn(burnButton, 1);
             header.Children.Add(burnButton);
-            header.Children.Add(new TextBlock { Text = "📌 桌面置顶", Foreground = muted, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            var dragStrip = new Border
+            {
+                Background = Brushes.Transparent,
+                Cursor = Cursors.SizeAll,
+                Child = new TextBlock { Text = "📌 桌面置顶", Foreground = muted, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center }
+            };
+            dragStrip.MouseLeftButtonDown += MoveNote;
+            Grid.SetColumn(dragStrip, 0);
+            header.Children.Add(dragStrip);
             root.Children.Add(header);
 
             var body = new ScrollViewer { Content = rows, Margin = new Thickness(12, 0, 12, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             Grid.SetRow(body, 1);
             root.Children.Add(body);
             if (item.Kind == ClipKind.Image) AddImage();
-            else foreach (var line in lines) AddLine(line);
+            else RenderMode();
 
             var footer = new DockPanel { Background = Brushes.Transparent, Margin = new Thickness(12, 6, 12, 10) };
-            var grip = new Thumb { Width = 16, Height = 16, Cursor = Cursors.SizeNWSE, Margin = new Thickness(4, 0, 0, 0) };
-            var gripMark = new FrameworkElementFactory(typeof(TextBlock));
-            gripMark.SetValue(TextBlock.TextProperty, "◢");
-            gripMark.SetValue(TextBlock.ForegroundProperty, muted);
-            grip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = gripMark };
-            grip.DragDelta += (s, e) =>
-            {
-                double height = ActualHeight;
-                SizeToContent = SizeToContent.Manual;
-                Width = Math.Max(MinWidth, Width + e.HorizontalChange);
-                Height = Math.Max(MinHeight, Math.Min(MaxHeight, height + e.VerticalChange));
-            };
-            DockPanel.SetDock(grip, Dock.Right);
-            footer.Children.Add(grip);
             if (item.Kind == ClipKind.Image && ocr != null && item.Png != null && item.Png.Length > 0 && WindowsOcr.IsAvailable)
                 AddFooterButton(footer, "OCR", delegate { ocr(item); });
+            if (item.Kind == ClipKind.Image && ocrRegion != null && item.Png != null && item.Png.Length > 0 && WindowsOcr.IsAvailable)
+                AddFooterButton(footer, "OCR 选区", delegate { ocrRegion(item.Png); });
             AddFooterButton(footer, item.Kind == ClipKind.Image ? "复制图片" : originalLineCount > 1 ? "全部" : "复制", CopyAll);
             if (!item.Secret && item.PinGroup != PinboardStore.SecretGroupName && originalLineCount == 1 && CardActions.IsHttpLink(item.Text))
                 AddFooterButton(footer, "打开链接", OpenLink);
@@ -189,11 +209,17 @@ namespace PolaClip
                 BorderBrush = new SolidColorBrush(localAutoBurn ? Color.FromArgb(0x78, 0xFF, 0x5A, 0x36) : Color.FromArgb(0x22, 0x00, 0x00, 0x00)),
                 BorderThickness = new Thickness(0.7)
             };
-            lampLabel = new TextBlock { FontSize = 8.5, FontWeight = FontWeights.SemiBold, Foreground = localAutoBurn ? accent : cardSecondary };
+            lampLabel = new TextBlock { FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = localAutoBurn ? accent : cardSecondary };
             lamp.Child = lampLabel;
             lamp.MouseLeftButtonUp += delegate { localAutoBurn = !localAutoBurn; UpdateBurnLamp(lamp); UpdateStatus(); };
             DockPanel.SetDock(lamp, Dock.Left);
             footer.Children.Add(lamp);
+            if (item.Kind == ClipKind.Text)
+            {
+                var mode = BuildModeBar();
+                DockPanel.SetDock(mode, Dock.Left);
+                footer.Children.Add(mode);
+            }
             status.Foreground = muted;
             status.VerticalAlignment = VerticalAlignment.Center;
             footer.Children.Add(status);
@@ -201,6 +227,289 @@ namespace PolaClip
             root.Children.Add(footer);
             UpdateBurnLamp(lamp);
             UpdateStatus();
+        }
+
+        void AddResizeHandles(Grid shell, double workWidth)
+        {
+            MaxWidth = Math.Max(MinWidth, workWidth);
+            AddResizeHandle(shell, ResizeEdge.North, Cursors.SizeNS, HorizontalAlignment.Stretch, VerticalAlignment.Top, new Thickness(12, 0, 12, 0));
+            AddResizeHandle(shell, ResizeEdge.South, Cursors.SizeNS, HorizontalAlignment.Stretch, VerticalAlignment.Bottom, new Thickness(12, 0, 12, 0));
+            AddResizeHandle(shell, ResizeEdge.West, Cursors.SizeWE, HorizontalAlignment.Left, VerticalAlignment.Stretch, new Thickness(0, 12, 0, 12));
+            AddResizeHandle(shell, ResizeEdge.East, Cursors.SizeWE, HorizontalAlignment.Right, VerticalAlignment.Stretch, new Thickness(0, 12, 0, 12));
+            AddResizeHandle(shell, ResizeEdge.NorthWest, Cursors.SizeNWSE, HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(0));
+            AddResizeHandle(shell, ResizeEdge.SouthEast, Cursors.SizeNWSE, HorizontalAlignment.Right, VerticalAlignment.Bottom, new Thickness(0));
+            AddResizeHandle(shell, ResizeEdge.NorthEast, Cursors.SizeNESW, HorizontalAlignment.Right, VerticalAlignment.Top, new Thickness(0));
+            AddResizeHandle(shell, ResizeEdge.SouthWest, Cursors.SizeNESW, HorizontalAlignment.Left, VerticalAlignment.Bottom, new Thickness(0));
+        }
+
+        void AddResizeHandle(Grid shell, ResizeEdge edge, Cursor cursor, HorizontalAlignment horizontal,
+            VerticalAlignment vertical, Thickness margin)
+        {
+            var thumb = new Thumb
+            {
+                Width = edge == ResizeEdge.East || edge == ResizeEdge.West ? 10 : double.NaN,
+                Height = edge == ResizeEdge.North || edge == ResizeEdge.South ? 10 : double.NaN,
+                MinWidth = 10,
+                MinHeight = 10,
+                HorizontalAlignment = horizontal,
+                VerticalAlignment = vertical,
+                Margin = margin,
+                Cursor = cursor,
+                Background = Brushes.Transparent,
+                Opacity = 0.01
+            };
+            if (edge == ResizeEdge.NorthWest || edge == ResizeEdge.NorthEast ||
+                edge == ResizeEdge.SouthWest || edge == ResizeEdge.SouthEast)
+            {
+                thumb.Width = 14;
+                thumb.Height = 14;
+            }
+            thumb.DragDelta += delegate(object sender, DragDeltaEventArgs e) { Resize(edge, e.HorizontalChange, e.VerticalChange); };
+            shell.Children.Add(thumb);
+        }
+
+        void Resize(ResizeEdge edge, double dx, double dy)
+        {
+            SizeToContent = SizeToContent.Manual;
+            double oldWidth = Math.Max(MinWidth, double.IsNaN(Width) ? ActualWidth : Width);
+            double oldHeight = Math.Max(MinHeight, double.IsNaN(Height) ? ActualHeight : Height);
+            double nextWidth = oldWidth;
+            double nextHeight = oldHeight;
+            if ((edge & ResizeEdge.West) != 0) nextWidth = oldWidth - dx;
+            if ((edge & ResizeEdge.East) != 0) nextWidth = oldWidth + dx;
+            if ((edge & ResizeEdge.North) != 0) nextHeight = oldHeight - dy;
+            if ((edge & ResizeEdge.South) != 0) nextHeight = oldHeight + dy;
+            nextWidth = Math.Max(MinWidth, Math.Min(MaxWidth, nextWidth));
+            nextHeight = Math.Max(MinHeight, Math.Min(MaxHeight, nextHeight));
+            if ((edge & ResizeEdge.West) != 0) Left += oldWidth - nextWidth;
+            if ((edge & ResizeEdge.North) != 0) Top += oldHeight - nextHeight;
+            Width = nextWidth;
+            Height = nextHeight;
+        }
+
+        [Flags]
+        enum ResizeEdge
+        {
+            North = 1,
+            South = 2,
+            West = 4,
+            East = 8,
+            NorthWest = North | West,
+            NorthEast = North | East,
+            SouthWest = South | West,
+            SouthEast = South | East
+        }
+
+        void RenderMode()
+        {
+            rows.Children.Clear();
+            tokenChips.Clear();
+            tokens.Clear();
+            if (noteMode == StickyNoteMode.Whole)
+            {
+                var whole = new TextBox
+                {
+                    Text = item.Text ?? "",
+                    IsReadOnly = true,
+                    BorderThickness = new Thickness(0),
+                    Background = Brushes.Transparent,
+                    Foreground = ink,
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 14,
+                    TextWrapping = TextWrapping.Wrap,
+                    AcceptsReturn = true,
+                    Padding = new Thickness(3, 4, 3, 4)
+                };
+                rows.Children.Add(whole);
+                return;
+            }
+            if (noteMode == StickyNoteMode.Explode)
+            {
+                BuildExplode();
+                return;
+            }
+            foreach (var line in lines) AddLine(line);
+        }
+
+        Border BuildModeBar()
+        {
+            var host = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            string[] labels = { "逐行", "整段", "分词" };
+            StickyNoteMode[] modes = { StickyNoteMode.Lines, StickyNoteMode.Whole, StickyNoteMode.Explode };
+            for (int i = 0; i < labels.Length; i++)
+            {
+                int captured = i;
+                var label = new TextBlock { Text = labels[i], FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center };
+                var pill = new Border
+                {
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(7, 3, 7, 3),
+                    Margin = new Thickness(captured == 0 ? 0 : 2, 0, 0, 0),
+                    Cursor = Cursors.Hand,
+                    Child = label
+                };
+                Action paint = delegate
+                {
+                    bool active = noteMode == modes[captured];
+                    pill.Background = active ? ModernTheme.B(brandColor) : Brushes.Transparent;
+                    label.Foreground = active ? ModernTheme.B(AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, ModernTheme.SystemIsDark())) : muted;
+                    label.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+                };
+                pill.MouseLeftButtonUp += delegate
+                {
+                    noteMode = modes[captured];
+                    RenderMode();
+                    paint();
+                };
+                paint();
+                host.Children.Add(pill);
+            }
+            return new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(Color.FromArgb(0x12, brandColor.R, brandColor.G, brandColor.B)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, brandColor.R, brandColor.G, brandColor.B)),
+                BorderThickness = new Thickness(0.8),
+                Padding = new Thickness(2),
+                Margin = new Thickness(4, 0, 4, 0),
+                Child = host
+            };
+        }
+
+        void BuildExplode()
+        {
+            characterTokens = false;
+            tokens.AddRange(TextTokenizer.Tokenize(item.Text ?? "", characterTokens));
+            var tools = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
+            var switcher = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Background = new SolidColorBrush(Color.FromArgb(0x18, brandColor.R, brandColor.G, brandColor.B)),
+                Padding = new Thickness(2),
+                Child = new StackPanel { Orientation = Orientation.Horizontal }
+            };
+            var switchHost = (StackPanel)switcher.Child;
+            AddTokenModeButton(switchHost, "词", false);
+            AddTokenModeButton(switchHost, "字", true);
+            DockPanel.SetDock(switcher, Dock.Left);
+            tools.Children.Add(switcher);
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            AddSmallPill(actions, "全选", delegate { SetAllTokens(true); });
+            AddSmallPill(actions, "清空", delegate { SetAllTokens(false); });
+            AddSmallPill(actions, "复制已选 (0)", delegate { CopySelectedTokens(); });
+            AddSmallPill(actions, "🔊 朗读", delegate { SpeakSelectedTokens(); });
+            DockPanel.SetDock(actions, Dock.Right);
+            tools.Children.Add(actions);
+            rows.Children.Add(tools);
+
+            var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                var chip = MakeTokenChip(i);
+                tokenChips.Add(chip);
+                wrap.Children.Add(chip);
+            }
+            wrap.MouseLeftButtonUp += delegate { paintingTokens = false; wrap.ReleaseMouseCapture(); };
+            rows.Children.Add(wrap);
+        }
+
+        void AddTokenModeButton(StackPanel host, string label, bool character)
+        {
+            var tb = new TextBlock { Text = label, FontSize = 10.5, Foreground = character == characterTokens ? accent : muted };
+            var pill = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 3, 7, 3), Cursor = Cursors.Hand, Child = tb };
+            pill.MouseLeftButtonUp += delegate
+            {
+                characterTokens = character;
+                RenderMode();
+            };
+            host.Children.Add(pill);
+        }
+
+        void AddSmallPill(Panel host, string label, Action action)
+        {
+            var pill = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Background = new SolidColorBrush(Color.FromArgb(0x18, brandColor.R, brandColor.G, brandColor.B)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x45, brandColor.R, brandColor.G, brandColor.B)),
+                BorderThickness = new Thickness(0.7),
+                Padding = new Thickness(6, 3, 6, 3),
+                Margin = new Thickness(3, 0, 0, 0),
+                Cursor = Cursors.Hand,
+                Child = new TextBlock { Text = label, FontSize = 9.5, Foreground = accent }
+            };
+            pill.MouseLeftButtonUp += delegate { if (action != null) action(); };
+            host.Children.Add(pill);
+        }
+
+        Border MakeTokenChip(int index)
+        {
+            var chip = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = new SolidColorBrush(Color.FromArgb(0x12, brandColor.R, brandColor.G, brandColor.B)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x44, brandColor.R, brandColor.G, brandColor.B)),
+                BorderThickness = new Thickness(0.7),
+                Padding = new Thickness(7, 4, 7, 4),
+                Margin = new Thickness(0, 0, 4, 4),
+                Cursor = Cursors.Hand,
+                Tag = false,
+                Child = new TextBlock { Text = tokens[index], FontSize = 12.5, Foreground = ink }
+            };
+            chip.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+            {
+                paintingTokens = true;
+                paintTokenValue = !((bool)chip.Tag);
+                SetToken(index, paintTokenValue);
+                chip.CaptureMouse();
+                e.Handled = true;
+            };
+            chip.MouseEnter += delegate { if (paintingTokens) SetToken(index, paintTokenValue); };
+            chip.MouseMove += delegate { if (paintingTokens && Mouse.LeftButton == MouseButtonState.Pressed) SetToken(index, paintTokenValue); };
+            chip.MouseLeftButtonUp += delegate { paintingTokens = false; chip.ReleaseMouseCapture(); };
+            return chip;
+        }
+
+        void SetToken(int index, bool selectedValue)
+        {
+            if (index < 0 || index >= tokenChips.Count) return;
+            var chip = tokenChips[index];
+            chip.Tag = selectedValue;
+            chip.Background = selectedValue
+                ? new SolidColorBrush(Color.FromArgb(0xA8, brandColor.R, brandColor.G, brandColor.B))
+                : new SolidColorBrush(Color.FromArgb(0x12, brandColor.R, brandColor.G, brandColor.B));
+            var text = chip.Child as TextBlock;
+            if (text != null) text.Foreground = selectedValue
+                ? ModernTheme.B(AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, ModernTheme.SystemIsDark())) : ink;
+        }
+
+        void SetAllTokens(bool selectedValue)
+        {
+            for (int i = 0; i < tokenChips.Count; i++) SetToken(i, selectedValue);
+        }
+
+        List<string> SelectedTokens()
+        {
+            var result = new List<string>();
+            for (int i = 0; i < tokenChips.Count; i++)
+                if ((bool)tokenChips[i].Tag) result.Add(tokens[i]);
+            return result;
+        }
+
+        void CopySelectedTokens()
+        {
+            List<string> selected = SelectedTokens();
+            if (selected.Count == 0) return;
+            CopyText(TextTokenizer.SmartJoin(selected));
+        }
+
+        void SpeakSelectedTokens()
+        {
+            string text = TextTokenizer.SmartJoin(SelectedTokens());
+            if (string.IsNullOrEmpty(text)) text = item.Text ?? "";
+            try { Process.Start(new ProcessStartInfo("polacast://speak?text=" + Uri.EscapeDataString(text)) { UseShellExecute = true }); }
+            catch (System.ComponentModel.Win32Exception) { status.Text = "无法打开朗读"; }
         }
 
         void AddFooterButton(DockPanel panel, string label, Action action)
@@ -212,7 +521,30 @@ namespace PolaClip
 
         Button MakeButton(string text, Action action)
         {
-            var button = new Button { Content = text, Foreground = accent, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent, Padding = new Thickness(5, 2, 5, 2) };
+            var button = new Button
+            {
+                Content = text,
+                Foreground = accent,
+                Background = new SolidColorBrush(Color.FromArgb(0x14, brandColor.R, brandColor.G, brandColor.B)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, brandColor.R, brandColor.G, brandColor.B)),
+                BorderThickness = new Thickness(0.8),
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(3, 0, 0, 0),
+                Cursor = Cursors.Hand
+            };
+            var template = new ControlTemplate(typeof(Button));
+            var border = new FrameworkElementFactory(typeof(Border));
+            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(9));
+            border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+            border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
+            border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
+            var content = new FrameworkElementFactory(typeof(ContentPresenter));
+            content.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            border.AppendChild(content);
+            template.VisualTree = border;
+            button.Template = template;
             button.Click += delegate { if (!animating) action(); };
             return button;
         }

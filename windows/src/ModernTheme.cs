@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using WpfBorder = System.Windows.Controls.Border;
 
@@ -216,6 +217,14 @@ namespace PolaClip
                 CornerRadius = new CornerRadius(12),
                 Padding = padding ?? new Thickness(16, 14, 16, 14),
                 Margin = margin ?? new Thickness(0, 0, 0, 12),
+                Effect = Dark ? null : new DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 16,
+                    ShadowDepth = 2,
+                    Direction = 270,
+                    Opacity = 0.08
+                },
                 Child = child
             };
         }

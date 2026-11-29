@@ -337,6 +337,8 @@ namespace PolaClip
             cards.IsMarkdownStripped = IsMarkdownStrippedFor;
             cards.OnToggleMarkdownStrip = OnToggleMarkdownStrip;
             cards.ShowStickyDropDock = ShowStickyDropDock;
+            cards.ShowBigBang = OpenBigBang;
+            cards.ShowOcrRegions = ShowOcrRegionsForItem;
             cards.OnNotSecret = Rebuild;
         }
 
@@ -2105,6 +2107,50 @@ namespace PolaClip
             });
         }
 
+        void ShowOcrRegions(byte[] png)
+        {
+            if (png == null || png.Length == 0 || !WindowsOcr.IsAvailable) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    IList<OcrRegion> regions = WindowsOcr.RecognizeRegions(png);
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        var overlay = new ImageOcrOverlayWindow(
+                            png,
+                            regions,
+                            delegate(string text) { OpenBigBang(new ClipItem { Kind = ClipKind.Text, Text = text, IsLocal = true, SourceApp = "OCR 选区" }); },
+                            delegate(string text)
+                            {
+                                bool secret = SecretDetector.LooksSecret(text) && !Privacy.IsNotSecret(text);
+                                SecureClipboard.WriteText(text, secret, secret ? SecretCopyPolicy.BurnSeconds : 0);
+                                if (ShowToast != null) ShowToast("已复制 OCR 选区");
+                            });
+                        overlay.ShowDialog();
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (ShowToast != null) ShowToast("OCR 选区失败：" + ex.Message);
+                    }));
+                }
+            });
+        }
+
+        void ShowOcrRegionsForItem(ClipItem item)
+        {
+            if (item != null) ShowOcrRegions(item.Png);
+        }
+
+        void OpenBigBang(ClipItem item)
+        {
+            if (item == null || item.Kind != ClipKind.Text || string.IsNullOrEmpty(item.Text)) return;
+            PinDesktopNote(item, StickyNoteMode.Explode);
+        }
+
         void OnCopyCard(ClipItem item, FrameworkElement card)
         {
             bool strip = IsMarkdownStrippedFor(item);
@@ -2155,9 +2201,24 @@ namespace PolaClip
             // Secondary secret action: 3-second plaintext reveal (primary click stays 1-click concealed copy)
             if (item.Secret)
             {
-                var reveal = new MenuItem { Header = "👁 显影明文 3 秒" };
+                int seconds = EdgeConfig.Load().SecretRevealSeconds;
+                var reveal = new MenuItem { Header = "👁 显影明文 " + (seconds == 0 ? "永久" : seconds + " 秒") };
                 reveal.Click += delegate { CardFactory.RevealSecret(item); };
                 menu.Items.Add(reveal);
+                string otp = Secrets.ExtractOtp(item.Text);
+                if (!string.IsNullOrEmpty(otp))
+                {
+                    var copyOtp = new MenuItem { Header = "复制验证码" };
+                    copyOtp.Click += delegate { SecureClipboard.WriteText(otp, true, SecretCopyPolicy.BurnSeconds); };
+                    menu.Items.Add(copyOtp);
+                }
+                string secretValue = Secrets.ExtractSecretValue(item.Text);
+                if (!string.IsNullOrEmpty(secretValue))
+                {
+                    var copySecret = new MenuItem { Header = "仅复制密文" };
+                    copySecret.Click += delegate { SecureClipboard.WriteText(secretValue, true, SecretCopyPolicy.BurnSeconds); };
+                    menu.Items.Add(copySecret);
+                }
                 menu.Items.Add(new Separator());
             }
 
@@ -2179,6 +2240,9 @@ namespace PolaClip
             }
             if (item.Kind == ClipKind.Text)
             {
+                var explode = new MenuItem { Header = "💥 分词炸开" };
+                explode.Click += delegate { OpenBigBang(item); };
+                menu.Items.Add(explode);
                 var copyRaw = new MenuItem { Header = "复制原文" };
                 copyRaw.Click += delegate { if (CopyItem != null) CopyItem(item, false); if (!Pinned) Close(false); };
                 menu.Items.Add(copyRaw);
@@ -2352,10 +2416,15 @@ namespace PolaClip
 
         void PinDesktopNote(ClipItem item)
         {
+            PinDesktopNote(item, StickyNoteMode.Lines);
+        }
+
+        void PinDesktopNote(ClipItem item, StickyNoteMode mode)
+        {
             if (Zone == null) return;
             var work = Zone.Screen.WorkingArea;
             double scale = Zone.Scale;
-            var note = new FloatingStickyNoteWindow(item, theme.Dark, work.Height / scale, work.Width / scale, OnOcrClick);
+            var note = new FloatingStickyNoteWindow(item, theme.Dark, work.Height / scale, work.Width / scale, OnOcrClick, ShowOcrRegions, mode);
             note.Measure(new Size(note.Width, note.MaxHeight));
             double naturalH = Math.Max(note.MinHeight, Math.Min(note.MaxHeight, note.DesiredSize.Height > 0 ? note.DesiredSize.Height : 220));
             var cursor = System.Windows.Forms.Cursor.Position;

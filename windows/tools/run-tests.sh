@@ -61,11 +61,14 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/tests/PinSyncVectorsTests.cs" />
   <Compile Include="$PWD/tests/FableRound2Tests.cs" />
   <Compile Include="$PWD/src/WindowsOcr.cs" />
+  <Compile Include="$PWD/src/TextTokenizer.cs" />
   <Compile Include="$PWD/src/PrivacySettingsRules.cs" />
   <Compile Include="$PWD/src/SecretLineParser.cs" />
   <Compile Include="$PWD/src/SettingsCatalog.cs" />
   <Compile Include="$PWD/tests/WindowsUxAlignmentTests.cs" />
   <Compile Include="$PWD/tests/CardActionsTestModel.cs" />
+  <Compile Include="$PWD/tests/WindowsBigBangTests.cs" />
+  <Compile Include="$PWD/tests/CrossSyncTestShim.cs" />
 </ItemGroup></Project>
 CS
 "$DOTNET" run --project "$T/t.csproj" -v q 2>&1 | tee "$T/out.txt"

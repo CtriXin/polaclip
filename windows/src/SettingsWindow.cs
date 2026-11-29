@@ -30,6 +30,7 @@ namespace PolaClip
         readonly List<Border> navButtons = new List<Border>();
         readonly List<TextBlock> navLabels = new List<TextBlock>();
         readonly List<Ellipse> navDots = new List<Ellipse>();
+        readonly List<Path> navIcons = new List<Path>();
         readonly ContentControl pageHost = new ContentControl();
         TextBox searchBox;
         Button searchClearBtn;
@@ -136,9 +137,9 @@ namespace PolaClip
             cfg = EdgeConfig.Load();
 
             Title = "PolaClip 设置";
-            Width = 568;
-            Height = 670;
-            MinWidth = 540;
+            Width = 780;
+            Height = 640;
+            MinWidth = 680;
             MinHeight = 560;
             ResizeMode = ResizeMode.CanResize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -153,22 +154,27 @@ namespace PolaClip
             catch (Exception) { }
 
             var root = new Grid();
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(188) });
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var navBar = BuildTopNavBar();
-            Grid.SetRow(navBar, 0);
+            Grid.SetColumn(navBar, 0);
             root.Children.Add(navBar);
 
             var scroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Padding = new Thickness(20, 12, 20, 20),
+                Padding = new Thickness(24, 20, 24, 24),
                 Content = pageHost
             };
-            Grid.SetRow(scroll, 1);
-            root.Children.Add(scroll);
+            var contentCanvas = new Border
+            {
+                Background = ModernTheme.B(mt.Canvas),
+                Child = scroll
+            };
+            Grid.SetColumn(contentCanvas, 1);
+            root.Children.Add(contentCanvas);
             var glassHost = new Border { Child = root };
             Content = glassHost;
 
@@ -191,152 +197,177 @@ namespace PolaClip
 
         Border BuildTopNavBar()
         {
-            var outer = new Border
+            var rail = new Border
             {
-                Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x88, 0x20, 0x23, 0x2B) : Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF)),
+                Width = 188,
+                Background = ModernTheme.B(mt.NavBg),
                 BorderBrush = ModernTheme.B(mt.Border),
-                BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(18, 12, 18, 10)
+                BorderThickness = new Thickness(0, 0, 1, 0),
+                Padding = new Thickness(14, 16, 12, 14)
             };
+            var layout = new Grid();
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var stack = new StackPanel();
-
-            var strip = new Border
+            var brand = new StackPanel();
+            brand.Children.Add(new TextBlock
             {
-                Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x99, 0x16, 0x18, 0x1D) : Color.FromArgb(0xB0, 0xEB, 0xEE, 0xF3)),
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(3),
-                BorderBrush = ModernTheme.B(mt.Border),
-                BorderThickness = new Thickness(1)
-            };
+                Text = "PolaClip 设置",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 15,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextPrimary)
+            });
+            var stripe = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 9, 0, 13) };
+            Color[] stripeColors = { Color.FromRgb(0xFF, 0x5A, 0x36), Color.FromRgb(0xF2, 0xB1, 0x34), Color.FromRgb(0x2B, 0xB6, 0x73), Color.FromRgb(0x3D, 0x8F, 0xFF), Color.FromRgb(0x8B, 0x5C, 0xF6) };
+            for (int i = 0; i < stripeColors.Length; i++)
+                stripe.Children.Add(new Border { Width = 27, Height = 2.5, Background = ModernTheme.B(stripeColors[i]), Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0) });
+            brand.Children.Add(stripe);
+            Grid.SetRow(brand, 0);
+            layout.Children.Add(brand);
 
-            var grid = new Grid();
-            string[] icons = new[] { "◫", "⌖", "⇄", "★", "🛡" };
-            string[] titles = new[] { "通用", "触发区域", "跨设备同步", "收藏分组", "隐私与提示" };
-
-            for (int i = 0; i < titles.Length; i++)
-            {
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                int idx = i;
-                var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                var ic = new TextBlock { Text = icons[i], FontSize = 12, Margin = new Thickness(0, 0, 3.5, 0), VerticalAlignment = VerticalAlignment.Center };
-                var lb = new TextBlock { Text = titles[i], FontFamily = ModernTheme.UiFont, FontSize = 11.6, VerticalAlignment = VerticalAlignment.Center };
-                var dot = new Ellipse
-                {
-                    Width = 5.5, Height = 5.5,
-                    Fill = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)),
-                    Margin = new Thickness(3.5, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Visibility = Privacy.HasUnreadUpdateBadges(i) ? Visibility.Visible : Visibility.Collapsed,
-                    ToolTip = "此页有新改动"
-                };
-                row.Children.Add(ic);
-                row.Children.Add(lb);
-                row.Children.Add(dot);
-
-                var btn = new Border
-                {
-                    CornerRadius = new CornerRadius(7.5),
-                    Padding = new Thickness(3, 7, 3, 7),
-                    BorderThickness = new Thickness(1),
-                    Cursor = Cursors.Hand,
-                    Child = row
-                };
-                btn.MouseLeftButtonUp += delegate
-                {
-                    if (searchBox != null && !string.IsNullOrEmpty(searchBox.Text)) searchBox.Text = "";
-                    SwitchTab(idx);
-                };
-                Grid.SetColumn(btn, i);
-                grid.Children.Add(btn);
-                navButtons.Add(btn);
-                navLabels.Add(lb);
-                navDots.Add(dot);
-            }
-
-            strip.Child = grid;
-            stack.Children.Add(strip);
-
-            // Search bar + Basic/Advanced 1-click toggle + Tesla-style unread indicator pill
-            var searchBar = new Grid { Margin = new Thickness(0, 8, 0, 0) };
-            searchBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            searchBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            searchBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var searchWrap = new Grid();
-            var searchBorder = mt.RoundedInput(out searchBox, "🔍 搜索设置项（如：截图、闪电、密钥、防投屏、快捷键…）", 30, false);
+            var searchWrap = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            var searchBorder = mt.RoundedInput(out searchBox, "搜索设置…", 32, false);
             searchBox.TextChanged += delegate { OnSearchChanged(); };
             searchWrap.Children.Add(searchBorder);
-
             searchClearBtn = new Button
             {
-                Content = "✕",
-                FontSize = 10.5,
-                Width = 22, Height = 22,
+                Content = "×",
+                Width = 22,
+                Height = 22,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 5, 0),
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 Foreground = ModernTheme.B(mt.TextMuted),
+                FontSize = 15,
                 Cursor = Cursors.Hand,
                 Visibility = Visibility.Collapsed,
                 ToolTip = "清空搜索"
             };
             searchClearBtn.Click += delegate { searchBox.Text = ""; };
             searchWrap.Children.Add(searchClearBtn);
-            Grid.SetColumn(searchWrap, 0);
-            searchBar.Children.Add(searchWrap);
+            Grid.SetRow(searchWrap, 1);
+            layout.Children.Add(searchWrap);
 
-            var modePill = BuildModeTogglePill();
-            Grid.SetColumn(modePill, 1);
-            searchBar.Children.Add(modePill);
-
-            var pillRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            pillRow.Children.Add(new Ellipse
+            var navStack = new StackPanel();
+            string[] titles = { "通用", "触发区域", "跨设备同步", "收藏分组", "隐私与提示" };
+            string[] geometries =
             {
-                Width = 6, Height = 6,
-                Fill = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)),
-                Margin = new Thickness(0, 0, 5, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            });
+                "M2,2 L10,2 L10,10 L2,10 Z M4,4 L8,4 L8,8 L4,8 Z",
+                "M6,1 L9,5 L7,6 L8,11 L4,11 L5,6 L3,5 Z",
+                "M1,4 L5,4 L5,2 L9,6 L5,10 L5,8 L1,8 Z M11,4 L7,4 L7,2 L3,6 L7,10 L7,8 L11,8 Z",
+                "M6,1 L7.4,4.3 L11,4.6 L8.2,7 L9,10.5 L6,8.7 L3,10.5 L3.8,7 L1,4.6 L4.6,4.3 Z",
+                "M6,1 L10,3 L10,7 C10,9.2 8.5,10.7 6,11 C3.5,10.7 2,9.2 2,7 L2,3 Z M4.5,6 L5.6,7.1 L7.8,4.8"
+            };
+            for (int i = 0; i < titles.Length; i++)
+            {
+                int idx = i;
+                var row = new Grid { Height = 38, Cursor = Cursors.Hand };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var icon = new Path
+                {
+                    Data = Geometry.Parse(geometries[i]),
+                    Stroke = ModernTheme.B(mt.TextSecondary),
+                    StrokeThickness = 1.25,
+                    Fill = Brushes.Transparent,
+                    Width = 14,
+                    Height = 14,
+                    Stretch = Stretch.Fill,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Left
+                };
+                row.Children.Add(icon);
+                var label = new TextBlock
+                {
+                    Text = titles[i],
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = ModernTheme.B(mt.TextSecondary),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(label, 1);
+                row.Children.Add(label);
+                var dot = new Ellipse
+                {
+                    Width = 5.5,
+                    Height = 5.5,
+                    Fill = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)),
+                    Visibility = Privacy.HasUnreadUpdateBadges(i) ? Visibility.Visible : Visibility.Collapsed,
+                    ToolTip = "此页有新改动",
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(dot, 2);
+                row.Children.Add(dot);
+                var hit = new Border
+                {
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(8, 0, 8, 0),
+                    Child = row,
+                    Cursor = Cursors.Hand,
+                    Background = Brushes.Transparent
+                };
+                hit.MouseEnter += delegate { if (idx != activeTab) hit.Background = ModernTheme.B(mt.CardSubtle); };
+                hit.MouseLeave += delegate { if (idx != activeTab) hit.Background = Brushes.Transparent; };
+                hit.MouseLeftButtonUp += delegate
+                {
+                    if (searchBox != null && !string.IsNullOrEmpty(searchBox.Text)) searchBox.Text = "";
+                    SwitchTab(idx);
+                };
+                navStack.Children.Add(hit);
+                navButtons.Add(hit);
+                navLabels.Add(label);
+                navDots.Add(dot);
+                navIcons.Add(icon);
+            }
+            Grid.SetRow(navStack, 2);
+            layout.Children.Add(navStack);
+
+            var bottom = new StackPanel();
+            var mode = BuildModeTogglePill();
+            mode.HorizontalAlignment = HorizontalAlignment.Left;
+            bottom.Children.Add(mode);
             unreadPillText = new TextBlock
             {
                 FontFamily = ModernTheme.UiFont,
-                FontSize = 11.2,
-                FontWeight = FontWeights.SemiBold,
+                FontSize = 10.5,
                 Foreground = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)),
-                VerticalAlignment = VerticalAlignment.Center
+                Margin = new Thickness(2, 10, 0, 6)
             };
-            pillRow.Children.Add(unreadPillText);
             unreadPill = new Border
             {
-                CornerRadius = new CornerRadius(12),
-                Background = ModernTheme.B(Color.FromArgb(0x22, 0x0A, 0x84, 0xFF)),
-                Padding = new Thickness(10, 4, 10, 4),
-                Margin = new Thickness(8, 0, 0, 0),
-                Cursor = Cursors.Hand,
-                VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "点击逐项查看首次必看与本次更新提醒",
-                Child = pillRow
+                CornerRadius = new CornerRadius(9),
+                Background = ModernTheme.B(Color.FromArgb(0x18, 0x0A, 0x84, 0xFF)),
+                Padding = new Thickness(8, 4, 8, 4),
+                Visibility = Visibility.Collapsed,
+                Child = unreadPillText
             };
             unreadPill.MouseLeftButtonUp += delegate
             {
                 var unread = SettingsCatalog.UnreadEntries(Privacy.SeenUpdateBadges, null);
-                if (unread.Count > 0)
-                {
-                    if (searchBox != null && !string.IsNullOrEmpty(searchBox.Text)) searchBox.Text = "";
-                    SwitchTab(unread[0].TabIndex);
-                }
+                if (unread.Count > 0) SwitchTab(unread[0].TabIndex);
             };
-            Grid.SetColumn(unreadPill, 2);
-            searchBar.Children.Add(unreadPill);
-            stack.Children.Add(searchBar);
-
-            outer.Child = stack;
+            bottom.Children.Add(unreadPill);
+            bottom.Children.Add(new TextBlock
+            {
+                Text = AppVersionInfo.VersionDisplay,
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 10,
+                Foreground = ModernTheme.B(mt.TextMuted),
+                Margin = new Thickness(2, 4, 0, 0)
+            });
+            Grid.SetRow(bottom, 3);
+            layout.Children.Add(bottom);
+            rail.Child = layout;
             RefreshModeToggle();
             RefreshNavBadges();
-            return outer;
+            return rail;
         }
 
         Border BuildModeTogglePill()
@@ -801,9 +832,8 @@ namespace PolaClip
                 navButtons[i].BorderBrush = on ? ModernTheme.B(mt.Brand) : Brushes.Transparent;
                 navLabels[i].Foreground = on ? ModernTheme.B(mt.OnBrand) : ModernTheme.B(mt.TextSecondary);
                 navLabels[i].FontWeight = on ? FontWeights.SemiBold : FontWeights.Medium;
-                var sp = navButtons[i].Child as StackPanel;
-                if (sp != null && sp.Children.Count > 0 && sp.Children[0] is TextBlock)
-                    ((TextBlock)sp.Children[0]).Foreground = on ? ModernTheme.B(mt.OnBrand) : ModernTheme.B(mt.TextSecondary);
+                if (i < navIcons.Count)
+                    navIcons[i].Stroke = ModernTheme.B(on ? mt.OnBrand : mt.TextSecondary);
                 if (i < navDots.Count)
                     navDots[i].Fill = on ? ModernTheme.B(mt.OnBrand) : ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF));
             }
@@ -812,12 +842,36 @@ namespace PolaClip
 
             switch (activeTab)
             {
-                case 0: pageHost.Content = BuildGeneralTab(); break;
-                case 1: pageHost.Content = BuildTriggerTab(); break;
-                case 2: pageHost.Content = BuildSyncTab(); RefreshSyncFromModel(); break;
-                case 3: pageHost.Content = BuildPinboardTab(); break;
-                case 4: pageHost.Content = BuildPrivacyTab(); break;
+                case 0: pageHost.Content = BuildPage("通用", "外观、复制行为与系统集成", BuildGeneralTab()); break;
+                case 1: pageHost.Content = BuildPage("触发区域", "调整暗盒出现的位置、尺寸与边缘手势", BuildTriggerTab()); break;
+                case 2: pageHost.Content = BuildPage("跨设备同步", "Protocol v3 端到端加密、配对与设备状态", BuildSyncTab()); RefreshSyncFromModel(); break;
+                case 3: pageHost.Content = BuildPage("收藏分组", "管理常驻条目、密钥暗盒与分组保留策略", BuildPinboardTab()); break;
+                case 4: pageHost.Content = BuildPage("隐私与提示", "防投屏、同步边界、显影时长与提示反馈", BuildPrivacyTab()); break;
             }
+        }
+
+        UIElement BuildPage(string title, string subtitle, UIElement body)
+        {
+            var root = new StackPanel();
+            root.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 22,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                Margin = new Thickness(0, 0, 0, 3)
+            });
+            root.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 12,
+                Foreground = ModernTheme.B(mt.TextSecondary),
+                Margin = new Thickness(0, 0, 0, 16)
+            });
+            root.Children.Add(body);
+            return root;
         }
 
         // ------------------------------------------------------------------ Tab 0: 通用与暗盒
@@ -2618,6 +2672,18 @@ namespace PolaClip
                 c2.Children.Add(mt.ToggleRow("提示胶囊中显示明文验证码", "默认关闭：避免旁人看到屏幕上的验证码数字", Privacy.ShowPlaintextOtpInToast, v => Privacy.ShowPlaintextOtpInToast = v, out tOtpPlain));
             }
             root.Children.Add(mt.CardBox(c2));
+
+            var revealCard = new StackPanel();
+            revealCard.Children.Add(mt.SectionHeader("密钥显影时长"));
+            revealCard.Children.Add(mt.SubText("显影只在当前卡片上短暂显示明文；选择「永久」后保持显示，直到卡片重新渲染。"));
+            int revealIndex = cfg.SecretRevealSeconds == 0 ? 3 : (cfg.SecretRevealSeconds == 5 ? 1 : (cfg.SecretRevealSeconds == 7 ? 2 : 0));
+            var revealPicker = mt.SegmentedControl(new[] { "3 秒", "5 秒", "7 秒", "永久" }, revealIndex, delegate(int index)
+            {
+                cfg.SecretRevealSeconds = index == 3 ? 0 : (index == 2 ? 7 : (index == 1 ? 5 : 3));
+                CommitTrigger();
+            });
+            revealCard.Children.Add(revealPicker);
+            root.Children.Add(mt.CardBox(revealCard));
 
             if (!Privacy.AdvancedSettingsMode)
             {

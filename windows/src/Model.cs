@@ -155,6 +155,9 @@ namespace PolaClip
         public double TrayWidthPct = 68;     // 40..90 (% screen width)
         public double GlowBarWidthDip = 148; // 80..360 dip
         public double GlowLineWidthDip = 3.2; // 1.5..6.0 dip
+        /// Secret reveal duration in seconds. Zero keeps the reveal visible until
+        /// the card is rebuilt or the user leaves the card.
+        public int SecretRevealSeconds = 3;
 
         public const double VisualDip = 6;
         public const double TopVisualHeightDip = 4;
@@ -211,6 +214,7 @@ namespace PolaClip
             c.TrayWidthPct = Clamp(Settings.GetDouble("tray.widthPct", 68), 40, 90);
             c.GlowBarWidthDip = Clamp(Settings.GetDouble("glow.barWidthDip", 148), 80, 360);
             c.GlowLineWidthDip = Clamp(Settings.GetDouble("glow.lineWidthDip", 3.2), 1.5, 6.0);
+            c.SecretRevealSeconds = NormalizeSecretRevealSeconds((int)Math.Round(Settings.GetDouble("privacy.secretRevealSeconds", 3)));
             return c;
         }
 
@@ -233,6 +237,7 @@ namespace PolaClip
             Settings.SetDouble("tray.widthPct", TrayWidthPct);
             Settings.SetDouble("glow.barWidthDip", GlowBarWidthDip);
             Settings.SetDouble("glow.lineWidthDip", GlowLineWidthDip);
+            Settings.SetDouble("privacy.secretRevealSeconds", NormalizeSecretRevealSeconds(SecretRevealSeconds));
         }
 
         public void ResetDefaults()
@@ -242,9 +247,16 @@ namespace PolaClip
             TopCenterPct = 50; TopWidthPct = 28; DwellMs = 160; TopHitHeightDip = 8;
             CenterPct = 50; LengthPct = 50; HitWidthDip = 16; TriggerDip = 56; InnerEdges = false;
             CardSize = TrayCardSize.Medium; TrayWidthPct = 68; GlowBarWidthDip = 148; GlowLineWidthDip = 3.2;
+            SecretRevealSeconds = 3;
         }
 
         public static double Clamp(double v, double lo, double hi) { return Math.Max(lo, Math.Min(hi, v)); }
+
+        public static int NormalizeSecretRevealSeconds(int value)
+        {
+            if (value == 0 || value == 3 || value == 5 || value == 7) return value;
+            return 3;
+        }
 
         public void TopSpan(out double left, out double right)
         {
