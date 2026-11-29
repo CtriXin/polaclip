@@ -6,6 +6,8 @@ final class SoundEngineTests: XCTestCase {
         let sounds: [(name: String, duration: Double, render: () -> Data)] = [
             ("Leica shutter", 0.130, SoundEngine.leicaShutterWAV),
             ("Polaroid shutter", 0.240, SoundEngine.polaroidShutterWAV),
+            ("Soft chime", 0.215, SoundEngine.softChimeWAV),
+            ("Soft chime image", 0.155, SoundEngine.softChimeImageWAV),
             ("Paper pen", 0.145, SoundEngine.paperPenWriteWAV),
             ("Image copy", 0.075, SoundEngine.softImageCopyWAV),
             ("Stamp", 0.085, SoundEngine.stampWAV)
@@ -55,7 +57,7 @@ final class CaptureFeedbackSettingsTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = PolaSettings(defaults: defaults)
         XCTAssertEqual(settings.shutterSoundStyle, .leica)
-        XCTAssertEqual(settings.copySoundStyle, .paperPen)
+        XCTAssertEqual(settings.copySoundStyle, .softChime)
         XCTAssertEqual(settings.screenshotAnimationStyle, .dynamicIsland)
         settings.shutterSoundStyle = .none
         settings.copySoundStyle = .stamp
@@ -65,5 +67,38 @@ final class CaptureFeedbackSettingsTests: XCTestCase {
         XCTAssertEqual(reloaded.shutterSoundStyle, .none)
         XCTAssertEqual(reloaded.copySoundStyle, .stamp)
         XCTAssertEqual(reloaded.screenshotAnimationStyle, .ghostLens)
+    }
+
+    func testFirstScreenshotShowcaseRunsOnceThenReturnsToDynamicIsland() {
+        let suite = "polaclip.test.shutter-showcase.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = PolaSettings(defaults: defaults)
+        XCTAssertEqual(settings.screenshotAnimationStyle, .dynamicIsland)
+        XCTAssertFalse(settings.shutterShowcaseSeen)
+
+        let first = settings.resolveScreenshotAnimationForCapture()
+        XCTAssertEqual(first.style, .ghostLens)
+        XCTAssertTrue(first.isFirstShowcase)
+        XCTAssertTrue(settings.shutterShowcaseSeen)
+
+        let second = settings.resolveScreenshotAnimationForCapture()
+        XCTAssertEqual(second.style, .dynamicIsland)
+        XCTAssertFalse(second.isFirstShowcase)
+
+        let reloaded = PolaSettings(defaults: defaults)
+        XCTAssertTrue(reloaded.shutterShowcaseSeen)
+        let third = reloaded.resolveScreenshotAnimationForCapture()
+        XCTAssertEqual(third.style, .dynamicIsland)
+        XCTAssertFalse(third.isFirstShowcase)
+    }
+
+    func testSecretsIgnoreChineseProseWithNumeralsAndNamespacedUUIDs() {
+        XCTAssertFalse(Secrets.isSecret("之前打包功能是你做的吗？如果是的话，你帮我把你打包的能力和用哪个key，包括这个权限在哪里，去给这个会话发一下，他说他找不到"))
+        XCTAssertFalse(Secrets.isSecret("mcp:8078e4e5-e714-4e75-9541-1f0e4b873500"))
+        XCTAssertFalse(Secrets.isSecret("thread:92bfb83c-266c-4974-a69b-08ec9e7134c5"))
+        XCTAssertFalse(Secrets.isSecret("sha256:2183413f9abdf3ee62d78a9f7e2fd8811c556c2067de5ab713719ac7d9b7da36"))
+        XCTAssertTrue(Secrets.isSecret("sk-proj-abcDEF1234567890xyzABC"))
+        XCTAssertTrue(Secrets.isSecret("AA~rXL.6T50^UGO"))
     }
 }

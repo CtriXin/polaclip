@@ -457,38 +457,146 @@ private struct StickyWindowDragArea: NSViewRepresentable {
     }
 }
 
-/// Bottom-right corner drag handle that resizes the sticky panel while keeping its top-left corner anchored.
-private struct StickyWindowResizeHandle: NSViewRepresentable {
-    func makeNSView(context: Context) -> ResizeGripView { ResizeGripView() }
-    func updateNSView(_ nsView: ResizeGripView, context: Context) {}
+/// Native 8-direction edge & corner resize overlay mounted along the card's outer border.
+/// Returns `nil` from `hitTest` anywhere inside the card so buttons, scrolling, text selection,
+/// and header drag remain 100% unobstructed; hovering any edge or corner shows native resize cursors.
+private struct StickyWindowEdgeResizeOverlay: NSViewRepresentable {
+    func makeNSView(context: Context) -> EdgeResizeNSView { EdgeResizeNSView() }
+    func updateNSView(_ nsView: EdgeResizeNSView, context: Context) {}
 
-    final class ResizeGripView: NSView {
+    final class EdgeResizeNSView: NSView {
+        struct EdgeMask: OptionSet {
+            let rawValue: Int
+            static let left   = EdgeMask(rawValue: 1 << 0)
+            static let right  = EdgeMask(rawValue: 1 << 1)
+            static let top    = EdgeMask(rawValue: 1 << 2)
+            static let bottom = EdgeMask(rawValue: 1 << 3)
+        }
+
+        private let edgeBand: CGFloat = 7
+        private let cornerBand: CGFloat = 14
+        private var activeEdges: EdgeMask = []
         private var dragStartMouse: NSPoint = .zero
         private var dragStartFrame: NSRect = .zero
 
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func resetCursorRects() {
-            addCursorRect(bounds, cursor: .crosshair)
+
+        private func edges(at localPoint: NSPoint) -> EdgeMask {
+            let b = bounds
+            guard b.width > cornerBand * 2, b.height > cornerBand * 2 else { return [] }
+            let nearL = localPoint.x <= edgeBand
+            let nearR = localPoint.x >= b.maxX - edgeBand
+            let nearB = localPoint.y <= edgeBand
+            let nearT = localPoint.y >= b.maxY - edgeBand
+
+            let cornerL = localPoint.x <= cornerBand
+            let cornerR = localPoint.x >= b.maxX - cornerBand
+            let cornerB = localPoint.y <= cornerBand
+            let cornerT = localPoint.y >= b.maxY - cornerBand
+
+            if cornerL && cornerT { return [.left, .top] }
+            if cornerR && cornerT { return [.right, .top] }
+            if cornerL && cornerB { return [.left, .bottom] }
+            if cornerR && cornerB { return [.right, .bottom] }
+
+            var m: EdgeMask = []
+            if nearL { m.insert(.left) }
+            if nearR { m.insert(.right) }
+            if nearB { m.insert(.bottom) }
+            if nearT { m.insert(.top) }
+            return m
         }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let local = convert(point, from: superview)
+            return edges(at: local).isEmpty ? nil : self
+        }
+
+        private func cursor(for mask: EdgeMask) -> NSCursor {
+            if #available(macOS 15.0, *) {
+                if mask == [.left, .top] { return .frameResize(position: .topLeft, directions: .all) }
+                if mask == [.right, .top] { return .frameResize(position: .topRight, directions: .all) }
+                if mask == [.left, .bottom] { return .frameResize(position: .bottomLeft, directions: .all) }
+                if mask == [.right, .bottom] { return .frameResize(position: .bottomRight, directions: .all) }
+                if mask == .left { return .frameResize(position: .left, directions: .all) }
+                if mask == .right { return .frameResize(position: .right, directions: .all) }
+                if mask == .top { return .frameResize(position: .top, directions: .all) }
+                if mask == .bottom { return .frameResize(position: .bottom, directions: .all) }
+            }
+            if mask.contains(.left) || mask.contains(.right) {
+                if !mask.contains(.top) && !mask.contains(.bottom) { return .resizeLeftRight }
+            }
+            if mask.contains(.top) || mask.contains(.bottom) {
+                if !mask.contains(.left) && !mask.contains(.right) { return .resizeUpDown }
+            }
+            return .resizeLeftRight
+        }
+
+        override func resetCursorRects() {
+            let b = bounds
+            guard b.width > cornerBand * 2, b.height > cornerBand * 2 else { return }
+            let c = cornerBand
+            let e = edgeBand
+            // 4 corners
+            addCursorRect(NSRect(x: 0, y: b.maxY - c, width: c, height: c), cursor: cursor(for: [.left, .top]))
+            addCursorRect(NSRect(x: b.maxX - c, y: b.maxY - c, width: c, height: c), cursor: cursor(for: [.right, .top]))
+            addCursorRect(NSRect(x: 0, y: 0, width: c, height: c), cursor: cursor(for: [.left, .bottom]))
+            addCursorRect(NSRect(x: b.maxX - c, y: 0, width: c, height: c), cursor: cursor(for: [.right, .bottom]))
+            // 4 edges (between corners)
+            addCursorRect(NSRect(x: 0, y: c, width: e, height: b.height - 2 * c), cursor: cursor(for: .left))
+            addCursorRect(NSRect(x: b.maxX - e, y: c, width: e, height: b.height - 2 * c), cursor: cursor(for: .right))
+            addCursorRect(NSRect(x: c, y: b.maxY - e, width: b.width - 2 * c, height: e), cursor: cursor(for: .top))
+            addCursorRect(NSRect(x: c, y: 0, width: b.width - 2 * c, height: e), cursor: cursor(for: .bottom))
+        }
+
         override func mouseDown(with event: NSEvent) {
             guard let w = window else { return }
+            let local = convert(event.locationInWindow, from: nil)
+            activeEdges = edges(at: local)
+            guard !activeEdges.isEmpty else { return }
             dragStartMouse = NSEvent.mouseLocation
             dragStartFrame = w.frame
+            cursor(for: activeEdges).push()
         }
+
         override func mouseDragged(with event: NSEvent) {
-            guard let w = window else { return }
+            guard let w = window, !activeEdges.isEmpty else { return }
             let cur = NSEvent.mouseLocation
             let dx = cur.x - dragStartMouse.x
-            let dy = dragStartMouse.y - cur.y // dragging down increases height
+            let dy = cur.y - dragStartMouse.y
             let minS = w.minSize
             let maxS = w.maxSize
-            let newW = min(max(minS.width, dragStartFrame.width + dx), maxS.width).rounded()
-            let newH = min(max(minS.height, dragStartFrame.height + dy), maxS.height).rounded()
-            // Anchor top-left corner: maxY stays fixed, so origin.y shifts by (oldH - newH)
-            let newOriginY = dragStartFrame.maxY - newH
-            w.setFrame(NSRect(x: dragStartFrame.origin.x, y: newOriginY, width: newW, height: newH), display: true)
+
+            var newX = dragStartFrame.origin.x
+            var newY = dragStartFrame.origin.y
+            var newW = dragStartFrame.width
+            var newH = dragStartFrame.height
+
+            if activeEdges.contains(.right) {
+                newW = min(max(minS.width, dragStartFrame.width + dx), maxS.width)
+            } else if activeEdges.contains(.left) {
+                newW = min(max(minS.width, dragStartFrame.width - dx), maxS.width)
+                newX = dragStartFrame.maxX - newW
+            }
+
+            if activeEdges.contains(.top) {
+                newH = min(max(minS.height, dragStartFrame.height + dy), maxS.height)
+            } else if activeEdges.contains(.bottom) {
+                newH = min(max(minS.height, dragStartFrame.height - dy), maxS.height)
+                newY = dragStartFrame.maxY - newH
+            }
+
+            w.setFrame(NSRect(x: newX.rounded(), y: newY.rounded(), width: newW.rounded(), height: newH.rounded()), display: true)
             w.invalidateShadow()
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if !activeEdges.isEmpty {
+                NSCursor.pop()
+                activeEdges = []
+                window?.invalidateCursorRects(for: self)
+            }
         }
     }
 }
@@ -513,6 +621,7 @@ private struct FloatingStickyNoteView: View {
     @State private var burning = false
     @State private var burnProgress: CGFloat = 0
     @State private var localAutoBurn: Bool
+    @State private var lineByLineMode = true
 
     init(item: ClipItem, isSecret: Bool, initiallyOverflowing: Bool,
          onCopyLine: @escaping (String, Bool) -> Void,
@@ -591,8 +700,8 @@ private struct FloatingStickyNoteView: View {
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedAll = false }
                             }
                         }
-                    } else if lines.count > 1 {
-                        headerChip(copiedAll ? "已复制 ✓" : "全部", symbol: "doc.on.doc") {
+                    } else {
+                        headerChip(copiedAll ? "已复制 ✓" : (lines.count > 1 ? "全部" : "复制"), symbol: "doc.on.doc") {
                             handleTextCopy(item.text ?? "", lineID: -1)
                         }
                     }
@@ -628,55 +737,67 @@ private struct FloatingStickyNoteView: View {
                     imageBody
                         .background(StickyWindowDragArea())
                         .overlay { StickyWindowDragArea() }
-                } else {
+                } else if lines.count > 1 && lineByLineMode {
                     textLinesBody
+                } else {
+                    wholeTextBody
                 }
 
-                // Subtle footer + bottom-right resize grip
-                HStack(spacing: 4) {
-                    HStack(spacing: 4) {
-                        Text(isSecret ? "密文 · 拖顶/底移动" : "拖顶/底移动")
-                            .font(.system(size: 9))
-                            .foregroundStyle(cardSecondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) { localAutoBurn.toggle() }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(localAutoBurn ? Paper.vermilion : Color.primary.opacity(0.28))
-                                    .frame(width: 6, height: 6)
-                                    .shadow(color: localAutoBurn ? Paper.vermilion.opacity(0.45) : .clear, radius: 3)
-                                Text(localAutoBurn && lines.count > 1
-                                     ? "逐行即焚 · 剩 \(visibleLines.count) 项"
-                                     : (lines.count > 1 ? "逐行即焚" : "复制即焚"))
-                                    .font(.system(size: 8.5, weight: .semibold))
+                // Clean footer: [逐行 | 整段 switch] ... [mini auto-burn toggle]
+                HStack(spacing: 6) {
+                    if item.kind != .image && lines.count > 1 {
+                        HStack(spacing: 1) {
+                            modeSegment("逐行", active: lineByLineMode) {
+                                withAnimation(.easeInOut(duration: 0.14)) { lineByLineMode = true }
                             }
-                            .foregroundStyle(localAutoBurn ? Paper.vermilion : cardSecondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(localAutoBurn ? Paper.vermilion.opacity(0.14) : Color.primary.opacity(0.06)))
-                            .overlay(Capsule().strokeBorder(localAutoBurn ? Paper.vermilion.opacity(0.48) : Color.primary.opacity(0.10), lineWidth: 0.7))
+                            modeSegment("整段", active: !lineByLineMode) {
+                                withAnimation(.easeInOut(duration: 0.14)) { lineByLineMode = false }
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .help("仅对当前这张便利贴生效：开启后复制一行立刻销毁该行，不改全局默认设置")
+                        .padding(1.5)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+                        .help("切换「逐行」单行复制卡片，或「整段」自由划选连续长文本")
+                    } else if isSecret {
+                        Text("密文")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(cardSecondary)
                     }
 
-                    // Subtle diagonal resize grip in the bottom-right corner
-                    ZStack {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(cardSecondary.opacity(0.75))
-                            .allowsHitTesting(false)
-                        StickyWindowResizeHandle()
+                    Spacer(minLength: 4)
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { localAutoBurn.toggle() }
+                    } label: {
+                        let isLineBurn = lineByLineMode && lines.count > 1 && item.kind != .image
+                        HStack(spacing: 5) {
+                            // Tactile mini toggle track so OFF vs ON is unmistakable at a glance
+                            ZStack(alignment: localAutoBurn ? .trailing : .leading) {
+                                Capsule()
+                                    .fill(localAutoBurn ? Paper.vermilion : Color.primary.opacity(0.20))
+                                    .frame(width: 18, height: 10)
+                                Circle()
+                                    .fill(Color.white)
+                                    .frame(width: 8, height: 8)
+                                    .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
+                                    .padding(1)
+                            }
+                            Text(localAutoBurn
+                                 ? (isLineBurn ? "逐行即焚 · 剩 \(visibleLines.count) 项" : "复制即焚 · 开")
+                                 : (isLineBurn ? "逐行即焚 · 关" : "复制即焚 · 关"))
+                                .font(.system(size: 8.5, weight: localAutoBurn ? .semibold : .medium))
+                        }
+                        .foregroundStyle(localAutoBurn ? Paper.vermilion : cardSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(localAutoBurn ? Paper.vermilion.opacity(0.13) : Color.primary.opacity(0.05)))
+                        .overlay(Capsule().strokeBorder(localAutoBurn ? Paper.vermilion.opacity(0.45) : Color.primary.opacity(0.12), lineWidth: 0.7))
                     }
-                    .frame(width: 16, height: 14)
-                    .help("拖动可自由调整便利贴大小")
+                    .buttonStyle(.plain)
+                    .help("点击切换（仅对当前便利贴生效）：开启后复制即销毁，关闭则保留原文")
                 }
-                .padding(.leading, 11)
-                .padding(.trailing, 5)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
                 .background(StickyWindowDragArea())
             }
             .background(
@@ -695,6 +816,12 @@ private struct FloatingStickyNoteView: View {
                         lineWidth: burning ? 1.8 : 1.0
                     )
             )
+            // Native 8-direction edge & corner window resize along the card's border
+            .overlay {
+                if !burning {
+                    StickyWindowEdgeResizeOverlay()
+                }
+            }
             // Ember sweep glow overlay during burn-after-reading animation
             .overlay {
                 if burning {
@@ -728,6 +855,39 @@ private struct FloatingStickyNoteView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+
+    private var wholeTextBody: some View {
+        let fullText = item.text ?? ""
+        return ScrollView(.vertical, showsIndicators: initiallyOverflowing) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(fullText)
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundStyle(cardInk)
+                    .lineSpacing(3.5)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private func modeSegment(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 8.5, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? cardInk : cardSecondary)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule().fill(active ? (isSecret || scheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.92)) : Color.clear)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private var textLinesBody: some View {

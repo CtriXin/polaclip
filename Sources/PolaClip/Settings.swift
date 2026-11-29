@@ -168,6 +168,7 @@ final class PolaSettings: ObservableObject {
         static let shutterSoundStyle = "feedback.shutterSoundStyle"
         static let copySoundStyle = "feedback.copySoundStyle"
         static let screenshotAnimationStyle = "appearance.screenshotAnimationStyle"
+        static let shutterShowcaseSeen = "appearance.shutterShowcaseSeen"
         static let accentTheme = "appearance.accentTheme"
         static let highContrast = "appearance.highContrast"
         static let hideMenuBarIcon = "ui.hideMenuBarIcon"
@@ -383,7 +384,13 @@ final class PolaSettings: ObservableObject {
     @Published var shutterSoundStyle: ShutterSoundStyle { didSet { d.set(shutterSoundStyle.rawValue, forKey: K.shutterSoundStyle) } }
     @Published var copySoundStyle: CopySoundStyle { didSet { d.set(copySoundStyle.rawValue, forKey: K.copySoundStyle) } }
     @Published var screenshotAnimationStyle: ScreenshotAnimationStyle {
-        didSet { d.set(screenshotAnimationStyle.rawValue, forKey: K.screenshotAnimationStyle) }
+        didSet {
+            d.set(screenshotAnimationStyle.rawValue, forKey: K.screenshotAnimationStyle)
+            if !shutterShowcaseSeen { shutterShowcaseSeen = true }
+        }
+    }
+    @Published var shutterShowcaseSeen: Bool {
+        didSet { d.set(shutterShowcaseSeen, forKey: K.shutterShowcaseSeen) }
     }
     @Published var accentTheme: AccentTheme {
         didSet { d.set(accentTheme.rawValue, forKey: K.accentTheme) }
@@ -488,8 +495,12 @@ final class PolaSettings: ObservableObject {
         deviceAliases = (d.dictionary(forKey: K.deviceAliases) as? [String: String]) ?? [:]
         sound = bool(K.sound, true)
         shutterSoundStyle = d.string(forKey: K.shutterSoundStyle).flatMap(ShutterSoundStyle.init(rawValue:)) ?? .leica
-        copySoundStyle = d.string(forKey: K.copySoundStyle).flatMap(CopySoundStyle.init(rawValue:)) ?? .paperPen
-        screenshotAnimationStyle = d.string(forKey: K.screenshotAnimationStyle).flatMap(ScreenshotAnimationStyle.init(rawValue:)) ?? .dynamicIsland
+        copySoundStyle = d.string(forKey: K.copySoundStyle).flatMap(CopySoundStyle.init(rawValue:)) ?? .softChime
+        let savedAnimationRaw = d.string(forKey: K.screenshotAnimationStyle)
+        screenshotAnimationStyle = savedAnimationRaw.flatMap(ScreenshotAnimationStyle.init(rawValue:)) ?? .dynamicIsland
+        shutterShowcaseSeen = d.object(forKey: K.shutterShowcaseSeen) != nil
+            ? d.bool(forKey: K.shutterShowcaseSeen)
+            : (savedAnimationRaw != nil)
         accentTheme = d.string(forKey: K.accentTheme).flatMap(AccentTheme.init(rawValue:)) ?? .leicaOrange
         highContrastMode = bool(K.highContrast, false)
         hideMenuBarIcon = bool(K.hideMenuBarIcon, false)
@@ -505,6 +516,17 @@ final class PolaSettings: ObservableObject {
             shortcut = .standard
         }
         if defaults === AppIdentity.defaults { ClipStore.shared.limit = historyLimit }
+    }
+
+    /// Resolves the animation style for an incoming real screenshot.
+    /// On the user's first default-mode capture, showcases the full Polaroid camera shutter once
+    /// while automatically returning to zero-burden `.dynamicIsland` from the 2nd screenshot onward.
+    func resolveScreenshotAnimationForCapture() -> (style: ScreenshotAnimationStyle, isFirstShowcase: Bool) {
+        if screenshotAnimationStyle == .dynamicIsland && !shutterShowcaseSeen {
+            shutterShowcaseSeen = true
+            return (.ghostLens, true)
+        }
+        return (screenshotAnimationStyle, false)
     }
 
     // MARK: Tesla-style "What's New" blue-dot update badges

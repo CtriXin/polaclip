@@ -1000,11 +1000,16 @@ struct GeneralTab: View {
                     }
                 }
                 LabeledContent("截屏出片动效") {
-                    PolaSelectMenu(selection: $settings.screenshotAnimationStyle,
-                                   options: ScreenshotAnimationStyle.allCases,
-                                   label: "截屏出片动效",
-                                   title: \.title,
-                                   minWidth: 238)
+                    HStack(spacing: 8) {
+                        PolaSelectMenu(selection: $settings.screenshotAnimationStyle,
+                                       options: ScreenshotAnimationStyle.allCases,
+                                       label: "截屏出片动效",
+                                       title: \.title,
+                                       minWidth: 168)
+                        PolaSettingsActionButton(title: "试看", symbol: "camera.aperture",
+                                                action: { NotificationCenter.default.post(name: .polaPreviewScreenshotAnimation, object: nil) },
+                                                disabled: settings.screenshotAnimationStyle == .off)
+                    }
                 }
                 Text(ScreenshotAnimationStyle.detail)
                     .font(.caption).foregroundStyle(.secondary)

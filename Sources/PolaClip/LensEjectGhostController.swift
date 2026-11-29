@@ -160,6 +160,147 @@ final class LensEjectGhostController {
     }
 }
 
+extension Notification.Name {
+    static let polaPreviewScreenshotAnimation = Notification.Name("PolaClip.previewScreenshotAnimation")
+}
+
+/// Lightweight 5.5-second auto-dismissing floating banner shown once after the user's
+/// very first full-camera shutter showcase, letting them lock in full shutter with 1 click
+/// or simply ignore it to enjoy zero-burden Dynamic Island from the 2nd screenshot onward.
+@MainActor
+final class ShutterShowcaseBannerController {
+    private var panel: FloatingPanel?
+    private var dismissTask: Task<Void, Never>?
+    private var hovering = false
+
+    func show(on screen: NSScreen) {
+        dismissTask?.cancel()
+        hovering = false
+        let panel = panel ?? FloatingPanel()
+        self.panel = panel
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        panel.sharingType = ScreenCaptureProtection.currentSharingType
+        panel.ignoresMouseEvents = false
+
+        let bannerW: CGFloat = 424
+        let bannerH: CGFloat = 58
+        let vis = screen.visibleFrame
+        let originX = (vis.midX - bannerW / 2).rounded()
+        let originY = (vis.maxY - bannerH - 12).rounded()
+        let frame = NSRect(x: originX, y: originY, width: bannerW, height: bannerH)
+
+        let view = ShutterShowcaseBannerView(
+            onKeepFull: { [weak self] in
+                PolaSettings.shared.screenshotAnimationStyle = .ghostLens
+                self?.cancel()
+            },
+            onDismiss: { [weak self] in
+                self?.cancel()
+            },
+            onHoverChanged: { [weak self] isHovering in
+                guard let self else { return }
+                self.hovering = isHovering
+                if isHovering {
+                    self.dismissTask?.cancel()
+                } else {
+                    self.scheduleDismiss(seconds: 2.2)
+                }
+            }
+        )
+        panel.contentView = NSHostingView(rootView: view)
+        panel.setFrame(frame, display: true)
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.20
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 1
+        }
+        scheduleDismiss(seconds: 5.5)
+    }
+
+    private func scheduleDismiss(seconds: Double) {
+        dismissTask?.cancel()
+        dismissTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(Int(seconds * 1000))) }
+            catch { return }
+            guard let self, !self.hovering else { return }
+            self.cancel()
+        }
+    }
+
+    func cancel() {
+        dismissTask?.cancel()
+        dismissTask = nil
+        hovering = false
+        panel?.orderOut(nil)
+        panel?.contentView = nil
+    }
+
+    func applyScreenCaptureProtection(_ hide: Bool) {
+        panel?.sharingType = ScreenCaptureProtection.sharingType(hide: hide)
+    }
+}
+
+private struct ShutterShowcaseBannerView: View {
+    let onKeepFull: () -> Void
+    let onDismiss: () -> Void
+    let onHoverChanged: (Bool) -> Void
+    @ObservedObject private var settings = PolaSettings.shared
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let accent = settings.accentTheme.color(for: scheme)
+        let bg = scheme == .dark
+            ? Color(.sRGB, red: 0.13, green: 0.13, blue: 0.145, opacity: 0.96)
+            : Color(.sRGB, red: 0.99, green: 0.985, blue: 0.972, opacity: 0.97)
+        let edge = scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.12)
+
+        HStack(spacing: 10) {
+            Image(systemName: "camera.aperture")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("刚体验了「拍立得大快门」")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(.primary)
+                Text("之后默认用轻巧的「灵动岛收片」，设置页可随时切换")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button(action: onKeepFull) {
+                Text("保留大快门")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(accent))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(Color.primary.opacity(0.08)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("关闭提示（后续保持默认灵动岛收片）")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(edge, lineWidth: 1))
+        .shadow(color: .black.opacity(scheme == .dark ? 0.36 : 0.16), radius: 10, y: 4)
+        .padding(4)
+        .onHover(perform: onHoverChanged)
+    }
+}
+
 private struct LensEjectStage: View {
     let cue: LensEjectCue
     let island: Bool

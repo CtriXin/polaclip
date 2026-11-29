@@ -85,6 +85,7 @@ final class FloatingPanel: NSPanel {
 final class DrawerController {
     let model = DrawerModel()
     private let lensEjectGhost = LensEjectGhostController()
+    private let shutterShowcaseBanner = ShutterShowcaseBannerController()
     private let store: ClipStore
     private let sync: CrossSync
     private let settings: PolaSettings
@@ -140,6 +141,7 @@ final class DrawerController {
         panel.sharingType = t
         previewPanel.sharingType = t
         lensEjectGhost.applyScreenCaptureProtection(hide)
+        shutterShowcaseBanner.applyScreenCaptureProtection(hide)
     }
 
     init(store: ClipStore, sync: CrossSync, settings: PolaSettings) {
@@ -186,6 +188,14 @@ final class DrawerController {
             .sink { [weak self] _ in
                 self?.model.lensEjectCue = nil
                 self?.lensEjectGhost.cancel()
+                self?.shutterShowcaseBanner.cancel()
+            }
+            .store(in: &bag)
+
+        NotificationCenter.default.publisher(for: .polaPreviewScreenshotAnimation)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.previewScreenshotAnimation()
             }
             .store(in: &bag)
 
@@ -1029,6 +1039,18 @@ final class DrawerController {
         presentPanel(duration: 0, takeFocus: false)
     }
 
+    func previewScreenshotAnimation() {
+        let style = settings.screenshotAnimationStyle
+        guard style != .off else { return }
+        SoundEngine.shared.playShutter()
+        let pointer = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main else { return }
+        let sampleURL = store.items.first(where: { $0.kind == .image && $0.imageURL != nil })?.imageURL
+        let cue = LensEjectCue(imageURL: sampleURL)
+        let openTrayFrame = (style == .ghostLens && isOpen && !closing && model.layout == .top) ? panel.frame : nil
+        lensEjectGhost.play(cue, style: style, on: screen, trayFrame: openTrayFrame)
+    }
+
     func screenshotEnteredStore(_ item: ClipItem) {
         let now = ProcessInfo.processInfo.systemUptime
         if let last = lastScreenshotFeedback,
@@ -1037,10 +1059,12 @@ final class DrawerController {
         }
         lastScreenshotFeedback = (item.contentHash, now)
         SoundEngine.shared.playShutter()
-        let style = settings.screenshotAnimationStyle
+        let resolved = settings.resolveScreenshotAnimationForCapture()
+        let style = resolved.style
         guard style != .off else {
             model.lensEjectCue = nil
             lensEjectGhost.cancel()
+            shutterShowcaseBanner.cancel()
             return
         }
         let cue = LensEjectCue(imageURL: item.imageURL)
@@ -1050,6 +1074,11 @@ final class DrawerController {
                     ?? NSScreen.main else { return }
             let openTrayFrame = isOpen && !closing && model.layout == .top ? panel.frame : nil
             lensEjectGhost.play(cue, style: style, on: screen, trayFrame: openTrayFrame)
+            if resolved.isFirstShowcase {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.72) { [weak self] in
+                    self?.shutterShowcaseBanner.show(on: screen)
+                }
+            }
         } else if isOpen, !closing, model.layout == .top {
             lensEjectGhost.cancel()
             model.lensEjectCue = cue

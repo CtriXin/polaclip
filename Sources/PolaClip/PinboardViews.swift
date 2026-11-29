@@ -431,6 +431,17 @@ struct SecretInspectorOverlay: View {
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(Capsule().fill(Paper.vermilion.opacity(0.12)))
                 Spacer(minLength: 4)
+                if item.isEffectiveSecret {
+                    Button {
+                        model.markNotSecret(item)
+                        model.closeSecretInspector()
+                    } label: {
+                        Label("这不是密钥", systemImage: "eye")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .controlSize(.small)
+                    .help("解除密文保护，转为普通文本卡片显示原文")
+                }
                 Button(copiedAll ? "已复制全部 ✓" : "复制全部") {
                     copyField(item.text ?? "", lineID: -1)
                 }

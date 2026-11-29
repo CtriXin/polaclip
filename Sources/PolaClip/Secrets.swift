@@ -41,10 +41,14 @@ enum Secrets {
         return false
     }
 
+    /// Standard 36-char UUID (bare or embedded in namespaced IDs like `mcp:<uuid>`, `thread:<uuid>`, `urn:uuid:<uuid>`).
+    private static let embeddedUUID = rx(#"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"#)
+
     /// Catches 8–32 char random passwords (e.g. `AA~rXL.6T50^UGO`, `Ab1!Cd2@`) that contain
     /// uppercase + lowercase + digits + symbols with high entropy, while ignoring
-    /// filenames, URLs, paths, and ordinary words.
+    /// filenames, URLs, paths, non-ASCII prose, and ordinary words.
     static func looksStrongShortPassword(_ s: String) -> Bool {
+        guard s.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return false }
         if s.contains("://") || s.contains("/") || s.contains("\\") { return false }
         let lower = s.lowercased()
         for ext in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".pdf", ".zip", ".dmg", ".apk", ".txt", ".md", ".json", ".swift", ".java", ".cs", ".com", ".org", ".net", ".io", ".cn", ".cc"] {
@@ -108,12 +112,26 @@ enum Secrets {
         return inlineMask
     }
 
-    /// Mixed letters and digits with high entropy. Git hashes and UUIDs are
-    /// copied all the time and are not secret, so pure hex is left alone.
+    /// Mixed ASCII letters and digits with high entropy. Non-ASCII prose (e.g. Chinese
+    /// sentences containing numerals like "一下"), git hashes, UUIDs, and namespaced
+    /// UUID/hex IDs (e.g. `mcp:<uuid>`, `sha256:<hex>`) are copied all the time and are
+    /// never treated as secrets.
     static func looksRandom(_ s: String) -> Bool {
+        guard s.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return false }
         if s.allSatisfy(\.isHexDigit) || s.allSatisfy({ $0.isHexDigit || $0 == "-" }) { return false }
-        guard s.contains(where: \.isNumber), s.contains(where: \.isLetter) else { return false }
-        if s.contains("://") || s.contains("/") { return false }
+        if s.contains("://") || s.contains("/") || s.contains("\\") { return false }
+        // Exempt namespaced UUIDs / hex hashes (e.g. `mcp:<uuid>`, `thread:<uuid>`, `sha256:<hex>`)
+        if let colon = s.lastIndex(of: ":") {
+            let tail = s[s.index(after: colon)...]
+            if tail.count >= 8 && tail.allSatisfy({ $0.isHexDigit || $0 == "-" }) { return false }
+        }
+        let allRange = NSRange(s.startIndex..., in: s)
+        if let m = embeddedUUID.firstMatch(in: s, range: allRange),
+           Double(m.range.length) >= Double((s as NSString).length) * 0.5 {
+            return false
+        }
+        guard s.contains(where: { $0.isASCII && $0.isNumber }),
+              s.contains(where: { $0.isASCII && $0.isLetter }) else { return false }
         var counts: [Character: Int] = [:]
         for ch in s { counts[ch, default: 0] += 1 }
         let n = Double(s.count)
