@@ -448,8 +448,8 @@ private final class StickyNotePanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Explicit native AppKit window drag handle so borderless SwiftUI `NSHostingController`
-/// sticky notes move smoothly on the very first drag (bypassing SwiftUI's `mouseDownCanMoveWindow` swallow).
+/// Explicit native AppKit window drag handle mounted ONLY on the sticky header bar
+/// (never on the footer or card background, so footer pills keep clean arrow cursors and hits).
 private struct StickyWindowDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> DragSurfaceView { DragSurfaceView() }
     func updateNSView(_ nsView: DragSurfaceView, context: Context) {}
@@ -457,18 +457,15 @@ private struct StickyWindowDragArea: NSViewRepresentable {
     final class DragSurfaceView: NSView {
         override var mouseDownCanMoveWindow: Bool { true }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func resetCursorRects() {
-            addCursorRect(bounds, cursor: .openHand)
-        }
         override func mouseDown(with event: NSEvent) {
             window?.performDrag(with: event)
         }
     }
 }
 
-/// Native 8-direction edge & corner resize overlay mounted along the card's outer border.
-/// Returns `nil` from `hitTest` anywhere inside the card so buttons, scrolling, text selection,
-/// and header drag remain 100% unobstructed; hovering any edge or corner shows native resize cursors.
+/// Native 8-direction edge & corner resize overlay mounted slightly OUTSIDE the card's border
+/// (flipped Y coordinate space: y=0 at top, y=maxY at bottom) so resize bands never overlap
+/// footer controls like 「逐行 / 整段 / 分词」 or 「逐行即焚」 and cursors always match visually.
 private struct StickyWindowEdgeResizeOverlay: NSViewRepresentable {
     func makeNSView(context: Context) -> EdgeResizeNSView { EdgeResizeNSView() }
     func updateNSView(_ nsView: EdgeResizeNSView, context: Context) {}
@@ -482,12 +479,15 @@ private struct StickyWindowEdgeResizeOverlay: NSViewRepresentable {
             static let bottom = EdgeMask(rawValue: 1 << 3)
         }
 
-        private let edgeBand: CGFloat = 7
-        private let cornerBand: CGFloat = 14
+        // Overlay sits 8pt outside the visible rounded card border, so 10pt edgeBand only kisses
+        // 2pt of the hairline rim and 16pt cornerBand stays strictly on the outer corner halo.
+        private let edgeBand: CGFloat = 10
+        private let cornerBand: CGFloat = 16
         private var activeEdges: EdgeMask = []
         private var dragStartMouse: NSPoint = .zero
         private var dragStartFrame: NSRect = .zero
 
+        override var isFlipped: Bool { true }
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -496,13 +496,13 @@ private struct StickyWindowEdgeResizeOverlay: NSViewRepresentable {
             guard b.width > cornerBand * 2, b.height > cornerBand * 2 else { return [] }
             let nearL = localPoint.x <= edgeBand
             let nearR = localPoint.x >= b.maxX - edgeBand
-            let nearB = localPoint.y <= edgeBand
-            let nearT = localPoint.y >= b.maxY - edgeBand
+            let nearT = localPoint.y <= edgeBand
+            let nearB = localPoint.y >= b.maxY - edgeBand
 
             let cornerL = localPoint.x <= cornerBand
             let cornerR = localPoint.x >= b.maxX - cornerBand
-            let cornerB = localPoint.y <= cornerBand
-            let cornerT = localPoint.y >= b.maxY - cornerBand
+            let cornerT = localPoint.y <= cornerBand
+            let cornerB = localPoint.y >= b.maxY - cornerBand
 
             if cornerL && cornerT { return [.left, .top] }
             if cornerR && cornerT { return [.right, .top] }
@@ -512,8 +512,8 @@ private struct StickyWindowEdgeResizeOverlay: NSViewRepresentable {
             var m: EdgeMask = []
             if nearL { m.insert(.left) }
             if nearR { m.insert(.right) }
-            if nearB { m.insert(.bottom) }
             if nearT { m.insert(.top) }
+            if nearB { m.insert(.bottom) }
             return m
         }
 
@@ -547,16 +547,16 @@ private struct StickyWindowEdgeResizeOverlay: NSViewRepresentable {
             guard b.width > cornerBand * 2, b.height > cornerBand * 2 else { return }
             let c = cornerBand
             let e = edgeBand
-            // 4 corners
-            addCursorRect(NSRect(x: 0, y: b.maxY - c, width: c, height: c), cursor: cursor(for: [.left, .top]))
-            addCursorRect(NSRect(x: b.maxX - c, y: b.maxY - c, width: c, height: c), cursor: cursor(for: [.right, .top]))
-            addCursorRect(NSRect(x: 0, y: 0, width: c, height: c), cursor: cursor(for: [.left, .bottom]))
-            addCursorRect(NSRect(x: b.maxX - c, y: 0, width: c, height: c), cursor: cursor(for: [.right, .bottom]))
+            // Flipped coordinates: y = 0 is TOP, y = b.maxY is BOTTOM
+            addCursorRect(NSRect(x: 0, y: 0, width: c, height: c), cursor: cursor(for: [.left, .top]))
+            addCursorRect(NSRect(x: b.maxX - c, y: 0, width: c, height: c), cursor: cursor(for: [.right, .top]))
+            addCursorRect(NSRect(x: 0, y: b.maxY - c, width: c, height: c), cursor: cursor(for: [.left, .bottom]))
+            addCursorRect(NSRect(x: b.maxX - c, y: b.maxY - c, width: c, height: c), cursor: cursor(for: [.right, .bottom]))
             // 4 edges (between corners)
             addCursorRect(NSRect(x: 0, y: c, width: e, height: b.height - 2 * c), cursor: cursor(for: .left))
             addCursorRect(NSRect(x: b.maxX - e, y: c, width: e, height: b.height - 2 * c), cursor: cursor(for: .right))
-            addCursorRect(NSRect(x: c, y: b.maxY - e, width: b.width - 2 * c, height: e), cursor: cursor(for: .top))
-            addCursorRect(NSRect(x: c, y: 0, width: b.width - 2 * c, height: e), cursor: cursor(for: .bottom))
+            addCursorRect(NSRect(x: c, y: 0, width: b.width - 2 * c, height: e), cursor: cursor(for: .top))
+            addCursorRect(NSRect(x: c, y: b.maxY - e, width: b.width - 2 * c, height: e), cursor: cursor(for: .bottom))
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -823,14 +823,8 @@ private struct FloatingStickyNoteView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(StickyWindowDragArea())
             }
-            .background(
-                ZStack {
-                    cardFill
-                    StickyWindowDragArea()
-                }
-            )
+            .background(cardFill)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -841,12 +835,6 @@ private struct FloatingStickyNoteView: View {
                         lineWidth: burning ? 1.8 : 1.0
                     )
             )
-            // Native 8-direction edge & corner window resize along the card's border
-            .overlay {
-                if !burning {
-                    StickyWindowEdgeResizeOverlay()
-                }
-            }
             // Ember sweep glow overlay during burn-after-reading animation
             .overlay {
                 if burning {
@@ -861,8 +849,16 @@ private struct FloatingStickyNoteView: View {
             .offset(y: burning ? (-16 * burnProgress) : 0)
             .blur(radius: burning ? (2.6 * burnProgress) : 0)
             .opacity(burning ? Double(max(0, 1.0 - burnProgress * 1.15)) : 1.0)
+            .padding(8)
+            // Outer-halo 8-direction window resize: straddles outside the rounded card border so
+            // footer pills (逐行/整段/分词 & 逐行即焚) never collide with resize hit bands or cursors.
+            .overlay {
+                if !burning {
+                    StickyWindowEdgeResizeOverlay()
+                }
+            }
         }
-        .padding(14)
+        .padding(6)
     }
 
     private var imageBody: some View {
