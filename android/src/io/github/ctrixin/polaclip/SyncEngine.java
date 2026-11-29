@@ -635,6 +635,8 @@ public final class SyncEngine {
             }
             return false;
         }
+        TempSessionManager temp = TempSessionManager.get();
+        if (temp.isActive() && temp.isAutoBidirectional()) temp.sendText(c, text, false);
         if (!SyncPrefs.isEnabled(c) || currentGroup() == null) return false;
         if (!force && !SyncPrefs.isOutboundSyncEnabled(c)) return false;
         if (!echo.shouldPush(hash, now, force)) return false;
@@ -681,6 +683,8 @@ public final class SyncEngine {
         if (bytes == null || bytes.length == 0) return false;
         Context c = ctx.getApplicationContext();
         init(c);
+        TempSessionManager temp = TempSessionManager.get();
+        if (temp.isActive() && temp.isAutoBidirectional()) temp.sendImage(c, bytes, mime, false);
         if (!SyncPrefs.isEnabled(c) || currentGroup() == null) return false;
         if (!force && !SyncPrefs.isOutboundSyncEnabled(c)) return false;
         String hash = computeHash("image", bytes);
@@ -1095,6 +1099,29 @@ public final class SyncEngine {
             ClipData clip = ClipActions.plainClip(text, sensitive);
             if (!setPrimaryClipSafe(app, clip)) writeViaOverlayFallback(app, clip);
         });
+    }
+
+    /** Records a clip received from the in-memory temporary session. */
+    public void receiveTempText(Context ctx, String text, String sender, String platform) {
+        if (ctx == null || text == null || text.isEmpty()) return;
+        Context c = ctx.getApplicationContext();
+        long now = System.currentTimeMillis();
+        String hash = computeHash("text", text.getBytes(StandardCharsets.UTF_8));
+        if (!addRemoteLive(new ClipItem("text", text, sender, "temp-" + sender, platform, hash, now, 0, 0), now)) return;
+        if (SyncPrefs.isRemoteOverwrite(c)) writeClipboardRemoteText(text);
+    }
+
+    /** Records an image received from the in-memory temporary session and keeps its local preview cache. */
+    public void receiveTempImage(Context ctx, byte[] bytes, String sender, String platform, String mime) {
+        if (ctx == null || bytes == null || bytes.length == 0) return;
+        Context c = ctx.getApplicationContext();
+        long now = System.currentTimeMillis();
+        String hash = computeHash("image", bytes);
+        cacheImageBytes(c, hash, mime, bytes);
+        ClipItem item = new ClipItem("image", ClipItem.imagePlaceholder(bytes.length), sender, "temp-" + sender,
+                platform, hash, now, 0, bytes.length);
+        if (!addRemoteLive(item, now)) return;
+        if (SyncPrefs.isRemoteOverwrite(c)) fetchImage(c, item, uri -> { if (uri != null) writeClipboardImage(c, uri); });
     }
 
     /** OTP / ephemeral text: IS_SENSITIVE clip, cleared after {@code ttl_seconds} if it is still ours (§4.6-8). */

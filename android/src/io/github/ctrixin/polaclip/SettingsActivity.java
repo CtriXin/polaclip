@@ -1027,6 +1027,16 @@ public final class SettingsActivity extends Activity {
         aboutMeta.setPadding(0, ui.dp(6), 0, ui.dp(10));
         aboutCard.addView(aboutMeta);
 
+        LinearLayout updateRow = ui.actionButton(R.drawable.ic_refresh, "检查更新", 0);
+        updateRow.setOnClickListener(v -> {
+            if (AppUpdater.get().hasUpdate()) AppUpdater.get().show(this, false);
+            else {
+                AppUpdater.get().check(this, true);
+                new Handler(Looper.getMainLooper()).postDelayed(() -> AppUpdater.get().show(this, false), 900);
+            }
+        });
+        aboutCard.addView(updateRow, ui.fullWidth(8));
+
         LinearLayout btnCopyVer = ui.actionButton(R.drawable.ic_copy, "复制版本信息", 0);
         btnCopyVer.setOnClickListener(v -> {
             String info = "PolaClip " + versionLabel + " · Protocol v3 E2EE · Android · " + getPackageName();

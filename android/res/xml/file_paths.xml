@@ -3,4 +3,5 @@
 <paths>
     <cache-path name="sync_images" path="sync_images/" />
     <files-path name="img_cache" path="img_cache/" />
+    <files-path name="apk_updates" path="apk_updates/" />
 </paths>

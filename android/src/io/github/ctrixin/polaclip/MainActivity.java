@@ -78,6 +78,8 @@ public final class MainActivity extends Activity {
     private ImageView statusBolt;
     private TextView statusText;
     private FrameLayout topCircleBtn;
+    private TextView tempSessionBtn;
+    private TextView updateBtn;
     private LinearLayout stickyTopBar;
     private View stickyStatusDot;
     private ImageView stickyStatusBolt;
@@ -113,6 +115,8 @@ public final class MainActivity extends Activity {
 
     private final SyncEngine.Listener syncListener = this::scheduleRefresh;
     private final Runnable refreshTask = this::refreshAll;
+    private final TempSessionManager.Listener tempListener = this::scheduleRefresh;
+    private final AppUpdater.Listener updaterListener = this::scheduleRefresh;
 
     // ------------------------------------------------------------------ lifecycle
 
@@ -120,6 +124,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         SyncEngine.get().init(this);
+        TempSessionManager.get().init(this);
         ui = new Ui(this);
         screenWidthDp = getResources().getConfiguration().screenWidthDp;
         wide = screenWidthDp >= 600;
@@ -153,6 +158,9 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         SyncEngine.get().addListener(syncListener);
+        TempSessionManager.get().addListener(tempListener);
+        AppUpdater.get().addListener(updaterListener);
+        AppUpdater.get().check(this, false);
         int pruned = SyncEngine.get().pruneUncachedImages(this);
         refreshAll();
         if (pruned > 0) {
@@ -165,6 +173,8 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         dismissActivePopup();
         SyncEngine.get().removeListener(syncListener);
+        TempSessionManager.get().removeListener(tempListener);
+        AppUpdater.get().removeListener(updaterListener);
         SyncEngine.get().flushStore();
         super.onPause();
     }
@@ -188,7 +198,10 @@ public final class MainActivity extends Activity {
         if (SecretCopyGate.onActivityResult(requestCode, resultCode)) return;
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK && data != null) {
             String qr = data.getStringExtra(QrScanActivity.EXTRA_QR_TEXT);
-            if (!PairingUi.looksLikePairing(qr)) {
+            if (TempCrypto.parseInviteLink(qr) != null) {
+                TempSessionManager.get().joinByLink(this, qr);
+                TempSessionSheet.show(this);
+            } else if (!PairingUi.looksLikePairing(qr)) {
                 Toast.makeText(this, "未识别到有效的 polaclip://v3/pair 邀请二维码", Toast.LENGTH_LONG).show();
             } else {
                 PairingUi.handleIncoming(this, qr, this::scheduleRefresh);
@@ -200,6 +213,10 @@ public final class MainActivity extends Activity {
         if (intent == null || intent.getData() == null) return;
         final String raw = intent.getData().toString();
         intent.setData(null);
+        if (TempCrypto.parseInviteLink(raw) != null) {
+            TempSessionManager.get().joinByLink(this, raw);
+            return;
+        }
         // §8.2-4: any other polaclip:// deep link (e.g. polaclip://open) triggers nothing at all.
         if (!PairingUi.looksLikePairing(raw)) return;
         PairingUi.handleIncoming(this, raw, this::scheduleRefresh);
@@ -372,9 +389,23 @@ public final class MainActivity extends Activity {
 
         header.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
 
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        tempSessionBtn = ui.label("临时组队", 11.5f, ui.text(), true);
+        tempSessionBtn.setGravity(Gravity.CENTER);
+        tempSessionBtn.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
+        tempSessionBtn.setOnClickListener(v -> TempSessionSheet.show(this));
+        actions.addView(tempSessionBtn);
+        updateBtn = ui.label("↑ 更新", 11.5f, Color.WHITE, true);
+        updateBtn.setGravity(Gravity.CENTER);
+        updateBtn.setPadding(ui.dp(9), ui.dp(8), ui.dp(9), ui.dp(8));
+        updateBtn.setBackground(ui.round(Ui.CORAL, 18, 0, 0));
+        updateBtn.setOnClickListener(v -> AppUpdater.get().show(this, false));
+        actions.addView(updateBtn);
         topCircleBtn = ui.floatingCircleBtn(R.drawable.ic_settings, 46, 19, ui.text(), ui.faint(), "设置");
         topCircleBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-        header.addView(topCircleBtn);
+        actions.addView(topCircleBtn);
+        header.addView(actions);
         return header;
     }
 
@@ -1020,6 +1051,17 @@ public final class MainActivity extends Activity {
 
         updateSettingsCircleBadge(topCircleBtn, revoked);
         updateSettingsCircleBadge(stickySettingsBtn, revoked);
+        refreshFeaturePills();
+    }
+
+    private void refreshFeaturePills() {
+        if (tempSessionBtn != null) {
+            TempSessionManager m = TempSessionManager.get();
+            tempSessionBtn.setText(m.isActive() ? "临时组队 · " + Math.max(0, (m.getExpiresAt() - System.currentTimeMillis()) / 60000) + "分" : "临时组队");
+            tempSessionBtn.setTextColor(m.isActive() ? Color.WHITE : ui.text());
+            tempSessionBtn.setBackground(ui.round(m.isActive() ? Ui.EMERALD : ui.surface(), 18, m.isActive() ? 0 : ui.border(), m.isActive() ? 0 : 1));
+        }
+        if (updateBtn != null) updateBtn.setVisibility(AppUpdater.get().hasUpdate() ? View.VISIBLE : View.GONE);
     }
 
     private void updateSettingsCircleBadge(FrameLayout btn, boolean revoked) {
