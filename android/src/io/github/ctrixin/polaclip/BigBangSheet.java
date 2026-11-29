@@ -106,7 +106,7 @@ final class BigBangSheet {
         button.setGravity(Gravity.CENTER);
         button.setSingleLine(true);
         button.setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12));
-        button.setBackground(primary ? ui.round(Ui.CORAL, 14, 0, 0) : ui.round(ui.card(), 14, ui.border(), 1));
+        button.setBackground(primary ? ui.round(Ui.CORAL, 14, 0, 0) : ui.round(ui.surface(), 14, ui.border(), 1));
         button.setOnClickListener(v -> action.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
         if (leftMarginDp > 0) lp.leftMargin = ui.dp(leftMarginDp);
