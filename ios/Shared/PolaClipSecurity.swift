@@ -9,6 +9,88 @@ enum PolaClipSecurity {
     /// How long a copied sensitive value / one-time code may stay on the pasteboard.
     static let sensitivePasteboardTTL: TimeInterval = 60
 
+    private static func regex(_ pattern: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+    }
+
+    private static let strongOTP = #"(?:验证码|校验码|动态码|动态密码|确认码|安全码|授权码|登录码|短信码|认证码|驗證碼|\b(?:verification\s*code|security\s*code|confirmation\s*code|login\s*code|sign[-\s]?in\s*code|auth(?:entication|orization)?\s*code|access\s*code|one[-\s]?time\s*(?:password|passcode|code|pin)|passcode|otp|2fa\s*code)\b)"#
+    private static let weakOTP = #"(?:\b(?:code|pin)\b|密码)"#
+    private static let otpContext = regex(#"登录|登陆|验证|注册|身份|有效期|分钟内有效|请勿泄露|切勿|勿告诉|sign\s*in|log\s*in|login|verify|verification|expires?|valid\s+for|do\s+not\s+share|don't\s+share|never\s+share|account|two[-\s]?factor|2fa"#)
+    private static let otpNegativeBefore = regex(#"(?:尾号|末四位|末4位|后四位|卡号|账号|帐号|单号|运单|快递|订单|物流|包裹|邮编|邮政编码|电话|手机|号码|热线|客服|工号|房间|座位|车次|航班|取件码|提货码|取餐号|排队号|金额|余额|消费|支付|ending(?:\s+in)?|card|acct|account\s*(?:no|number|#)|tracking|order|parcel|shipment|zip|postal|postcode|phone|tel|call|ext|room|flight|invoice|ref(?:erence)?|no\.|#)[^0-9\n]{0,6}$"#)
+    private static let otpNegativeAfter = regex(#"^\s*(?:年|月|日|号|元|块|分钟|小时|天|次|件|个|人|%|usd|rmb|cny|kg|km|mb|gb)"#)
+    private static let weakNegative = regex(#"(?:zip|postal|post|area|country|promo|promotion|coupon|discount|error|status|tracking|order|product|item|sku|bar|qr|source|dial|region|access\s+door|door|gift|referral|invite|voucher|取件|优惠|邀请|兑换|区号|邮政)\s*$"#)
+    private static let otpForward = regex("(" + strongOTP + "|" + weakOTP + #")[^0-9\n]{0,16}?(?<![0-9])([0-9]{4,8})(?![0-9])"#)
+    private static let otpBackward = regex(#"(?<![0-9])([0-9]{4,8})(?![0-9])[^0-9\n]{0,24}?("# + strongOTP + "|" + weakOTP + ")")
+
+    /// Strict Android-compatible extraction: explicit adjacent OTP language and standalone ASCII digits.
+    static func extractOTP(_ text: String?) -> String? {
+        guard let text, !text.isEmpty, text.utf16.count <= 600 else { return nil }
+        let ns = text as NSString
+        let all = NSRange(location: 0, length: ns.length)
+        let context = otpContext.firstMatch(in: text, range: all) != nil
+        for (pattern, numberGroup, keywordGroup) in [(otpForward, 2, 1), (otpBackward, 1, 2)] {
+            for match in pattern.matches(in: text, range: all) {
+                let number = match.range(at: numberGroup)
+                let keyword = match.range(at: keywordGroup)
+                let kw = ns.substring(with: keyword)
+                let strong = regex("^(?:" + strongOTP + ")$").firstMatch(in: kw, range: NSRange(location: 0, length: (kw as NSString).length)) != nil
+                guard strong || context else { continue }
+                let start = number.location, end = NSMaxRange(number)
+                let before = ns.substring(with: NSRange(location: max(0, start - 16), length: min(start, 16)))
+                let after = ns.substring(with: NSRange(location: end, length: min(12, ns.length - end)))
+                guard otpNegativeBefore.firstMatch(in: before, range: NSRange(location: 0, length: (before as NSString).length)) == nil,
+                      otpNegativeAfter.firstMatch(in: after, range: NSRange(location: 0, length: (after as NSString).length)) == nil else { continue }
+                if !strong {
+                    let prefix = ns.substring(with: NSRange(location: max(0, keyword.location - 24), length: min(24, keyword.location)))
+                    if weakNegative.firstMatch(in: prefix, range: NSRange(location: 0, length: (prefix as NSString).length)) != nil { continue }
+                }
+                if start > 0 {
+                    let prev = ns.character(at: start - 1)
+                    if isASCIILetter(prev) || "./:+*#¥$".utf16.contains(prev) { continue }
+                    if prev == 45 {
+                        let google = start >= 2 && (65...90).contains(ns.character(at: start - 2))
+                            && (start < 3 || !isASCIIAlnum(ns.character(at: start - 3)))
+                        if !google { continue }
+                    }
+                }
+                if end < ns.length {
+                    let next = ns.character(at: end)
+                    if isASCIILetter(next) || "-/*%".utf16.contains(next) { continue }
+                    if ".:,".utf16.contains(next), end + 1 < ns.length, (48...57).contains(ns.character(at: end + 1)) { continue }
+                }
+                return ns.substring(with: number)
+            }
+        }
+        return nil
+    }
+
+    private static func isASCIILetter(_ c: UInt16) -> Bool { (65...90).contains(c) || (97...122).contains(c) }
+    private static func isASCIIAlnum(_ c: UInt16) -> Bool { isASCIILetter(c) || (48...57).contains(c) }
+
+    /// Returns a single high-confidence value, never an entire bare secret or an ambiguous multi-secret note.
+    static func extractSecretValue(_ text: String?) -> String? {
+        guard let text else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let patterns = [
+            #"(?:\b(?:password|passwd|pwd|secret|token|api[_-]?key)|密码|口令|密钥)["']?\s*[:=：]\s*["']?(?:Bearer\s+)?([^\s"'`,;，；。<>\[\]{}]{4,})"#,
+            #"\bBearer\s+([A-Za-z0-9._~+/=-]{16,})"#,
+            #"\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])"#,
+        ]
+        let ns = trimmed as NSString
+        var values = Set<String>()
+        for pattern in patterns {
+            for match in regex(pattern).matches(in: trimmed, range: NSRange(location: 0, length: ns.length)) {
+                let value = ns.substring(with: match.range(at: 1))
+                guard !["true", "false", "null", "none", "nil", "your_token", "your_password", "****"].contains(value.lowercased()),
+                      !value.hasPrefix("<"), !value.contains("://") else { continue }
+                values.insert(value)
+            }
+        }
+        guard values.count == 1, let value = values.first, value != trimmed else { return nil }
+        return value
+    }
+
     /// Password / API key / token heuristic (kept in line with Android `SecretDetector`).
     static func looksSecret(_ text: String?) -> Bool {
         guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return false }
@@ -21,8 +103,17 @@ enum PolaClipSecurity {
         ]
         // Scan the complete string. Regex matching is linear for these bounded patterns and avoids
         // skipping a credential that appears after a long note prefix.
+        if extractSecretValue(t) != nil { return true }
         if known.contains(where: { t.range(of: $0, options: .regularExpression) != nil }) { return true }
-        guard t.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return false }
+        guard t.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return false }
+        if t.allSatisfy({ $0.isHexDigit || $0 == "-" }) { return false }
+        if let colon = t.lastIndex(of: ":") {
+            let tail = t[t.index(after: colon)...]
+            if tail.count >= 8 && tail.allSatisfy({ $0.isHexDigit || $0 == "-" }) { return false }
+        }
+        if let range = t.range(of: #"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"#,
+                               options: .regularExpression),
+           t.distance(from: range.lowerBound, to: range.upperBound) * 2 >= t.count { return false }
         let lower = t.lowercased()
         if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("www.") || t.contains("://") { return false }
         if t.contains("/") || t.contains("\\") { return false }
@@ -39,6 +130,7 @@ enum PolaClipSecurity {
     }
 
     private static func hasAllFourPasswordClasses(_ s: String) -> Bool {
+        guard s.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return false }
         var hasUpper = false, hasLower = false, hasDigit = false, hasSymbol = false
         for u in s.unicodeScalars {
             let v = u.value

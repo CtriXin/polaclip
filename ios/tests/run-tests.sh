@@ -32,8 +32,9 @@ swiftc -swift-version 5 -warnings-as-errors -O -o "$OUT/shared-logic-tests" \
   ../PolaClip/NotSecretOverrides.swift ../PolaClip/RouteLabel.swift \
   ../PolaClipShare/SharePayloadValidation.swift \
   ../PolaClip/TempSessionCore.swift \
+  ../PolaClip/TextTokenizer.swift ../PolaClip/SecretRevealDuration.swift ../PolaClip/ImageOCR.swift \
   TestSupport.swift TestHTTPServer.swift V3PairWindow.swift V3TestOwner.swift \
-  V3VectorsTests.swift SharedLogicTests.swift PinboardTests.swift PinSyncVectorsTests.swift Track3Tests.swift V3RelayInteropTests.swift main.swift
+  V3VectorsTests.swift Build10Tests.swift SharedLogicTests.swift PinboardTests.swift PinSyncVectorsTests.swift Track3Tests.swift V3RelayInteropTests.swift main.swift
 
 # Gate K: compile the keyboard extension in isolation for the iOS Simulator SDK. The file list is the keyboard
 # target's real source set (PolaClipKeyboard/ + the Shared files project.yml does not exclude; PinboardTests asserts

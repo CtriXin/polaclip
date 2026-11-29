@@ -1,5 +1,6 @@
 import Foundation
 import Photos
+import ImageIO
 import UIKit
 
 /// Main-app-only opt-in collector for recent screenshots.
@@ -86,26 +87,25 @@ enum ScreenshotCollector {
 
     /// Normalizes HEIC/huge screenshots into PNG or JPEG within the relay size limit.
     static func preparePayload(_ raw: Data, maxBytes: Int) -> Data? {
-        let limit = max(64 * 1024, maxBytes)
-        guard let image = UIImage(data: raw) else {
-            return raw.count <= limit ? raw : nil
-        }
-        if let png = image.pngData(), png.count <= limit {
-            return png
-        }
-        for quality in [0.88, 0.75, 0.60, 0.45] as [CGFloat] {
-            if let jpg = image.jpegData(compressionQuality: quality), jpg.count <= limit {
-                return jpg
+        guard maxBytes > 0, let source = CGImageSourceCreateWithData(raw as CFData, nil),
+              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2560,
+                kCGImageSourceShouldCacheImmediately: true,
+              ] as CFDictionary) else { return nil }
+        var image = UIImage(cgImage: thumbnail)
+        if let png = image.pngData(), png.count <= maxBytes { return png }
+        for _ in 0..<8 {
+            for quality in [0.88, 0.72, 0.55, 0.38] as [CGFloat] {
+                if let jpg = image.jpegData(compressionQuality: quality), jpg.count <= maxBytes { return jpg }
             }
-        }
-        let maxSide: CGFloat = 1600
-        let scale = min(1, maxSide / max(image.size.width, image.size.height))
-        let target = CGSize(width: max(1, floor(image.size.width * scale)), height: max(1, floor(image.size.height * scale)))
-        let renderer = UIGraphicsImageRenderer(size: target)
-        let resized = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
-        for quality in [0.75, 0.55, 0.40] as [CGFloat] {
-            if let jpg = resized.jpegData(compressionQuality: quality), jpg.count <= limit {
-                return jpg
+            guard max(image.size.width, image.size.height) > 64 else { break }
+            let size = CGSize(width: max(1, floor(image.size.width * 0.72)), height: max(1, floor(image.size.height * 0.72)))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: size))
             }
         }
         return nil

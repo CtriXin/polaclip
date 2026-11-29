@@ -42,6 +42,7 @@ struct QRPairingView: View {
 
     @AppStorage(PolaClipSyncClient.syncSecretsKey, store: PolaClipSharedStore.defaults) private var syncSecrets = false
     @AppStorage(PolaClipSyncClient.stripMarkdownKey, store: PolaClipSharedStore.defaults) private var stripMarkdown = true
+    @AppStorage(SecretRevealDuration.preferenceKey, store: PolaClipSharedStore.defaults) private var revealSeconds = 3
     @AppStorage(ScreenshotCollector.enabledKey, store: PolaClipSharedStore.defaults) private var autoCollectScreenshots = false
 
     /// `initialTab` lets the feed's locked-pinboard banner land straight on the Vault tools.
@@ -611,6 +612,17 @@ struct QRPairingView: View {
                     .foregroundStyle(PolaTheme.ink)
             }
             .tint(PolaTheme.coral)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("机密内容显影时长").font(.footnote.weight(.semibold))
+                Picker("机密内容显影时长", selection: $revealSeconds) {
+                    ForEach(SecretRevealDuration.allCases) { Text($0.title).tag($0.rawValue) }
+                }.pickerStyle(.segmented)
+                Text("永久仅在本次会话中保留；可随时重新隐藏，离开 App 后自动隐藏。")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
 
             Divider()
 

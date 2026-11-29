@@ -7,7 +7,7 @@
 set -euo pipefail
 APPEX="${1:?usage: check-keyboard-binary.sh <PolaClipKeyboard.appex>}"
 [[ -d "$APPEX" ]] || { echo "FAIL  not an .appex bundle: $APPEX" >&2; exit 1; }
-PATTERN='[Pp]inboard|PinSync|SharePayloadValidation|ShareViewController|PolaClipSyncClient|ScreenshotCollector|SendLatestScreenshotIntent|SendClipboardToPolaClipIntent|pcvault|PinItem|PinGroup|polaclip\.vault|SecItem|kSecAttr|Keychain|V3SyncEngine|V3Crypto|V3Net|RelayConfig|URLSession|NWConnection|LAContext'
+PATTERN='[Pp]inboard|PinSync|SharePayloadValidation|ShareViewController|PolaClipSyncClient|ScreenshotCollector|SendLatestScreenshotIntent|SendClipboardToPolaClipIntent|pcvault|PinItem|PinGroup|polaclip\.vault|SecItem|kSecAttr|Keychain|V3SyncEngine|V3Crypto|V3Net|RelayConfig|URLSession|NWConnection|LAContext|VNRecognizeText|VNImageRequest|NLTokenizer|PhotosPicker|ImageOCROverlaySheet|BigBangSheet'
 status=0
 found=0
 while IFS= read -r -d '' bin; do

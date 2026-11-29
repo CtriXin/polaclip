@@ -19,6 +19,7 @@ func runAll() async -> Int32 {
         print("FAIL  cannot load \(args[1]): \(error)")
         return 1
     }
+    suites.append(Build10Tests().run())
     suites.append(SharedLogicTests(legacyVectorsPath: args[2]).run())
 
     // Main-app 常驻库 Vault v2 + the keyboard isolation guard (needs the ios/ source tree to inspect).

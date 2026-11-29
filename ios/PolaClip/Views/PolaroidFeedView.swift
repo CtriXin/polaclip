@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 
 /// What the feed list shows: the live (in-memory) feed, one 常驻库 group, or the feed narrowed to a platform / device.
 private enum FeedFilter: Hashable {
@@ -25,7 +26,7 @@ private enum BottomTab: CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .all: return "tray.full.fill"
-        case .common: return "pin.fill"
+        case .common: return "bookmark.fill"
         case .secret: return "lock.shield.fill"
         }
     }
@@ -75,6 +76,11 @@ struct PolaroidFeedView: View {
     @State private var target: PolaClipSyncClient.Device?
     @State private var copied: Int64?
     @State private var revealed: Set<Int64> = []
+    @State private var revealTasks: [Int64: Task<Void, Never>] = [:]
+    @AppStorage(SecretRevealDuration.preferenceKey, store: PolaClipSharedStore.defaults) private var revealSeconds = 3
+    @State private var pickedPhotos: [PhotosPickerItem] = []
+    @State private var sendingPhotos = false
+    private var revealDuration: SecretRevealDuration { .resolved(revealSeconds) }
     /// Session-only allow-list for feed cards the user explicitly marked as "not a password".
     @State private var notSecretKey: Data?
     @State private var notSecretKeys: Set<String> = []
@@ -363,7 +369,9 @@ struct PolaroidFeedView: View {
                     clip: clip,
                     isPinned: pinboard.contains(text: clip.text),
                     isSecret: isClipSecret(clip),
-                    isRevealed: revealed.contains(clip.id),
+                    isRevealed: Binding(get: { revealed.contains(clip.id) }, set: { value in
+                        if !value { hideSecret(clip.id) }
+                    }),
                     stripMarkdownEnabled: sync.stripMarkdown,
                     onPin: {
                         pinAfterDetail = clip
@@ -372,6 +380,8 @@ struct PolaroidFeedView: View {
                     onCopy: { copy(clip, raw: false) },
                     onCopyRaw: { copy(clip, raw: true) },
                     onReveal: { reveal(clip.id) },
+                    onHide: { hideSecret(clip.id) },
+                    onCopyValue: { value in copyExtracted(value, from: clip) },
                     onMarkNotSecret: { markNotSecret(clip) },
                     onImageExpired: { handleExpiredImage(clip) }
                 )
@@ -392,6 +402,7 @@ struct PolaroidFeedView: View {
                 #endif
             }
             .onChange(of: scenePhase) { _, phase in
+                if phase == .background { hideAllSecrets() }
                 guard phase == .active else { return }
                 Task {
                     sync.handleForegroundResume()
@@ -414,6 +425,11 @@ struct PolaroidFeedView: View {
                     pip.update(snapshot: currentPiPSnapshot())
                 }
             }
+            .onChange(of: pickedPhotos) { _, items in
+                guard !items.isEmpty else { return }
+                sendPickedPhotos(items)
+            }
+            .onDisappear { hideAllSecrets() }
             .onChange(of: sync.lastOTP) { _, _ in pip.update(snapshot: currentPiPSnapshot()) }
             .onChange(of: sync.connected) { _, _ in pip.update(snapshot: currentPiPSnapshot()) }
             .onChange(of: sync.devices.count) { _, _ in pip.update(snapshot: currentPiPSnapshot()) }
@@ -1121,6 +1137,16 @@ struct PolaroidFeedView: View {
                 .buttonStyle(PolaroidPressStyle())
                 .disabled(expired)
 
+                if secret && !hidden {
+                    Button("重新隐藏") { hideSecret(clip.id) }
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                if let code = PolaClipSecurity.extractOTP(clip.text) {
+                    extractedPill(hidden ? "复制验证码" : "复制验证码 \(code)") { copyExtracted(code, from: clip) }
+                }
+                if let value = PolaClipSecurity.extractSecretValue(clip.text) {
+                    extractedPill("仅复制密文") { copyExtracted(value, from: clip) }
+                }
                 if hidden {
                     HStack {
                         Spacer(minLength: 0)
@@ -1236,8 +1262,17 @@ struct PolaroidFeedView: View {
                     Button { copy(clip) } label: { Label("复制到本机剪贴板", systemImage: "doc.on.doc") }
                 } else {
                     Button { copySecretClip(clip) } label: { Label("一键复制（60 秒后清除）", systemImage: "doc.on.doc.fill") }
-                    Button { reveal(clip.id) } label: { Label("验证后显影 3 秒", systemImage: "faceid") }
+                    Button { reveal(clip.id) } label: { Label(revealDuration.actionTitle, systemImage: "faceid") }
                     Button { markNotSecret(clip) } label: { Label("这不是密码（显示原文）", systemImage: "eye") }
+                }
+                if secret && !hidden {
+                    Button("重新隐藏") { hideSecret(clip.id) }
+                }
+                if let code = PolaClipSecurity.extractOTP(clip.text) {
+                    Button(hidden ? "复制验证码" : "复制验证码 \(code)") { copyExtracted(code, from: clip) }
+                }
+                if let value = PolaClipSecurity.extractSecretValue(clip.text) {
+                    Button("仅复制密文") { copyExtracted(value, from: clip) }
                 }
                 if !clip.isImage {
                     Button { savePin(clip, gid: PinboardIDs.common) } label: { Label("收入常驻库「常用」", systemImage: "pin") }
@@ -1268,7 +1303,7 @@ struct PolaroidFeedView: View {
                     .font(.caption.weight(.black).monospaced())
                     .tracking(1.5)
                     .foregroundStyle(PolaTheme.coral)
-                Text("机密内容已隐藏 · 右下角一键复制，点按此处验证后显影 3 秒")
+                Text("机密内容已隐藏 · \(revealDuration.actionTitle)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -1370,6 +1405,25 @@ struct PolaroidFeedView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
+                if activeBottomTab == .all, let chosen = target {
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) { target = nil }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: PolaTheme.platformSymbol(chosen.platform))
+                                .foregroundStyle(PolaTheme.coral)
+                            Text(chosen.name).lineLimit(1)
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .font(.caption2.weight(.bold)).foregroundStyle(PolaTheme.ink)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(PolaTheme.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(PolaTheme.coral.opacity(0.35), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("取消定向发送到 \(chosen.name)")
+                }
+
                 // Floating row directly above the bottom nav bar:
                 // Left: lightweight device filter capsule (on 全部)
                 // Right: large circular Send FAB (right-thumb golden zone) or + FAB (on 常用 / 密钥)
@@ -1381,35 +1435,8 @@ struct PolaroidFeedView: View {
                     Spacer(minLength: 8)
 
                     if activeBottomTab == .all && (sync.isPaired || sync.connected) {
-                        if let chosen = target {
-                            Button {
-                                withAnimation(.snappy(duration: 0.2)) { target = nil }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: PolaTheme.platformSymbol(chosen.platform))
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(PolaTheme.coral)
-                                    Text(chosen.name)
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(PolaTheme.ink)
-                                        .lineLimit(1)
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(PolaTheme.card, in: Capsule())
-                                .overlay(Capsule().strokeBorder(PolaTheme.coral.opacity(0.35), lineWidth: 1))
-                                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("取消定向发送到 \(chosen.name)")
-                        }
-
-                        if sync.isPaired && sync.connected {
-                            sendLatestScreenshotFAB
-                        }
+                        photoPickerFAB
+                        sendLatestScreenshotFAB
                         floatingSendFAB
                     } else if let gid = activePinGroup, !pinboard.isLocked {
                         Button {
@@ -1419,7 +1446,7 @@ struct PolaroidFeedView: View {
                             Image(systemName: "plus")
                                 .font(.system(size: 24, weight: .bold))
                                 .foregroundStyle(.white)
-                                .frame(width: 58, height: 58)
+                                .frame(width: 52, height: 52)
                                 .background(PolaTheme.coral, in: Circle())
                                 .shadow(color: PolaTheme.coral.opacity(0.36), radius: 12, y: 5)
                         }
@@ -1504,7 +1531,7 @@ struct PolaroidFeedView: View {
                 Image(systemName: "paperplane.fill")
                     .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 58, height: 58)
+                    .frame(width: 52, height: 52)
                     .background(
                         (sync.outboundSyncEnabled ? PolaTheme.coral : Color.secondary.opacity(0.75)),
                         in: Circle()
@@ -1564,9 +1591,9 @@ struct PolaroidFeedView: View {
             sendLatestScreenshotFromFAB()
         } label: {
             Image(systemName: "camera.viewfinder")
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(PolaTheme.coral)
-                .frame(width: 46, height: 46)
+                .frame(width: 52, height: 52)
                 .background(PolaTheme.card, in: Circle())
                 .overlay(Circle().strokeBorder(PolaTheme.coral.opacity(0.35), lineWidth: 1))
                 .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
@@ -1597,7 +1624,8 @@ struct PolaroidFeedView: View {
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: tab.icon)
-                            .font(.system(size: 18, weight: active ? .bold : .medium))
+                            .font(.system(size: 20, weight: .semibold))
+                            .frame(width: 24, height: 22)
                         Text(tab.title)
                             .font(.system(size: 11, weight: active ? .bold : .medium))
                             .lineLimit(1)
@@ -1837,14 +1865,89 @@ struct PolaroidFeedView: View {
         }
     }
 
-    /// 显影 puts plaintext on screen, so it always re-verifies (the 5-minute window does not apply).
-    private func reveal(_ id: Int64) {
+    private func extractedPill(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.caption.weight(.bold)).foregroundStyle(.white)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(PolaTheme.cobalt, in: Capsule())
+        }.buttonStyle(.plain)
+    }
+
+    private func copyExtracted(_ value: String, from clip: PolaClipSyncClient.Clip) {
         Task {
+            if isClipSecret(clip) && !revealed.contains(clip.id) {
+                guard await pinAccess.authorize(reason: "复制机密内容") != .denied else {
+                    showToast("未通过验证，未复制", isError: true)
+                    return
+                }
+            }
+            pinAccess.copyConcealed(value)
+            stampCopied(clip.id)
+            showToast("已复制选定内容 · 仅本机，60 秒后清除", isError: false)
+        }
+    }
+
+    private func hideSecret(_ id: Int64) {
+        revealTasks.removeValue(forKey: id)?.cancel()
+        revealed.remove(id)
+    }
+
+    private func hideAllSecrets() {
+        revealTasks.values.forEach { $0.cancel() }
+        revealTasks = [:]
+        revealed = []
+    }
+
+    /// Always authenticate afresh before revealing; cancel both old authentication and auto-hide work.
+    private func reveal(_ id: Int64) {
+        hideSecret(id)
+        revealTasks[id] = Task { @MainActor in
             let result = await pinAccess.authorize(reason: "显影机密卡片", fresh: true)
-            guard result != .denied else { return }
+            guard result != .denied, !Task.isCancelled else { return }
             revealed.insert(id)
-            try? await Task.sleep(for: .seconds(3))
+            guard let delay = revealDuration.autoHideDelay else { return }
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled else { return }
             revealed.remove(id)
+            revealTasks.removeValue(forKey: id)
+        }
+    }
+
+    private var photoPickerFAB: some View {
+        PhotosPicker(selection: $pickedPhotos, maxSelectionCount: 9, matching: .images) {
+            Image(systemName: "plus")
+                .font(.system(size: 22, weight: .bold)).foregroundStyle(PolaTheme.coral)
+                .frame(width: 52, height: 52).background(PolaTheme.card, in: Circle())
+                .overlay(Circle().strokeBorder(PolaTheme.coral.opacity(0.35), lineWidth: 1))
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+        }
+        .buttonStyle(PolaroidPressStyle())
+        .disabled(!sync.outboundSyncEnabled || sendingPhotos)
+        .accessibilityLabel("从相册选择并发送最多 9 张图片")
+    }
+
+    private func sendPickedPhotos(_ items: [PhotosPickerItem]) {
+        guard sync.outboundSyncEnabled, !sendingPhotos else { pickedPhotos = []; return }
+        sendingPhotos = true
+        let destination = target
+        Task { @MainActor in
+            defer { sendingPhotos = false; pickedPhotos = [] }
+            var sent = 0
+            var failures = 0
+            for item in items.prefix(9) {
+                guard sync.outboundSyncEnabled else { failures += items.count - sent - failures; break }
+                do {
+                    guard let raw = try await item.loadTransferable(type: Data.self),
+                          let image = ScreenshotCollector.preparePayload(raw, maxBytes: sync.relayLimits?.maxImage ?? V3.maxRawBytes) else {
+                        failures += 1
+                        continue
+                    }
+                    try await sync.send(text: "", kind: "image", targetDevice: destination, data: image)
+                    sent += 1
+                } catch { failures += 1 }
+            }
+            let message = "已发送 \(sent) 张图片到 \(destination?.name ?? "所有设备")"
+            showToast(message + (failures > 0 ? "，\(failures) 张未发送，请重试" : ""), isError: failures > 0)
         }
     }
 
@@ -2098,14 +2201,25 @@ private struct ClipDetailSheet: View {
     let clip: PolaClipSyncClient.Clip
     let isPinned: Bool
     let isSecret: Bool
-    let isRevealed: Bool
+    @Binding var isRevealed: Bool
     let stripMarkdownEnabled: Bool
     let onPin: () -> Void
     let onCopy: () -> Void
     let onCopyRaw: () -> Void
     let onReveal: () -> Void
+    let onHide: () -> Void
+    let onCopyValue: (String) -> Void
     let onMarkNotSecret: () -> Void
     let onImageExpired: () -> Void
+
+    @EnvironmentObject private var sync: PolaClipSyncClient
+    @AppStorage(SecretRevealDuration.preferenceKey, store: PolaClipSharedStore.defaults) private var revealSeconds = 3
+    @State private var ocrImage: UIImage?
+    @State private var ocrBlocks: [ImageOCR.LineBlock] = []
+    @State private var runningOCR = false
+    @State private var showOCR = false
+    @State private var showBang = false
+    @State private var notice: String?
 
     private var hidden: Bool { isSecret && !isRevealed }
     private var hasMarkdown: Bool { !isSecret && !clip.isImage && PolaClipMarkdownStripper.containsMarkdown(clip.text) }
@@ -2139,7 +2253,7 @@ private struct ClipDetailSheet: View {
                                     Text(PolaClipSecurity.fullMask)
                                         .font(.headline.weight(.black).monospaced())
                                         .foregroundStyle(PolaTheme.coral)
-                                    Button("验证后显影 3 秒") { onReveal() }
+                                    Button(SecretRevealDuration.resolved(revealSeconds).actionTitle) { onReveal() }
                                         .font(.subheadline.weight(.bold))
                                         .padding(.horizontal, 16)
                                         .padding(.vertical, 10)
@@ -2177,6 +2291,33 @@ private struct ClipDetailSheet: View {
                         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
 
+                        if isSecret && !hidden {
+                            Button("重新隐藏") { onHide() }
+                                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                        ViewThatFits {
+                            HStack(spacing: 10) { extractionActions }
+                            VStack(alignment: .leading, spacing: 10) { extractionActions }
+                        }
+                        if clip.isImage {
+                            Button { recognizeImage() } label: {
+                                Label(runningOCR ? "正在离线识别…" : "识别文字（原位框选）", systemImage: "text.viewfinder")
+                                    .font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 14)
+                                    .foregroundStyle(.white).background(PolaTheme.cobalt, in: RoundedRectangle(cornerRadius: 12))
+                            }.buttonStyle(.plain).disabled(runningOCR)
+                        } else if !isSecret, let text = clip.text {
+                            ViewThatFits {
+                                HStack(spacing: 14) {
+                                    Button("💥 分词炸开") { showBang = true }
+                                    Button("🔊 拍立播朗读") { PolaCast.speak(text) { notice = $0 } }
+                                }
+                                VStack(alignment: .leading, spacing: 14) {
+                                    Button("💥 分词炸开") { showBang = true }
+                                    Button("🔊 拍立播朗读") { PolaCast.speak(text) { notice = $0 } }
+                                }
+                            }.font(.subheadline.weight(.semibold))
+                        }
+                        if let notice { Text(notice).font(.footnote).foregroundStyle(PolaTheme.coral) }
                         // Action buttons
                         HStack(spacing: 10) {
                             if !hidden {
@@ -2253,6 +2394,47 @@ private struct ClipDetailSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .sheet(isPresented: $showOCR) {
+            if let image = ocrImage { ImageOCROverlaySheet(image: image, blocks: ocrBlocks) }
+        }
+        .sheet(isPresented: $showBang) { BigBangSheet(text: clip.text ?? "") }
+    }
+
+    @ViewBuilder private var extractionActions: some View {
+        if let code = PolaClipSecurity.extractOTP(clip.text) {
+            Button(hidden ? "复制验证码" : "复制验证码 \(code)") { onCopyValue(code) }
+                .font(.subheadline.weight(.bold)).padding(.horizontal, 12).padding(.vertical, 10)
+                .foregroundStyle(.white).background(PolaTheme.cobalt, in: Capsule())
+        }
+        if let value = PolaClipSecurity.extractSecretValue(clip.text) {
+            Button("仅复制密文") { onCopyValue(value) }
+                .font(.subheadline.weight(.bold)).padding(.horizontal, 12).padding(.vertical, 10)
+                .foregroundStyle(.white).background(PolaTheme.cobalt, in: Capsule())
+        }
+    }
+
+    private func recognizeImage() {
+        runningOCR = true
+        Task { @MainActor in
+            defer { runningOCR = false }
+            guard case .ready(let raw) = await sync.resolveImage(for: clip), let image = UIImage(data: raw) else {
+                notice = PolaClipSyncClient.expiredImageNotice
+                onImageExpired()
+                return
+            }
+            // Render the display orientation before OCR so Vision boxes match the displayed pixels.
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let upright = UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: image.size))
+            }
+            guard let data = upright.pngData() else { notice = "无法读取图片"; return }
+            do {
+                let blocks = try await ImageOCR.recognize(data: data)
+                guard !blocks.isEmpty else { notice = "没有识别到文字，可换一张清晰图片试试"; return }
+                ocrImage = upright; ocrBlocks = blocks; showOCR = true
+            } catch { notice = "识别失败：\(error.localizedDescription)" }
+        }
     }
 }
 
