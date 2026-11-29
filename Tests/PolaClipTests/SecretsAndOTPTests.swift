@@ -29,6 +29,23 @@ final class SecretsTests: XCTestCase {
         XCTAssertTrue(masked.contains("••••••"))
         XCTAssertEqual(Secrets.mask("nothing here").1, false)
     }
+
+    func testStrictOTPExtractionRejectsNonCodes() {
+        XCTAssertEqual(Secrets.extractOTP("【淘宝网】验证码62467，您正在使用短信登录，15分钟内有效"), "62467")
+        XCTAssertNil(Secrets.extractOTP("订单号 62467，验证码已发送"))
+        XCTAssertNil(Secrets.extractOTP("银行卡尾号 62467，验证码已发送"))
+        XCTAssertNil(Secrets.extractOTP("金额 62467 元，验证码已发送"))
+        XCTAssertNil(Secrets.extractOTP("验证码发送于 2026 年"))
+    }
+
+    func testDiscreteSecretValueExtraction() {
+        XCTAssertEqual(Secrets.extractSecretValue("password: /token"), "/token")
+        let password = "pw" + "Value123"
+        XCTAssertEqual(Secrets.extractSecretValue("password: \(password)"), password)
+        XCTAssertEqual(Secrets.extractSecretValue("Authorization: Bearer bearerValue123456"), "bearerValue123456")
+        XCTAssertEqual(Secrets.extractSecretValue("sk-abcdefghijklmnop"), "sk-abcdefghijklmnop")
+        XCTAssertNil(Secrets.extractSecretValue("普通文本，没有离散密文"))
+    }
 }
 
 final class OTPTests: XCTestCase {

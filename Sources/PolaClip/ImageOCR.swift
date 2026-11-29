@@ -62,7 +62,16 @@ enum ImageOCR {
         }
     }
 
-    private static func recognizeBlocksSync(url: URL) -> Result<[LineBlock], Error> {
+    static func recognizeBlocks(url: URL, completion: @escaping @Sendable (Result<[LineBlock], Error>) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = recognizeBlocksSync(url: url)
+            DispatchQueue.main.async {
+                completion(result)
+            }
+        }
+    }
+
+    static func recognizeBlocksSync(url: URL) -> Result<[LineBlock], Error> {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return .failure(OCRError.unreadableImage)
         }
@@ -85,6 +94,28 @@ enum ImageOCR {
         } catch {
             return .failure(error)
         }
+    }
+
+    /// Returns the actual image rectangle produced by SwiftUI's `.scaledToFit`
+    /// inside a top-left-origin container.
+    static func aspectFitImageRect(imageSize: CGSize, in container: CGRect) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0,
+              container.width > 0, container.height > 0 else { return .zero }
+        let scale = min(container.width / imageSize.width, container.height / imageSize.height)
+        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        return CGRect(x: container.midX - size.width / 2,
+                      y: container.midY - size.height / 2,
+                      width: size.width, height: size.height)
+    }
+
+    /// Converts Vision's normalized bottom-left rectangle into a top-left
+    /// rectangle in the actual `.scaledToFit` image rectangle.
+    static func topLeftRect(for visionBox: CGRect, imageRect: CGRect) -> CGRect {
+        guard imageRect != .zero else { return .zero }
+        return CGRect(x: imageRect.minX + visionBox.minX * imageRect.width,
+                      y: imageRect.minY + (1 - visionBox.maxY) * imageRect.height,
+                      width: visionBox.width * imageRect.width,
+                      height: visionBox.height * imageRect.height)
     }
 
     /// Pure offline geometric layout-to-Markdown formatter (no LLM required):

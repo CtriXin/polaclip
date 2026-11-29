@@ -238,6 +238,10 @@ final class DrawerController {
         model.onBatchDelete = { [weak self] items in self?.batchDelete(items) }
         model.onOCR = { [weak self] item in self?.recognizeText(item, asMarkdown: false) }
         model.onOCRMarkdown = { [weak self] item in self?.recognizeText(item, asMarkdown: true) }
+        model.onOCRBlocks = { [weak self] item in
+            guard let self, let url = item.imageURL else { return }
+            ImageOCROverlayWindow.shared.present(url: url, toast: self.toast)
+        }
         model.onHover = { [weak self] item, inside, frame in self?.hoverChanged(item, inside: inside, cardFrame: frame) }
         model.onSendToDevice = { [weak self] item, dev in self?.send(item, to: dev) }
         model.onDropProviders = { [weak self] providers, dev in self?.ingest(providers, target: dev) }
@@ -527,6 +531,8 @@ final class DrawerController {
     private func finishClose() {
         morphTimer?.invalidate()
         morphTimer = nil
+        revealWork?.cancel()
+        revealWork = nil
         effect.layer?.removeAllAnimations()
         panel.orderOut(nil)
         isOpen = false
@@ -833,14 +839,19 @@ final class DrawerController {
     }
 
     private func reveal(_ id: UUID) {
+        if settings.secretRevealSeconds == 0, model.revealedID == id {
+            model.revealedID = nil
+            return
+        }
         model.revealedID = id
         revealWork?.cancel()
+        guard settings.secretRevealSeconds > 0 else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.model.revealedID == id else { return }
             self.model.revealedID = nil
         }
         revealWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .init(settings.secretRevealSeconds), execute: work)
     }
 
     private func handleKey(_ e: NSEvent) -> Bool {

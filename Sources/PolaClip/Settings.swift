@@ -158,6 +158,7 @@ final class PolaSettings: ObservableObject {
         static let excludedApps = "privacy.excludedApps"
         static let syncFeedbackMode = "privacy.syncFeedbackMode"
         static let showPlaintextOTP = "privacy.showPlaintextOTPInToast"
+        static let secretRevealSeconds = "privacy.secretRevealSeconds"
         static let flashOnLocalText = "feedback.flashOnLocalText"
         static let flashOnLocalImage = "feedback.flashOnLocalImage"
         static let flashOnRemoteArrival = "feedback.flashOnRemoteArrival"
@@ -366,6 +367,13 @@ final class PolaSettings: ObservableObject {
     @Published var syncFeedbackMode: SyncFeedbackMode { didSet { d.set(syncFeedbackMode.rawValue, forKey: K.syncFeedbackMode) } }
     /// Off by default: the OTP capsule never shows the digits on screen.
     @Published var showPlaintextOTPInToast: Bool { didSet { d.set(showPlaintextOTPInToast, forKey: K.showPlaintextOTP) } }
+    @Published var secretRevealSeconds: Int {
+        didSet {
+            let normalized = SecretRevealDuration.normalize(secretRevealSeconds)
+            if normalized != secretRevealSeconds { secretRevealSeconds = normalized }
+            d.set(normalized, forKey: K.secretRevealSeconds)
+        }
+    }
     /// 到达提示 triggers: 本机复制文字 (off) / 本机截图·复制图片 (on) / 远端同步到达 (on).
     @Published var flashOnLocalText: Bool { didSet { d.set(flashOnLocalText, forKey: K.flashOnLocalText) } }
     @Published var flashOnLocalImage: Bool { didSet { d.set(flashOnLocalImage, forKey: K.flashOnLocalImage) } }
@@ -487,6 +495,11 @@ final class PolaSettings: ObservableObject {
         excludedApps = d.stringArray(forKey: K.excludedApps) ?? ["com.agilebits.onepassword7", "com.1password.1password", "com.apple.keychainaccess"]
         syncFeedbackMode = SyncFeedbackMode.resolve(d.string(forKey: K.syncFeedbackMode))
         showPlaintextOTPInToast = bool(K.showPlaintextOTP, DiscreetFeedback.showPlaintextOTPDefault)
+        secretRevealSeconds = SecretRevealDuration.normalize(
+            d.object(forKey: K.secretRevealSeconds) == nil
+                ? SecretRevealDuration.defaultValue
+                : d.integer(forKey: K.secretRevealSeconds)
+        )
         flashOnLocalText = bool(K.flashOnLocalText, FeedbackTriggers.defaultLocalText)
         flashOnLocalImage = bool(K.flashOnLocalImage, FeedbackTriggers.defaultLocalImage)
         flashOnRemoteArrival = bool(K.flashOnRemoteArrival, FeedbackTriggers.defaultRemoteArrival)
@@ -670,6 +683,35 @@ enum HistoryLimit {
     static func clamp(_ n: Int) -> Int {
         let c = min(max(n, range.lowerBound), range.upperBound)
         return Int((Double(c) / Double(step)).rounded()) * step
+    }
+}
+
+enum SecretRevealDuration: Int, CaseIterable, Codable, Identifiable {
+    case three = 3
+    case five = 5
+    case seven = 7
+    case permanent = 0
+
+    static let defaultValue = three.rawValue
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .three: return "3 秒"
+        case .five: return "5 秒"
+        case .seven: return "7 秒"
+        case .permanent: return "永久"
+        }
+    }
+
+    static func normalize(_ value: Int) -> Int {
+        Self(rawValue: value)?.rawValue ?? defaultValue
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(Int.self)) ?? Self.defaultValue
+        self = Self(rawValue: raw) ?? .three
     }
 }
 

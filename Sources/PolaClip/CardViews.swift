@@ -788,37 +788,52 @@ struct PolaroidCardView: View {
         .overlay(alignment: .bottomLeading) {
             let recognizing = model.recognizingIDs.contains(item.id)
             if hovering || recognizing {
-                Button {
-                    model.recognizeText(item)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "text.viewfinder")
-                            .font(.system(size: 12.5, weight: .bold))
-                        if recognizing {
-                            Text("识别中")
-                                .font(.system(size: 11.8, weight: .bold))
-                            OcrWaveDots()
-                        } else {
-                            Text("识别文字")
-                                .font(.system(size: 11.8, weight: .bold))
+                HStack(spacing: 6) {
+                    Button {
+                        model.recognizeText(item)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "text.viewfinder")
+                                .font(.system(size: 12.5, weight: .bold))
+                            if recognizing {
+                                Text("识别中")
+                                    .font(.system(size: 11.8, weight: .bold))
+                                OcrWaveDots()
+                            } else {
+                                Text("识别文字")
+                                    .font(.system(size: 11.8, weight: .bold))
+                            }
                         }
-                    }
-                    .foregroundStyle(Paper.accentForeground(for: scheme))
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5.5)
-                    .background(
-                        Capsule().fill(Paper.accent(for: scheme))
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(
-                            Color.white.opacity(recognizing ? 0.88 : 0.52),
-                            lineWidth: 1.2
+                        .foregroundStyle(Paper.accentForeground(for: scheme))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5.5)
+                        .background(Capsule().fill(Paper.accent(for: scheme)))
+                        .overlay(
+                            Capsule().strokeBorder(
+                                Color.white.opacity(recognizing ? 0.88 : 0.52),
+                                lineWidth: 1.2
+                            )
                         )
-                    )
-                    .shadow(color: .black.opacity(0.46), radius: 6, y: 2)
+                        .shadow(color: .black.opacity(0.46), radius: 6, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(recognizing)
+
+                    Button {
+                        model.recognizeBlocks(item)
+                    } label: {
+                        Label("框选文字", systemImage: "rectangle.dashed.and.cursorarrow")
+                            .font(.system(size: 11.2, weight: .bold))
+                            .foregroundStyle(Paper.accentForeground(for: scheme))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5.5)
+                            .background(Capsule().fill(Color.black.opacity(0.48)))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.68), lineWidth: 1.1))
+                            .shadow(color: .black.opacity(0.38), radius: 5, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .help("在图片上点击或拖动框选 OCR 文字")
                 }
-                .buttonStyle(.plain)
-                .disabled(recognizing)
                 .padding(6)
                 .help("离线识别图片中的文字并复制到剪贴板")
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
@@ -898,7 +913,7 @@ struct PolaroidCardView: View {
 
     private var secretFrontBody: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label("已翻面 · 3 秒后自动翻回", systemImage: "eye")
+            Label(settings.secretRevealSeconds == 0 ? "已翻面 · 手动隐藏" : "已翻面 · \(settings.secretRevealSeconds) 秒后自动翻回", systemImage: "eye")
                 .font(.system(size: 9, weight: .semibold)).foregroundStyle(Paper.vermilion)
             Text(revealed ? (item.text ?? "") : item.displayText)
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(ink)
@@ -1354,6 +1369,27 @@ struct SecretFilmCanisterCard: View {
                             .tracking(0.6)
                             .foregroundStyle(Color(red: 1.0, green: 0.47, blue: 0.34))
                         Spacer(minLength: 4)
+                        if let otp = Secrets.extractOTP(secretText) {
+                            Button("复制验证码") {
+                                ClipboardWatcher.copyConcealedSecret(otp)
+                            }
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(Color.black.opacity(0.88))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color(red: 1.0, green: 0.76, blue: 0.28)))
+                            .buttonStyle(.plain)
+                        } else if let value = Secrets.extractSecretValue(secretText) {
+                            Button("仅复制密文") {
+                                ClipboardWatcher.copyConcealedSecret(value)
+                            }
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(Color.black.opacity(0.88))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color(red: 1.0, green: 0.76, blue: 0.28)))
+                            .buttonStyle(.plain)
+                        }
                         if showInspectButton, let onInspect {
                             Button(action: onInspect) {
                                 HStack(spacing: 2) {

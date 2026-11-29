@@ -106,6 +106,69 @@ enum Secrets {
     /// The whole string as a secret: always `concealedLabel`.
     static func conceal(_ s: String) -> String { concealedLabel }
 
+    /// Strict OTP extraction for "仅复制验证码". Context must identify the
+    /// value as a verification code; phone numbers, dates, amounts, order
+    /// numbers and card suffixes are deliberately rejected.
+    static func extractOTP(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.count <= 2000 else { return nil }
+        let keyword = try! NSRegularExpression(
+            pattern: #"(验证码|校验码|动态码|确认码|安全码|动态密码|驗證碼|認證碼|認証|\b(?:verification|verify|login|security|one[- ]time|passcode|otp|code)\b)"#,
+            options: [.caseInsensitive])
+        let candidate = try! NSRegularExpression(
+            pattern: #"(?<!\d)(\d{3,4}[ -]\d{3,4}|\d{4,8})(?!\d)"#)
+        let all = NSRange(t.startIndex..., in: t)
+        let keywordLocations = keyword.matches(in: t, range: all).map { $0.range.location + $0.range.length / 2 }
+        guard !keywordLocations.isEmpty else { return nil }
+        let ns = t as NSString
+        var best: (value: String, score: Int)?
+        for match in candidate.matches(in: t, range: all) {
+            let raw = ns.substring(with: match.range)
+            let value = raw.filter(\.isNumber)
+            guard (4...8).contains(value.count) else { continue }
+            let before = ns.substring(with: NSRange(location: max(0, match.range.location - 18),
+                                                     length: min(18, match.range.location)))
+            let afterStart = NSMaxRange(match.range)
+            let after = ns.substring(with: NSRange(location: afterStart,
+                                                    length: min(18, ns.length - afterStart)))
+            let context = (before + after).lowercased()
+            if context.contains("尾号") || context.contains("尾碼") || context.contains("金额") ||
+                context.contains("訂單") || context.contains("订单") || context.contains("流水") ||
+                context.contains("余额") || context.contains("卡号") || context.contains("卡號") ||
+                context.contains("order") || context.contains("amount") || context.contains("price") ||
+                context.contains("¥") || context.contains("$") || context.contains("￥") {
+                continue
+            }
+            if value.count == 4, let number = Int(value), (1990...2099).contains(number) { continue }
+            let mid = match.range.location + match.range.length / 2
+            let distance = keywordLocations.map { abs($0 - mid) }.min() ?? Int.max
+            guard distance <= 120 else { continue }
+            let score = distance + (value.count == 6 ? 0 : 2)
+            if best == nil || score < best!.score { best = (value, score) }
+        }
+        return best?.value
+    }
+
+    /// Extracts only the discrete value after a credential label or a known
+    /// token prefix. Punctuation and surrounding prose are excluded.
+    static func extractSecretValue(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        let all = NSRange(t.startIndex..., in: t)
+        let keyed = rx(#"(?:password|passwd|pass|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|密碼|密码|口令|密钥)\s*[:=：]\s*["']?([^\s"',;]+)"#)
+        if let match = keyed.firstMatch(in: t, range: all), match.range(at: 1).location != NSNotFound {
+            return (t as NSString).substring(with: match.range(at: 1))
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'.,;)]}"))
+        }
+        let bearer = rx(#"\bbearer\s+([A-Za-z0-9._~+/=-]{8,})"#)
+        let known = rx(#"\b(?:sk-[\w-]{16,}|ghp_\w{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,})\b"#)
+        if let match = bearer.firstMatch(in: t, range: all) {
+            return (t as NSString).substring(with: match.range(at: 1))
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'.,;)]}"))
+        }
+        return known.firstMatch(in: t, range: all).map { (t as NSString).substring(with: $0.range) }
+    }
+
     /// A secret span inside a text: a fixed mask, no prefix, suffix or length.
     static func hideMiddle(_ s: String) -> String {
         if s.hasPrefix("-----BEGIN") { return "-----BEGIN PRIVATE KEY----- \(inlineMask) -----END PRIVATE KEY-----" }

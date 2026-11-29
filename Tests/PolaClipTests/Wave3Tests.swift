@@ -140,6 +140,19 @@ final class Wave3Tests: XCTestCase {
         """)
     }
 
+    func testOCRVisionBoxMapsToTopLeftScaledToFitRect() {
+        let imageRect = ImageOCR.aspectFitImageRect(
+            imageSize: CGSize(width: 200, height: 100),
+            in: CGRect(x: 0, y: 0, width: 400, height: 400)
+        )
+        XCTAssertEqual(imageRect, CGRect(x: 0, y: 100, width: 400, height: 200))
+        let mapped = ImageOCR.topLeftRect(
+            for: CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25),
+            imageRect: imageRect
+        )
+        XCTAssertEqual(mapped, CGRect(x: 100, y: 150, width: 200, height: 50))
+    }
+
     func testOfflineOCR() throws {
         let image = NSImage(size: NSSize(width: 800, height: 160))
         image.lockFocus()

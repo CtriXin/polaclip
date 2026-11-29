@@ -431,6 +431,17 @@ struct SecretInspectorOverlay: View {
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(Capsule().fill(Paper.vermilion.opacity(0.12)))
                 Spacer(minLength: 4)
+                if let otp = Secrets.extractOTP(item.text ?? "") {
+                    Button("复制验证码") { copyField(otp, lineID: -2) }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                        .tint(Paper.vermilion)
+                } else if let value = Secrets.extractSecretValue(item.text ?? "") {
+                    Button("仅复制密文") { copyField(value, lineID: -2) }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                        .tint(Paper.vermilion)
+                }
                 if item.isEffectiveSecret {
                     Button {
                         model.markNotSecret(item)
@@ -631,6 +642,7 @@ struct CardPinMenu: View {
         }
         if item.kind == .image {
             Button("识别文字并复制（OCR）") { model.recognizeText(item) }
+            Button("框选文字") { model.recognizeBlocks(item) }
             Button("识别为 Markdown（离线排版）") { model.recognizeMarkdown(item) }
             Divider()
         }

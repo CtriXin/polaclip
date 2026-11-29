@@ -268,6 +268,9 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
                 }
             },
             onOCR: item.kind == .image ? { [weak self] in self?.onOCR?(item) } : nil,
+            onToast: { [weak self] symbol, title, detail in
+                self?.onToast?(symbol, title, detail)
+            },
             onBurnComplete: { [weak self] in
                 self?.remove(id: noteID)
             }
@@ -619,6 +622,7 @@ private struct FloatingStickyNoteView: View {
     let onCopyLine: (String, Bool) -> Void
     let onCopyImage: (Bool) -> Void
     let onOCR: (() -> Void)?
+    let onToast: (String, String, String?) -> Void
     let onBurnComplete: () -> Void
 
     @ObservedObject private var settings = PolaSettings.shared
@@ -641,13 +645,15 @@ private struct FloatingStickyNoteView: View {
          initialMode: StickyTextMode = .lines,
          onCopyLine: @escaping (String, Bool) -> Void,
          onCopyImage: @escaping (Bool) -> Void,
-         onOCR: (() -> Void)?, onBurnComplete: @escaping () -> Void) {
+         onOCR: (() -> Void)?, onToast: @escaping (String, String, String?) -> Void,
+         onBurnComplete: @escaping () -> Void) {
         self.item = item
         self.isSecret = isSecret
         self.initiallyOverflowing = initiallyOverflowing
         self.onCopyLine = onCopyLine
         self.onCopyImage = onCopyImage
         self.onOCR = onOCR
+        self.onToast = onToast
         self.onBurnComplete = onBurnComplete
         _localAutoBurn = State(initialValue: PolaSettings.shared.stickyAutoBurnOnCopy)
         let parsedCount = SecretLineParser.parse(item.text ?? "").count
@@ -958,6 +964,17 @@ private struct FloatingStickyNoteView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(selectedCount == 0 && !copiedExploded)
+                Button {
+                    let joined = TextTokenizer.joinSelected(tokens, selectedIDs: selectedTokenIDs)
+                    guard !joined.isEmpty else { return }
+                    PolaCastQuickAction.speak(joined, toast: onToast)
+                } label: {
+                    Label("朗读", systemImage: "speaker.wave.2")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(cardSecondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(selectedCount == 0)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

@@ -2894,6 +2894,17 @@ struct PrivacyTab: View {
             }
             Section("隐私与安全") {
                 Toggle("自动遮挡密码与密钥", isOn: $settings.maskSecrets)
+                VStack(alignment: .leading, spacing: 5) {
+                    Picker("显影后保持时间", selection: $settings.secretRevealSeconds) {
+                        ForEach(SecretRevealDuration.allCases) { duration in
+                            Text(duration.label).tag(duration.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Text("按住 ⌥ 显影密文；选择「永久」后再次按住 ⌥ 可手动隐藏，关闭抽屉时始终恢复封存。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Toggle(isOn: Binding(
                     get: { settings.syncSecrets },
                     set: {
