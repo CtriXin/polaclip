@@ -146,6 +146,8 @@ final class DrawerModel: ObservableObject {
         onOCRMarkdown?(item)
     }
 
+    private var richToMarkdownOverrides: Set<UUID> = []
+
     func isMarkdownStripped(for item: ClipItem) -> Bool {
         guard item.looksLikeMarkdown else { return false }
         return mdStrippedOverrides[item.id] ?? PolaSettings.shared.stripMarkdownOnDefaultCopy
@@ -154,6 +156,21 @@ final class DrawerModel: ObservableObject {
     func toggleMarkdownStrip(for item: ClipItem) {
         guard item.looksLikeMarkdown else { return }
         mdStrippedOverrides[item.id] = !isMarkdownStripped(for: item)
+        objectWillChange.send()
+    }
+
+    func isConvertedToMarkdown(for item: ClipItem) -> Bool {
+        guard !item.looksLikeMarkdown else { return false }
+        return richToMarkdownOverrides.contains(item.id)
+    }
+
+    func toggleRichToMarkdown(for item: ClipItem) {
+        guard !item.looksLikeMarkdown, RichToMarkdown.canConvert(item) else { return }
+        if richToMarkdownOverrides.contains(item.id) {
+            richToMarkdownOverrides.remove(item.id)
+        } else {
+            richToMarkdownOverrides.insert(item.id)
+        }
         objectWillChange.send()
     }
 

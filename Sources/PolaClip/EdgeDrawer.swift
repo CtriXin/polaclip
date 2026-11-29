@@ -1090,7 +1090,11 @@ final class DrawerController {
     }
 
     private func copy(_ item: ClipItem, mode: CopyMode? = nil) {
-        let effectiveMode = mode ?? (model.isMarkdownStripped(for: item) ? .stripMarkdown : nil)
+        let effectiveMode: CopyMode? = mode ?? {
+            if item.looksLikeMarkdown && model.isMarkdownStripped(for: item) { return .stripMarkdown }
+            if !item.looksLikeMarkdown && model.isConvertedToMarkdown(for: item) { return .toMarkdown }
+            return nil
+        }()
         ClipboardWatcher.copy(item, mode: effectiveMode)
         model.selectedID = item.id
         if item.isEffectiveSecret {

@@ -101,4 +101,29 @@ final class CaptureFeedbackSettingsTests: XCTestCase {
         XCTAssertTrue(Secrets.isSecret("sk-proj-abcDEF1234567890xyzABC"))
         XCTAssertTrue(Secrets.isSecret("AA~rXL.6T50^UGO"))
     }
+
+    func testRichToMarkdownConvertsHeadingsTablesLinksListsAndTSV() {
+        let html = """
+        <h1>项目周报</h1>
+        <p>请查看 <strong>核心指标</strong> 与 <a href="https://example.com/report">在线报表</a>。</p>
+        <ul><li>完成同步</li><li>修复音效</li></ul>
+        <table><tr><th>平台</th><th>状态</th></tr><tr><td>macOS</td><td>已上线</td></tr></table>
+        <pre><code class="language-swift">print("ok")</code></pre>
+        """.data(using: .utf8)!
+        let md = RichToMarkdown.convert(text: "项目周报 请查看 核心指标 与 在线报表。", htmlData: html, rtfData: nil)
+        XCTAssertNotNil(md)
+        XCTAssertTrue(md?.contains("# 项目周报") == true)
+        XCTAssertTrue(md?.contains("**核心指标**") == true)
+        XCTAssertTrue(md?.contains("[在线报表](https://example.com/report)") == true)
+        XCTAssertTrue(md?.contains("- 完成同步") == true)
+        XCTAssertTrue(md?.contains("| 平台 | 状态 |") == true)
+        XCTAssertTrue(md?.contains("```swift") == true)
+
+        let tsv = "设备\t版本\nMac\t31\nAndroid\t11"
+        let tsvMD = RichToMarkdown.convert(text: tsv, htmlData: nil, rtfData: nil)
+        XCTAssertEqual(tsvMD, "| 设备 | 版本 |\n| --- | --- |\n| Mac | 31 |\n| Android | 11 |")
+
+        // Unstructured plain prose must NOT fabricate fake Markdown.
+        XCTAssertNil(RichToMarkdown.convert(text: "今天天气真不错，下午去喝咖啡吧。", htmlData: nil, rtfData: nil))
+    }
 }

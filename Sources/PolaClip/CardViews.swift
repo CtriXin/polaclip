@@ -165,11 +165,16 @@ struct PolaroidCardView: View {
     private var isMultiSelected: Bool { model.multiSelectedIDs.contains(item.id) }
     private var revealed: Bool { model.revealedID == item.id }
     private var markdownStripped: Bool { model.isMarkdownStripped(for: item) }
+    private var convertedToMarkdown: Bool { model.isConvertedToMarkdown(for: item) }
+    private var richMarkdownText: String? { RichToMarkdown.convert(item) }
     private var displayedText: String {
-        guard item.looksLikeMarkdown, markdownStripped, let text = item.text else {
-            return item.displayText
+        if item.looksLikeMarkdown, markdownStripped, let text = item.text {
+            return MarkdownStripper.strip(text)
         }
-        return MarkdownStripper.strip(text)
+        if convertedToMarkdown, let md = richMarkdownText {
+            return md
+        }
+        return item.displayText
     }
     private var peel: CGFloat { hovering ? Self.peelHover : Self.peelRest }
     private var innerWidth: CGFloat { width - Self.border * 2 }
@@ -500,41 +505,68 @@ struct PolaroidCardView: View {
                 .frame(width: width, height: bodyHeight, alignment: .topLeading)
                 .clipped()
                 .overlay(alignment: .bottomLeading) {
-                    if item.looksLikeMarkdown && !effectiveSecret && hovering {
-                        Button {
-                            model.toggleMarkdownStrip(for: item)
-                        } label: {
-                            let accent = Paper.accent(for: scheme)
-                            let solidSurface = scheme == .dark
-                                ? Color(.sRGB, red: 0.12, green: 0.14, blue: 0.18)
-                                : Color.white
-                            Label(markdownStripped ? "已去 MD · 还原" : "去 MD 格式",
-                                  systemImage: markdownStripped ? "arrow.uturn.backward" : "sparkles")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(markdownStripped ? Paper.accentForeground(for: scheme) : accent)
-                                .padding(.horizontal, 9.5)
-                                .padding(.vertical, 4.5)
-                                .background(
-                                    Capsule().fill(markdownStripped ? accent : solidSurface)
-                                )
-                                .overlay(
-                                    Capsule().strokeBorder(
-                                        markdownStripped ? Color.white.opacity(0.35) : accent.opacity(0.92),
-                                        lineWidth: 1.2
+                    if !effectiveSecret && hovering {
+                        let accent = Paper.accent(for: scheme)
+                        let solidSurface = scheme == .dark
+                            ? Color(.sRGB, red: 0.12, green: 0.14, blue: 0.18)
+                            : Color.white
+                        if item.looksLikeMarkdown {
+                            Button {
+                                model.toggleMarkdownStrip(for: item)
+                            } label: {
+                                Label(markdownStripped ? "已去 MD · 还原" : "去 MD 格式",
+                                      systemImage: markdownStripped ? "arrow.uturn.backward" : "sparkles")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(markdownStripped ? Paper.accentForeground(for: scheme) : accent)
+                                    .padding(.horizontal, 9.5)
+                                    .padding(.vertical, 4.5)
+                                    .background(
+                                        Capsule().fill(markdownStripped ? accent : solidSurface)
                                     )
-                                )
-                                .shadow(color: .black.opacity(scheme == .dark ? 0.55 : 0.22), radius: 6, y: 2)
+                                    .overlay(
+                                        Capsule().strokeBorder(
+                                            markdownStripped ? Color.white.opacity(0.35) : accent.opacity(0.92),
+                                            lineWidth: 1.2
+                                        )
+                                    )
+                                    .shadow(color: .black.opacity(scheme == .dark ? 0.55 : 0.22), radius: 6, y: 2)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.leading, 7)
+                            .padding(.bottom, 6)
+                            .help(markdownStripped ? "还原 Markdown 原文" : "去除 Markdown 标记")
+                        } else if richMarkdownText != nil {
+                            Button {
+                                model.toggleRichToMarkdown(for: item)
+                            } label: {
+                                Label(convertedToMarkdown ? "已转 MD · 还原" : "转 MD 格式",
+                                      systemImage: convertedToMarkdown ? "arrow.uturn.backward" : "doc.richtext")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(convertedToMarkdown ? Paper.accentForeground(for: scheme) : accent)
+                                    .padding(.horizontal, 9.5)
+                                    .padding(.vertical, 4.5)
+                                    .background(
+                                        Capsule().fill(convertedToMarkdown ? accent : solidSurface)
+                                    )
+                                    .overlay(
+                                        Capsule().strokeBorder(
+                                            convertedToMarkdown ? Color.white.opacity(0.35) : accent.opacity(0.92),
+                                            lineWidth: 1.2
+                                        )
+                                    )
+                                    .shadow(color: .black.opacity(scheme == .dark ? 0.55 : 0.22), radius: 6, y: 2)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.leading, 7)
+                            .padding(.bottom, 6)
+                            .help(convertedToMarkdown ? "还原原始文本" : "将富文本 / 表格高保真转为 Markdown")
                         }
-                        .buttonStyle(.plain)
-                        .padding(.leading, 7)
-                        .padding(.bottom, 6)
-                        .help(markdownStripped ? "还原 Markdown 原文" : "去除 Markdown 标记")
                     }
                 }
 
                 HStack(spacing: 4) {
                     if let t = item.text {
-                        Text((item.looksLikeMarkdown ? "MD · " : "") + "\(t.count) 字")
+                        Text(((item.looksLikeMarkdown || convertedToMarkdown) ? "MD · " : "") + "\(t.count) 字")
                             .font(.system(size: 7.8, weight: .medium, design: .monospaced))
                             .foregroundStyle(ink.opacity(settings.highContrastMode ? 0.72 : 0.50))
                             .lineLimit(1)
@@ -617,6 +649,28 @@ struct PolaroidCardView: View {
                 .padding(.top, 9)
                 .padding(.bottom, 6)
                 .frame(width: width, height: bodyH, alignment: .topLeading)
+                .overlay(alignment: .bottomLeading) {
+                    if hovering, let url {
+                        Button {
+                            NSWorkspace.shared.open(url)
+                        } label: {
+                            Label("打开链接", systemImage: "arrow.up.right")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 9.5)
+                                .padding(.vertical, 4.5)
+                                .background(Capsule().fill(tint))
+                                .overlay(
+                                    Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 1.1)
+                                )
+                                .shadow(color: .black.opacity(scheme == .dark ? 0.55 : 0.24), radius: 6, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.leading, 7)
+                        .padding(.bottom, 6)
+                        .help("在默认浏览器中打开链接（点击卡片主体则复制链接）")
+                    }
+                }
 
                 Rectangle().fill(tint.opacity(0.16)).frame(height: 0.6)
 

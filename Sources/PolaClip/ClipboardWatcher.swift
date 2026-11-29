@@ -34,6 +34,8 @@ enum CopyMode: Equatable {
     case rich
     /// `MarkdownStripper.strip(text)` as the `.string`.
     case stripMarkdown
+    /// High-fidelity Markdown converted from captured HTML/RTF rich text or TSV table.
+    case toMarkdown
 }
 
 /// Polls the general pasteboard (macOS has no change notification) and puts
@@ -272,6 +274,8 @@ final class ClipboardWatcher {
             if let rtf = item.rtfData { pb.setData(rtf, forType: .rtf) }
             if let html = item.htmlData { pb.setData(html, forType: .html) }
             pb.setString(item.text ?? "", forType: .string)
+        case .text where mode == .toMarkdown:
+            pb.setString(RichToMarkdown.convert(item) ?? (item.text ?? ""), forType: .string)
         case .text, .secret:
             pb.setString(copyString(item.text ?? "", mode: mode), forType: .string)
         case .link:
