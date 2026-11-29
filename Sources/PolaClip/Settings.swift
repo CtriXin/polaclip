@@ -495,7 +495,7 @@ final class PolaSettings: ObservableObject {
         deviceAliases = (d.dictionary(forKey: K.deviceAliases) as? [String: String]) ?? [:]
         sound = bool(K.sound, true)
         shutterSoundStyle = d.string(forKey: K.shutterSoundStyle).flatMap(ShutterSoundStyle.init(rawValue:)) ?? .leica
-        copySoundStyle = d.string(forKey: K.copySoundStyle).flatMap(CopySoundStyle.init(rawValue:)) ?? .softChime
+        copySoundStyle = d.string(forKey: K.copySoundStyle).flatMap(CopySoundStyle.init(rawValue:)) ?? .systemChime
         let savedAnimationRaw = d.string(forKey: K.screenshotAnimationStyle)
         screenshotAnimationStyle = savedAnimationRaw.flatMap(ScreenshotAnimationStyle.init(rawValue:)) ?? .dynamicIsland
         shutterShowcaseSeen = d.object(forKey: K.shutterShowcaseSeen) != nil

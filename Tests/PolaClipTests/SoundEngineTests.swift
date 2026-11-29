@@ -5,6 +5,7 @@ final class SoundEngineTests: XCTestCase {
     func testSynthesizedWAVsAreDeterministicAndWithinHeadroom() throws {
         let sounds: [(name: String, duration: Double, render: () -> Data)] = [
             ("Leica shutter", 0.130, SoundEngine.leicaShutterWAV),
+            ("Hasselblad shutter", 0.220, SoundEngine.hasselbladShutterWAV),
             ("Polaroid shutter", 0.240, SoundEngine.polaroidShutterWAV),
             ("Soft chime", 0.215, SoundEngine.softChimeWAV),
             ("Soft chime image", 0.155, SoundEngine.softChimeImageWAV),
@@ -57,14 +58,14 @@ final class CaptureFeedbackSettingsTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = PolaSettings(defaults: defaults)
         XCTAssertEqual(settings.shutterSoundStyle, .leica)
-        XCTAssertEqual(settings.copySoundStyle, .softChime)
+        XCTAssertEqual(settings.copySoundStyle, .systemChime)
         XCTAssertEqual(settings.screenshotAnimationStyle, .dynamicIsland)
-        settings.shutterSoundStyle = .none
+        settings.shutterSoundStyle = .hasselblad
         settings.copySoundStyle = .stamp
         settings.screenshotAnimationStyle = .ghostLens
         let reloaded = PolaSettings(defaults: defaults)
         XCTAssertTrue(reloaded.sound)
-        XCTAssertEqual(reloaded.shutterSoundStyle, .none)
+        XCTAssertEqual(reloaded.shutterSoundStyle, .hasselblad)
         XCTAssertEqual(reloaded.copySoundStyle, .stamp)
         XCTAssertEqual(reloaded.screenshotAnimationStyle, .ghostLens)
     }

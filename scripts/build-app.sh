@@ -11,11 +11,14 @@ APP="build/PolaClip.app"
 NAME="PolaClip"
 BUNDLE_ID="io.github.ctrixin.polaclip"
 VERSION="1.0.0"
-BUILD_NUMBER="${BUILD_NUMBER:-31}"
+BUILD_NUMBER="${BUILD_NUMBER:-32}"
 GIT_COMMIT="${GIT_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo dev)}"
 ICON="assets/brand/PolaClip.icns"
+SOUNDS_DIR="assets/sounds"
 
 [ -f "$ICON" ] || { echo "Missing $ICON" >&2; exit 1; }
+[ -f "$SOUNDS_DIR/leica_m10_shutter.wav" ] || { echo "Missing $SOUNDS_DIR/leica_m10_shutter.wav" >&2; exit 1; }
+[ -f "$SOUNDS_DIR/hasselblad_c500_shutter.wav" ] || { echo "Missing $SOUNDS_DIR/hasselblad_c500_shutter.wav" >&2; exit 1; }
 
 # Builds one architecture and copies the binary to $OUT/PolaClip-<arch>.
 # Some Command Line Tools SDKs ship a SwiftUI that needs a macro plugin they
@@ -42,9 +45,10 @@ if [ -e "$APP" ]; then
   TRASH="$(mktemp -d)/old"
   mv "$APP" "$TRASH"
 fi
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Sounds"
 cp "$OUT/$NAME" "$APP/Contents/MacOS/$NAME"
 cp "$ICON" "$APP/Contents/Resources/$NAME.icns"
+cp "$SOUNDS_DIR"/*.wav "$APP/Contents/Resources/Sounds/"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
