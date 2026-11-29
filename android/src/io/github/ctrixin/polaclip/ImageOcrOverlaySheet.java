@@ -11,8 +11,9 @@ import android.graphics.RectF;
 import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
-import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -23,54 +24,97 @@ final class ImageOcrOverlaySheet {
     static void show(Activity act, Bitmap bitmap, List<OcrBlock> blocks) {
         Ui ui = new Ui(act); Dialog dialog = new Dialog(act, R.style.PolaSheet);
         LinearLayout root = new LinearLayout(act); root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(22));
-        float r = ui.dp(22);
+        float r = ui.dp(20);
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(ui.sheet());
         bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         root.setBackground(bg);
 
+        // Compact top bar: grab bar + title/status + inline 全选 / 清空 / × (maximizes image viewport)
+        LinearLayout topWrap = new LinearLayout(act);
+        topWrap.setOrientation(LinearLayout.VERTICAL);
+        topWrap.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(10));
+
         View grab = new View(act);
         grab.setBackground(ui.round(ui.border(), 3, 0, 0));
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(4));
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ui.dp(36), ui.dp(4));
         glp.gravity = Gravity.CENTER_HORIZONTAL;
-        glp.bottomMargin = ui.dp(12);
-        root.addView(grab, glp);
+        glp.bottomMargin = ui.dp(8);
+        topWrap.addView(grab, glp);
 
         LinearLayout header = new LinearLayout(act);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titleCol = new LinearLayout(act);
         titleCol.setOrientation(LinearLayout.VERTICAL);
-        titleCol.addView(ui.label("识别文字 · 原位框选", 17.5f, ui.text(), true));
-        TextView sub = ui.label(blocks.isEmpty() ? "未发现文字，可尝试更清晰的截图" : "点按文字块或拖拽框选局部区域", 12.5f, ui.muted(), false);
+        titleCol.addView(ui.label("原位框选文字", 16.5f, ui.text(), true));
+        final TextView sub = ui.label(blocks.isEmpty() ? "未发现文字，可尝试更清晰的截图" : "单指点选/拖框 · 双指可缩放", 11.5f, ui.muted(), false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-2, -2);
-        subLp.topMargin = ui.dp(3);
+        subLp.topMargin = ui.dp(2);
         titleCol.addView(sub, subLp);
         header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
-        LinearLayout close = ui.iconBtn(R.drawable.ic_close, 34, 16, ui.muted(), ui.subtleFill(), 0, "关闭");
+
+        TextView selectAllChip = headerChip(act, ui, "全选");
+        TextView clearChip = headerChip(act, ui, "清空");
+        LinearLayout.LayoutParams chipLp1 = new LinearLayout.LayoutParams(-2, -2);
+        chipLp1.rightMargin = ui.dp(6);
+        header.addView(selectAllChip, chipLp1);
+        LinearLayout.LayoutParams chipLp2 = new LinearLayout.LayoutParams(-2, -2);
+        chipLp2.rightMargin = ui.dp(8);
+        header.addView(clearChip, chipLp2);
+
+        LinearLayout close = ui.iconBtn(R.drawable.ic_close, 32, 15, ui.muted(), ui.subtleFill(), 0, "关闭");
         close.setOnClickListener(v -> dialog.dismiss());
         header.addView(close);
-        root.addView(header);
+        topWrap.addView(header);
+        root.addView(topWrap);
 
-        OcrOverlayImageView image = new OcrOverlayImageView(act, bitmap, blocks, ui);
-        LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(-1, 0, 1f);
-        imgLp.topMargin = ui.dp(14);
-        imgLp.bottomMargin = ui.dp(14);
-        root.addView(image, imgLp);
+        // Edge-to-edge full-bleed image viewport with pinch-zoom + one-handed zoom controls
+        FrameLayout viewport = new FrameLayout(act);
+        viewport.setBackgroundColor(Color.parseColor("#111113"));
+        final TextView[] zoomBadgeRef = {null};
+        OcrOverlayImageView image = new OcrOverlayImageView(act, bitmap, blocks, ui, (count, scale) -> {
+            if (!blocks.isEmpty()) {
+                sub.setText(count > 0 ? "已选 " + count + " 处 · 双指可缩放平移" : "单指点选/拖框 · 双指可缩放");
+            }
+            if (zoomBadgeRef[0] != null) {
+                zoomBadgeRef[0].setText(String.format(java.util.Locale.US, "%.1f×", scale));
+            }
+        });
+        viewport.addView(image, new FrameLayout.LayoutParams(-1, -1));
 
-        LinearLayout controls = new LinearLayout(act);
-        controls.setOrientation(LinearLayout.HORIZONTAL);
-        controls.setGravity(Gravity.CENTER_VERTICAL);
-        pillButton(controls, ui, "全选全部", false, 0, () -> image.selectAll(true));
-        pillButton(controls, ui, "清空选区", false, 10, () -> image.selectAll(false));
-        LinearLayout.LayoutParams ctrlLp = new LinearLayout.LayoutParams(-1, -2);
-        ctrlLp.bottomMargin = ui.dp(10);
-        root.addView(controls, ctrlLp);
+        // Floating compact zoom capsule (bottom-right of image) for 1-handed zoom & reset
+        LinearLayout zoomBar = new LinearLayout(act);
+        zoomBar.setOrientation(LinearLayout.HORIZONTAL);
+        zoomBar.setGravity(Gravity.CENTER_VERTICAL);
+        zoomBar.setBackground(ui.round(0xCC1A1A1E, 18, 0x44FFFFFF, 1));
+        zoomBar.setPadding(ui.dp(4), ui.dp(3), ui.dp(4), ui.dp(3));
+        TextView zoomOut = zoomBtn(act, ui, "－");
+        TextView zoomReset = zoomBtn(act, ui, "1.0×");
+        zoomReset.setTextSize(11.5f);
+        zoomBadgeRef[0] = zoomReset;
+        TextView zoomIn = zoomBtn(act, ui, "＋");
+        zoomOut.setOnClickListener(v -> image.stepZoom(-1));
+        zoomReset.setOnClickListener(v -> image.resetZoom());
+        zoomIn.setOnClickListener(v -> image.stepZoom(1));
+        zoomBar.addView(zoomOut);
+        zoomBar.addView(zoomReset);
+        zoomBar.addView(zoomIn);
+        FrameLayout.LayoutParams zlp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        zlp.rightMargin = ui.dp(12);
+        zlp.bottomMargin = ui.dp(12);
+        viewport.addView(zoomBar, zlp);
 
+        root.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        selectAllChip.setOnClickListener(v -> image.selectAll(true));
+        clearChip.setOnClickListener(v -> image.selectAll(false));
+
+        // Single clean bottom action bar
         LinearLayout actions = new LinearLayout(act);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(18));
         pillButton(actions, ui, "💥 分词炸开", true, 0, () -> {
             String selected = image.selectedText();
             String payload = selected.isEmpty() ? image.allText() : selected;
@@ -92,8 +136,20 @@ final class ImageOcrOverlaySheet {
 
         dialog.setContentView(root); dialog.show();
         dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT)); dialog.getWindow().setGravity(Gravity.BOTTOM);
-        dialog.getWindow().setLayout(-1, (int)(act.getResources().getDisplayMetrics().heightPixels * .9f));
+        dialog.getWindow().setLayout(-1, (int)(act.getResources().getDisplayMetrics().heightPixels * .96f));
         dialog.setOnDismissListener(d -> bitmap.recycle());
+    }
+    private static TextView headerChip(Activity act, Ui ui, String text) {
+        TextView tv = ui.label(text, 12f, ui.text(), true);
+        tv.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
+        tv.setBackground(ui.round(ui.surface(), 12, ui.border(), 1));
+        return tv;
+    }
+    private static TextView zoomBtn(Activity act, Ui ui, String text) {
+        TextView tv = ui.label(text, 14f, Color.WHITE, true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(ui.dp(9), ui.dp(5), ui.dp(9), ui.dp(5));
+        return tv;
     }
     static void pillButton(LinearLayout row, Ui ui, String text, boolean primary, int leftMarginDp, Runnable action) {
         TextView b = ui.label(text, primary ? 13.5f : 13f, primary ? Color.WHITE : ui.text(), true);
@@ -168,6 +224,8 @@ final class ImageOcrOverlaySheet {
             } catch (Exception e) { act.runOnUiThread(() -> Toast.makeText(act, "OCR 失败：" + e.getMessage(), Toast.LENGTH_LONG).show()); }
         }, "PolaOcrInference").start();
     }
+    private interface StateListener { void onState(int selectedCount, float zoomScale); }
+
     private static final class OcrOverlayImageView extends View {
         private final Bitmap bitmap;
         private final List<OcrBlock> blocks;
@@ -176,16 +234,69 @@ final class ImageOcrOverlaySheet {
         private final RectF drawn = new RectF();
         private final RectF lasso = new RectF();
         private final Ui ui;
+        private final StateListener listener;
+        private final ScaleGestureDetector scaleDetector;
+        private float zoomScale = 1f;
+        private float panX = 0f, panY = 0f;
         private float downX, downY;
+        private float lastFocusX, lastFocusY;
         private boolean dragging;
+        private boolean multiTouchGesture;
 
-        OcrOverlayImageView(Activity context, Bitmap bitmap, List<OcrBlock> blocks, Ui ui) {
+        OcrOverlayImageView(Activity context, Bitmap bitmap, List<OcrBlock> blocks, Ui ui, StateListener listener) {
             super(context);
-            this.bitmap = bitmap; this.blocks = blocks; this.ui = ui;
-            selected = new boolean[blocks.size()]; setBackgroundColor(Color.BLACK);
-            setContentDescription("OCR 图片选区：点按文字，或拖动矩形选择");
+            this.bitmap = bitmap; this.blocks = blocks; this.ui = ui; this.listener = listener;
+            selected = new boolean[blocks.size()]; setBackgroundColor(Color.parseColor("#111113"));
+            setContentDescription("OCR 图片选区：单指点按或拖框选择，双指缩放平移");
+            scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScale(ScaleGestureDetector d) {
+                    float prev = zoomScale;
+                    zoomScale = Math.max(1f, Math.min(4f, zoomScale * d.getScaleFactor()));
+                    float ratio = zoomScale / prev;
+                    float cx = getWidth() / 2f + panX;
+                    float cy = getHeight() / 2f + panY;
+                    panX += (d.getFocusX() - cx) * (1f - ratio);
+                    panY += (d.getFocusY() - cy) * (1f - ratio);
+                    clampPan();
+                    notifyState();
+                    invalidate();
+                    return true;
+                }
+            });
         }
-        void selectAll(boolean value) { java.util.Arrays.fill(selected, value); invalidate(); }
+        void stepZoom(int delta) {
+            float[] stops = {1f, 1.6f, 2.4f, 3.5f};
+            int idx = 0;
+            for (int i = 0; i < stops.length; i++) if (zoomScale >= stops[i] - 0.1f) idx = i;
+            int next = Math.max(0, Math.min(stops.length - 1, idx + delta));
+            zoomScale = stops[next];
+            if (zoomScale <= 1.01f) { zoomScale = 1f; panX = 0f; panY = 0f; }
+            else clampPan();
+            notifyState();
+            invalidate();
+        }
+        void resetZoom() {
+            zoomScale = 1f; panX = 0f; panY = 0f;
+            notifyState();
+            invalidate();
+        }
+        private void clampPan() {
+            if (getWidth() <= 0 || getHeight() <= 0 || bitmap.isRecycled()) return;
+            float base = Math.min(getWidth() / (float) bitmap.getWidth(), getHeight() / (float) bitmap.getHeight());
+            float w = bitmap.getWidth() * base * zoomScale;
+            float h = bitmap.getHeight() * base * zoomScale;
+            float maxX = Math.max(0f, (w - getWidth()) / 2f);
+            float maxY = Math.max(0f, (h - getHeight()) / 2f);
+            panX = Math.max(-maxX, Math.min(maxX, panX));
+            panY = Math.max(-maxY, Math.min(maxY, panY));
+        }
+        private void notifyState() {
+            if (listener == null) return;
+            int count = 0;
+            for (boolean s : selected) if (s) count++;
+            listener.onState(count, zoomScale);
+        }
+        void selectAll(boolean value) { java.util.Arrays.fill(selected, value); notifyState(); invalidate(); }
         String selectedText() {
             StringBuilder text = new StringBuilder();
             for (int i = 0; i < blocks.size(); i++) if (selected[i]) {
@@ -202,29 +313,87 @@ final class ImageOcrOverlaySheet {
         }
         private RectF screenBox(OcrBlock block) {
             RectF b = block.normalizedBox;
-            return new RectF(drawn.left + b.left * drawn.width(), drawn.top + b.top * drawn.height(),
-                    drawn.left + b.right * drawn.width(), drawn.top + b.bottom * drawn.height());
+            float padX = ui.dp(2), padY = ui.dp(1.5f);
+            return new RectF(
+                    drawn.left + b.left * drawn.width() - padX,
+                    drawn.top + b.top * drawn.height() - padY,
+                    drawn.left + b.right * drawn.width() + padX,
+                    drawn.top + b.bottom * drawn.height() + padY);
         }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            if (bitmap.isRecycled()) return;
-            float scale = Math.min(getWidth() / (float)bitmap.getWidth(), getHeight() / (float)bitmap.getHeight());
-            float w = bitmap.getWidth() * scale, h = bitmap.getHeight() * scale;
-            drawn.set((getWidth() - w) / 2, (getHeight() - h) / 2, (getWidth() + w) / 2, (getHeight() + h) / 2);
+            if (bitmap.isRecycled() || getWidth() <= 0 || getHeight() <= 0) return;
+            clampPan();
+            float base = Math.min(getWidth() / (float)bitmap.getWidth(), getHeight() / (float)bitmap.getHeight());
+            float w = bitmap.getWidth() * base * zoomScale, h = bitmap.getHeight() * base * zoomScale;
+            float cx = getWidth() / 2f + panX, cy = getHeight() / 2f + panY;
+            drawn.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f);
             paint.setAlpha(255); paint.setStyle(Paint.Style.FILL);
             canvas.drawBitmap(bitmap, null, drawn, paint);
+            float corner = ui.dp(4);
             for (int i = 0; i < blocks.size(); i++) {
                 RectF rect = screenBox(blocks.get(i));
-                paint.setColor(selected[i] ? 0x8892C5FF : 0x3345D6A0); canvas.drawRect(rect, paint);
-                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(ui.dp(1));
-                paint.setColor(selected[i] ? 0xFF2D72FF : 0xFF45D6A0); canvas.drawRect(rect, paint);
                 paint.setStyle(Paint.Style.FILL);
+                paint.setColor(selected[i] ? 0x58FF5A36 : 0x2634D399);
+                canvas.drawRoundRect(rect, corner, corner, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(ui.dp(selected[i] ? 2.4f : 1.6f));
+                paint.setColor(selected[i] ? 0xFFFF5A36 : 0xFF34D399);
+                canvas.drawRoundRect(rect, corner, corner, paint);
             }
-            if (dragging) { paint.setColor(0x553D8BFF); canvas.drawRect(lasso, paint); }
+            if (dragging) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0x38FF5A36);
+                canvas.drawRoundRect(lasso, corner, corner, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(ui.dp(2f));
+                paint.setColor(0xFFFF5A36);
+                canvas.drawRoundRect(lasso, corner, corner, paint);
+            }
+            paint.setStyle(Paint.Style.FILL);
+        }
+        private static float focusX(MotionEvent e) {
+            float sum = 0f; int n = e.getPointerCount();
+            for (int i = 0; i < n; i++) sum += e.getX(i);
+            return sum / Math.max(1, n);
+        }
+        private static float focusY(MotionEvent e) {
+            float sum = 0f; int n = e.getPointerCount();
+            for (int i = 0; i < n; i++) sum += e.getY(i);
+            return sum / Math.max(1, n);
         }
         @Override public boolean onTouchEvent(MotionEvent event) {
+            scaleDetector.onTouchEvent(event);
+            int action = event.getActionMasked();
+            if (event.getPointerCount() >= 2) {
+                if (!multiTouchGesture) {
+                    multiTouchGesture = true;
+                    dragging = false;
+                    lastFocusX = focusX(event);
+                    lastFocusY = focusY(event);
+                } else if (action == MotionEvent.ACTION_MOVE) {
+                    float fx = focusX(event), fy = focusY(event);
+                    panX += (fx - lastFocusX);
+                    panY += (fy - lastFocusY);
+                    lastFocusX = fx; lastFocusY = fy;
+                    clampPan();
+                    invalidate();
+                } else if (action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_POINTER_DOWN) {
+                    lastFocusX = focusX(event);
+                    lastFocusY = focusY(event);
+                }
+                getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            }
+            if (multiTouchGesture) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    multiTouchGesture = false;
+                    getParent().requestDisallowInterceptTouchEvent(false);
+                }
+                return true;
+            }
             float x = event.getX(), y = event.getY();
-            switch (event.getActionMasked()) {
+            switch (action) {
                 case MotionEvent.ACTION_DOWN:
                     downX = x; downY = y; dragging = false;
                     getParent().requestDisallowInterceptTouchEvent(true); return true;
@@ -244,7 +413,7 @@ final class ImageOcrOverlaySheet {
                         }
                         performClick();
                     }
-                    dragging = false; getParent().requestDisallowInterceptTouchEvent(false); invalidate(); return true;
+                    dragging = false; getParent().requestDisallowInterceptTouchEvent(false); notifyState(); invalidate(); return true;
                 case MotionEvent.ACTION_CANCEL:
                     dragging = false; getParent().requestDisallowInterceptTouchEvent(false); invalidate(); return true;
                 default: return true;
