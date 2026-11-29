@@ -249,6 +249,11 @@ final class DrawerController {
         }
         model.onCaptureScreenshot = { [weak self] in self?.captureInteractiveScreenshot() }
         model.onPinToDesktop = { [weak self] item, pt in self?.pinToDesktop(item, near: pt) }
+        model.onExplodeText = { [weak self] item in
+            guard let self else { return }
+            _ = FloatingStickyNoteManager.shared.pin(item, near: nil, initialMode: .explode)
+            if !self.model.pinned { self.close() }
+        }
         model.onToast = { [weak self] symbol, title, detail in self?.toast?(symbol, title, detail) }
 
         // Context menus run their own tracking loop: the tray must not fold

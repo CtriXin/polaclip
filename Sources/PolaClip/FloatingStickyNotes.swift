@@ -224,7 +224,7 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
     /// Pins any ClipItem (text, link, multi-line secret, or image) as a freely movable
     /// Always-On-Top desktop sticky note.
     @discardableResult
-    func pin(_ item: ClipItem, near anchorPoint: CGPoint? = nil) -> UUID {
+    func pin(_ item: ClipItem, near anchorPoint: CGPoint? = nil, initialMode: StickyTextMode = .lines) -> UUID {
         let noteID = UUID()
         let isSecret = item.isEffectiveSecret
         let pt = anchorPoint ?? NSEvent.mouseLocation
@@ -232,12 +232,21 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
             ?? NSScreen.main ?? NSScreen.screens[0]
         let vis = screen.visibleFrame
         let layout = Self.idealLayout(for: item, screenVisibleSize: vis.size)
-        let size = layout.size
+        let size: NSSize
+        if initialMode == .explode {
+            size = NSSize(
+                width: min(min(520, vis.width - 32), max(412, layout.size.width)),
+                height: min(min(540, vis.height - 48), max(288, layout.size.height + 56))
+            )
+        } else {
+            size = layout.size
+        }
 
         let view = FloatingStickyNoteView(
             item: item,
             isSecret: isSecret,
-            initiallyOverflowing: layout.needsScroll,
+            initiallyOverflowing: layout.needsScroll || initialMode == .explode,
+            initialMode: initialMode,
             onCopyLine: { [weak self] text, burnAfter in
                 if isSecret {
                     ClipboardWatcher.copyConcealedSecret(text)
@@ -621,9 +630,15 @@ private struct FloatingStickyNoteView: View {
     @State private var burning = false
     @State private var burnProgress: CGFloat = 0
     @State private var localAutoBurn: Bool
-    @State private var lineByLineMode = true
+    @State private var textMode: StickyTextMode
+    @State private var explodeGranularity: TokenGranularity = .character
+    @State private var selectedTokenIDs: Set<Int> = []
+    @State private var tokenFrames: [Int: CGRect] = [:]
+    @State private var dragSelecting: Bool? = nil
+    @State private var copiedExploded = false
 
     init(item: ClipItem, isSecret: Bool, initiallyOverflowing: Bool,
+         initialMode: StickyTextMode = .lines,
          onCopyLine: @escaping (String, Bool) -> Void,
          onCopyImage: @escaping (Bool) -> Void,
          onOCR: (() -> Void)?, onBurnComplete: @escaping () -> Void) {
@@ -635,6 +650,9 @@ private struct FloatingStickyNoteView: View {
         self.onOCR = onOCR
         self.onBurnComplete = onBurnComplete
         _localAutoBurn = State(initialValue: PolaSettings.shared.stickyAutoBurnOnCopy)
+        let parsedCount = SecretLineParser.parse(item.text ?? "").count
+        let resolvedInitial: StickyTextMode = (initialMode == .lines && parsedCount <= 1) ? .paragraph : initialMode
+        _textMode = State(initialValue: resolvedInitial)
     }
 
     private var lines: [SecretLine] {
@@ -737,27 +755,34 @@ private struct FloatingStickyNoteView: View {
                     imageBody
                         .background(StickyWindowDragArea())
                         .overlay { StickyWindowDragArea() }
-                } else if lines.count > 1 && lineByLineMode {
+                } else if textMode == .explode {
+                    explodeBody
+                } else if lines.count > 1 && textMode == .lines {
                     textLinesBody
                 } else {
                     wholeTextBody
                 }
 
-                // Clean footer: [逐行 | 整段 switch] ... [mini auto-burn toggle]
+                // Clean footer: [逐行 | 整段 | 分词 switch] ... [mini auto-burn toggle]
                 HStack(spacing: 6) {
-                    if item.kind != .image && lines.count > 1 {
+                    if item.kind != .image {
                         HStack(spacing: 1) {
-                            modeSegment("逐行", active: lineByLineMode) {
-                                withAnimation(.easeInOut(duration: 0.14)) { lineByLineMode = true }
+                            if lines.count > 1 {
+                                modeSegment("逐行", active: textMode == .lines) {
+                                    withAnimation(.easeInOut(duration: 0.14)) { textMode = .lines }
+                                }
                             }
-                            modeSegment("整段", active: !lineByLineMode) {
-                                withAnimation(.easeInOut(duration: 0.14)) { lineByLineMode = false }
+                            modeSegment("整段", active: textMode == .paragraph) {
+                                withAnimation(.easeInOut(duration: 0.14)) { textMode = .paragraph }
+                            }
+                            modeSegment("分词", active: textMode == .explode) {
+                                withAnimation(.easeInOut(duration: 0.14)) { textMode = .explode }
                             }
                         }
                         .padding(1.5)
                         .background(Capsule().fill(Color.primary.opacity(0.06)))
                         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
-                        .help("切换「逐行」单行复制卡片，或「整段」自由划选连续长文本")
+                        .help("切换「逐行」单行卡片、「整段」自由划选、或「分词」涂抹炸词")
                     } else if isSecret {
                         Text("密文")
                             .font(.system(size: 8.5, weight: .semibold))
@@ -769,7 +794,7 @@ private struct FloatingStickyNoteView: View {
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) { localAutoBurn.toggle() }
                     } label: {
-                        let isLineBurn = lineByLineMode && lines.count > 1 && item.kind != .image
+                        let isLineBurn = textMode == .lines && lines.count > 1 && item.kind != .image
                         HStack(spacing: 5) {
                             // Tactile mini toggle track so OFF vs ON is unmistakable at a glance
                             ZStack(alignment: localAutoBurn ? .trailing : .leading) {
@@ -855,6 +880,172 @@ private struct FloatingStickyNoteView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+
+    private var explodeBody: some View {
+        let tokens = TextTokenizer.explode(item.text ?? "", granularity: explodeGranularity)
+        let accent = Paper.accent(for: scheme)
+        let groupedLines: [(lineIndex: Int, items: [ExplodedToken])] = {
+            var order: [Int] = []
+            var map: [Int: [ExplodedToken]] = [:]
+            for t in tokens {
+                if map[t.lineIndex] == nil { order.append(t.lineIndex) }
+                map[t.lineIndex, default: []].append(t)
+            }
+            return order.map { ($0, map[$0] ?? []) }
+        }()
+        let selectedCount = tokens.reduce(0) { $0 + (selectedTokenIDs.contains($1.id) ? 1 : 0) }
+
+        return VStack(spacing: 0) {
+            // Compact Big-Bang toolbar: granularity [字|词], 全选, 清空, 复制已选
+            HStack(spacing: 6) {
+                HStack(spacing: 1) {
+                    modeSegment("字", active: explodeGranularity == .character) {
+                        explodeGranularity = .character
+                        selectedTokenIDs.removeAll()
+                        tokenFrames.removeAll()
+                    }
+                    modeSegment("词", active: explodeGranularity == .word) {
+                        explodeGranularity = .word
+                        selectedTokenIDs.removeAll()
+                        tokenFrames.removeAll()
+                    }
+                }
+                .padding(1.5)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                .help("「字」：中文逐字、英文整词（涂抹选词）；「词」：智能中英文分词")
+
+                Button {
+                    selectedTokenIDs = Set(tokens.map(\.id))
+                } label: {
+                    Text("全选")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(cardSecondary)
+                        .padding(.horizontal, 6).padding(.vertical, 2.5)
+                        .background(Capsule().fill(Color.primary.opacity(0.05)))
+                }
+                .buttonStyle(.plain)
+
+                if selectedCount > 0 {
+                    Button {
+                        selectedTokenIDs.removeAll()
+                    } label: {
+                        Text("清空")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(cardSecondary)
+                            .padding(.horizontal, 6).padding(.vertical, 2.5)
+                            .background(Capsule().fill(Color.primary.opacity(0.05)))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    let joined = TextTokenizer.joinSelected(tokens, selectedIDs: selectedTokenIDs)
+                    guard !joined.isEmpty else { return }
+                    handleTextCopy(joined, lineID: -1)
+                    copiedExploded = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedExploded = false }
+                } label: {
+                    Text(copiedExploded ? "已复制 ✓" : (selectedCount > 0 ? "复制已选 (\(selectedCount))" : "涂抹或点击选词"))
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(selectedCount > 0 || copiedExploded ? Color.white : cardSecondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            Capsule().fill(
+                                copiedExploded ? Color.green : (selectedCount > 0 ? accent : Color.primary.opacity(0.07))
+                            )
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(selectedCount == 0 && !copiedExploded)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+
+            Divider().opacity(isSecret ? 0.14 : 0.08)
+
+            // Paint-swipeable Big-Bang token canvas
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(groupedLines, id: \.lineIndex) { group in
+                        StickyTokenFlowLayout(spacing: 5, lineSpacing: 5) {
+                            ForEach(group.items) { tok in
+                                let isSelected = selectedTokenIDs.contains(tok.id)
+                                Text(tok.text)
+                                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium, design: tok.isASCIIWord ? .rounded : .default))
+                                    .foregroundStyle(isSelected ? Paper.accentForeground(for: scheme) : cardInk)
+                                    .padding(.horizontal, tok.text.count == 1 && !tok.isASCIIWord ? 6.5 : 8)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(
+                                                isSelected
+                                                    ? accent
+                                                    : (isSecret ? Color.white.opacity(0.08) : Color.primary.opacity(scheme == .dark ? 0.10 : 0.055))
+                                            )
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(
+                                                isSelected ? Color.white.opacity(0.25) : Color.primary.opacity(0.06),
+                                                lineWidth: 0.7
+                                            )
+                                    )
+                                    .background(
+                                        GeometryReader { geo in
+                                            Color.clear.preference(
+                                                key: ExplodedTokenFrameKey.self,
+                                                value: [tok.id: geo.frame(in: .named("explodeCanvas"))]
+                                            )
+                                        }
+                                    )
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .coordinateSpace(name: "explodeCanvas")
+                .onPreferenceChange(ExplodedTokenFrameKey.self) { frames in
+                    tokenFrames = frames
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named("explodeCanvas"))
+                        .onChanged { value in
+                            guard let hitID = hitToken(at: value.location) else { return }
+                            if dragSelecting == nil {
+                                dragSelecting = !selectedTokenIDs.contains(hitID)
+                            }
+                            if let mode = dragSelecting {
+                                if mode {
+                                    selectedTokenIDs.insert(hitID)
+                                } else {
+                                    selectedTokenIDs.remove(hitID)
+                                }
+                            }
+                        }
+                        .onEnded { _ in
+                            dragSelecting = nil
+                        }
+                )
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func hitToken(at point: CGPoint) -> Int? {
+        for (id, rect) in tokenFrames {
+            if rect.insetBy(dx: -2, dy: -2).contains(point) {
+                return id
+            }
+        }
+        return nil
     }
 
     private var wholeTextBody: some View {
@@ -1070,6 +1261,63 @@ private struct BurnEmberOverlay: View {
                         .opacity(Double(p > 0 ? (1.0 - p) : 0))
                 }
             }
+        }
+    }
+}
+
+enum StickyTextMode: Equatable {
+    case lines
+    case paragraph
+    case explode
+}
+
+private struct ExplodedTokenFrameKey: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct StickyTokenFlowLayout: Layout {
+    var spacing: CGFloat = 5
+    var lineSpacing: CGFloat = 5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? 380
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowH: CGFloat = 0
+        var usedW: CGFloat = 0
+
+        for sub in subviews {
+            let s = sub.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > maxW {
+                x = 0
+                y += rowH + lineSpacing
+                rowH = 0
+            }
+            usedW = max(usedW, x + s.width)
+            rowH = max(rowH, s.height)
+            x += s.width + spacing
+        }
+        return CGSize(width: min(maxW, usedW), height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowH: CGFloat = 0
+
+        for sub in subviews {
+            let s = sub.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX {
+                x = bounds.minX
+                y += rowH + lineSpacing
+                rowH = 0
+            }
+            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            rowH = max(rowH, s.height)
+            x += s.width + spacing
         }
     }
 }

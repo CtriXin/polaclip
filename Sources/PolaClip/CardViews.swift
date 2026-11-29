@@ -560,6 +560,25 @@ struct PolaroidCardView: View {
                             .padding(.leading, 7)
                             .padding(.bottom, 6)
                             .help(convertedToMarkdown ? "还原原始文本" : "将富文本 / 表格高保真转为 Markdown")
+                        } else if let t = item.text, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button {
+                                model.explodeText(item)
+                            } label: {
+                                Label("分词炸开", systemImage: "sparkles")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(accent)
+                                    .padding(.horizontal, 9.5)
+                                    .padding(.vertical, 4.5)
+                                    .background(Capsule().fill(solidSurface))
+                                    .overlay(
+                                        Capsule().strokeBorder(accent.opacity(0.92), lineWidth: 1.2)
+                                    )
+                                    .shadow(color: .black.opacity(scheme == .dark ? 0.55 : 0.22), radius: 6, y: 2)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.leading, 7)
+                            .padding(.bottom, 6)
+                            .help("大爆炸分词选词：弹出悬浮小便利贴，涂抹或点选任意词块复制")
                         }
                     }
                 }

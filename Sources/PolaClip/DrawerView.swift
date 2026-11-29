@@ -72,6 +72,7 @@ final class DrawerModel: ObservableObject {
     var onOpenUpdater: ((Bool) -> Void)?
     var onCaptureScreenshot: (() -> Void)?
     var onPinToDesktop: ((ClipItem, CGPoint?) -> Void)?
+    var onExplodeText: ((ClipItem) -> Void)?
 
     private var lastShiftRange: Set<UUID> = []
 
@@ -243,6 +244,14 @@ final class DrawerModel: ObservableObject {
             onPinToDesktop(item, point)
         } else {
             _ = FloatingStickyNoteManager.shared.pin(item, near: point)
+        }
+    }
+
+    func explodeText(_ item: ClipItem) {
+        if let onExplodeText {
+            onExplodeText(item)
+        } else {
+            _ = FloatingStickyNoteManager.shared.pin(item, near: nil, initialMode: .explode)
         }
     }
 
