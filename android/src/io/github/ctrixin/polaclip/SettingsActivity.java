@@ -1077,7 +1077,7 @@ public final class SettingsActivity extends Activity {
             SyncEngine.get().writeClipboardText(info);
             Toast.makeText(this, "已复制版本信息", Toast.LENGTH_SHORT).show();
         });
-        aboutCard.addView(btnCopyVer);
+        aboutCard.addView(btnCopyVer, ui.fullWidth(10));
         col.addView(aboutCard);
 
         return col;

@@ -56,21 +56,28 @@ public final class TempSessionSheet {
         body.addView(ui.label("房间时长", 12, ui.muted(), true));
         LinearLayout durations = new LinearLayout(a); durations.setGravity(Gravity.CENTER_VERTICAL); durations.setPadding(0, ui.dp(6), 0, ui.dp(10));
         TextView half = pill(a, ui, "30 分钟", true), two = pill(a, ui, "2 小时", false);
-        durations.addView(half, new LinearLayout.LayoutParams(0, -2, 1)); durations.addView(two, new LinearLayout.LayoutParams(0, -2, 1)); body.addView(durations);
+        LinearLayout.LayoutParams d1 = new LinearLayout.LayoutParams(0, -2, 1); d1.rightMargin = ui.dp(8);
+        durations.addView(half, d1); durations.addView(two, new LinearLayout.LayoutParams(0, -2, 1)); body.addView(durations);
         final int[] ttl = {1800};
-        half.setOnClickListener(v -> { ttl[0] = 1800; half.setBackground(ui.round(Ui.EMERALD, 20, 0, 0)); two.setBackground(ui.round(ui.surface(), 20, ui.border(), 1)); });
-        two.setOnClickListener(v -> { ttl[0] = 7200; two.setBackground(ui.round(Ui.EMERALD, 20, 0, 0)); half.setBackground(ui.round(ui.surface(), 20, ui.border(), 1)); });
+        half.setOnClickListener(v -> { ttl[0] = 1800; half.setTextColor(Color.WHITE); half.setBackground(ui.round(Ui.EMERALD, 20, 0, 0)); two.setTextColor(ui.text()); two.setBackground(ui.round(ui.surface(), 20, ui.border(), 1)); });
+        two.setOnClickListener(v -> { ttl[0] = 7200; two.setTextColor(Color.WHITE); two.setBackground(ui.round(Ui.EMERALD, 20, 0, 0)); half.setTextColor(ui.text()); half.setBackground(ui.round(ui.surface(), 20, ui.border(), 1)); });
         LinearLayout create = ui.actionButton(R.drawable.ic_plus, "发起临时房间", 2); create.setOnClickListener(v -> m.createSession(a, ttl[0])); body.addView(create, ui.fullWidth(4));
         body.addView(ui.label("输入 6 位代码加入", 12, ui.muted(), true), ui.fullWidth(14));
         LinearLayout codeRow = new LinearLayout(a); codeRow.setGravity(Gravity.CENTER_VERTICAL);
-        EditText code = input(a, "XXX-XXX", InputType.TYPE_CLASS_TEXT); codeRow.addView(code, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView join = pill(a, ui, "加入", false); join.setOnClickListener(v -> m.joinByCode(a, code.getText().toString())); codeRow.addView(join); body.addView(codeRow);
+        EditText code = input(a, "XXX-XXX", InputType.TYPE_CLASS_TEXT);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -2, 1); clp.rightMargin = ui.dp(8);
+        codeRow.addView(code, clp);
+        TextView join = pill(a, ui, "加入", false); join.setOnClickListener(v -> m.joinByCode(a, code.getText().toString())); codeRow.addView(join); body.addView(codeRow, ui.fullWidth(6));
         body.addView(ui.label("粘贴链接 / 扫码加入", 12, ui.muted(), true), ui.fullWidth(12));
         LinearLayout linkRow = new LinearLayout(a); linkRow.setGravity(Gravity.CENTER_VERTICAL);
-        EditText link = input(a, "polaclip://temp?...", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI); linkRow.addView(link, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView paste = pill(a, ui, "粘贴", false); paste.setOnClickListener(v -> { ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE); if (cm != null && cm.hasPrimaryClip()) link.setText(cm.getPrimaryClip().getItemAt(0).coerceToText(a)); }); linkRow.addView(paste);
-        TextView scan = pill(a, ui, "扫码", false); scan.setOnClickListener(v -> a.startActivityForResult(new Intent(a, QrScanActivity.class), REQ_SCAN)); linkRow.addView(scan); body.addView(linkRow);
-        TextView joinLink = pill(a, ui, "加入链接", false); joinLink.setOnClickListener(v -> m.joinByLink(a, link.getText().toString())); body.addView(joinLink, ui.fullWidth(8));
+        EditText link = input(a, "polaclip://temp?...", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, -2, 1); llp.rightMargin = ui.dp(8);
+        linkRow.addView(link, llp);
+        TextView paste = pill(a, ui, "粘贴", false); paste.setOnClickListener(v -> { ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE); if (cm != null && cm.hasPrimaryClip()) link.setText(cm.getPrimaryClip().getItemAt(0).coerceToText(a)); });
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2); plp.rightMargin = ui.dp(8);
+        linkRow.addView(paste, plp);
+        TextView scan = pill(a, ui, "扫码", false); scan.setOnClickListener(v -> a.startActivityForResult(new Intent(a, QrScanActivity.class), REQ_SCAN)); linkRow.addView(scan); body.addView(linkRow, ui.fullWidth(6));
+        TextView joinLink = pill(a, ui, "加入链接", false); joinLink.setOnClickListener(v -> m.joinByLink(a, link.getText().toString())); body.addView(joinLink, ui.fullWidth(10));
         status(body, ui, m);
     }
 
@@ -79,16 +86,16 @@ public final class TempSessionSheet {
         TextView code = ui.label(TempCrypto.formatCode(m.getCode()), 38, ui.text(), true); code.setGravity(Gravity.CENTER); code.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD); code.setPadding(0, ui.dp(12), 0, ui.dp(4));
         code.setOnClickListener(v -> copy(a, TempCrypto.formatCode(m.getCode()), "代码已复制")); body.addView(code);
         if (!m.getInviteLink().isEmpty()) { ImageView qr = new ImageView(a); Bitmap bitmap = qr(m.getInviteLink(), 440); if (bitmap != null) { qr.setImageBitmap(bitmap); qr.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8)); qr.setBackgroundColor(Color.WHITE); body.addView(qr, new LinearLayout.LayoutParams(-1, ui.dp(190))); } }
-        TextView copy = pill(a, ui, "复制临时链接", false); copy.setOnClickListener(v -> copy(a, m.getInviteLink(), "临时链接已复制")); body.addView(copy, ui.fullWidth(6));
+        TextView copy = pill(a, ui, "复制临时链接", false); copy.setOnClickListener(v -> copy(a, m.getInviteLink(), "临时链接已复制")); body.addView(copy, ui.fullWidth(8));
         body.addView(ui.label("在线成员", 12, ui.muted(), true), ui.fullWidth(12));
         for (TempSessionManager.Member member : m.getMembers()) {
             TextView row = ui.label((member.online ? "● " : "○ ") + member.name + (member.host ? " · 房主" : "") + "  " + member.platform, 13, member.online ? Ui.EMERALD : ui.muted(), member.host);
             row.setPadding(ui.dp(10), ui.dp(7), ui.dp(10), ui.dp(7)); body.addView(row);
         }
         LinearLayout send = ui.actionButton(R.drawable.ic_send, "发送当前剪贴板", 1); send.setOnClickListener(v -> sendClipboard(a, m)); body.addView(send, ui.fullWidth(12));
-        android.widget.Switch toggle = new android.widget.Switch(a); toggle.setText("双向自动同步（自动拦截密钥）"); toggle.setTextColor(ui.text()); toggle.setChecked(m.isAutoBidirectional()); toggle.setOnCheckedChangeListener((button, checked) -> m.setAutoBidirectional(checked)); ui.styleSwitch(toggle); body.addView(toggle);
-        if (m.isHost()) { TextView extend = pill(a, ui, "续期 2 小时", false); extend.setOnClickListener(v -> m.extendSession(a, 7200)); body.addView(extend, ui.fullWidth(8)); }
-        TextView close = pill(a, ui, m.isHost() ? "关闭房间" : "退出房间", false); close.setTextColor(Ui.DANGER); close.setOnClickListener(v -> { m.leaveOrClose(); dialog.dismiss(); }); body.addView(close, ui.fullWidth(8));
+        android.widget.Switch toggle = new android.widget.Switch(a); toggle.setText("双向自动同步（自动拦截密钥）"); toggle.setTextColor(ui.text()); toggle.setChecked(m.isAutoBidirectional()); toggle.setOnCheckedChangeListener((button, checked) -> m.setAutoBidirectional(checked)); ui.styleSwitch(toggle); body.addView(toggle, ui.fullWidth(12));
+        if (m.isHost()) { TextView extend = pill(a, ui, "续期 2 小时", false); extend.setOnClickListener(v -> m.extendSession(a, 7200)); body.addView(extend, ui.fullWidth(10)); }
+        TextView close = pill(a, ui, m.isHost() ? "关闭房间" : "退出房间", false); close.setTextColor(Ui.DANGER); close.setOnClickListener(v -> { m.leaveOrClose(); dialog.dismiss(); }); body.addView(close, ui.fullWidth(10));
         status(body, ui, m);
     }
 
