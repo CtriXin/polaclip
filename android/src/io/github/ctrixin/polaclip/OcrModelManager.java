@@ -72,6 +72,7 @@ public final class OcrModelManager {
                 if (!targetParent.exists() && !targetParent.mkdirs()) throw new IOException("model zip directory");
                 if (!tmp.renameTo(target)) throw new IOException("atomic model pack move");
                 unpack(target, dir(c));
+                if (target.isFile()) target.delete();
                 MAIN.post(() -> { if (callback != null && !download.cancelled) callback.onComplete(dir(c)); });
             } catch (Exception e) {
                 if (tmp.isFile()) tmp.delete();

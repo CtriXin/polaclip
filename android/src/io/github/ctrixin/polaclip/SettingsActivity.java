@@ -916,21 +916,78 @@ public final class SettingsActivity extends Activity {
         policy.addView(revealRow);
 
         policy.addView(divider());
-        LinearLayout ocrRow = ui.actionButton(R.drawable.ic_search,
-                OcrModelManager.isInstalled(this) ? "离线 OCR 模型包 · 已安装（删除缓存）" : "离线 OCR 模型包 · 下载约 14 MB", 0);
+        LinearLayout ocrRow = new LinearLayout(this);
+        ocrRow.setOrientation(LinearLayout.HORIZONTAL);
+        ocrRow.setGravity(Gravity.CENTER_VERTICAL);
+        ocrRow.setPadding(0, ui.dp(6), 0, ui.dp(4));
+
+        ImageView ocrIcon = ui.icon(R.drawable.ic_cloud, 18, Ui.CORAL);
+        LinearLayout ocrIconBadge = new LinearLayout(this);
+        ocrIconBadge.setGravity(Gravity.CENTER);
+        ocrIconBadge.addView(ocrIcon);
+        LinearLayout.LayoutParams ocrBadgeLp = new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34));
+        ocrBadgeLp.rightMargin = ui.dp(10);
+        ocrRow.addView(ocrIconBadge, ocrBadgeLp);
+
+        LinearLayout ocrTexts = new LinearLayout(this);
+        ocrTexts.setOrientation(LinearLayout.VERTICAL);
+        TextView ocrTitle = ui.label("离线 OCR 模型包", 14.5f, ui.text(), true);
+        TextView ocrSub = ui.label("", 12f, ui.muted(), false);
+        ocrTexts.addView(ocrTitle);
+        ocrTexts.addView(ocrSub);
+        ocrRow.addView(ocrTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView ocrStatusPill = ui.label("", 12.5f, Ui.CORAL, true);
+        ocrStatusPill.setPadding(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(5));
+        ocrRow.addView(ocrStatusPill);
+
+        TextView ocrCleanBtn = ui.label("清理", 12f, ui.muted(), false);
+        ocrCleanBtn.setPadding(ui.dp(10), ui.dp(5), ui.dp(4), ui.dp(5));
+        ocrRow.addView(ocrCleanBtn);
+
+        final Runnable[] refreshOcrRow = {null};
+        refreshOcrRow[0] = () -> {
+            boolean installed = OcrModelManager.isInstalled(this);
+            if (installed) {
+                ocrIcon.setImageResource(R.drawable.ic_check);
+                ocrIcon.setColorFilter(Ui.EMERALD);
+                ocrIconBadge.setBackground(ui.round(Ui.withAlpha(Ui.EMERALD, 28), 17, 0, 0));
+                ocrSub.setText("永久离线可用 · 更新 App 不会丢失");
+                ocrStatusPill.setText("✓ 已下载");
+                ocrStatusPill.setTextColor(Ui.EMERALD);
+                ocrStatusPill.setBackground(ui.round(Ui.withAlpha(Ui.EMERALD, 24), 12, 0, 0));
+                ocrCleanBtn.setVisibility(View.VISIBLE);
+            } else {
+                ocrIcon.setImageResource(R.drawable.ic_cloud);
+                ocrIcon.setColorFilter(Ui.CORAL);
+                ocrIconBadge.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 24), 17, 0, 0));
+                ocrSub.setText("Apache-2.0 开源 · 约 14 MB");
+                ocrStatusPill.setText("下载");
+                ocrStatusPill.setTextColor(Ui.CORAL);
+                ocrStatusPill.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 24), 12, 0, 0));
+                ocrCleanBtn.setVisibility(View.GONE);
+            }
+        };
+        refreshOcrRow[0].run();
+
         ocrRow.setOnClickListener(v -> {
             if (OcrModelManager.isInstalled(this)) {
-                new AlertDialog.Builder(this).setTitle("删除离线 OCR 模型？").setMessage("下次识别时可重新下载，约 14 MB。")
-                        .setPositiveButton("删除", (d, w) -> {
-                            try { OcrModelManager.deleteCached(this); Ui.setActionText(ocrRow, "离线 OCR 模型包 · 下载约 14 MB"); }
-                            catch (IllegalStateException e) { Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show(); }
-                        })
-                        .setNegativeButton("取消", null).show();
+                Toast.makeText(this, "离线 OCR 模型已就绪，更新 App 不会丢失", Toast.LENGTH_SHORT).show();
             } else {
-                ImageOcrOverlaySheet.downloadOnly(this);
+                ImageOcrOverlaySheet.downloadOnly(this, refreshOcrRow[0]);
             }
         });
-        policy.addView(ocrRow, ui.fullWidth(4));
+        ocrCleanBtn.setOnClickListener(v -> {
+            if (!OcrModelManager.isInstalled(this)) return;
+            new AlertDialog.Builder(this).setTitle("清理离线 OCR 模型缓存？")
+                    .setMessage("清理后可释放约 14 MB 空间，下次识别图片时可随时重新下载。")
+                    .setPositiveButton("清理", (d, w) -> {
+                        try { OcrModelManager.deleteCached(this); refreshOcrRow[0].run(); Toast.makeText(this, "已清理离线 OCR 模型", Toast.LENGTH_SHORT).show(); }
+                        catch (IllegalStateException e) { Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show(); }
+                    })
+                    .setNegativeButton("取消", null).show();
+        });
+        policy.addView(ocrRow, ui.fullWidth(2));
         col.addView(policy);
 
         col.addView(sectionLabel("验证码与后台权限", 4));

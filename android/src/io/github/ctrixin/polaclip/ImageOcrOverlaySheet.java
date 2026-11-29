@@ -22,37 +22,97 @@ import java.util.List;
 final class ImageOcrOverlaySheet {
     static void show(Activity act, Bitmap bitmap, List<OcrBlock> blocks) {
         Ui ui = new Ui(act); Dialog dialog = new Dialog(act, R.style.PolaSheet);
-        LinearLayout root = new LinearLayout(act); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(16));
-        root.setBackground(ui.round(ui.sheet(), 20, 0, 0));
-        root.addView(ui.label("识别文字（原位框选）", 18, ui.text(), true));
-        root.addView(ui.label(blocks.isEmpty() ? "未发现文字，可尝试更清晰的截图" : "点按切换选区，或拖出矩形框选文字", 12, ui.muted(), false));
+        LinearLayout root = new LinearLayout(act); root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(22));
+        float r = ui.dp(22);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(ui.sheet());
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        root.setBackground(bg);
+
+        View grab = new View(act);
+        grab.setBackground(ui.round(ui.border(), 3, 0, 0));
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(4));
+        glp.gravity = Gravity.CENTER_HORIZONTAL;
+        glp.bottomMargin = ui.dp(12);
+        root.addView(grab, glp);
+
+        LinearLayout header = new LinearLayout(act);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titleCol = new LinearLayout(act);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.addView(ui.label("识别文字 · 原位框选", 17.5f, ui.text(), true));
+        TextView sub = ui.label(blocks.isEmpty() ? "未发现文字，可尝试更清晰的截图" : "点按文字块或拖拽框选局部区域", 12.5f, ui.muted(), false);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-2, -2);
+        subLp.topMargin = ui.dp(3);
+        titleCol.addView(sub, subLp);
+        header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout close = ui.iconBtn(R.drawable.ic_close, 34, 16, ui.muted(), ui.subtleFill(), 0, "关闭");
+        close.setOnClickListener(v -> dialog.dismiss());
+        header.addView(close);
+        root.addView(header);
+
         OcrOverlayImageView image = new OcrOverlayImageView(act, bitmap, blocks, ui);
-        root.addView(image, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        imgLp.topMargin = ui.dp(14);
+        imgLp.bottomMargin = ui.dp(14);
+        root.addView(image, imgLp);
+
         LinearLayout controls = new LinearLayout(act);
-        button(controls, "全选", () -> image.selectAll(true)); button(controls, "清空", () -> image.selectAll(false));
-        button(controls, "关闭", dialog::dismiss); root.addView(controls);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
+        pillButton(controls, ui, "全选全部", false, 0, () -> image.selectAll(true));
+        pillButton(controls, ui, "清空选区", false, 10, () -> image.selectAll(false));
+        LinearLayout.LayoutParams ctrlLp = new LinearLayout.LayoutParams(-1, -2);
+        ctrlLp.bottomMargin = ui.dp(10);
+        root.addView(controls, ctrlLp);
+
         LinearLayout actions = new LinearLayout(act);
-        button(actions, "💥 分词炸开", () -> BigBangSheet.show(act, image.selectedText()));
-        button(actions, "📋 复制选区", () -> {
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        pillButton(actions, ui, "💥 分词炸开", true, 0, () -> {
             String selected = image.selectedText();
-            if (selected.isEmpty()) Toast.makeText(act, "请先选择文字", Toast.LENGTH_SHORT).show();
-            else { ClipActions.copyText(act, selected, false); Toast.makeText(act, "已复制选区", 0).show(); }
+            String payload = selected.isEmpty() ? image.allText() : selected;
+            if (payload.isEmpty()) Toast.makeText(act, "未识别到可炸开的文字", Toast.LENGTH_SHORT).show();
+            else BigBangSheet.show(act, payload);
         });
-        button(actions, "🔊 拍立播朗读", () -> PolaCastBridge.speak(act, image.selectedText())); root.addView(actions);
+        pillButton(actions, ui, "📋 复制选区", false, 10, () -> {
+            String selected = image.selectedText();
+            if (selected.isEmpty()) Toast.makeText(act, "请先点按或拖框选择文字", Toast.LENGTH_SHORT).show();
+            else { ClipActions.copyText(act, selected, false); Toast.makeText(act, "已复制选区", Toast.LENGTH_SHORT).show(); }
+        });
+        pillButton(actions, ui, "🔊 朗读", false, 10, () -> {
+            String selected = image.selectedText();
+            String payload = selected.isEmpty() ? image.allText() : selected;
+            if (payload.isEmpty()) Toast.makeText(act, "请先选择要朗读的文字", Toast.LENGTH_SHORT).show();
+            else PolaCastBridge.speak(act, payload);
+        });
+        root.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+
         dialog.setContentView(root); dialog.show();
         dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT)); dialog.getWindow().setGravity(Gravity.BOTTOM);
         dialog.getWindow().setLayout(-1, (int)(act.getResources().getDisplayMetrics().heightPixels * .9f));
         dialog.setOnDismissListener(d -> bitmap.recycle());
     }
-    static void button(LinearLayout row, String text, Runnable action) {
-        Button b = new Button(row.getContext()); b.setText(text); b.setTextSize(11); b.setOnClickListener(v -> action.run()); row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+    static void pillButton(LinearLayout row, Ui ui, String text, boolean primary, int leftMarginDp, Runnable action) {
+        TextView b = ui.label(text, primary ? 13.5f : 13f, primary ? Color.WHITE : ui.text(), true);
+        b.setGravity(Gravity.CENTER);
+        b.setSingleLine(true);
+        b.setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12));
+        b.setBackground(primary ? ui.round(Ui.CORAL, 14, 0, 0) : ui.round(ui.card(), 14, ui.border(), 1));
+        b.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+        if (leftMarginDp > 0) lp.leftMargin = ui.dp(leftMarginDp);
+        row.addView(b, lp);
     }
     static void ensureAndRun(Activity act, java.io.File imageFile) {
         if (OcrModelManager.isInstalled(act)) { run(act, imageFile); return; }
-        downloadDialog(act, imageFile);
+        downloadDialog(act, imageFile, null);
     }
-    static void downloadOnly(Activity act) { downloadDialog(act, null); }
-    private static void downloadDialog(Activity act, java.io.File imageFile) {
+    static void downloadOnly(Activity act) { downloadDialog(act, null, null); }
+    static void downloadOnly(Activity act, Runnable onInstalled) { downloadDialog(act, null, onInstalled); }
+    private static void downloadDialog(Activity act, java.io.File imageFile, Runnable onInstalled) {
         Ui ui = new Ui(act);
         LinearLayout box = new LinearLayout(act); box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(ui.dp(22), ui.dp(8), ui.dp(22), ui.dp(8));
@@ -79,8 +139,9 @@ final class ImageOcrOverlaySheet {
                 public void onComplete(java.io.File dir) {
                     download[0] = null; dialog.dismiss();
                     if (!act.isFinishing() && !act.isDestroyed()) {
+                        if (onInstalled != null) onInstalled.run();
                         if (imageFile != null) run(act, imageFile);
-                        else Toast.makeText(act, "离线 OCR 模型已安装", Toast.LENGTH_SHORT).show();
+                        else Toast.makeText(act, "离线 OCR 模型已就绪", Toast.LENGTH_SHORT).show();
                     }
                 }
                 public void onError(Exception e) {
@@ -128,6 +189,13 @@ final class ImageOcrOverlaySheet {
         String selectedText() {
             StringBuilder text = new StringBuilder();
             for (int i = 0; i < blocks.size(); i++) if (selected[i]) {
+                if (text.length() > 0) text.append('\n'); text.append(blocks.get(i).text);
+            }
+            return text.toString();
+        }
+        String allText() {
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < blocks.size(); i++) {
                 if (text.length() > 0) text.append('\n'); text.append(blocks.get(i).text);
             }
             return text.toString();
