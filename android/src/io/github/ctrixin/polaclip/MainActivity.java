@@ -193,10 +193,28 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private static final int REQ_PICK_IMAGES = 202;
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (SecretCopyGate.onActivityResult(requestCode, resultCode)) return;
+        if (requestCode == REQ_PICK_IMAGES && resultCode == RESULT_OK && data != null) {
+            final java.util.List<android.net.Uri> uris = new java.util.ArrayList<>();
+            android.content.ClipData clipData = data.getClipData();
+            if (clipData != null && clipData.getItemCount() > 0) {
+                for (int i = 0; i < clipData.getItemCount(); i++) {
+                    android.net.Uri u = clipData.getItemAt(i).getUri();
+                    if (u != null) uris.add(u);
+                }
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            if (!uris.isEmpty()) {
+                sendGalleryImages(uris);
+            }
+            return;
+        }
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK && data != null) {
             String qr = data.getStringExtra(QrScanActivity.EXTRA_QR_TEXT);
             if (TempCrypto.parseInviteLink(qr) != null) {
@@ -603,6 +621,13 @@ public final class MainActivity extends Activity {
         // Transparent non-clickable spacer so cards underneath remain scrollable and tappable
         row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
+        // Floating circular Gallery multi-photo picker button (1-tap send photos from phone to all devices)
+        FrameLayout pickImageBtn = ui.floatingCircleBtn(R.drawable.ic_plus, wide ? 48 : 44, 20, ui.text(), 0, "从相册选图发送");
+        pickImageBtn.setOnClickListener(v -> openGalleryImagePicker());
+        LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(-2, -2);
+        pickLp.rightMargin = ui.dp(10);
+        row.addView(pickImageBtn, pickLp);
+
         // Large circular coral Send FAB (tap = send clipboard; long-press = pick target device / manual note)
         sendFab = new FrameLayout(this);
         sendFab.setClickable(true);
@@ -953,12 +978,52 @@ public final class MainActivity extends Activity {
                 refreshAll();
             }));
         }
-        opts.add(new PopoverOption(R.drawable.ic_plus, ui.muted(), "手动记录一条拍立贴", "", false, true, this::showAddDialog));
+        opts.add(new PopoverOption(R.drawable.ic_camera, Ui.CORAL, "从相册选图发送（可多选）", "", false, true, this::openGalleryImagePicker));
+        opts.add(new PopoverOption(R.drawable.ic_plus, ui.muted(), "手动记录一条拍立贴", "", false, false, this::showAddDialog));
         opts.add(new PopoverOption(R.drawable.ic_refresh, ui.muted(), "刷新同步历史", "", false, false, () -> {
             SyncEngine.get().refreshHistory(this, true);
             Toast.makeText(this, "正在刷新同步历史…", Toast.LENGTH_SHORT).show();
         }));
         showAnchoredPopover(sendFab, true, "发送目标与快捷操作", opts);
+    }
+
+    private void openGalleryImagePicker() {
+        Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+        pick.setType("image/*");
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(Intent.createChooser(pick, "选择图片发送到其他设备"), REQ_PICK_IMAGES);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法打开系统相册", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void sendGalleryImages(final java.util.List<android.net.Uri> uris) {
+        final int total = uris.size();
+        Toast.makeText(this, total > 1 ? "正在发送 " + total + " 张图片…" : "正在发送图片…", Toast.LENGTH_SHORT).show();
+        final android.content.Context app = getApplicationContext();
+        final String targetName = SyncPrefs.getTargetName(this);
+        new Thread(() -> {
+            int sent = 0;
+            for (android.net.Uri u : uris) {
+                ImageSendHelper.EncodedImage enc = ImageSendHelper.readAndFit(app, u, null);
+                if (enc != null) {
+                    SyncEngine.get().pushImage(app, enc.bytes, enc.mime);
+                    sent++;
+                }
+            }
+            final int okCount = sent;
+            runOnUiThread(() -> {
+                if (okCount > 0) {
+                    String where = targetName.isEmpty() ? "所有在线设备" : targetName;
+                    Toast.makeText(this, "已发送 " + okCount + " 张图片给 " + where, Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, "未能发送图片（请确认已配对并开启同步）", Toast.LENGTH_LONG).show();
+                }
+                scheduleRefresh();
+            });
+        }, "PolaClipPickImages").start();
     }
 
     // ------------------------------------------------------------------ refresh pipeline

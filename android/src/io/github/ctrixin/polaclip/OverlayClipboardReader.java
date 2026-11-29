@@ -5,6 +5,7 @@ import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.PixelFormat;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -13,6 +14,8 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 1x1-pixel invisible overlay window that briefly acquires window focus (~60ms)
@@ -87,9 +90,37 @@ public final class OverlayClipboardReader {
                     // are never read: returning true also stops the overlay fallback from retrying.
                     return true;
                 }
-                if (desc.getMimeTypeCount() > 0 && desc.getMimeType(0).startsWith("image/")
-                        && clip.getItemAt(0).getText() == null) {
-                    // Do not coerce image content:// URIs into plain text
+                // Collect image content:// URIs (e.g. Samsung Gallery "复制至剪贴板") instead of dropping them.
+                final List<Uri> imageUris = new ArrayList<>();
+                boolean descIsImage = false;
+                for (int m = 0; m < desc.getMimeTypeCount(); m++) {
+                    String mt = desc.getMimeType(m);
+                    if (mt != null && mt.startsWith("image/")) { descIsImage = true; break; }
+                }
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u == null) continue;
+                    if (ImageSendHelper.isOwnFileProviderUri(u)) return true; // never echo our own clipboard image
+                    String resolved = null;
+                    try { resolved = ctx.getContentResolver().getType(u); } catch (Exception ignored) {}
+                    if (descIsImage || (resolved != null && resolved.startsWith("image/"))) {
+                        imageUris.add(u);
+                    }
+                }
+                if (!imageUris.isEmpty()) {
+                    final Context app = ctx.getApplicationContext();
+                    final String hinted = desc.getMimeTypeCount() > 0 ? desc.getMimeType(0) : null;
+                    new Thread(() -> {
+                        for (Uri u : imageUris) {
+                            ImageSendHelper.EncodedImage enc = ImageSendHelper.readAndFit(app, u, hinted);
+                            if (enc != null) {
+                                SyncEngine.get().pushImage(app, enc.bytes, enc.mime);
+                            }
+                        }
+                    }, "PolaClipClipImg").start();
+                    return true;
+                }
+                if (descIsImage && clip.getItemAt(0).getText() == null) {
                     return true;
                 }
             }
