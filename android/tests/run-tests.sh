@@ -23,10 +23,12 @@ P=src/io/github/ctrixin/polaclip
   $P/MiniJson.java $P/ClipItem.java $P/ClipFormat.java $P/MarkdownStripper.java $P/PinboardStore.java \
   $P/EchoGuard.java $P/SecretBox.java $P/VaultExport.java $P/NotSecretOverrides.java $P/PinSyncAgent.java \
   $P/RelayConfig.java $P/ShareIntake.java $P/V3Crypto.java $P/V3Net.java $P/V3Pairing.java $P/PinSyncCore.java $P/V3Sync.java \
+  $P/TextTokenizer.java $P/OcrPostProcess.java $P/OcrModelMetadata.java \
   $P/TempCrypto.java $P/AppUpdaterCore.java tests/TempCryptoUpdaterTest.java \
   tests/OtpExtractorTest.java tests/HardeningTest.java tests/MarkdownStripperTest.java tests/PinboardStoreTest.java \
   tests/SecurityHardeningTest.java tests/VaultV2Test.java tests/PinSyncVectorsTest.java tests/AuditHardeningTest.java \
-  tests/V3VectorsTest.java tests/V3PairWindowTest.java tests/V3RelayInteropTest.java tests/AndroidRound2RegressionTest.java tests/AndroidRound3RegressionTest.java
+  tests/V3VectorsTest.java tests/V3PairWindowTest.java tests/V3RelayInteropTest.java tests/AndroidRound2RegressionTest.java tests/AndroidRound3RegressionTest.java \
+  tests/TextTokenizerTest.java tests/OcrPostProcessTest.java tests/SecretDetectorValueTest.java tests/OcrModelMetadataTest.java
 
 GO="$(command -v go || true)"
 [ -z "$GO" ] && [ -x /opt/homebrew/bin/go ] && GO=/opt/homebrew/bin/go
@@ -43,6 +45,10 @@ run() {
   if "$JAVA" -cp "$T/o" "$@"; then passed=$((passed + 1)); else rc=1; echo "!! $1 FAILED"; fi
 }
 for t in OtpExtractorTest HardeningTest MarkdownStripperTest PinboardStoreTest SecurityHardeningTest VaultV2Test AuditHardeningTest; do run "$t"; done
+run TextTokenizerTest
+run OcrPostProcessTest
+run SecretDetectorValueTest
+run OcrModelMetadataTest
 run io.github.ctrixin.polaclip.AndroidRound2RegressionTest
 run io.github.ctrixin.polaclip.AndroidRound3RegressionTest
 run TempCryptoUpdaterTest

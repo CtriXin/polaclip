@@ -895,6 +895,42 @@ public final class SettingsActivity extends Activity {
         authRow.addView(secretAuthValue);
         authRow.setOnClickListener(v -> authChoiceDialog());
         policy.addView(authRow);
+
+        policy.addView(divider());
+        LinearLayout revealRow = new LinearLayout(this);
+        revealRow.setOrientation(LinearLayout.HORIZONTAL);
+        revealRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView revealTitle = ui.label("机密显示时长", 14.5f, ui.text(), true);
+        revealRow.addView(revealTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView revealValue = ui.label(revealDurationLabel(SyncPrefs.getSecretRevealSeconds(this)), 13f, Ui.CORAL, true);
+        revealValue.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+        revealValue.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 24), 12, 0, 0));
+        revealRow.addView(revealValue);
+        revealRow.setOnClickListener(v -> {
+            String[] labels = {"3 秒", "5 秒", "7 秒", "永久"};
+            int[] values = {3, 5, 7, 0};
+            new AlertDialog.Builder(this).setTitle("机密显示时长").setSingleChoiceItems(labels, revealIndex(SyncPrefs.getSecretRevealSeconds(this)), (d, which) -> {
+                SyncPrefs.setSecretRevealSeconds(this, values[which]); revealValue.setText(labels[which]); d.dismiss();
+            }).show();
+        });
+        policy.addView(revealRow);
+
+        policy.addView(divider());
+        LinearLayout ocrRow = ui.actionButton(R.drawable.ic_search,
+                OcrModelManager.isInstalled(this) ? "离线 OCR 模型包 · 已安装（删除缓存）" : "离线 OCR 模型包 · 下载约 14 MB", 0);
+        ocrRow.setOnClickListener(v -> {
+            if (OcrModelManager.isInstalled(this)) {
+                new AlertDialog.Builder(this).setTitle("删除离线 OCR 模型？").setMessage("下次识别时可重新下载，约 14 MB。")
+                        .setPositiveButton("删除", (d, w) -> {
+                            try { OcrModelManager.deleteCached(this); Ui.setActionText(ocrRow, "离线 OCR 模型包 · 下载约 14 MB"); }
+                            catch (IllegalStateException e) { Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show(); }
+                        })
+                        .setNegativeButton("取消", null).show();
+            } else {
+                ImageOcrOverlaySheet.downloadOnly(this);
+            }
+        });
+        policy.addView(ocrRow, ui.fullWidth(4));
         col.addView(policy);
 
         col.addView(sectionLabel("验证码与后台权限", 4));
@@ -956,6 +992,9 @@ public final class SettingsActivity extends Activity {
 
         return col;
     }
+
+    private static String revealDurationLabel(int v) { return v == 0 ? "永久" : v + " 秒"; }
+    private static int revealIndex(int v) { return v == 3 ? 0 : v == 5 ? 1 : v == 7 ? 2 : 3; }
 
     private boolean hasMediaReadPermission() {
         if (Build.VERSION.SDK_INT >= 33) {

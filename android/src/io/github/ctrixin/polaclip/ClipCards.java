@@ -703,6 +703,24 @@ final class ClipCards {
             mask.setPadding(0, ui.dp(6), 0, 0);
             col.addView(mask);
 
+            if (ctx instanceof android.app.Activity) {
+                int seconds = SyncPrefs.getSecretRevealSeconds(ctx);
+                TextView reveal = ui.label(seconds == 0 ? "显示原文（永久）" : "显示 " + seconds + " 秒", 11.5f, Ui.CORAL, true);
+                reveal.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
+                reveal.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 32), 12, 0, 0));
+                reveal.setOnClickListener(v -> ClipDetailSheet.showAndReveal((android.app.Activity)ctx, it, pin));
+                col.addView(reveal, new LinearLayout.LayoutParams(-2, -2));
+            }
+            String value = SecretDetector.extractSecretValue(it.text);
+            if (value != null && ctx instanceof android.app.Activity) {
+                TextView precise = ui.label("仅复制密文", 11.5f, Ui.CORAL, true);
+                precise.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
+                precise.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 32), 12, 0, 0));
+                precise.setOnClickListener(v -> SecretCopyGate.authorize((android.app.Activity)ctx,
+                        () -> ClipActions.copyConcealed(ctx, value, pin == null ? "" : pin.title)));
+                col.addView(precise, new LinearLayout.LayoutParams(-2, -2));
+            }
+
             TextView hint = ui.label("机密内容已隐藏 · 点按卡片查看 · 复制需验证", 10.5f, 0xFF9A9388, false);
             hint.setPadding(0, ui.dp(7), 0, 0);
             col.addView(hint);
@@ -744,7 +762,15 @@ final class ClipCards {
         t.setLineSpacing(ui.dp(4), 1f);
         t.setMaxLines(compact ? 3 : 5);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        return t;
+        String otp = OtpExtractor.extract(it.text);
+        if (otp == null) return t;
+        LinearLayout body = new LinearLayout(ctx); body.setOrientation(LinearLayout.VERTICAL); body.addView(t);
+        TextView preciseOtp = ui.label("复制验证码", 11.5f, Ui.COBALT, true);
+        preciseOtp.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
+        preciseOtp.setBackground(ui.round(Ui.withAlpha(Ui.COBALT, 26), 12, 0, 0));
+        preciseOtp.setOnClickListener(v -> ClipActions.copyPairingSecret(ctx, otp));
+        body.addView(preciseOtp, new LinearLayout.LayoutParams(-2, -2));
+        return body;
     }
 
     private static View imageBody(Ui ui, ClipItem it, boolean compact) {

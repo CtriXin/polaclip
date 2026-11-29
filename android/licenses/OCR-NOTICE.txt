@@ -1,0 +1,6 @@
+PP-OCRv4 mobile Chinese/English offline model pack
+Models: RapidAI RapidOCR 1.4.4 official PyPI wheel, rapidocr_onnxruntime/models/
+https://pypi.org/project/rapidocr-onnxruntime/1.4.4/
+Dictionary: PaddlePaddle/PaddleOCR release/2.7 ppocr/utils/ppocr_keys_v1.txt
+License: Apache-2.0; Copyright PaddlePaddle and RapidAI contributors.
+No model is bundled in the application APK.

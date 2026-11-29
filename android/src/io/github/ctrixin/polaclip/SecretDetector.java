@@ -3,6 +3,7 @@ package io.github.ctrixin.polaclip;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.regex.Matcher;
 
 /**
  * Heuristic: does a clip look like a password / API key / token that should be masked ("CONFIDENTIAL")?
@@ -20,6 +21,22 @@ public final class SecretDetector {
             + "(?i:(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|密码|口令|密钥)\\s*[:=：]\\s*\\S{4,}))");
 
     private SecretDetector() {}
+
+    private static final Pattern VALUE = Pattern.compile(
+            "(?i)(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|密码|口令|密钥)\\s*[:=：]\\s*(?:\"([^\"\\r\\n]+)\"|'([^'\\r\\n]+)'|([^\\s,;，；]+))");
+    private static final Pattern TOKEN_VALUE = Pattern.compile(
+            "(?i:Bearer\\s+)([A-Za-z0-9._~+/=-]+)|(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)");
+
+    public static String extractSecretValue(String text) {
+        if (text == null || text.length() > 16384) return null;
+        Matcher m = VALUE.matcher(text);
+        if (m.find()) {
+            for (int i = 1; i <= 3; i++) if (m.group(i) != null) return m.group(i);
+        }
+        m = TOKEN_VALUE.matcher(text);
+        if (m.find()) return m.group(1) != null ? m.group(1) : m.group();
+        return null;
+    }
 
     /**
      * The ONLY thing ever shown in place of a secret (cards, previews, quick overlay, pin titles, notifications):
@@ -49,6 +66,10 @@ public final class SecretDetector {
      * and passes Shannon entropy + character-class complexity checks.
      */
     static boolean looksRandom(String s) {
+        for (int i = 0; i < s.length(); i++) if (s.charAt(i) > 127) return false;
+        if (s.matches("(?i).*:[0-9a-f-]{8,}")) return false;
+        Matcher uuid = Pattern.compile("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").matcher(s);
+        if (uuid.find() && uuid.end() - uuid.start() >= s.length() / 2) return false;
         if (s.contains("://") || s.contains("/") || s.contains("\\")) return false;
         if (s.matches("(?i).+\\.(txt|pdf|png|jpe?g|gif|webp|zip|tar|gz|json|xml|html?|java|js|ts|exe|apk)")) return false;
         int len = s.length();

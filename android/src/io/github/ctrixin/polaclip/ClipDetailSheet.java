@@ -36,8 +36,6 @@ import java.util.List;
  * CONFIDENTIAL 3-second reveal with FLAG_SECURE) and Dieter Rams vector actions.
  */
 final class ClipDetailSheet {
-    private static final long REVEAL_MS = 3000L;
-
     private final Activity act;
     private final Ui ui;
     private final ClipItem it;
@@ -65,6 +63,11 @@ final class ClipDetailSheet {
 
     static void show(Activity act, ClipItem it, PinboardStore.Pin pin, Runnable onChanged) {
         new ClipDetailSheet(act, it, pin, onChanged).open();
+    }
+
+    static void showAndReveal(Activity act, ClipItem it, PinboardStore.Pin pin) {
+        ClipDetailSheet sheet = new ClipDetailSheet(act, it, pin, null);
+        sheet.open(); sheet.reveal();
     }
 
     private static final class CappedScroll extends ScrollView {
@@ -225,7 +228,8 @@ final class ClipDetailSheet {
         if (secretText == null) return;
         secretText.setText(ClipCards.maskOf(it.text));
         secretText.setTextIsSelectable(false);
-        Ui.setActionText(revealBtn, "显示 3 秒");
+        int seconds = SyncPrefs.getSecretRevealSeconds(act);
+        Ui.setActionText(revealBtn, seconds == 0 ? "显示原文（永久）" : "显示 " + seconds + " 秒");
     }
 
     private void reveal() {
@@ -233,8 +237,12 @@ final class ClipDetailSheet {
         SecretCopyGate.authorize(act, () -> {
             secretText.setText(it.text);
             h.removeCallbacks(remask);
-            h.postDelayed(remask, REVEAL_MS);
-            Ui.setActionText(revealBtn, "3 秒后自动隐藏…");
+            int seconds = SyncPrefs.getSecretRevealSeconds(act);
+            if (seconds == 0) Ui.setActionText(revealBtn, "隐藏原文");
+            else {
+                h.postDelayed(remask, seconds * 1000L);
+                Ui.setActionText(revealBtn, seconds + " 秒后自动隐藏…");
+            }
         });
     }
 
@@ -245,8 +253,11 @@ final class ClipDetailSheet {
 
         final boolean sec = effectiveSecret();
         if (sec) {
-            revealBtn = ui.actionButton(R.drawable.ic_eye, "显示 3 秒", 0);
-            revealBtn.setOnClickListener(v -> reveal());
+            int seconds = SyncPrefs.getSecretRevealSeconds(act);
+            revealBtn = ui.actionButton(R.drawable.ic_eye, seconds == 0 ? "显示原文（永久）" : "显示 " + seconds + " 秒", 0);
+            revealBtn.setOnClickListener(v -> {
+                if (seconds == 0 && secretText != null && secretText.getText().toString().equals(it.text)) mask(); else reveal();
+            });
             btns.add(revealBtn);
 
             if (it.isSecret() && !SyncPrefs.isUnhiddenSecret(act, it.text)
@@ -263,6 +274,45 @@ final class ClipDetailSheet {
                 });
                 btns.add(notSecret);
             }
+        }
+
+        if (it.isImage()) {
+            LinearLayout ocr = ui.actionButton(R.drawable.ic_search, "识别文字（原位框选）", 0);
+            ocr.setOnClickListener(v -> {
+                File file = SyncEngine.get().cachedImageFile(act, it);
+                if (file == null) Toast.makeText(act, "图片缓存已失效", Toast.LENGTH_SHORT).show();
+                else ImageOcrOverlaySheet.ensureAndRun(act, file);
+            });
+            btns.add(ocr);
+            if (PolaCastBridge.installed(act)) {
+                LinearLayout castImage = ui.actionButton(R.drawable.ic_send, "发送图片到拍立播", 0);
+                castImage.setOnClickListener(v -> {
+                    File file = SyncEngine.get().cachedImageFile(act, it);
+                    if (file != null) PolaCastBridge.sendImage(act, file);
+                });
+                btns.add(castImage);
+            }
+        }
+
+        if (it.isText() && !sec) {
+            LinearLayout bang = ui.actionButton(0, "💥 分词炸开", 0);
+            bang.setOnClickListener(v -> BigBangSheet.show(act, it.text));
+            btns.add(bang);
+            LinearLayout speak = ui.actionButton(0, "🔊 拍立播朗读", 0);
+            speak.setOnClickListener(v -> PolaCastBridge.speak(act, it.text));
+            btns.add(speak);
+        }
+
+        String otp = it.isText() ? OtpExtractor.extract(it.text) : null;
+        String secretValue = it.isText() ? SecretDetector.extractSecretValue(it.text) : null;
+        if (otp != null) {
+            LinearLayout copyOtp = ui.actionButton(R.drawable.ic_copy, "复制验证码", 0);
+            copyOtp.setOnClickListener(v -> { ClipActions.copyPairingSecret(act, otp); flash(copyOtp, "已复制验证码", "复制验证码"); });
+            btns.add(copyOtp);
+        } else if (secretValue != null) {
+            LinearLayout copySecret = ui.actionButton(R.drawable.ic_copy, "仅复制密文", 0);
+            copySecret.setOnClickListener(v -> SecretCopyGate.authorize(act, () -> { ClipActions.copyConcealed(act, secretValue, pin == null ? "" : pin.title); flash(copySecret, "已复制密文", "仅复制密文"); }));
+            btns.add(copySecret);
         }
 
         boolean hasMd = it.isText() && !sec && !it.isLink() && MarkdownStripper.containsMarkdown(it.text);

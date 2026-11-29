@@ -212,6 +212,16 @@ public final class SyncPrefs {
 
     // ------------------------------------------------------------------ secret copy verification & retention
 
+    public static int getSecretRevealSeconds(Context ctx) {
+        int v = prefs(ctx).getInt("secretRevealSeconds", 3);
+        return v == 0 || v == 3 || v == 5 || v == 7 ? v : 3;
+    }
+
+    public static void setSecretRevealSeconds(Context ctx, int v) {
+        if (v != 0 && v != 3 && v != 5 && v != 7) throw new IllegalArgumentException("reveal duration");
+        prefs(ctx).edit().putInt("secretRevealSeconds", v).apply();
+    }
+
     /** 每次验证 — every concealed secret copy asks for biometric / device credential. */
     public static final int SECRET_AUTH_ALWAYS = 0;
     /** 5 分钟内免验证（默认）— one successful verification covers the next 5 minutes. */

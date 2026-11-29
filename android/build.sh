@@ -18,6 +18,18 @@ fi
 OUT="build"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/libs"
 
+# ONNX Runtime is the engine only: model weights are downloaded explicitly in Settings.
+ORT_AAR="$OUT/libs/onnxruntime-android-1.20.0.aar"
+ORT_JAR="$OUT/libs/onnxruntime-android-1.20.0.jar"
+if [ ! -s "$ORT_AAR" ]; then
+  curl -fsSL "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.20.0/onnxruntime-android-1.20.0.aar" -o "$ORT_AAR.part"
+  mv "$ORT_AAR.part" "$ORT_AAR"
+fi
+unzip -p "$ORT_AAR" classes.jar > "$ORT_JAR"
+mkdir -p "$OUT/native/lib/arm64-v8a"
+unzip -p "$ORT_AAR" jni/arm64-v8a/libonnxruntime.so > "$OUT/native/lib/arm64-v8a/libonnxruntime.so"
+unzip -p "$ORT_AAR" jni/arm64-v8a/libonnxruntime4j_jni.so > "$OUT/native/lib/arm64-v8a/libonnxruntime4j_jni.so"
+
 ZXING_JAR="$OUT/libs/zxing-core-3.5.3.jar"
 if [ ! -f "$ZXING_JAR" ]; then
   curl -fsSL "https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar" -o "$ZXING_JAR"
@@ -34,17 +46,18 @@ fi
 
 # 2. Compile Java sources
 javac --release 11 \
-  -classpath "$PLATFORM/android.jar:$ZXING_JAR" \
+  -classpath "$PLATFORM/android.jar:$ZXING_JAR:$ORT_JAR" \
   -d "$OUT/classes" \
   $(find src "$OUT/gen" -name '*.java')
 
 # 3. Dex bytecode (app + ZXing QR decoder)
 "$BUILD_TOOLS/d8" --min-api 26 --lib "$PLATFORM/android.jar" --output "$OUT/dex" \
-  $(find "$OUT/classes" -name '*.class') "$ZXING_JAR"
+  $(find "$OUT/classes" -name '*.class') "$ZXING_JAR" "$ORT_JAR"
 
 # 4. Package, zipalign, sign
 (cd "$OUT/dex" && zip -q -u ../unsigned.apk classes*.dex)
-"$BUILD_TOOLS/zipalign" -f 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
+(cd "$OUT/native" && zip -q -0 ../unsigned.apk lib/arm64-v8a/*.so)
+"$BUILD_TOOLS/zipalign" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 
 # Signing — the keystore ALWAYS lives outside build/ so `clean` can never wipe it:
 #   release : ${POLACLIP_KEYSTORE:-$HOME/.config/polaclip/android-release.jks}
