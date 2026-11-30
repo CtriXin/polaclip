@@ -11,6 +11,7 @@ struct ImageOCROverlaySheet: View {
     @State private var bangText: String?
     @State private var showBang = false
     @State private var notice: String?
+    @ObservedObject private var speaker = SystemSpeechSpeaker.shared
     private var selection: String {
         blocks.filter { selected.contains($0.id) }.map(\.text).joined(separator: "\n")
     }
@@ -19,7 +20,7 @@ struct ImageOCROverlaySheet: View {
         NavigationStack {
             VStack(spacing: 12) {
                 HStack {
-                    Text("轻点文字框，或拖动框选区域").font(.caption).foregroundStyle(.secondary)
+                    Text("轻点或拖动框选 · 复杂排版建议核对").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("全选") { selected = Set(blocks.map(\.id)) }
                     Button("清空") { selected = [] }
@@ -71,18 +72,23 @@ struct ImageOCROverlaySheet: View {
                     VStack(spacing: 12) { actions }
                 }
                 .font(.subheadline.weight(.bold)).padding(16).frame(maxWidth: .infinity).background(PolaTheme.card)
-                .disabled(selected.isEmpty)
             }
+            .onDisappear { SystemSpeechSpeaker.shared.stop() }
             .sheet(isPresented: $showBang) { BigBangSheet(text: bangText ?? "") }
         }
     }
 
     @ViewBuilder private var actions: some View {
         Button("💥 分词炸开") { bangText = selection; showBang = true }
+            .disabled(selected.isEmpty)
         Button("📋 复制选区") {
             PolaClipSyncClient.writePasteboard(text: selection, expiresAfter: 60)
             notice = "已复制选区（仅本机，60 秒后清除）"
         }
-        Button("🔊 拍立播朗读") { PolaCast.speak(selection) { notice = $0 } }
+        .disabled(selected.isEmpty)
+        Button(PolaCast.buttonTitle(isSpeaking: speaker.isSpeaking)) {
+            PolaCast.speak(selection) { notice = $0 }
+        }
+        .disabled(selected.isEmpty && !speaker.isSpeaking)
     }
 }

@@ -42,6 +42,7 @@ struct BigBangSheet: View {
     @State private var painted: Set<Int> = []
     @State private var paintingSelects: Bool?
     @State private var notice: String?
+    @ObservedObject private var speaker = SystemSpeechSpeaker.shared
     private var tokens: [ExplodedToken] { TextTokenizer.explode(text, granularity: granularity) }
     private var selection: String { TextTokenizer.joinSelected(tokens, selectedIDs: selected) }
 
@@ -102,12 +103,16 @@ struct BigBangSheet: View {
                         PolaClipSyncClient.writePasteboard(text: selection, expiresAfter: 60)
                         notice = "已复制选中文字（仅本机，60 秒后清除）"
                     }
+                    .disabled(selection.isEmpty)
                     Spacer()
-                    Button("🔊 拍立播朗读") { PolaCast.speak(selection) { notice = $0 } }
+                    Button(PolaCast.buttonTitle(isSpeaking: speaker.isSpeaking)) {
+                        PolaCast.speak(selection) { notice = $0 }
+                    }
+                    .disabled(selection.isEmpty && !speaker.isSpeaking)
                 }
                 .font(.subheadline.weight(.bold)).padding(18).background(PolaTheme.card)
-                .disabled(selection.isEmpty)
             }
+            .onDisappear { SystemSpeechSpeaker.shared.stop() }
             .onChange(of: granularity) { _, _ in selected = []; painted = []; paintingSelects = nil }
         }
     }
