@@ -1174,8 +1174,8 @@ final class DrawerController {
               !model.recognizingIDs.contains(id) else { return }
         model.recognizingIDs.insert(id)
         toast?("text.viewfinder",
-               asMarkdown ? "正在离线识别为 Markdown…" : "正在离线识别中…",
-               "复杂排版偶有误差，建议核对或用「框选文字」核查")
+               asMarkdown ? "正在识别为 Markdown，稍后将直接复制到剪贴板" : "正在识别中，稍后将会直接复制到剪贴板中",
+               "离线识别中 · 复杂排版偶有误差，建议核对或用「框选文字」核查")
         let completion: @Sendable (Result<String, Error>) -> Void = { [weak self] result in
             MainActor.assumeIsolated {
                 guard let self else { return }
