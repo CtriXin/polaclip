@@ -39,6 +39,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var previewActive = false
     private var bag = Set<AnyCancellable>()
     var onRerunOnboarding: (() -> Void)?
+    var onShowWhatsNew: (() -> Void)?
     var onShortcutChanged: (() -> Void)?
     var onEdgeSettingsChanged: (() -> Void)?
     var onTestShutter: (() -> Void)?
@@ -143,6 +144,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if window == nil {
             let root = SettingsView(settings: .shared, sync: .shared, tabState: tabState, edge: edge,
                                     onRerunOnboarding: { [weak self] in self?.onRerunOnboarding?() },
+                                    onShowWhatsNew: { [weak self] in self?.onShowWhatsNew?() },
                                     onShortcutChanged: { [weak self] in self?.onShortcutChanged?() },
                                     onEdgeChanged: { [weak self] in self?.onEdgeSettingsChanged?() },
                                     onTestShutter: { [weak self] in self?.onTestShutter?() })
@@ -204,6 +206,7 @@ struct SettingsView: View {
     @ObservedObject private var updater = AppUpdater.shared
     let edge: EdgeTriggerController
     var onRerunOnboarding: () -> Void
+    var onShowWhatsNew: () -> Void = {}
     var onShortcutChanged: () -> Void
     var onEdgeChanged: () -> Void
     var onTestShutter: () -> Void = {}
@@ -382,7 +385,7 @@ struct SettingsView: View {
                 } else {
                     switch tabState.selected {
                     case .general:
-                        GeneralTab(settings: settings, onRerunOnboarding: onRerunOnboarding, onShortcutChanged: onShortcutChanged)
+                        GeneralTab(settings: settings, onRerunOnboarding: onRerunOnboarding, onShowWhatsNew: onShowWhatsNew, onShortcutChanged: onShortcutChanged)
                     case .edge:
                         EdgeTriggerTab(settings: settings, edge: edge, onChanged: onEdgeChanged, onTestShutter: onTestShutter)
                     case .sync:
@@ -827,6 +830,7 @@ struct GeneralTab: View {
     @ObservedObject private var store = ClipStore.shared
     @Environment(\.colorScheme) private var scheme
     var onRerunOnboarding: () -> Void
+    var onShowWhatsNew: () -> Void = {}
     var onShortcutChanged: () -> Void
     @State private var copiedVersion = false
     @State private var clearedRecent = false
@@ -901,9 +905,12 @@ struct GeneralTab: View {
                     Text("隐藏后可随时通过暗盒右上角 ⚙ 图标，或在聚焦搜索 / 访达中再次打开 PolaClip 进入设置。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if settings.advancedSettingsMode {
-                    Button("重新运行新手引导…", action: onRerunOnboarding)
+                HStack(spacing: 10) {
+                    Button("重新观看引导教程…", action: onRerunOnboarding)
+                    Button("查看本版更新亮点…", action: onShowWhatsNew)
                 }
+                Text("可随时重温一键快门、原位 OCR 框选炸词与桌面便利贴交互演示。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("快捷键") {
                 LabeledContent {

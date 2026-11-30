@@ -3,13 +3,27 @@ import ApplicationServices
 import Combine
 import SwiftUI
 
-/// First-launch, three-step onboarding: environment check, zipper practice
-/// pad, cross-device pairing.
+/// Navigation state shared between `OnboardingController` and `OnboardingView`
+/// so deep links (e.g. "试一下" from What's New) can jump directly to any step.
+@MainActor
+final class OnboardingNavState: ObservableObject {
+    @Published var step: Int = OnboardingStep.permissions.rawValue
+}
+
+/// First-launch interactive onboarding:
+/// 1. Environment & permissions check (preserved)
+/// 2. Top/edge trigger practice + shutter preview
+/// 3. Hands-on in-place OCR box selection + Big-Bang tokenization playground
+/// 4. Hands-on floating sticky note playground (逐行 | 整段 | 分词 + 逐行即焚)
+/// 5. Cross-device E2EE pairing (preserved)
 @MainActor
 final class OnboardingController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let practice = PracticeModel()
+    private let nav = OnboardingNavState()
     var onFinish: (() -> Void)?
+    var onPreviewShutter: (() -> Void)?
+    var onPinSampleSticky: (() -> Void)?
 
     /// The real edge handle reports here too, so pulling the actual screen
     /// edge during onboarding counts as practice.
@@ -26,16 +40,33 @@ final class OnboardingController: NSObject, NSWindowDelegate {
 
     var isShowing: Bool { window != nil }
 
-    func show(screen: NSScreen? = nil) {
+    func applyScreenCaptureProtection(_ hide: Bool) {
+        window?.sharingType = ScreenCaptureProtection.sharingType(hide: hide)
+    }
+
+    func show(screen: NSScreen? = nil, initialStep: OnboardingStep? = nil) {
+        if let initialStep {
+            nav.step = initialStep.rawValue
+        } else if window == nil {
+            nav.step = OnboardingStep.permissions.rawValue
+        }
         let isNew = window == nil
         if window == nil {
-            let root = OnboardingView(practice: practice, sync: .shared, settings: .shared) { [weak self] in
-                self?.finish()
-            }
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 576),
+            let root = OnboardingView(
+                practice: practice,
+                sync: .shared,
+                settings: .shared,
+                nav: nav,
+                onPreviewShutter: { [weak self] in self?.onPreviewShutter?() },
+                onPinSampleSticky: { [weak self] in self?.onPinSampleSticky?() },
+                onDone: { [weak self] in self?.finish() }
+            )
+            let size = NSRect(x: 0, y: 0, width: 700, height: 616)
+            let w = NSWindow(contentRect: size,
                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             w.titlebarAppearsTransparent = true
             w.title = "欢迎使用 PolaClip"
+            w.sharingType = ScreenCaptureProtection.currentSharingType
             w.contentViewController = NSHostingController(rootView: root.polaTint())
             w.isReleasedWhenClosed = false
             w.delegate = self
@@ -48,12 +79,12 @@ final class OnboardingController: NSObject, NSWindowDelegate {
     }
 
     private func finish() {
-        PolaSettings.shared.onboardingDone = true
+        GuideState.completeOnboarding(settings: .shared)
         window?.close()
     }
 
     func windowWillClose(_ notification: Notification) {
-        PolaSettings.shared.onboardingDone = true
+        GuideState.completeOnboarding(settings: .shared)
         window = nil
         NSApp.setActivationPolicy(.accessory)
         onFinish?()
@@ -68,7 +99,7 @@ final class PracticeModel: ObservableObject {
     @Published var successes = 0
     @Published var lastCancel: String?
     @Published var realEdgeUsed = false
-    let padSize = CGSize(width: 360, height: 250)
+    let padSize = CGSize(width: 360, height: 236)
     private let trigger: EdgeZipperTrigger
 
     // Top-centre practice: the pad's top strip stands in for the menu bar.
@@ -204,30 +235,68 @@ struct OnboardingView: View {
     @ObservedObject var practice: PracticeModel
     @ObservedObject var sync: CrossSync
     @ObservedObject var settings: PolaSettings
+    @ObservedObject var nav: OnboardingNavState
+    var onPreviewShutter: () -> Void = {}
+    var onPinSampleSticky: () -> Void = {}
     var onDone: () -> Void
-    @State private var step = 0
+
+    private let totalSteps = OnboardingStep.allCases.count
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                BrandMark().frame(width: 26, height: 26)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("PolaClip 拍立贴").font(.system(size: 18, weight: .bold, design: .rounded))
-                    Text(settings.placement == .top ? "在屏幕顶部正中唤出你的跨设备拍立得暗盒" : "从屏幕边缘拉开你的跨设备照片栏")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    BrandMark().frame(width: 26, height: 26)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("PolaClip 拍立贴").font(.system(size: 18, weight: .bold, design: .rounded))
+                        Text(settings.placement == .top ? "在屏幕顶部正中唤出你的跨设备拍立得暗盒" : "从屏幕边缘拉开你的跨设备照片栏")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    StepDots(step: nav.step, total: totalSteps) { tapped in
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            nav.step = tapped
+                        }
+                    }
                 }
-                Spacer()
-                StepDots(step: step)
+                HStack(spacing: 6) {
+                    ForEach(OnboardingStep.allCases) { s in
+                        let active = s.rawValue == nav.step
+                        Button {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                nav.step = s.rawValue
+                            }
+                        } label: {
+                            Text("\(s.rawValue + 1). \(s.shortTitle)")
+                                .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                .foregroundStyle(active ? Color.white : .secondary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule().fill(active ? Paper.accent : Color.primary.opacity(0.06))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                }
             }
             .padding(.horizontal, 28)
-            .padding(.top, 34)
-            .padding(.bottom, 14)
+            .padding(.top, 32)
+            .padding(.bottom, 12)
             Divider()
             Group {
-                switch step {
-                case 0: EnvironmentStep(settings: settings)
-                case 1: PracticeStep(practice: practice, settings: settings)
-                default: PairingStep(sync: sync)
+                switch OnboardingStep(rawValue: nav.step) ?? .permissions {
+                case .permissions:
+                    EnvironmentStep(settings: settings)
+                case .triggerAndShutter:
+                    TriggerAndShutterStep(practice: practice, settings: settings, onPreviewShutter: onPreviewShutter)
+                case .ocrBigBang:
+                    OCRBigBangPlaygroundStep()
+                case .floatingSticky:
+                    StickyNotePlaygroundStep(onPinSampleSticky: onPinSampleSticky)
+                case .pairing:
+                    PairingStep(sync: sync)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -235,35 +304,52 @@ struct OnboardingView: View {
             .padding(.vertical, 16)
             Divider()
             HStack {
-                if step > 0 { Button("上一步") { withAnimation { step -= 1 } } }
-                Spacer()
-                Button("跳过") { onDone() }.buttonStyle(.borderless)
-                Button(step == 2 ? "完成" : "下一步") {
-                    if step == 2 { onDone() } else { withAnimation { step += 1 } }
+                if nav.step > 0 {
+                    Button("上一步") {
+                        withAnimation { nav.step -= 1 }
+                    }
                 }
+                Spacer()
+                Button("跳过") { onDone() }
+                    .buttonStyle(.borderless)
+                    .keyboardShortcut(.cancelAction)
+                Button(nav.step == totalSteps - 1 ? "开始使用" : "下一步") {
+                    if nav.step >= totalSteps - 1 {
+                        onDone()
+                    } else {
+                        withAnimation { nav.step += 1 }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Paper.accent)
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 14)
         }
-        .frame(width: 640, height: 576)
+        .frame(width: 700, height: 616)
     }
 }
 
 struct StepDots: View {
     let step: Int
+    var total: Int = OnboardingStep.allCases.count
+    var onSelect: ((Int) -> Void)? = nil
+
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(0..<3, id: \.self) { i in
+            ForEach(0..<total, id: \.self) { i in
                 Capsule().fill(i == step ? Paper.accent : Color.primary.opacity(0.15))
                     .frame(width: i == step ? 18 : 7, height: 7)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onSelect?(i) }
             }
         }
         .animation(.spring(response: 0.3), value: step)
     }
 }
 
-// MARK: Step 1
+// MARK: Step 1 (Preserved)
 
 struct EnvironmentStep: View {
     @ObservedObject var settings: PolaSettings
@@ -368,7 +454,49 @@ struct CheckRow: View {
     }
 }
 
-// MARK: Step 2
+// MARK: Step 2 (Preserved PracticeStep + Shutter Demo Strip)
+
+private struct TriggerAndShutterStep: View {
+    @ObservedObject var practice: PracticeModel
+    @ObservedObject var settings: PolaSettings
+    let onPreviewShutter: () -> Void
+    @State private var shutterPlayedCount = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PracticeStep(practice: practice, settings: settings)
+            Divider()
+            HStack(spacing: 12) {
+                Image(systemName: "camera.aperture")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Paper.accent)
+                    .frame(width: 34, height: 34)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Paper.accent.opacity(0.12)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("一键截图 & 快门拍照动效")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("打开暗盒点击右侧红色快门（或系统截图），即可伴随着真实机械快门声自动入盒。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if shutterPlayedCount > 0 {
+                    Label("已体验", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.green)
+                }
+                Button("试拍示例快门") {
+                    shutterPlayedCount += 1
+                    onPreviewShutter()
+                }
+                .buttonStyle(.bordered)
+                .tint(Paper.accent)
+            }
+            .padding(11)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.04)))
+        }
+    }
+}
 
 struct PracticeStep: View {
     @ObservedObject var practice: PracticeModel
@@ -384,7 +512,7 @@ struct PracticeStep: View {
     private var topBody: some View {
         HStack(alignment: .top, spacing: 20) {
             topPad
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 9) {
                 Text("2 · 顶部正中唤出练习").font(.system(size: 15, weight: .semibold))
                 Text("把鼠标推到屏幕顶部正中，放慢停稳 \(Int(settings.hoverDwellDelay * 1000))ms，拍立得暗盒就会从刘海下方展开。")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -396,7 +524,7 @@ struct PracticeStep: View {
                     Label("成功 \(practice.successes) 次\(practice.realEdgeUsed ? "（含真实屏幕顶部）" : "")", systemImage: "checkmark.seal.fill")
                         .foregroundStyle(.green).font(.system(size: 12, weight: .semibold))
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 Text("也可以直接在真实屏幕顶部正中试一次；侧边模式可在 设置 → 触发区域 切换。").font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -442,7 +570,7 @@ struct PracticeStep: View {
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .foregroundStyle(practice.topState == .triggered ? .green : .secondary)
                 .frame(width: size.width)
-                .offset(y: size.height / 2 + 30)
+                .offset(y: size.height / 2 + 26)
         }
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: practice.topState)
         .frame(width: size.width, height: size.height)
@@ -460,7 +588,7 @@ struct PracticeStep: View {
     private var sideBody: some View {
         HStack(alignment: .top, spacing: 20) {
             pad
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 9) {
                 Text("2 · 拉链手势练习").font(.system(size: 15, weight: .semibold))
                 Text("把鼠标移到左边缘停一下，然后沿边缘慢慢向下拉，像拉开拉链。").font(.system(size: 12)).foregroundStyle(.secondary)
                 StateChip(title: "待命 Armed", on: [.armed, .pulling, .triggered].contains(practice.state))
@@ -473,7 +601,7 @@ struct PracticeStep: View {
                     Label("成功 \(practice.successes) 次\(practice.realEdgeUsed ? "（含真实屏幕边缘）" : "")", systemImage: "checkmark.seal.fill")
                         .foregroundStyle(.green).font(.system(size: 12, weight: .semibold))
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 Text("也可以直接在真实屏幕\(settings.side.title)边缘试拉。").font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -531,13 +659,557 @@ struct StateChip: View {
     }
 }
 
-// MARK: Step 3
+// MARK: Step 3 · Hands-On OCR Box Selection + Big-Bang Playground
+
+private struct GuideTokenFrameKey: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct GuideChipFlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? 280
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowH: CGFloat = 0
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if x > 0 && x + sz.width > maxW {
+                x = 0
+                y += rowH + lineSpacing
+                rowH = 0
+            }
+            rowH = max(rowH, sz.height)
+            x += sz.width + spacing
+        }
+        return CGSize(width: maxW, height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowH: CGFloat = 0
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + sz.width > bounds.maxX {
+                x = bounds.minX
+                y += rowH + lineSpacing
+                rowH = 0
+            }
+            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
+            rowH = max(rowH, sz.height)
+            x += sz.width + spacing
+        }
+    }
+}
+
+private struct OCRBigBangPlaygroundStep: View {
+    @State private var selectionRect: CGRect?
+    @State private var dragStart: CGPoint?
+    @State private var extractedText: String = ""
+    @State private var granularity: TokenGranularity = .word
+    @State private var tokens: [ExplodedToken] = []
+    @State private var selectedIDs: Set<Int> = []
+    @State private var tokenFrames: [Int: CGRect] = [:]
+    @State private var smearSelecting: Bool?
+    @State private var smearedIDs: Set<Int> = []
+    @State private var copiedFeedback: String?
+
+    private let cardSize = CGSize(width: 298, height: 244)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(OnboardingStep.ocrBigBang.fullTitle)
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("在左侧拍立得示例图上拖出一个方框，右侧即刻炸开词块；点击或涂抹词块后点「复制选中词」。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("看演示") {
+                    runDemoSequence()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(Paper.accent)
+            }
+
+            HStack(alignment: .top, spacing: 16) {
+                samplePhotoCard
+                explodedTokensPane
+            }
+            .frame(maxHeight: .infinity)
+
+            HStack(spacing: 10) {
+                if let copiedFeedback {
+                    Label("已复制「\(copiedFeedback)」· 体验闭环完成！", systemImage: "checkmark.seal.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.green)
+                        .lineLimit(1)
+                } else {
+                    Text("提示：示例图完全离线生成，不会污染你的真实剪贴板历史。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private var samplePhotoCard: some View {
+        VStack(spacing: 6) {
+            ZStack(alignment: .topLeading) {
+                // Polaroid warm paper frame
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Paper.light)
+                    .shadow(color: .black.opacity(0.14), radius: 7, y: 3)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    // Inner photo surface with crisp mock text lines
+                    ZStack(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color(red: 0.14, green: 0.15, blue: 0.18), Color(red: 0.21, green: 0.19, blue: 0.22)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+
+                        ForEach(GuideSampleOCRCard.lines) { line in
+                            let r = line.normalizedRect
+                            HStack(spacing: 6) {
+                                Text(line.badge)
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(Paper.accent)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Paper.accent.opacity(0.18)))
+                                Text(line.text)
+                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.95))
+                                    .lineLimit(1)
+                            }
+                            .frame(width: (cardSize.width - 24) * r.width, alignment: .leading)
+                            .offset(
+                                x: (cardSize.width - 24) * r.minX,
+                                y: (cardSize.height - 44) * r.minY
+                            )
+                        }
+
+                        if let rect = selectionRect {
+                            let w = cardSize.width - 24
+                            let h = cardSize.height - 44
+                            let px = CGRect(
+                                x: rect.minX * w,
+                                y: rect.minY * h,
+                                width: rect.width * w,
+                                height: rect.height * h
+                            )
+                            Rectangle()
+                                .fill(Paper.accent.opacity(0.16))
+                                .overlay(
+                                    Rectangle()
+                                        .strokeBorder(Paper.accent, style: StrokeStyle(lineWidth: 1.8, dash: [5, 3]))
+                                )
+                                .frame(width: max(8, px.width), height: max(8, px.height))
+                                .offset(x: px.minX, y: px.minY)
+                        }
+                    }
+                    .frame(width: cardSize.width - 24, height: cardSize.height - 44)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { value in
+                                let w = cardSize.width - 24
+                                let h = cardSize.height - 44
+                                let start = dragStart ?? value.startLocation
+                                dragStart = start
+                                let r = CGRect(
+                                    x: min(start.x, value.location.x) / w,
+                                    y: min(start.y, value.location.y) / h,
+                                    width: abs(value.location.x - start.x) / w,
+                                    height: abs(value.location.y - start.y) / h
+                                ).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                                selectionRect = r
+                            }
+                            .onEnded { _ in
+                                dragStart = nil
+                                if let rect = selectionRect {
+                                    applyOCRSelection(rect)
+                                }
+                            }
+                    )
+                    .padding(.top, 12)
+                    .padding(.horizontal, 12)
+
+                    HStack {
+                        Text(selectionRect == nil ? "↘ 按住拖动框选上方任意文字" : "✓ 已框选，可继续重框")
+                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(Color(red: 0.35, green: 0.32, blue: 0.30))
+                        Spacer()
+                        Text("SAMPLE #01")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(red: 0.55, green: 0.50, blue: 0.46))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 8)
+                }
+            }
+            .frame(width: cardSize.width, height: cardSize.height)
+        }
+    }
+
+    private var explodedTokensPane: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("分词大爆炸", systemImage: "sparkles")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                Picker("", selection: $granularity) {
+                    ForEach(TokenGranularity.allCases) { g in
+                        Text(g.title).tag(g)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 82)
+                .onChange(of: granularity) { _, _ in
+                    rebuildTokens(autoSelectDefault: false)
+                }
+            }
+
+            if tokens.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "text.viewfinder")
+                        .font(.system(size: 26))
+                        .foregroundStyle(Paper.accent.opacity(0.65))
+                    Text("在左侧样图拖框，或点右上角「看演示」")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+            } else {
+                ScrollView {
+                    GuideChipFlowLayout(spacing: 6, lineSpacing: 6) {
+                        ForEach(tokens) { tok in
+                            let picked = selectedIDs.contains(tok.id)
+                            Text(tok.text)
+                                .font(.system(size: 12, weight: picked ? .semibold : .medium, design: .rounded))
+                                .foregroundStyle(picked ? Color.white : Color.primary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(picked ? Paper.accent : Color.primary.opacity(0.08))
+                                )
+                                .background(
+                                    GeometryReader { geo in
+                                        Color.clear.preference(
+                                            key: GuideTokenFrameKey.self,
+                                            value: [tok.id: geo.frame(in: .named("guideTokenCanvas"))]
+                                        )
+                                    }
+                                )
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .coordinateSpace(name: "guideTokenCanvas")
+                .onPreferenceChange(GuideTokenFrameKey.self) { tokenFrames = $0 }
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named("guideTokenCanvas"))
+                        .onChanged { value in
+                            guard let hit = tokenFrames.first(where: { $0.value.contains(value.location) })?.key else { return }
+                            if smearSelecting == nil {
+                                smearSelecting = !selectedIDs.contains(hit)
+                            }
+                            guard !smearedIDs.contains(hit), let mode = smearSelecting else { return }
+                            smearedIDs.insert(hit)
+                            if mode { selectedIDs.insert(hit) } else { selectedIDs.remove(hit) }
+                        }
+                        .onEnded { _ in
+                            smearSelecting = nil
+                            smearedIDs.removeAll()
+                        }
+                )
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+
+                HStack(spacing: 8) {
+                    Text(selectedIDs.isEmpty ? "点击或横向涂抹词块挑选" : "已选 \(selectedIDs.count) 块")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if !selectedIDs.isEmpty {
+                        Button("清空") { selectedIDs.removeAll() }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                    }
+                    Button("复制选中词") {
+                        copyPickedTokens()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .tint(Paper.accent)
+                    .disabled(selectedIDs.isEmpty)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func applyOCRSelection(_ rect: CGRect) {
+        let text = GuideSampleOCRCard.extractText(in: rect)
+        extractedText = text
+        rebuildTokens(autoSelectDefault: false)
+    }
+
+    private func rebuildTokens(autoSelectDefault: Bool) {
+        tokens = TextTokenizer.explode(extractedText, granularity: granularity)
+        selectedIDs.removeAll()
+        if autoSelectDefault {
+            // Highlight the OTP code + coffee name so the user immediately sees smart selection.
+            for tok in tokens where tok.text == "849201" || tok.text == "Oat" || tok.text == "Latte" {
+                selectedIDs.insert(tok.id)
+            }
+            if selectedIDs.isEmpty, let first = tokens.first {
+                selectedIDs.insert(first.id)
+            }
+        }
+    }
+
+    private func runDemoSequence() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+            selectionRect = GuideSampleOCRCard.defaultDemoRect
+        }
+        extractedText = GuideSampleOCRCard.extractText(in: GuideSampleOCRCard.defaultDemoRect)
+        rebuildTokens(autoSelectDefault: true)
+    }
+
+    private func copyPickedTokens() {
+        let joined = TextTokenizer.joinSelected(tokens, selectedIDs: selectedIDs)
+        guard !joined.isEmpty else { return }
+        let pb = AppIdentity.pasteboard
+        pb.clearContents()
+        pb.setString(joined, forType: .string)
+        ClipboardWatcher.ownChangeCount = pb.changeCount
+        SoundEngine.shared.playCopyText()
+        withAnimation { copiedFeedback = joined }
+    }
+}
+
+// MARK: Step 4 · Hands-On Floating Sticky Note Playground
+
+private struct StickyNotePlaygroundStep: View {
+    let onPinSampleSticky: () -> Void
+    @State private var sticky = GuideSampleStickyState()
+    @State private var explodeSelected: Set<Int> = []
+    @State private var poppedRealSticky = false
+
+    private var explodeTokens: [ExplodedToken] {
+        TextTokenizer.explode(sticky.fullParagraph, granularity: .word)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(OnboardingStep.floatingSticky.fullTitle)
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("将常用资料贴在桌面最前；支持随时切换「逐行｜整段｜分词」，逐行模式下点一下即复制并燃毁。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !sticky.burnedIDs.isEmpty {
+                    Button("重置示例") {
+                        withAnimation(.spring(response: 0.25)) { sticky.reset() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
+            // Embedded miniature Polaroid sticky card
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("📌 桌面置顶便利贴 · 试玩台", systemImage: "pin.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Paper.accent)
+                    Spacer()
+                    Picker("", selection: $sticky.mode) {
+                        ForEach(GuideSampleStickyState.Mode.allCases) { m in
+                            Text(m.rawValue).tag(m)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 170)
+                }
+
+                Divider()
+
+                switch sticky.mode {
+                case .lines:
+                    VStack(spacing: 8) {
+                        ForEach(sticky.allLines) { item in
+                            let burned = sticky.burnedIDs.contains(item.id)
+                            HStack(spacing: 10) {
+                                Text(item.label)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(burned ? .secondary : Paper.accent)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(Capsule().fill((burned ? Color.secondary : Paper.accent).opacity(0.14)))
+                                Text(item.value)
+                                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                                    .strikethrough(burned, color: .secondary)
+                                    .foregroundStyle(burned ? .secondary : .primary)
+                                Spacer()
+                                if burned {
+                                    Label("已复制即焚", systemImage: "flame.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.orange)
+                                } else {
+                                    Button("点我复制并即焚") {
+                                        if let copied = sticky.copyAndBurn(lineID: item.id) {
+                                            writeSilentlyToClipboard(copied)
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .tint(Paper.accent)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(burned ? 0.025 : 0.05)))
+                            .opacity(burned ? 0.65 : 1)
+                        }
+                    }
+                    .animation(.spring(response: 0.25, dampingFraction: 0.85), value: sticky.burnedIDs)
+
+                case .paragraph:
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(sticky.fullParagraph)
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.05)))
+                        HStack {
+                            Spacer()
+                            Button("一键复制整段") {
+                                sticky.lastCopied = "整段内容"
+                                writeSilentlyToClipboard(sticky.fullParagraph)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .tint(Paper.accent)
+                        }
+                    }
+
+                case .explode:
+                    VStack(alignment: .leading, spacing: 8) {
+                        ScrollView {
+                            GuideChipFlowLayout(spacing: 6, lineSpacing: 6) {
+                                ForEach(explodeTokens) { tok in
+                                    let picked = explodeSelected.contains(tok.id)
+                                    Button {
+                                        if picked { explodeSelected.remove(tok.id) } else { explodeSelected.insert(tok.id) }
+                                    } label: {
+                                        Text(tok.text)
+                                            .font(.system(size: 12, weight: picked ? .semibold : .medium, design: .rounded))
+                                            .foregroundStyle(picked ? Color.white : Color.primary)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4.5)
+                                            .background(RoundedRectangle(cornerRadius: 7).fill(picked ? Paper.accent : Color.primary.opacity(0.08)))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(height: 112)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.04)))
+
+                        HStack {
+                            Text("点选任意词块即可快速拼词复制")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("复制选中词") {
+                                let text = TextTokenizer.joinSelected(explodeTokens, selectedIDs: explodeSelected)
+                                guard !text.isEmpty else { return }
+                                sticky.lastCopied = text
+                                writeSilentlyToClipboard(text)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .tint(Paper.accent)
+                            .disabled(explodeSelected.isEmpty)
+                        }
+                    }
+                }
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.primary.opacity(0.035))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Paper.accent.opacity(0.28), lineWidth: 1)
+                    )
+            )
+
+            Spacer(minLength: 0)
+
+            HStack {
+                if let last = sticky.lastCopied {
+                    Label("已复制：\(last)\(sticky.isAllBurned ? "（本张全部焚毁 ✓）" : "")", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.green)
+                        .lineLimit(1)
+                } else {
+                    Text("提示：也可在暗盒里把卡片拖入下方虚线框贴成桌面置顶便利贴。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(poppedRealSticky ? "已弹出桌面便利贴 ✓" : "弹出一张真实悬浮便利贴试玩") {
+                    poppedRealSticky = true
+                    onPinSampleSticky()
+                }
+                .buttonStyle(.bordered)
+                .tint(Paper.accent)
+            }
+        }
+    }
+
+    private func writeSilentlyToClipboard(_ text: String) {
+        let pb = AppIdentity.pasteboard
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        ClipboardWatcher.ownChangeCount = pb.changeCount
+        SoundEngine.shared.playCopyText()
+    }
+}
+
+// MARK: Step 5 (Preserved PairingStep)
 
 struct PairingStep: View {
     @ObservedObject var sync: CrossSync
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("3 · 跨设备扫码配对").font(.system(size: 15, weight: .semibold))
+            Text(OnboardingStep.pairing.fullTitle).font(.system(size: 15, weight: .semibold))
             Text("在设置 → 跨设备同步里一键创建 E2EE 同步组（默认内置公共中继，同 Wi-Fi 自动局域网 Hub 直连），点「添加新设备」核对 6 位校验码即可绑定多台设备。")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
             PairingCard(sync: sync)

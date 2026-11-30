@@ -29,6 +29,41 @@ struct ReleaseNoteEntry: Codable, Equatable, Identifiable {
     let fixes: [String]
 
     var id: String { "\(version)-\(build)" }
+
+    init(version: String, build: Int, date: String, features: [String], improvements: [String], fixes: [String]) {
+        self.version = version
+        self.build = build
+        self.date = date
+        self.features = features
+        self.improvements = improvements
+        self.fixes = fixes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, build, date, features, improvements, fixes, notes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(String.self, forKey: .version)
+        build = try c.decode(Int.self, forKey: .build)
+        date = try c.decodeIfPresent(String.self, forKey: .date) ?? ""
+        let decodedFeatures = try c.decodeIfPresent([String].self, forKey: .features) ?? []
+        let decodedNotes = try c.decodeIfPresent([String].self, forKey: .notes) ?? []
+        features = decodedFeatures.isEmpty ? decodedNotes : decodedFeatures
+        improvements = try c.decodeIfPresent([String].self, forKey: .improvements) ?? []
+        fixes = try c.decodeIfPresent([String].self, forKey: .fixes) ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(build, forKey: .build)
+        try c.encode(date, forKey: .date)
+        try c.encode(features, forKey: .features)
+        try c.encode(improvements, forKey: .improvements)
+        try c.encode(fixes, forKey: .fixes)
+    }
 }
 
 struct UpdateInfo: Equatable {

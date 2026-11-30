@@ -1,0 +1,169 @@
+import AppKit
+import SwiftUI
+
+/// Lightweight single-page "What's New" card shown once when existing users
+/// upgrade to a new build, or on demand from Settings / Menu Bar.
+@MainActor
+final class WhatsNewGuideController: NSObject, NSWindowDelegate {
+    private var window: NSWindow?
+    var onTryStep: ((OnboardingStep) -> Void)?
+
+    var isShowing: Bool { window != nil }
+
+    func applyScreenCaptureProtection(_ hide: Bool) {
+        window?.sharingType = ScreenCaptureProtection.sharingType(hide: hide)
+    }
+
+    func show(screen: NSScreen? = nil) {
+        let isNew = window == nil
+        let build = GuideCatalog.effectiveBuildNumber()
+        let root = WhatsNewGuideView(
+            version: AppIdentity.version == "dev" ? "1.0.0" : AppIdentity.version,
+            build: build,
+            highlights: GuideCatalog.highlights,
+            onTry: { [weak self] step in
+                GuideState.markWhatsNewSeen(settings: .shared, currentBuild: build)
+                self?.close()
+                self?.onTryStep?(step)
+            },
+            onDismiss: { [weak self] in
+                GuideState.markWhatsNewSeen(settings: .shared, currentBuild: build)
+                self?.close()
+            }
+        )
+        .polaTint()
+
+        let size = NSSize(width: 486, height: 396)
+        if let w = window {
+            w.contentViewController = NSHostingController(rootView: root)
+            w.setContentSize(size)
+            WindowPlacement.present(w, on: screen, isNew: false)
+        } else {
+            let w = NSWindow(
+                contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.titled, .closable, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
+            w.titlebarAppearsTransparent = true
+            w.title = "PolaClip 本次更新亮点"
+            w.isMovableByWindowBackground = true
+            w.isReleasedWhenClosed = false
+            w.sharingType = ScreenCaptureProtection.currentSharingType
+            w.delegate = self
+            let hc = NSHostingController(rootView: root)
+            hc.sizingOptions = []
+            w.contentViewController = hc
+            w.minSize = size
+            w.maxSize = size
+            w.setContentSize(size)
+            window = w
+            WindowPlacement.present(w, on: screen, isNew: isNew)
+        }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func close() {
+        window?.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        GuideState.markWhatsNewSeen(settings: .shared)
+        window = nil
+        NSApp.setActivationPolicy(.accessory)
+    }
+}
+
+private struct WhatsNewGuideView: View {
+    let version: String
+    let build: Int
+    let highlights: [GuideHighlight]
+    let onTry: (OnboardingStep) -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                BrandMark().frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("本次更新亮点")
+                            .font(.system(size: 17, weight: .bold, design: .rounded))
+                        Text("v\(version) · Build \(build)")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Paper.accent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Paper.accent.opacity(0.12)))
+                    }
+                    Text("已为你准备好 3 项核心体验，点击「试一下」可直接上手体验。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 32)
+            .padding(.bottom, 16)
+
+            Divider()
+
+            VStack(spacing: 10) {
+                ForEach(highlights) { item in
+                    HStack(alignment: .center, spacing: 12) {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Paper.accent)
+                            .frame(width: 34, height: 34)
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Paper.accent.opacity(0.12)))
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            Text(item.detail)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        if let actionTitle = item.tryActionTitle, let step = item.targetStep {
+                            Button(actionTitle) {
+                                onTry(step)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(Paper.accent)
+                        }
+                    }
+                    .padding(11)
+                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.04)))
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+
+            Spacer(minLength: 0)
+            Divider()
+
+            HStack {
+                Text("可随时在 设置 → 通用 中重看完整引导")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("跳过", action: onDismiss)
+                    .buttonStyle(.borderless)
+                    .keyboardShortcut(.cancelAction)
+                Button("知道了", action: onDismiss)
+                    .buttonStyle(.borderedProminent)
+                    .tint(Paper.accent)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
+        }
+        .frame(width: 486, height: 396)
+    }
+}
