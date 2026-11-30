@@ -280,4 +280,26 @@ final class Wave5GuideTests: XCTestCase {
         XCTAssertEqual(PolaCastQuickAction.compactButtonLabel(installed: false, isSpeaking: false).title, "系统朗读")
         XCTAssertEqual(PolaCastQuickAction.compactButtonLabel(installed: false, isSpeaking: true).title, "停止朗读")
     }
+
+    func testPrepareImageForOCRUpscalesSmallAndPreservesLarge() throws {
+        func makeImage(w: Int, h: Int) throws -> CGImage {
+            let ctx = try XCTUnwrap(CGContext(
+                data: nil, width: w, height: h,
+                bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            return try XCTUnwrap(ctx.makeImage())
+        }
+
+        let small = try makeImage(w: 640, h: 320)
+        let upscaled = ImageOCR.prepareImageForOCR(small)
+        XCTAssertEqual(upscaled.width, 1280)
+        XCTAssertEqual(upscaled.height, 640)
+
+        let large = try makeImage(w: 1800, h: 900)
+        let kept = ImageOCR.prepareImageForOCR(large)
+        XCTAssertEqual(kept.width, 1800)
+        XCTAssertEqual(kept.height, 900)
+    }
 }

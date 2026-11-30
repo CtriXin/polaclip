@@ -106,7 +106,39 @@ enum ImageOCR {
         }
     }
 
-    /// Loads the image at full native pixel resolution (no downsampling) while respecting EXIF orientation.
+    /// Minimum longest edge (px) before running a 2x high-quality in-memory upscale for Vision OCR.
+    /// Small 1x screenshots benefit substantially in CJK/Latin recall while normalized 0...1 boxes stay identical.
+    static let upscaleThresholdPixels = 1600
+
+    /// Upsacles small images (< 1600px on the longest edge) by 2x using CoreGraphics `.high` interpolation.
+    /// Returns the original `CGImage` unchanged when already large enough.
+    static func prepareImageForOCR(_ cgImage: CGImage) -> CGImage {
+        let w = cgImage.width
+        let h = cgImage.height
+        guard w > 0, h > 0, max(w, h) < upscaleThresholdPixels else {
+            return cgImage
+        }
+        let targetW = w * 2
+        let targetH = h * 2
+        let colorSpace = cgImage.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: targetW,
+            height: targetH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return cgImage
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+        return ctx.makeImage() ?? cgImage
+    }
+
+    /// Loads the image at full native pixel resolution (no downsampling) while respecting EXIF orientation,
+    /// applying an in-memory 2x `.high` upscale for small (<1600px) screenshots.
     private static func makeImageHandler(url: URL) -> VNImageRequestHandler {
         let opts: [CFString: Any] = [kCGImageSourceShouldCache: false]
         if let src = CGImageSourceCreateWithURL(url as CFURL, opts as CFDictionary),
@@ -114,7 +146,8 @@ enum ImageOCR {
             let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
             let rawOrient = (props?[kCGImagePropertyOrientation] as? UInt32) ?? 1
             let orientation = CGImagePropertyOrientation(rawValue: rawOrient) ?? .up
-            return VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
+            let prepared = prepareImageForOCR(cgImage)
+            return VNImageRequestHandler(cgImage: prepared, orientation: orientation, options: [:])
         }
         return VNImageRequestHandler(url: url, options: [:])
     }
