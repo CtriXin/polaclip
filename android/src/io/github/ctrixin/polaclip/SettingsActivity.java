@@ -1157,6 +1157,14 @@ public final class SettingsActivity extends Activity {
         aboutMeta.setPadding(0, ui.dp(6), 0, ui.dp(10));
         aboutCard.addView(aboutMeta);
 
+        LinearLayout replayGuide = ui.actionButton(R.drawable.ic_aperture, "重新观看引导教程", 0);
+        replayGuide.setOnClickListener(v -> OnboardingGuideSheet.show(this, 0));
+        aboutCard.addView(replayGuide, ui.fullWidth(8));
+
+        LinearLayout showHighlights = ui.actionButton(R.drawable.ic_refresh, "查看本版更新亮点", 0);
+        showHighlights.setOnClickListener(v -> WhatsNewSheet.show(this));
+        aboutCard.addView(showHighlights, ui.fullWidth(8));
+
         LinearLayout updateRow = ui.actionButton(R.drawable.ic_refresh, "检查更新", 0);
         updateRow.setOnClickListener(v -> {
             if (AppUpdater.get().hasUpdate()) AppUpdater.get().show(this, false);

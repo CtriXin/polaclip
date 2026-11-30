@@ -27,6 +27,25 @@ public final class SyncPrefs {
 
     public static boolean isEnabled(Context ctx) { return prefs(ctx).getBoolean("enabled", false); }
 
+    // Guide state is deliberately additive and lives beside the existing sync preferences.
+    public static boolean isOnboardingDone(Context ctx) { return prefs(ctx).getBoolean("onboarding_done", false); }
+    public static void setOnboardingDone(Context ctx, boolean value) {
+        prefs(ctx).edit().putBoolean("onboarding_done", value).apply();
+    }
+    public static int getLastSeenGuideBuild(Context ctx) {
+        return prefs(ctx).getInt("last_seen_guide_build", 0);
+    }
+    public static void setLastSeenGuideBuild(Context ctx, int build) {
+        prefs(ctx).edit().putInt("last_seen_guide_build", Math.max(0, build)).apply();
+    }
+
+    /** Existing preference evidence used to avoid showing first-launch onboarding to upgraded users. */
+    public static boolean hasLegacyInstallEvidence(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p.contains("enabled") || p.contains("relay_url") || p.contains("device_name")
+                || p.contains("device_id") || p.contains("target_id") || p.contains("target_name");
+    }
+
     public static void setEnabled(Context ctx, boolean v) {
         SharedPreferences.Editor e = prefs(ctx).edit().putBoolean("enabled", v);
         if (v) e.putString("revoked_note", "");

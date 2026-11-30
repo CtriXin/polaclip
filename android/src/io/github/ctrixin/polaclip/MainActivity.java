@@ -134,6 +134,7 @@ public final class MainActivity extends Activity {
         ui.applySystemBars(this);
         requestNotifIfNeeded();
         if (SyncPrefs.isEnabled(this)) ClipSyncService.startOrStop(this);
+        h.postDelayed(this::maybeShowGuide, 180);
     }
 
     @Override
@@ -246,6 +247,18 @@ public final class MainActivity extends Activity {
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 100);
         }
+    }
+
+    private void maybeShowGuide() {
+        if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
+        PinboardStore store = SyncEngine.get().store();
+        boolean legacyEvidence = SyncPrefs.hasLegacyInstallEvidence(this)
+                || SyncPrefs.isPaired(this) || !store.history().isEmpty() || store.pinCount() > 0
+                || store.groups().size() > 2;
+        GuidePolicy.GuideLaunchAction action = GuidePolicy.launch(
+                new GuideStateStore(this), legacyEvidence, GuidePolicy.CURRENT_GUIDE_BUILD);
+        if (action == GuidePolicy.GuideLaunchAction.ONBOARDING) OnboardingGuideSheet.show(this, 0);
+        else if (action == GuidePolicy.GuideLaunchAction.WHATS_NEW) WhatsNewSheet.show(this);
     }
 
     // ------------------------------------------------------------------ root layout
