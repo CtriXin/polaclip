@@ -39,6 +39,10 @@ struct QRPairingView: View {
     @State private var showUnpairConfirm = false
     @State private var copiedVersion = false
     @State private var photoPermissionHint: String?
+    @State private var showOnboardingGuide = false
+    @State private var showWhatsNewGuide = false
+    @State private var guideDemoStep = 0
+    private let guideState = GuideState()
 
     @AppStorage(PolaClipSyncClient.syncSecretsKey, store: PolaClipSharedStore.defaults) private var syncSecrets = false
     @AppStorage(PolaClipSyncClient.stripMarkdownKey, store: PolaClipSharedStore.defaults) private var stripMarkdown = true
@@ -91,6 +95,7 @@ struct QRPairingView: View {
                             deviceIdentityCard
                             relayCard
                             if !pinboard.isLocked { PinboardVaultCard(store: pinboard) }
+                            guideCard
                             aboutCard
                             if sync.isPaired { disconnectCard }
                         }
@@ -122,6 +127,40 @@ struct QRPairingView: View {
             }
         }) {
             scannerSheet
+        }
+        .sheet(isPresented: $showOnboardingGuide) {
+            OnboardingGuideView(
+                initialStep: guideDemoStep,
+                onComplete: {
+                    guideState.finishOnboarding()
+                    showOnboardingGuide = false
+                },
+                onOpenPairing: {
+                    guideState.finishOnboarding()
+                    showOnboardingGuide = false
+                    tab = .pairing
+                }
+            )
+            .environmentObject(sync)
+            .environmentObject(pinboard)
+            .environmentObject(pinAccess)
+            .environmentObject(pinSync)
+        }
+        .sheet(isPresented: $showWhatsNewGuide) {
+            WhatsNewSheet(
+                onTry: { selectedStep in
+                    guideState.dismissWhatsNew()
+                    guideDemoStep = selectedStep
+                    showWhatsNewGuide = false
+                    DispatchQueue.main.async {
+                        showOnboardingGuide = true
+                    }
+                },
+                onDismiss: {
+                    guideState.dismissWhatsNew()
+                    showWhatsNewGuide = false
+                }
+            )
         }
         .pairingConfirmation($pending, sync: sync) { ok, target in
             if ok { status = "正在与 \(target) 配对，请在电脑上输入本机显示的校验码" } else { status = "已取消，未更改配对"; scanGeneration += 1 }
@@ -702,6 +741,49 @@ struct QRPairingView: View {
         .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+    }
+
+    private var guideCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label("引导教程与本版更新", systemImage: "sparkles.rectangle.stack")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(PolaTheme.ink)
+
+            Button {
+                guideDemoStep = 0
+                showOnboardingGuide = true
+            } label: {
+                Label("重新观看引导教程", systemImage: "play.circle")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(SettingsGuideRowButtonStyle())
+
+            Button {
+                showWhatsNewGuide = true
+            } label: {
+                Label("查看本版更新亮点", systemImage: "sparkles")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(SettingsGuideRowButtonStyle())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+    }
+
+    private struct SettingsGuideRowButtonStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(PolaTheme.ink.opacity(configuration.isPressed ? 0.55 : 0.9))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 10)
+                .background(PolaTheme.paper.opacity(configuration.isPressed ? 0.65 : 1),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(PolaTheme.hairline, lineWidth: 0.8))
+        }
     }
 
     // MARK: - Tab 3: Advanced & Device

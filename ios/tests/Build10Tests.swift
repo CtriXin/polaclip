@@ -91,6 +91,50 @@ struct Build10Tests {
         s.eq(fitted, CGRect(x: 0, y: 75, width: 300, height: 150), "horizontal letterbox")
         s.check(abs(ImageOCR.displayRect(CGRect(x: 0.1, y: 0.7, width: 0.5, height: 0.2), in: fitted).minY - 90) < 0.0001, "Vision bottom-left flipped")
         s.eq(ImageOCR.fittedRect(image: .zero, container: CGSize(width: 300, height: 300)), .zero, "empty image geometry")
+
+        let guideSuiteName = "GuideStateTests.\(UUID().uuidString)"
+        let guideDefaults = UserDefaults(suiteName: guideSuiteName)!
+        defer { guideDefaults.removePersistentDomain(forName: guideSuiteName) }
+        let guide = GuideState(defaults: guideDefaults, currentBuild: 11)
+        s.eq(guide.presentation(), .onboarding, "fresh install presents onboarding")
+        guide.finishOnboarding()
+        s.check(guide.onboardingDone, "finishing onboarding persists completion")
+        s.eq(guide.lastSeenGuideBuild, 11, "finishing onboarding marks current build")
+        s.eq(guide.presentation(), .none, "completed fresh install does not stack What's New")
+
+        let legacySuiteName = "GuideStateLegacyTests.\(UUID().uuidString)"
+        let legacyDefaults = UserDefaults(suiteName: legacySuiteName)!
+        defer { legacyDefaults.removePersistentDomain(forName: legacySuiteName) }
+        let legacy = GuideState(defaults: legacyDefaults, currentBuild: 11)
+        s.eq(
+            legacy.presentation(for: GuideLegacyUsage(hasClips: true, previousBuild: 10)),
+            .whatsNew,
+            "Build 10 user with existing clips gets What's New"
+        )
+        s.check(legacy.onboardingDone, "legacy upgrade is auto-marked onboarding complete")
+        legacy.dismissWhatsNew()
+        s.eq(legacy.presentation(), .none, "dismissing What's New is silent on repeat launch")
+
+        let upgradeSuiteName = "GuideStateUpgradeTests.\(UUID().uuidString)"
+        let upgradeDefaults = UserDefaults(suiteName: upgradeSuiteName)!
+        defer { upgradeDefaults.removePersistentDomain(forName: upgradeSuiteName) }
+        upgradeDefaults.set(true, forKey: GuideState.onboardingDoneKey)
+        upgradeDefaults.set(10, forKey: GuideState.lastSeenGuideBuildKey)
+        let upgrade = GuideState(defaults: upgradeDefaults, currentBuild: 11)
+        s.eq(upgrade.presentation(), .whatsNew, "normal upgrade shows What's New once")
+        upgrade.dismissWhatsNew()
+        s.eq(upgrade.presentation(), .none, "normal upgrade stays silent after dismissal")
+
+        let replay = GuideState(defaults: upgradeDefaults, currentBuild: 11)
+        s.eq(replay.presentation(), .none, "manual replay keeps launch state silent")
+        s.eq(GuideOCRSelection.selectedText(in: CGRect(x: 10, y: 10, width: 120, height: 60)), GuideDemoContent.ocrText as String?,
+             "sample OCR region returns local bilingual sample")
+        s.eq(GuideOCRSelection.selectedText(in: CGRect(x: 0, y: 0, width: 4, height: 4)), nil,
+             "tiny OCR region is ignored")
+        let guideTokens = TextTokenizer.explode(GuideDemoContent.ocrText)
+        s.check(guideTokens.contains(where: { $0.text == "849201" }), "guide OCR sample exposes OTP token")
+        s.eq(TextTokenizer.joinSelected(guideTokens, selectedIDs: Set(guideTokens.map(\.id))),
+             GuideDemoContent.ocrText, "guide OCR sample round-trips through tokenizer")
         return s
     }
 }

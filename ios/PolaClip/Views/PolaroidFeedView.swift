@@ -92,6 +92,11 @@ struct PolaroidFeedView: View {
     @State private var selectedClip: PolaClipSyncClient.Clip?
     @State private var pendingQuickPair: PendingPairing?
     @State private var showPairingSheet = false
+    @State private var showOnboardingGuide = false
+    @State private var showWhatsNewGuide = false
+    @State private var guideDemoStep = 0
+    @State private var guideEvaluated = false
+    private let guideState = GuideState()
     @State private var showTempSessionSheet = false
     @State private var dismissedKeys: Set<String> = []
     @State private var lastDismissedKey: String?
@@ -358,6 +363,41 @@ struct PolaroidFeedView: View {
                 TempSessionSheet()
                     .environmentObject(tempSession)
             }
+            .sheet(isPresented: $showOnboardingGuide) {
+                OnboardingGuideView(
+                    initialStep: guideDemoStep,
+                    onComplete: {
+                        guideState.finishOnboarding()
+                        showOnboardingGuide = false
+                    },
+                    onOpenPairing: {
+                        guideState.finishOnboarding()
+                        showOnboardingGuide = false
+                        DispatchQueue.main.async {
+                            openSettings(.pairing)
+                        }
+                    }
+                )
+                .environmentObject(sync)
+                .environmentObject(pinboard)
+                .environmentObject(pinAccess)
+            }
+            .sheet(isPresented: $showWhatsNewGuide) {
+                WhatsNewSheet(
+                    onTry: { selectedStep in
+                        guideState.dismissWhatsNew()
+                        guideDemoStep = selectedStep
+                        showWhatsNewGuide = false
+                        DispatchQueue.main.async {
+                            showOnboardingGuide = true
+                        }
+                    },
+                    onDismiss: {
+                        guideState.dismissWhatsNew()
+                        showWhatsNewGuide = false
+                    }
+                )
+            }
             .sheet(item: $selectedClip, onDismiss: {
                 // The 备注名 prompt can only be presented once the detail sheet is gone.
                 if let clip = pinAfterDetail {
@@ -395,6 +435,7 @@ struct PolaroidFeedView: View {
                 sync.importShareOutbox()
                 _ = sync.pruneExpiredImages()
                 pip.update(snapshot: currentPiPSnapshot())
+                evaluateGuideIfNeeded()
                 #if DEBUG
                 let args = ProcessInfo.processInfo.arguments
                 if args.contains("-polaclip-settings-privacy") { openSettings(.privacy) }
@@ -1956,6 +1997,25 @@ struct PolaroidFeedView: View {
     private func openSettings(_ tab: QRPairingView.Tab) {
         settingsTab = tab
         showPairingSheet = true
+    }
+
+    private func evaluateGuideIfNeeded() {
+        guard !guideEvaluated else { return }
+        guideEvaluated = true
+        let usage = GuideLegacyUsage(
+            hasClips: !sync.clips.isEmpty,
+            isPaired: sync.isPaired,
+            hasPinboardItems: !pinboard.isEmpty
+        )
+        switch guideState.presentation(for: usage) {
+        case .onboarding:
+            guideDemoStep = 0
+            showOnboardingGuide = true
+        case .whatsNew:
+            showWhatsNewGuide = true
+        case .none:
+            break
+        }
     }
 
     /// Detected secrets default to 密钥, everything else to 常用.

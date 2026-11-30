@@ -33,6 +33,7 @@ swiftc -swift-version 5 -warnings-as-errors -O -o "$OUT/shared-logic-tests" \
   ../PolaClipShare/SharePayloadValidation.swift \
   ../PolaClip/TempSessionCore.swift \
   ../PolaClip/TextTokenizer.swift ../PolaClip/SecretRevealDuration.swift ../PolaClip/ImageOCR.swift \
+  ../PolaClip/GuideState.swift \
   TestSupport.swift TestHTTPServer.swift V3PairWindow.swift V3TestOwner.swift \
   V3VectorsTests.swift Build10Tests.swift SharedLogicTests.swift PinboardTests.swift PinSyncVectorsTests.swift Track3Tests.swift V3RelayInteropTests.swift main.swift
 
