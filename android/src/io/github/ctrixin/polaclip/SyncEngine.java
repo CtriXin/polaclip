@@ -7,18 +7,21 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
-import java.util.Set;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.LongConsumer;
 
 /**
  * Android adapter around the pure-Java Protocol v3 engine {@link V3Sync}: clipboard writes (Markdown auto-strip,
@@ -84,11 +87,13 @@ public final class SyncEngine {
     public interface MessageCallback { void onMessage(boolean ok, String message); }
 
     private static final SyncEngine INSTANCE = new SyncEngine();
+    private static final long CACHE_SWEEP_INTERVAL_MS = 15L * 60 * 1000;
     public static SyncEngine get() { return INSTANCE; }
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newCachedThreadPool();
     private final ExecutorService pinIo = Executors.newSingleThreadExecutor();
+    private final ExecutorService cacheIo = Executors.newSingleThreadExecutor();
     /** Echo-only de-duplication (A -> B -> A is re-sent) + the never-sync skip list for copied pairing codes. */
     private final EchoGuard echo = new EchoGuard();
     private final List<Listener> listeners = new ArrayList<>();
@@ -105,6 +110,7 @@ public final class SyncEngine {
     });
     private Context appCtx;
     private volatile ImageCache imageCache;
+    private long lastCacheSweep = -1;
     private volatile LastOtp lastOtp = null;
     private volatile V3Sync sync;
     private volatile int pinQuarantineCount;
@@ -137,10 +143,11 @@ public final class SyncEngine {
             // Ciphertext on disk + missing Keystore alias must LOCK, never silently re-key (getOrCreate would
             // mint a fresh key whose first save overwrites the still-good vault).
             boolean sealedOnDisk = isSealedFile(historyFile) || isSealedFile(vaultFile) || isSealedFile(legacyFile);
+            imageCache(appCtx);
             store = new PinboardStore(historyFile, vaultFile, legacyFile,
                     KeystoreKeys.boxGuarded(KeystoreKeys.ALIAS_STORE, sealedOnDisk));
-            imageCache(appCtx);
-            store.setImageCacheClearer(() -> clearImageCache(appCtx));
+            store.setImageCacheClearer(() -> clearImageCache(appCtx),
+                    () -> CacheHealthManager.clearAllTemporaryCaches(Collections.singletonList(imageCache(appCtx).dir())));
             if (store.isLocked()) logDiag("pinboard locked: " + store.getLockReason());
             if (store.applyRetention(SyncPrefs.getRetentionPolicy(appCtx), appVersionName(appCtx))) {
                 logDiag("retention policy wiped local store");
@@ -313,10 +320,9 @@ public final class SyncEngine {
             String hash = computeHash("image", raw);
             if (!echo.acceptInbound(hash, now)) return;
             Context c = appCtx;
-            cacheImageBytes(c, hash, mime, raw);
             ClipItem item = new ClipItem("image", ClipItem.imagePlaceholder(raw.length), s.name, s.id,
                     s.platform == null ? "" : s.platform, hash, now, 0, raw.length);
-            if (!addRemoteLive(item, now)) return;
+            if (!recordReceivedImage(c, item, mime, raw)) return;
             if (c != null && SyncPrefs.isRemoteOverwrite(c)) fetchImage(c, item, uri -> { if (uri != null) writeClipboardImage(c, uri); });
         }
 
@@ -935,11 +941,13 @@ public final class SyncEngine {
             addHistory(new ClipItem("text", text, dev, devId, "android", computeHash("text", text.getBytes(StandardCharsets.UTF_8)), now, 0, 0));
         } else if ("image".equals(kind) && img != null) {
             String hash = computeHash("image", img);
-            try {
-                String k = hashKey(hash);
-                if (k != null) imageCache(ctx).put("local-" + k + ext(mime), img);
-            } catch (Exception ignored) {}
-            addHistory(new ClipItem("image", ClipItem.imagePlaceholder(img.length), dev, devId, "android", hash, now, 0, img.length));
+            synchronized (store()) {
+                try {
+                    String k = hashKey(hash);
+                    if (k != null) putCachedImage(ctx, "local-" + k + ext(mime), img);
+                } catch (Exception ignored) {}
+                addHistory(new ClipItem("image", ClipItem.imagePlaceholder(img.length), dev, devId, "android", hash, now, 0, img.length));
+            }
         }
     }
 
@@ -959,12 +967,27 @@ public final class SyncEngine {
         return mime != null && (mime.contains("jpeg") || mime.contains("jpg")) ? ".jpg" : ".png";
     }
 
-    private void cacheImageBytes(Context ctx, String hash, String mime, byte[] img) {
-        if (ctx == null || img == null) return;
-        try {
-            String k = hashKey(hash);
-            if (k != null) imageCache(ctx).put("img-" + k + ext(mime), img);
-        } catch (Exception ignored) {}
+    private boolean recordReceivedImage(Context ctx, ClipItem item, String mime, byte[] img) {
+        PinboardStore st = store;
+        if (st == null) return false;
+        synchronized (st) {
+            try {
+                String key = hashKey(item.hash);
+                if (ctx != null && key != null) putCachedImage(ctx, "img-" + key + ext(mime), img);
+            } catch (Exception ignored) {}
+            return addRemoteLive(item, item.timeMs);
+        }
+    }
+
+    private void putCachedImage(Context ctx, String filename, byte[] img) throws java.io.IOException {
+        ImageCache cache = imageCache(ctx);
+        PinboardStore st = store();
+        if (st.isLocked()) {
+            // A locked vault cannot tell us which existing images belong to pins.
+            cache.put(filename, img, null);
+        } else {
+            cache.put(filename, img, imagePaths(cache.dir(), st.pinnedImages()));
+        }
     }
 
     private ImageCache imageCache(Context ctx) {
@@ -972,7 +995,8 @@ public final class SyncEngine {
         if (c == null) {
             synchronized (this) {
                 if (imageCache == null) {
-                    imageCache = new ImageCache(new File(ctx.getApplicationContext().getFilesDir(), "img_cache"), 24, 30L * 1024 * 1024);
+                    imageCache = new ImageCache(new File(ctx.getApplicationContext().getFilesDir(),
+                            CacheHealthManager.IMAGE_DIR), 24, CacheHealthManager.MAX_BYTES);
                 }
                 c = imageCache;
             }
@@ -981,7 +1005,103 @@ public final class SyncEngine {
     }
 
     public void clearImageCache(Context ctx) {
-        try { imageCache(ctx).clear(); } catch (Exception ignored) {}
+        ImageCache cache = imageCache(ctx);
+        PinboardStore st = store();
+        synchronized (st) {
+            if (st.isLocked()) return;
+            CacheHealthManager.clearAllTemporaryCaches(Collections.singletonList(cache.dir()),
+                    imagePaths(cache.dir(), st.pinnedImages()));
+        }
+    }
+
+    synchronized void scheduleCacheCleanup(Context context, boolean applyNewRetention) {
+        long elapsed = SystemClock.elapsedRealtime();
+        if (!applyNewRetention && lastCacheSweep >= 0 && elapsed - lastCacheSweep < CACHE_SWEEP_INTERVAL_MS) return;
+        lastCacheSweep = elapsed;
+        Context app = context.getApplicationContext();
+        cacheIo.execute(() -> maintainTemporaryCache(app, false));
+    }
+
+    void clearTemporaryCaches(Context context, MessageCallback callback) {
+        Context app = context.getApplicationContext();
+        cacheIo.execute(() -> {
+            boolean cleared = maintainTemporaryCache(app, true);
+            main.post(() -> callback.onMessage(cleared, cleared ? "已清理临时缓存与未常驻的最近记录" : "部分缓存或最近记录暂时无法清理"));
+        });
+    }
+
+    void readTemporaryCacheBytes(Context context, LongConsumer callback) {
+        Context app = context.getApplicationContext();
+        cacheIo.execute(() -> {
+            long bytes = temporaryCacheBytes(app);
+            main.post(() -> callback.accept(bytes));
+        });
+    }
+
+    private long temporaryCacheBytes(Context context) {
+        ImageCache cache = imageCache(context);
+        PinboardStore st = store();
+        AppUpdater updater = AppUpdater.get();
+        synchronized (st) {
+            synchronized (updater) {
+                return CacheHealthManager.totalCacheBytes(managedCacheDirs(context, cache, st, true),
+                        imagePaths(cache.dir(), st.pinnedImages()));
+            }
+        }
+    }
+
+    private boolean maintainTemporaryCache(Context context, boolean manual) {
+        ImageCache cache = imageCache(context);
+        PinboardStore st = store();
+        AppUpdater updater = AppUpdater.get();
+        int days = SyncPrefs.getCacheRetentionDays(context);
+        int removed;
+        boolean cleared = true;
+        synchronized (st) {
+            long now = System.currentTimeMillis();
+            long cutoff = manual ? Long.MAX_VALUE : CacheHealthManager.retentionCutoff(days, now);
+            removed = st.expireUnpinnedHistory(cutoff, now);
+            Set<String> pinned = imagePaths(cache.dir(), st.pinnedImages());
+            synchronized (updater) {
+                boolean stagingInUse = updater.isStagingInUse();
+                List<File> dirs = managedCacheDirs(context, cache, st, !stagingInUse);
+                if (manual) {
+                    boolean deleted = CacheHealthManager.clearAllTemporaryCaches(dirs, pinned);
+                    cleared = deleted && !st.isLocked() && !stagingInUse;
+                } else {
+                    CacheHealthManager.runAutomaticCleanup(dirs, cache.dir(), imagePaths(cache.dir(), st.history()),
+                            days, CacheHealthManager.MAX_BYTES, now, pinned);
+                }
+            }
+            if (!manual && !st.isLocked()) removed += removeUncachedImages(context, st);
+            if (!st.isLocked() && !st.saveHistoryOnly()) {
+                logDiag("cache cleanup could not persist recent history");
+                cleared = false;
+            }
+        }
+        if (removed > 0) notifyListeners();
+        return cleared;
+    }
+
+    private static List<File> managedCacheDirs(Context context, ImageCache cache, PinboardStore st, boolean includeApks) {
+        List<File> dirs = new ArrayList<>(2);
+        if (!st.isLocked()) dirs.add(cache.dir());
+        if (includeApks) dirs.add(AppUpdater.stagingDir(context));
+        return dirs;
+    }
+
+    private static Set<String> imagePaths(File dir, List<ClipItem> items) {
+        Set<String> paths = new HashSet<>();
+        for (ClipItem item : items) {
+            if (!item.isImage()) continue;
+            String key = hashKey(item.hash);
+            if (key == null) continue;
+            for (String prefix : new String[]{"local-", "img-"}) {
+                paths.add(new File(dir, prefix + key + ".png").getAbsolutePath());
+                paths.add(new File(dir, prefix + key + ".jpg").getAbsolutePath());
+            }
+        }
+        return paths;
     }
 
     /** Removes uncached image placeholders so evicted/expired shells never clutter the feed. */
@@ -996,19 +1116,25 @@ public final class SyncEngine {
     public int pruneUncachedImages(Context ctx) {
         PinboardStore st = store;
         if (st == null || ctx == null) return 0;
-        long cutoff = System.currentTimeMillis() - 10_000L;
-        List<ClipItem> expired = new ArrayList<>();
-        for (ClipItem it : st.history()) {
-            if (it.isImage() && it.timeMs < cutoff && cachedImageFile(ctx, it) == null) {
-                expired.add(it);
-            }
+        int removed;
+        synchronized (st) {
+            removed = st.isLocked() ? 0 : removeUncachedImages(ctx, st);
         }
-        if (!expired.isEmpty()) {
-            for (ClipItem it : expired) st.removeHistory(it);
+        if (removed > 0) {
             scheduleSave();
             notifyListeners();
         }
-        return expired.size();
+        return removed;
+    }
+
+    private int removeUncachedImages(Context ctx, PinboardStore st) {
+        long cutoff = System.currentTimeMillis() - 10_000L;
+        int removed = 0;
+        for (ClipItem it : st.history()) {
+            if (it.isImage() && it.timeMs < cutoff && st.groupsOf(it).isEmpty()
+                    && cachedImageFile(ctx, it) == null && st.removeHistory(it)) removed++;
+        }
+        return removed;
     }
 
     public File cachedImageFile(Context ctx, ClipItem it) {
@@ -1117,10 +1243,9 @@ public final class SyncEngine {
         Context c = ctx.getApplicationContext();
         long now = System.currentTimeMillis();
         String hash = computeHash("image", bytes);
-        cacheImageBytes(c, hash, mime, bytes);
         ClipItem item = new ClipItem("image", ClipItem.imagePlaceholder(bytes.length), sender, "temp-" + sender,
                 platform, hash, now, 0, bytes.length);
-        if (!addRemoteLive(item, now)) return;
+        if (!recordReceivedImage(c, item, mime, bytes)) return;
         if (SyncPrefs.isRemoteOverwrite(c)) fetchImage(c, item, uri -> { if (uri != null) writeClipboardImage(c, uri); });
     }
 

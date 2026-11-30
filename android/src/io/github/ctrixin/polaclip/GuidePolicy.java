@@ -2,7 +2,7 @@ package io.github.ctrixin.polaclip;
 
 /** Pure-JVM state machine for first-launch and version update guides. */
 public final class GuidePolicy {
-    public static final int CURRENT_GUIDE_BUILD = 17;
+    public static final int CURRENT_GUIDE_BUILD = 18;
 
     public enum GuideLaunchAction { NONE, ONBOARDING, WHATS_NEW }
 

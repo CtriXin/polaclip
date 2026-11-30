@@ -11,10 +11,13 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The Polaroid workbench's data: recent history (max {@value #MAX_HISTORY}) plus custom pinboard groups and the
@@ -122,6 +125,7 @@ public final class PinboardStore {
     private long ordSeq = 0;
     private long floorC, floorK;
     private Runnable clearImageCache = () -> {};
+    private Runnable wipeImageCache = () -> {};
     private boolean historyDirty = false;
     private boolean vaultDirty = false;
     private boolean locked = false;
@@ -282,7 +286,10 @@ public final class PinboardStore {
         return retry();
     }
 
-    synchronized void setImageCacheClearer(Runnable clear) { clearImageCache = clear; }
+    synchronized void setImageCacheClearer(Runnable clear, Runnable wipe) {
+        clearImageCache = clear;
+        wipeImageCache = wipe;
+    }
 
     synchronized void clearSecretPins() {
         if (pins.removeIf(Pin::isSecretPin) || floorK > 0) {
@@ -312,7 +319,7 @@ public final class PinboardStore {
      * {@code .bak1..3} so the erased secrets cannot be recovered from a backup either. Recent history stays.
      */
     public synchronized boolean eraseVault() {
-        clearImageCache.run();
+        wipeImageCache.run();
         pins.clear();
         for (int i = groups.size() - 1; i >= 0; i--) if (!groups.get(i).builtin) groups.remove(i);
         File vf = vaultTarget();
@@ -485,6 +492,29 @@ public final class PinboardStore {
 
     public synchronized List<ClipItem> history() { return new ArrayList<>(history); }
 
+    synchronized List<ClipItem> pinnedImages() {
+        List<ClipItem> images = new ArrayList<>();
+        for (Pin pin : pins) if (pin.item.isImage()) images.add(pin.item);
+        return images;
+    }
+
+    /** Cache maintenance uses the history's existing replay protection and leaves the vault untouched. */
+    synchronized int expireUnpinnedHistory(long cutoffMs, long nowMs) {
+        if (locked) return 0;
+        Set<String> pinned = new HashSet<>();
+        for (Pin pin : pins) pinned.add(pin.item.key());
+        int removed = 0;
+        for (Iterator<ClipItem> it = history.iterator(); it.hasNext();) {
+            ClipItem item = it.next();
+            if (item.timeMs >= cutoffMs || pinned.contains(item.key())) continue;
+            it.remove();
+            tombstone(item, nowMs);
+            removed++;
+        }
+        if (removed > 0) markHistory();
+        return removed;
+    }
+
     // ------------------------------------------------------------------ retention policy
 
     /**
@@ -518,7 +548,7 @@ public final class PinboardStore {
 
     /** Full local wipe (retention upgrade mode): history + pins + custom groups; tombstones are kept. */
     public synchronized void wipeLocal() {
-        clearImageCache.run();
+        wipeImageCache.run();
         history.clear();
         pins.clear();
         for (int i = groups.size() - 1; i >= 0; i--) if (!groups.get(i).builtin) groups.remove(i);
@@ -845,16 +875,20 @@ public final class PinboardStore {
             if (ok) { historyDirty = false; vaultDirty = false; }
             return ok;
         }
-        boolean ok = true;
-        if (historyDirty && historyFile != null) {
-            if (writeAtomic(historyFile, toHistoryJson().getBytes(StandardCharsets.UTF_8))) historyDirty = false;
-            else ok = false;
-        }
+        boolean ok = historyFile == null || saveHistoryOnly();
         if (vaultDirty && vaultFile != null) {
             if (writeAtomic(vaultFile, toVaultJson().getBytes(StandardCharsets.UTF_8))) vaultDirty = false;
             else ok = false;
         }
         return ok;
+    }
+
+    synchronized boolean saveHistoryOnly() {
+        if (locked) return false;
+        if (!historyDirty) return true;
+        if (historyFile == null || !writeAtomic(historyFile, toHistoryJson().getBytes(StandardCharsets.UTF_8))) return false;
+        historyDirty = false;
+        return true;
     }
 
     private boolean writeAtomic(File f, byte[] plain) {

@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.widget.LinearLayout;
@@ -29,6 +30,7 @@ public final class AppUpdater {
 
     private static final String MANIFEST_URL = "https://polaclip.evilsngx.ccwu.cc/downloads/updates.json";
     private static final long CHECK_INTERVAL_MS = 4L * 60 * 60 * 1000;
+    private static final long INSTALL_GRACE_MS = 15L * 60 * 1000;
     private static final AppUpdater INSTANCE = new AppUpdater();
     public static AppUpdater get() { return INSTANCE; }
 
@@ -38,6 +40,7 @@ public final class AppUpdater {
     private volatile boolean checking, downloading;
     private volatile long lastCheck;
     private volatile long received, total;
+    private volatile long stagingProtectedUntil;
     private volatile String error = "";
 
     private AppUpdater() {}
@@ -51,6 +54,15 @@ public final class AppUpdater {
     public long getReceivedBytes() { return received; }
     public long getTotalBytes() { return total; }
     public String getError() { return error; }
+
+    static File stagingDir(Context context) {
+        return new File(context.getFilesDir(), CacheHealthManager.APK_DIR);
+    }
+
+    // Cache cleanup holds this updater's monitor while checking and deleting staged files.
+    boolean isStagingInUse() {
+        return downloading || SystemClock.elapsedRealtime() < stagingProtectedUntil;
+    }
 
     public void check(Context context, boolean userInitiated) {
         final Context app = context.getApplicationContext();
@@ -109,13 +121,19 @@ public final class AppUpdater {
         dialog.show();
     }
 
-    public void downloadAndInstall(Activity activity, AlertDialog dialog, ProgressBar progress, TextView state) {
+    public synchronized void downloadAndInstall(Activity activity, AlertDialog dialog, ProgressBar progress, TextView state) {
         final AppUpdaterCore.Artifact a = artifact;
         if (a == null || downloading) return;
         downloading = true; received = 0; total = a.sizeBytes; progress.setVisibility(ProgressBar.VISIBLE); notifyChanged();
         io.execute(() -> {
-            File dir = new File(activity.getFilesDir(), "apk_updates");
+            File dir = stagingDir(activity);
             File apk = new File(dir, "PolaClip-update.apk");
+            if (!CacheHealthManager.isManagedDir(dir) || java.nio.file.Files.isSymbolicLink(apk.toPath())) {
+                downloading = false;
+                error = "更新安装包路径无效";
+                activity.runOnUiThread(() -> { state.setText(error); notifyChanged(); });
+                return;
+            }
             try {
                 if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new java.io.IOException("mkdir");
                 HttpURLConnection c = (HttpURLConnection) new URL(a.url).openConnection(); c.setConnectTimeout(10000); c.setReadTimeout(120000);
@@ -129,6 +147,7 @@ public final class AppUpdater {
                 try (InputStream in = new FileInputStream(apk)) { actual = AppUpdaterCore.sha256Hex(in); }
                 if (!actual.equalsIgnoreCase(a.sha256)) throw new java.io.IOException("SHA-256 校验失败");
                 activity.runOnUiThread(() -> {
+                    stagingProtectedUntil = SystemClock.elapsedRealtime() + INSTALL_GRACE_MS;
                     downloading = false; state.setText("已下载并通过 SHA-256 校验");
                     if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls()) {
                         activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + activity.getPackageName())));

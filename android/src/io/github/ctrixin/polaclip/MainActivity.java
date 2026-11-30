@@ -66,6 +66,7 @@ public final class MainActivity extends Activity {
     private Ui ui;
     private int screenWidthDp;
     private boolean wide;
+    private boolean hadHistoryOnCreate;
 
     private String filter = FILTER_ALL;
     private String deviceFilter = "";
@@ -125,6 +126,8 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         SyncEngine.get().init(this);
+        hadHistoryOnCreate = !SyncEngine.get().store().history().isEmpty();
+        SyncEngine.get().scheduleCacheCleanup(this, false);
         TempSessionManager.get().init(this);
         ui = new Ui(this);
         screenWidthDp = getResources().getConfiguration().screenWidthDp;
@@ -160,6 +163,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         SyncEngine.get().addListener(syncListener);
+        SyncEngine.get().scheduleCacheCleanup(this, false);
         TempSessionManager.get().addListener(tempListener);
         AppUpdater.get().addListener(updaterListener);
         AppUpdater.get().check(this, false);
@@ -253,7 +257,7 @@ public final class MainActivity extends Activity {
         if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
         PinboardStore store = SyncEngine.get().store();
         boolean legacyEvidence = SyncPrefs.hasLegacyInstallEvidence(this)
-                || SyncPrefs.isPaired(this) || !store.history().isEmpty() || store.pinCount() > 0
+                || SyncPrefs.isPaired(this) || hadHistoryOnCreate || !store.history().isEmpty() || store.pinCount() > 0
                 || store.groups().size() > 2;
         GuidePolicy.GuideLaunchAction action = GuidePolicy.launch(
                 new GuideStateStore(this), legacyEvidence, GuidePolicy.CURRENT_GUIDE_BUILD);

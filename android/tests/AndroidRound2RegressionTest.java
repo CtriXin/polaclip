@@ -98,7 +98,7 @@ public final class AndroidRound2RegressionTest {
     static void testWipeAndClearHistoryClearImageCache() throws Exception {
         ImageCache cache = new ImageCache(Files.createTempDirectory("round2-images").toFile(), 24, 1024);
         PinboardStore store = new PinboardStore();
-        store.setImageCacheClearer(cache::clear);
+        store.setImageCacheClearer(cache::clear, cache::clear);
         for (Runnable wipe : List.<Runnable>of(store::clearHistory, store::wipeLocal, store::eraseVault,
                 () -> store.applyRetention(PinboardStore.RETENTION_CLEAR_ON_LAUNCH, "1"))) {
             cache.put("stale.png", new byte[]{1});

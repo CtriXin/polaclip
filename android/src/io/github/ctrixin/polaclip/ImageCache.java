@@ -3,8 +3,11 @@ package io.github.ctrixin.polaclip;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.Set;
 
 /**
  * Bounded, least-recently-used folder for remote images fetched on demand (pure Java, JVM-testable).
@@ -53,9 +56,17 @@ public final class ImageCache {
     }
 
     public synchronized File put(String name, byte[] data) throws IOException {
+        return put(name, data, Collections.emptySet());
+    }
+
+    /** A null protection set means pin ownership is unknown, so existing files cannot be evicted. */
+    synchronized File put(String name, byte[] data, Set<String> pinnedPaths) throws IOException {
+        boolean managed = CacheHealthManager.IMAGE_DIR.equals(dir.getName());
+        if (managed && !CacheHealthManager.isManagedDir(dir)) throw new IOException("unsafe image cache directory");
         if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("cannot create " + dir);
         File f = new File(dir, safeName(name));
         File tmp = new File(dir, f.getName() + ".part");
+        if (Files.isSymbolicLink(tmp.toPath())) throw new IOException("unsafe image staging file");
         try (FileOutputStream os = new FileOutputStream(tmp)) { os.write(data); }
         if (!tmp.renameTo(f)) {
             //noinspection ResultOfMethodCallIgnored
@@ -64,7 +75,7 @@ public final class ImageCache {
         }
         //noinspection ResultOfMethodCallIgnored
         f.setLastModified(System.currentTimeMillis());
-        evict(f);
+        if (pinnedPaths != null) evict(f, pinnedPaths, managed);
         return f;
     }
 
@@ -81,9 +92,11 @@ public final class ImageCache {
         return all == null ? 0 : all.length;
     }
 
-    private void evict(File keep) {
+    private void evict(File keep, Set<String> pinnedPaths, boolean managed) {
         File[] all = dir.listFiles();
         if (all == null) return;
+        all = Arrays.stream(all).filter(f -> !pinnedPaths.contains(f.getAbsolutePath())
+                && (!managed || CacheHealthManager.isManagedFile(f))).toArray(File[]::new);
         Arrays.sort(all, Comparator.comparingLong(File::lastModified));
         long total = 0;
         for (File f : all) total += f.length();

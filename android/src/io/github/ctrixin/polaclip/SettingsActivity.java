@@ -46,6 +46,8 @@ public final class SettingsActivity extends Activity {
     private static final int TAB_CONNECT = 0;
     private static final int TAB_CLIP = 1;
     private static final int TAB_ADVANCED = 2;
+    private static final int[] CACHE_RETENTION_DAYS = {1, 3, 7, 14, 30};
+    private static final String[] CACHE_RETENTION_LABELS = {"1 天", "3 天", "7 天（默认）", "14 天", "30 天"};
     /** How long 「显示 10 秒」 reveals the v3 invite link before auto-masking. */
     static final long REVEAL_MS = 10_000L;
 
@@ -137,6 +139,9 @@ public final class SettingsActivity extends Activity {
     private TextView vaultStatus;
     private LinearLayout vaultGroupsBox;
     private TextView retentionValue;
+    private TextView cacheSize;
+    private LinearLayout clearCacheButton;
+    private boolean clearingCache;
     private static final java.util.concurrent.ExecutorService VAULT_IO =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private byte[] pendingVaultExport;
@@ -180,6 +185,7 @@ public final class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         SyncEngine.get().addListener(syncListener);
+        SyncEngine.get().scheduleCacheCleanup(this, false);
         TempSessionManager.get().addListener(tempListener);
         startDiscovery();
         refreshUi();
@@ -515,6 +521,7 @@ public final class SettingsActivity extends Activity {
                 }
             }
         }
+        if (activeTab == TAB_ADVANCED) refreshCacheSize();
     }
 
     private TextView sectionLabel(String title, int topDp) {
@@ -1109,6 +1116,7 @@ public final class SettingsActivity extends Activity {
         col.addView(buildVaultPanel());
 
         col.addView(sectionLabel("本机存储与诊断", 4));
+        col.addView(buildCacheHealthPanel());
         LinearLayout hist = ui.panel();
         hist.addView(ui.label("本机加密历史与日志", 15f, ui.text(), true));
         TextView hn = ui.label("同步组密钥（device_secret / group_secret）与最近历史（最多 120 条，不含验证码）、常驻分组都经 AndroidKeyStore 加密保存在本机私有存储，不进备份。清空最近历史不影响常驻收藏。",
@@ -1131,12 +1139,13 @@ public final class SettingsActivity extends Activity {
                 .setPositiveButton("清空", (d, w) -> {
                     SyncEngine.get().store().clearHistory();
                     SyncEngine.get().scheduleSave();
+                    refreshCacheSize();
                     Toast.makeText(this, "已清空最近历史", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("取消", null)
                 .show());
         hist.addView(clear, ui.fullWidth(8));
-        col.addView(hist);
+        col.addView(hist, ui.fullWidth(8));
 
         col.addView(sectionLabel("关于 PolaClip", 4));
         LinearLayout aboutCard = ui.panel();
@@ -1185,6 +1194,71 @@ public final class SettingsActivity extends Activity {
         col.addView(aboutCard);
 
         return col;
+    }
+
+    private LinearLayout buildCacheHealthPanel() {
+        LinearLayout card = ui.panel();
+        card.addView(ui.label("缓存健康与自动清理", 15f, ui.text(), true));
+
+        LinearLayout picker = ui.actionButton(0, "", 0);
+        updateCacheRetentionLabel(picker);
+        picker.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("临时缓存自动清理")
+                .setSingleChoiceItems(CACHE_RETENTION_LABELS, cacheRetentionIndex(), (dialog, which) -> {
+                    SyncPrefs.setCacheRetentionDays(this, CACHE_RETENTION_DAYS[which]);
+                    updateCacheRetentionLabel(picker);
+                    SyncEngine.get().scheduleCacheCleanup(this, true);
+                    refreshCacheSize();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show());
+        card.addView(picker, ui.fullWidth(8));
+
+        cacheSize = ui.label("正在读取临时缓存占用…", 12f, ui.muted(), false);
+        card.addView(cacheSize, ui.fullWidth(8));
+        card.addView(ui.label("不影响常驻库与已下载离线 OCR 模型", 12f, ui.muted(), false), ui.fullWidth(4));
+
+        clearCacheButton = ui.actionButton(0, "立即清理临时缓存", 3);
+        clearCacheButton.setEnabled(!clearingCache);
+        clearCacheButton.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("立即清理临时缓存？")
+                .setMessage("将清理临时图片、闲置更新安装包与未常驻的最近记录。不影响常驻库与已下载离线 OCR 模型。")
+                .setPositiveButton("清理", (dialog, which) -> {
+                    clearingCache = true;
+                    clearCacheButton.setEnabled(false);
+                    SyncEngine.get().clearTemporaryCaches(this, (ok, message) -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        clearingCache = false;
+                        clearCacheButton.setEnabled(true);
+                        refreshCacheSize();
+                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                    });
+                })
+                .setNegativeButton("取消", null)
+                .show());
+        card.addView(clearCacheButton, ui.fullWidth(8));
+        return card;
+    }
+
+    private int cacheRetentionIndex() {
+        int days = SyncPrefs.getCacheRetentionDays(this);
+        for (int i = 0; i < CACHE_RETENTION_DAYS.length; i++) {
+            if (CACHE_RETENTION_DAYS[i] == days) return i;
+        }
+        return 2;
+    }
+
+    private void updateCacheRetentionLabel(LinearLayout picker) {
+        Ui.setActionText(picker, "临时缓存自动清理 · " + CACHE_RETENTION_LABELS[cacheRetentionIndex()]);
+    }
+
+    private void refreshCacheSize() {
+        if (cacheSize == null) return;
+        SyncEngine.get().readTemporaryCacheBytes(this, bytes -> {
+            if (isFinishing() || isDestroyed()) return;
+            cacheSize.setText("当前临时缓存占用：" + CacheHealthManager.formatMb(bytes) + "（上限 30 MB）");
+        });
     }
 
     // ------------------------------------------------------------------ vault manager (Tab 2)
@@ -1756,6 +1830,7 @@ public final class SettingsActivity extends Activity {
 
     private void refreshUi() {
         refreshTempSessionCard();
+        if (activeTab == TAB_ADVANCED) refreshCacheSize();
         if (enableSwitch == null) return;
         boolean paired = SyncPrefs.isPaired(this);
         V3Sync.Group group = SyncEngine.get().currentGroup();

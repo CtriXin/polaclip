@@ -20,30 +20,31 @@ public class GuidePolicyTest {
     }
 
     public static void main(String[] args) {
-        check(GuidePolicy.CURRENT_GUIDE_BUILD == 17, "guide build matches Android manifest");
-        check(GuidePolicy.decide(new GuidePolicy.State(false, 0), false, 17)
+        int build = GuidePolicy.CURRENT_GUIDE_BUILD;
+        check(build == 18, "guide build matches Android manifest");
+        check(GuidePolicy.decide(new GuidePolicy.State(false, 0), false, build)
                 == GuidePolicy.GuideLaunchAction.ONBOARDING, "fresh install opens onboarding");
 
         FakeStore fresh = new FakeStore(false, 0);
-        check(GuidePolicy.launch(fresh, false, 17) == GuidePolicy.GuideLaunchAction.ONBOARDING, "fresh launch");
-        GuidePolicy.completeOnboarding(fresh, 17);
-        check(fresh.done && fresh.seen == 17, "skip or finish persists both markers");
-        check(GuidePolicy.launch(fresh, false, 17) == GuidePolicy.GuideLaunchAction.NONE, "fresh install has no stacked update guide");
+        check(GuidePolicy.launch(fresh, false, build) == GuidePolicy.GuideLaunchAction.ONBOARDING, "fresh launch");
+        GuidePolicy.completeOnboarding(fresh, build);
+        check(fresh.done && fresh.seen == build, "skip or finish persists both markers");
+        check(GuidePolicy.launch(fresh, false, build) == GuidePolicy.GuideLaunchAction.NONE, "fresh install has no stacked update guide");
 
         FakeStore legacy = new FakeStore(false, 0);
-        check(GuidePolicy.launch(legacy, true, 17) == GuidePolicy.GuideLaunchAction.WHATS_NEW, "legacy v16 upgrade opens update guide");
+        check(GuidePolicy.launch(legacy, true, build) == GuidePolicy.GuideLaunchAction.WHATS_NEW, "legacy upgrade opens update guide");
         check(legacy.done, "legacy user is auto-marked onboarded");
-        GuidePolicy.dismissWhatsNew(legacy, 17);
-        check(GuidePolicy.launch(legacy, true, 17) == GuidePolicy.GuideLaunchAction.NONE, "update guide is shown once");
+        GuidePolicy.dismissWhatsNew(legacy, build);
+        check(GuidePolicy.launch(legacy, true, build) == GuidePolicy.GuideLaunchAction.NONE, "update guide is shown once");
 
-        FakeStore oldBuild = new FakeStore(true, 16);
-        check(GuidePolicy.launch(oldBuild, true, 17) == GuidePolicy.GuideLaunchAction.WHATS_NEW, "newer build opens update guide");
-        GuidePolicy.dismissWhatsNew(oldBuild, 17);
-        check(GuidePolicy.launch(oldBuild, true, 17) == GuidePolicy.GuideLaunchAction.NONE, "newer build closes silently after seen");
+        FakeStore oldBuild = new FakeStore(true, 17);
+        check(GuidePolicy.launch(oldBuild, true, build) == GuidePolicy.GuideLaunchAction.WHATS_NEW, "build 17 upgrade opens update guide");
+        GuidePolicy.dismissWhatsNew(oldBuild, build);
+        check(GuidePolicy.launch(oldBuild, true, build) == GuidePolicy.GuideLaunchAction.NONE, "newer build closes silently after seen");
+        GuidePolicy.completeOnboarding(oldBuild, build);
+        check(oldBuild.seen == build, "manual replay does not regress last seen build");
         GuidePolicy.completeOnboarding(oldBuild, 17);
-        check(oldBuild.seen == 17, "manual replay does not regress last seen build");
-        GuidePolicy.completeOnboarding(oldBuild, 16);
-        check(oldBuild.seen == 17, "manual replay at an older build keeps last seen build");
+        check(oldBuild.seen == build, "manual replay at an older build keeps last seen build");
 
         List<String> tokens = GuideSample.tokensForOcrRegion();
         check(tokens.equals(Arrays.asList("Verification", "code", ":", "849201")), "sample region tokenizes with production tokenizer");

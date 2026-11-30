@@ -23,7 +23,7 @@ final class WhatsNewSheet {
 
         LinearLayout header = new LinearLayout(act);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView pill = ui.label("PolaClip 1.0.0 · Build 17", 12, Ui.CORAL, true);
+        TextView pill = ui.label("PolaClip 1.0.0 · Build " + GuidePolicy.CURRENT_GUIDE_BUILD, 12, Ui.CORAL, true);
         pill.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
         pill.setBackground(ui.round(Ui.withAlpha(Ui.CORAL, 24), 12, 0, 0));
         header.addView(pill, new LinearLayout.LayoutParams(0, -2, 1));
@@ -36,6 +36,7 @@ final class WhatsNewSheet {
 
         TextView title = ui.label("这一版，马上上手", 23, ui.text(), true);
         root.addView(title, ui.fullWidth(18));
+        addHighlight(act, ui, root, "↻", "缓存健康与自动清理", "默认保留 7 天，可在「高级与存储」调整", null, null);
         addHighlight(act, ui, root, "✦", "交互式上手指南", "四步了解同步、OCR、常驻库和配对", "试一下", () -> {
             GuidePolicy.dismissWhatsNew(new GuideStateStore(act), GuidePolicy.CURRENT_GUIDE_BUILD);
             dialog.dismiss();
@@ -80,10 +81,12 @@ final class WhatsNewSheet {
         text.addView(ui.label(title, 14, ui.text(), true));
         text.addView(ui.label(body, 12, ui.muted(), false), ui.fullWidth(3));
         row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView button = ui.label(action, 12, Ui.COBALT, true);
-        button.setPadding(ui.dp(8), ui.dp(6), 0, ui.dp(6));
-        button.setOnClickListener(v -> onClick.run());
-        row.addView(button);
+        if (onClick != null) {
+            TextView button = ui.label(action, 12, Ui.COBALT, true);
+            button.setPadding(ui.dp(8), ui.dp(6), 0, ui.dp(6));
+            button.setOnClickListener(v -> onClick.run());
+            row.addView(button);
+        }
         root.addView(row, ui.fullWidth(13));
     }
 }

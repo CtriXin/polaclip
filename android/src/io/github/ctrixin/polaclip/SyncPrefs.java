@@ -265,6 +265,15 @@ public final class SyncPrefs {
         prefs(ctx).edit().putInt("retention_policy", v).apply();
     }
 
+    public static int getCacheRetentionDays(Context ctx) {
+        return CacheHealthManager.normalizeRetentionDays(
+                prefs(ctx).getInt("cache_retention_days", CacheHealthManager.DEFAULT_RETENTION_DAYS));
+    }
+
+    public static void setCacheRetentionDays(Context ctx, int days) {
+        prefs(ctx).edit().putInt("cache_retention_days", CacheHealthManager.normalizeRetentionDays(days)).apply();
+    }
+
     /** Sticky targeted-send device (long-press a port chip). Empty id = broadcast to everyone. */
     public static String getTargetId(Context ctx) { return prefs(ctx).getString("target_id", ""); }
     public static String getTargetName(Context ctx) { return prefs(ctx).getString("target_name", ""); }
