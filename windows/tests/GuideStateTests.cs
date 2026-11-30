@@ -59,7 +59,7 @@ static class GuideStateTests
     static void TestSampleOcr()
     {
         IList<GuideOcrRegion> regions = GuideSampleData.Regions();
-        IList<int> selected = GuideSampleData.FindIntersecting(regions, new GuideRect(20, 30, 500, 120));
+        IList<int> selected = GuideSampleData.FindIntersecting(regions, new GuideRect(20, 30, 500, 110));
         Check(selected.SequenceEqual(new[] { 0, 1 }), "guide sample OCR selection finds title and code regions");
         string text = GuideSampleData.JoinSelected(regions, selected);
         IList<string> tokens = TextTokenizer.Tokenize(text, false);

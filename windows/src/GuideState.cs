@@ -158,8 +158,6 @@ namespace PolaClip
         public void SetMode(GuideStickyMode mode)
         {
             Mode = mode;
-            if (mode == GuideStickyMode.Whole)
-                for (int i = 0; i < burnedLines.Count; i++) burnedLines[i] = false;
         }
 
         public bool CopyLine(int index)
