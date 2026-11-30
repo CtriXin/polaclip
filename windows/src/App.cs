@@ -166,6 +166,8 @@ namespace PolaClip
             SetUpTray();
             RebuildHandles();
 
+            GuideLaunchAction automaticGuide = GuidePersistence.EvaluateLaunch();
+
             poll.Interval = TimeSpan.FromMilliseconds(1000.0 / 60);
             poll.Tick += delegate { Tick(); };
             poll.Start();
@@ -175,8 +177,15 @@ namespace PolaClip
             if (!Settings.Get("welcomed"))
             {
                 Settings.Set("welcomed", true);
-                SetUpFirstRun();
+                if (automaticGuide == GuideLaunchAction.None) SetUpFirstRun();
             }
+            After(0.35, delegate { ShowAutomaticGuide(automaticGuide); });
+        }
+
+        void ShowAutomaticGuide(GuideLaunchAction action)
+        {
+            if (action == GuideLaunchAction.Onboarding) OnboardingGuideWindow.ShowAutomatic(this);
+            else if (action == GuideLaunchAction.WhatsNew) WhatsNewWindow.Show(this, false);
         }
 
         static void Dispatch(Action a)
@@ -887,6 +896,8 @@ namespace PolaClip
             menu.Items.Add(new Forms.ToolStripSeparator());
             add("设置…（外观 / 触发 / 隐私）", () => Dispatch(() => SettingsWindow.ShowSingleton(this, 0)));
             add("跨设备 E2EE 同步 / 配对…", () => Dispatch(() => SettingsWindow.ShowSingleton(this, 2)));
+            add("重新观看引导教程", () => Dispatch(() => OnboardingGuideWindow.ShowManual(this, 0)));
+            add("查看本版更新亮点", () => Dispatch(() => WhatsNewWindow.Show(this, true)));
             var outboundItem = new Forms.ToolStripMenuItem("将本机复制同步到其他设备");
             outboundItem.Click += delegate { Privacy.OutboundSyncEnabled = !Privacy.OutboundSyncEnabled; outboundItem.Checked = Privacy.OutboundSyncEnabled; };
             menu.Items.Add(outboundItem);

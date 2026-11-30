@@ -15,6 +15,7 @@ static class V3WindowsCheckMain
         f += V3EngineTests.Run(path);
         f += V3RelayInteropTests.Run();
         f += TempSessionTests.Run();
+        f += GuideStateTests.Run();
         Console.WriteLine(f == 0 ? "ALL PASS" : f + " FAILURE(S)");
         return f == 0 ? 0 : 1;
     }

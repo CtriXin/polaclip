@@ -89,6 +89,22 @@ namespace PolaClip
             store.SetString(key, value);
         }
 
+        public static bool OnboardingDone
+        {
+            get { return Get("guide.onboardingDone", false); }
+            set { Set("guide.onboardingDone", value); }
+        }
+
+        public static int LastSeenGuideBuild
+        {
+            get
+            {
+                int value;
+                return int.TryParse(GetString("guide.lastSeenBuild"), out value) ? value : 0;
+            }
+            set { SetString("guide.lastSeenBuild", value.ToString(CultureInfo.InvariantCulture)); }
+        }
+
         public static bool HighContrast
         {
             get { return Get("appearance.highContrast", false); }

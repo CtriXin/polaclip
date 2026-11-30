@@ -1147,6 +1147,12 @@ namespace PolaClip
             }, 32);
             copyVerBtn.HorizontalAlignment = HorizontalAlignment.Left;
             c3.Children.Add(copyVerBtn);
+            var guideButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+            var replayGuide = mt.PrimaryButton("重新观看引导教程", () => OnboardingGuideWindow.ShowManual(ctl, 0), 32);
+            replayGuide.Margin = new Thickness(0, 0, 8, 0);
+            guideButtons.Children.Add(replayGuide);
+            guideButtons.Children.Add(mt.SecondaryButton("查看本版更新亮点", () => WhatsNewWindow.Show(ctl, true), 32));
+            c3.Children.Add(guideButtons);
             root.Children.Add(mt.CardBox(c3));
             return root;
         }
