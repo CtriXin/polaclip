@@ -5,11 +5,12 @@ The project also builds on or interoperates with the following open-source proje
 
 ---
 
-## 1. Upstream Code Attribution
+## 1. Upstream Code Attribution & Name/Icon Notice
 
 - **Tendedero** by Alejandro Buján — **MIT License**
 - **Clipline** by CtriXin — **MIT License**
-  - Core clipboard history, screenshot ingestion, CrossSync, and pairing mechanics were originally derived from Tendedero / Clipline under the MIT License. PolaClip uses its own name, branding, Protocol v3 E2EE stack, and icons (`assets/brand/`).
+  - PolaClip is derived from Clipline, which is itself derived from Tendedero by Alejandro Buján. The clipboard, screenshot, CrossSync, and pairing mechanics were ported from Clipline under the MIT License.
+  - **Name and icon**: The MIT License covers the source code only. It does not grant any rights to the Tendedero name or the Tendedero icon. PolaClip uses its own name and its own icon (`assets/brand/`), and does not suggest that it is Tendedero or is endorsed by its author.
 
 ---
 
