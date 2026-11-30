@@ -57,6 +57,7 @@ static class ZipperTest
         outbound.OutboundSyncEnabled = true;
         Check(V3TestKit.Engine(settingsDir, "test").OutboundSyncEnabled, "outbound sync setting persists enabled");
         V3TestKit.Cleanup(settingsDir);
+        failures += CustomTriggersTests.Run();
         failures += PinSyncVectorsTests.Run(PinSyncVectorsTests.Find());
         { // 1. deliberate pull: dwell, then 70px over 300ms
             var s = new Sim(); s.Step(0); s.Hold(160);

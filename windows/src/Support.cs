@@ -188,6 +188,23 @@ namespace PolaClip
         public void SetString(string key, string value) { Settings.SetString(key, value); }
     }
 
+    static class ShortcutDisplay
+    {
+        public static string Label(ShortcutHotkey hotkey)
+        {
+            if (!hotkey.IsSet) return "未设置";
+            var parts = new List<string>();
+            if ((hotkey.Modifiers & HotkeyModifiers.Control) != 0) parts.Add("Ctrl");
+            if ((hotkey.Modifiers & HotkeyModifiers.Alt) != 0) parts.Add("Alt");
+            if ((hotkey.Modifiers & HotkeyModifiers.Shift) != 0) parts.Add("Shift");
+            if ((hotkey.Modifiers & HotkeyModifiers.Windows) != 0) parts.Add("Win");
+            uint vk = hotkey.VirtualKey;
+            if (vk >= '0' && vk <= '9') parts.Add(((char)vk).ToString());
+            else parts.Add(System.Windows.Input.KeyInterop.KeyFromVirtualKey((int)vk).ToString());
+            return string.Join("+", parts);
+        }
+    }
+
     sealed partial class CrossSync
     {
         /// The app's single engine: settings.ini + DPAPI group store in %APPDATA%\PolaClip, LAN port 8766.

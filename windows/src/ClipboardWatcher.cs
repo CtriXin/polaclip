@@ -9,7 +9,7 @@ using System.Windows.Threading;
 namespace PolaClip
 {
     /// Listens for clipboard changes on a hidden message-only window, reads text / bare images once
-    /// the clipboard has settled, and owns the global "toggle drawer" hotkey (Ctrl+Alt+P).
+    /// the clipboard has settled, and receives global drawer and capture hotkeys.
     sealed class ClipboardWatcher
     {
         static DateTime ignoreUntil = DateTime.MinValue;
@@ -20,16 +20,16 @@ namespace PolaClip
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         static extern bool IsClipboardFormatAvailable(uint format);
 
-        const int ToggleKeyId = 0x504C;      // 'PL'
         readonly HwndSource window;
-        readonly Action onToggle;
+        readonly RegisteredHotkey toggle, capture;
         readonly DispatcherTimer settle = new DispatcherTimer();
         ulong lastImageHash;
         DateTime lastImageAt;
 
         public Action<string> OnText;
         public Action<byte[]> OnImage;
-        public bool HotKeyRegistered { get; private set; }
+        public bool HotKeyRegistered { get { return toggle.Registered; } }
+        public bool CaptureHotKeyRegistered { get { return capture.Registered; } }
 
         /// Our own writes (copying a card, an OTP) must not be caught and re-sent.
         public static void IgnoreNext()
@@ -37,39 +37,104 @@ namespace PolaClip
             ignoreUntil = DateTime.UtcNow.AddSeconds(1);
         }
 
-        public ClipboardWatcher(Action onToggle)
+        public ClipboardWatcher(Action onToggle, Action onCapture, CustomTriggerSettings triggers)
         {
-            this.onToggle = onToggle;
             var p = new HwndSourceParameters("PolaClipMessages") { ParentWindow = Native.HWND_MESSAGE, Width = 0, Height = 0 };
             window = new HwndSource(p);
+            toggle = new RegisteredHotkey(window.Handle, 0x504C, onToggle, triggers.DrawerHotkey);
+            capture = new RegisteredHotkey(window.Handle, 0x504E, onCapture, triggers.CaptureHotkey);
             window.AddHook(WndProc);
             Native.AddClipboardFormatListener(window.Handle);
-            HotKeyRegistered = Native.RegisterHotKey(window.Handle, ToggleKeyId,
-                Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, (uint)'P');
             settle.Interval = TimeSpan.FromSeconds(0.15);
             settle.Tick += delegate { settle.Stop(); Read(); };
         }
 
+        public bool TrySetHotkey(bool forCapture, ShortcutHotkey next)
+        {
+            return (forCapture ? capture : toggle).TryChange(next);
+        }
+
+        public void PauseHotkeys(bool paused)
+        {
+            toggle.SetPaused(paused);
+            capture.SetPaused(paused);
+        }
+
         public void Dispose()
         {
+            settle.Stop();
             Native.RemoveClipboardFormatListener(window.Handle);
-            Native.UnregisterHotKey(window.Handle, ToggleKeyId);
+            PauseHotkeys(true);
             window.Dispose();
         }
 
         IntPtr WndProc(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
         {
-            if (msg == Native.WM_HOTKEY && w.ToInt32() == ToggleKeyId)
-            {
-                if (onToggle != null) onToggle();
-                handled = true;
-            }
+            if (msg == Native.WM_HOTKEY)
+                handled = toggle.Dispatch(w.ToInt32(), l.ToInt32()) || capture.Dispatch(w.ToInt32(), l.ToInt32());
             else if (msg == Native.WM_CLIPBOARDUPDATE && DateTime.UtcNow > ignoreUntil && !OwnedByUs())
             {
                 settle.Stop();
                 settle.Start();
             }
             return IntPtr.Zero;
+        }
+
+        sealed class RegisteredHotkey
+        {
+            readonly IntPtr hwnd;
+            readonly int firstId;
+            readonly Action activate;
+            ShortcutHotkey hotkey;
+            int id;
+
+            public bool Registered { get; private set; }
+
+            public RegisteredHotkey(IntPtr hwnd, int firstId, Action activate, ShortcutHotkey initial)
+            {
+                this.hwnd = hwnd;
+                this.firstId = firstId;
+                this.activate = activate;
+                hotkey = initial;
+                id = firstId;
+                SetPaused(false);
+            }
+
+            public bool TryChange(ShortcutHotkey next)
+            {
+                if (hotkey.Equals(next) && (Registered || !next.IsSet)) return true;
+                // Keep the old binding until Windows has accepted its replacement.
+                int nextId = id == firstId ? firstId + 1 : firstId;
+                if (next.IsSet && !Register(nextId, next)) return false;
+                SetPaused(true);
+                id = nextId;
+                hotkey = next;
+                Registered = next.IsSet;
+                return true;
+            }
+
+            public void SetPaused(bool paused)
+            {
+                if (paused && Registered)
+                {
+                    Native.UnregisterHotKey(hwnd, id);
+                    Registered = false;
+                }
+                else if (!paused && !Registered && hotkey.IsSet) Registered = Register(id, hotkey);
+            }
+
+            bool Register(int keyId, ShortcutHotkey key)
+            {
+                return key.IsValid && Native.RegisterHotKey(hwnd, keyId, (uint)key.Modifiers | Native.MOD_NOREPEAT, key.VirtualKey);
+            }
+
+            public bool Dispatch(int keyId, int combination)
+            {
+                if (!Registered || keyId != id || (uint)(combination >> 16) != hotkey.VirtualKey
+                    || ((uint)combination & 0xF) != (uint)hotkey.Modifiers) return false;
+                if (activate != null) activate();
+                return true;
+            }
         }
 
         static bool OwnedByUs()

@@ -23,8 +23,12 @@ namespace PolaClip
         readonly CrossSync sync = CrossSync.Instance;
         ModernTheme mt = ModernTheme.Current();
         EdgeConfig cfg;
+        CustomTriggerSettings customTriggers;
         bool loading;
         int activeTab;
+        bool recordingHotkey;
+        bool recordingCapture;
+        Border recordingPill;
 
         // Top nav, search & content host
         readonly List<Border> navButtons = new List<Border>();
@@ -135,6 +139,7 @@ namespace PolaClip
         {
             this.ctl = ctl;
             cfg = EdgeConfig.Load();
+            customTriggers = ctl.CustomTriggers;
 
             Title = "PolaClip 设置";
             Width = 780;
@@ -191,6 +196,198 @@ namespace PolaClip
                 if (revealTimer != null) revealTimer.Stop();
             };
             sync.Changed += OnSyncChanged;
+            PreviewKeyDown += OnShortcutKeyDown;
+        }
+
+        void OnShortcutKeyDown(object sender, KeyEventArgs e)
+        {
+            if (!recordingHotkey) return;
+            if (e.Key == Key.Escape)
+            {
+                StopShortcutRecording();
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.LeftCtrl || e.Key == Key.RightCtrl || e.Key == Key.LeftAlt || e.Key == Key.RightAlt
+                || e.Key == Key.LeftShift || e.Key == Key.RightShift || e.Key == Key.LWin || e.Key == Key.RWin) return;
+            HotkeyModifiers modifiers = HotkeyModifiers.None;
+            ModifierKeys pressed = Keyboard.Modifiers;
+            if ((pressed & ModifierKeys.Control) != 0) modifiers |= HotkeyModifiers.Control;
+            if ((pressed & ModifierKeys.Alt) != 0) modifiers |= HotkeyModifiers.Alt;
+            if ((pressed & ModifierKeys.Shift) != 0) modifiers |= HotkeyModifiers.Shift;
+            if ((pressed & ModifierKeys.Windows) != 0) modifiers |= HotkeyModifiers.Windows;
+            var hotkey = new ShortcutHotkey(modifiers, (uint)KeyInterop.VirtualKeyFromKey(e.Key));
+            if (!hotkey.IsValid) return;
+            if (ctl.ApplyCustomTriggerSettings(UpdateHotkey(hotkey, recordingCapture)))
+            {
+                customTriggers = ctl.CustomTriggers;
+                StopShortcutRecording();
+                pageHost.Content = BuildTriggerTab();
+            }
+            e.Handled = true;
+        }
+
+        CustomTriggerSettings UpdateHotkey(ShortcutHotkey value, bool capture)
+        {
+            var next = CustomTriggerSettings.Load(new AppSettingsStore());
+            if (capture) next.CaptureHotkey = value;
+            else next.DrawerHotkey = value;
+            return next;
+        }
+
+        void StopShortcutRecording()
+        {
+            recordingHotkey = false;
+            if (recordingPill != null) recordingPill.BorderBrush = ModernTheme.B(mt.Border);
+            recordingPill = null;
+        }
+
+        Border ShortcutPill(string text, bool capture)
+        {
+            var label = new TextBlock
+            {
+                Text = text,
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 11.5,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var clear = new TextBlock
+            {
+                Text = "×",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 14,
+                Foreground = ModernTheme.B(mt.TextMuted),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                ToolTip = "清除"
+            };
+            var content = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            content.Children.Add(label);
+            content.Children.Add(clear);
+            var pill = new Border
+            {
+                MinWidth = 104,
+                Height = 30,
+                CornerRadius = new CornerRadius(15),
+                BorderThickness = new Thickness(1),
+                BorderBrush = ModernTheme.B(mt.Border),
+                Background = ModernTheme.B(mt.CardSubtle),
+                Padding = new Thickness(10, 0, 10, 0),
+                Cursor = Cursors.Hand,
+                Child = content
+            };
+            pill.MouseLeftButtonUp += delegate
+            {
+                StopShortcutRecording();
+                recordingHotkey = true;
+                recordingCapture = capture;
+                recordingPill = pill;
+                pill.BorderBrush = ModernTheme.B(mt.Brand);
+                label.Text = "按下组合键…";
+            };
+            pill.MouseRightButtonUp += delegate
+            {
+                var next = CustomTriggerSettings.Load(new AppSettingsStore());
+                if (capture) next.CaptureHotkey = new ShortcutHotkey();
+                else next.DrawerHotkey = new ShortcutHotkey();
+                ctl.ApplyCustomTriggerSettings(next);
+                customTriggers = ctl.CustomTriggers;
+                pageHost.Content = BuildTriggerTab();
+            };
+            clear.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
+            {
+                var next = CustomTriggerSettings.Load(new AppSettingsStore());
+                if (capture) next.CaptureHotkey = new ShortcutHotkey();
+                else next.DrawerHotkey = new ShortcutHotkey();
+                if (ctl.ApplyCustomTriggerSettings(next))
+                {
+                    customTriggers = ctl.CustomTriggers;
+                    pageHost.Content = BuildTriggerTab();
+                }
+                e.Handled = true;
+            };
+            return pill;
+        }
+
+        ComboBox TriggerCombo(string[] items, int selected, Action<int> changed)
+        {
+            var box = new ComboBox
+            {
+                Width = 160,
+                Height = 30,
+                ItemsSource = items,
+                SelectedIndex = Math.Max(0, Math.Min(items.Length - 1, selected)),
+                FontFamily = ModernTheme.UiFont
+            };
+            box.SelectionChanged += delegate
+            {
+                if (!loading && box.SelectedIndex >= 0 && changed != null) changed(box.SelectedIndex);
+            };
+            return box;
+        }
+
+        UIElement BuildShortcutCard()
+        {
+            var root = new StackPanel();
+            root.Children.Add(mt.SectionHeader("快捷唤出与自定义快捷键"));
+            root.Children.Add(mt.SubText("点击键帽后直接按下组合键，Esc 取消，右键恢复默认或清除。"));
+
+            var drawerRow = new Grid { Margin = new Thickness(0, 8, 0, 5) };
+            drawerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            drawerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            drawerRow.Children.Add(new TextBlock { Text = "打开 / 收起暗盒（主快捷键）", FontSize = 12.5, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+            var drawerPill = ShortcutPill(ShortcutDisplay.Label(customTriggers.DrawerHotkey), false);
+            Grid.SetColumn(drawerPill, 1);
+            drawerRow.Children.Add(drawerPill);
+            root.Children.Add(drawerRow);
+
+            var quickRow = new Grid { Margin = new Thickness(0, 5, 0, 5) };
+            quickRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            quickRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            quickRow.Children.Add(new TextBlock { Text = "原地快捷唤出", FontSize = 12.5, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+            string[] quick = { "关闭", "双击左 Alt", "双击右 Alt", "双击左 Ctrl", "双击右 Ctrl", "双击左 Shift", "双击右 Shift", "鼠标侧键 4", "鼠标侧键 5", "中键长按" };
+            int quickIndex = customTriggers.DoubleTap == DoubleTapModifier.LeftAlt ? 1 :
+                (customTriggers.DoubleTap == DoubleTapModifier.RightAlt ? 2 :
+                (customTriggers.DoubleTap == DoubleTapModifier.LeftCtrl ? 3 :
+                (customTriggers.DoubleTap == DoubleTapModifier.RightCtrl ? 4 :
+                (customTriggers.DoubleTap == DoubleTapModifier.LeftShift ? 5 :
+                (customTriggers.DoubleTap == DoubleTapModifier.RightShift ? 6 :
+                (customTriggers.MouseButton == MouseTriggerOption.XButton1 ? 7 :
+                (customTriggers.MouseButton == MouseTriggerOption.XButton2 ? 8 :
+                (customTriggers.MouseButton == MouseTriggerOption.MiddleLongPress ? 9 : 0))))))));
+            var quickBox = TriggerCombo(quick, quickIndex, delegate(int index)
+            {
+                var next = CustomTriggerSettings.Load(new AppSettingsStore());
+                next.DoubleTap = DoubleTapModifier.None;
+                next.MouseButton = MouseTriggerOption.None;
+                if (index == 1) next.DoubleTap = DoubleTapModifier.LeftAlt;
+                else if (index == 2) next.DoubleTap = DoubleTapModifier.RightAlt;
+                else if (index == 3) next.DoubleTap = DoubleTapModifier.LeftCtrl;
+                else if (index == 4) next.DoubleTap = DoubleTapModifier.RightCtrl;
+                else if (index == 5) next.DoubleTap = DoubleTapModifier.LeftShift;
+                else if (index == 6) next.DoubleTap = DoubleTapModifier.RightShift;
+                else if (index == 7) next.MouseButton = MouseTriggerOption.XButton1;
+                else if (index == 8) next.MouseButton = MouseTriggerOption.XButton2;
+                else if (index == 9) next.MouseButton = MouseTriggerOption.MiddleLongPress;
+                if (ctl.ApplyCustomTriggerSettings(next)) { customTriggers = ctl.CustomTriggers; pageHost.Content = BuildTriggerTab(); }
+            });
+            Grid.SetColumn(quickBox, 1);
+            quickRow.Children.Add(quickBox);
+            root.Children.Add(quickRow);
+
+            var captureRow = new Grid { Margin = new Thickness(0, 5, 0, 5) };
+            captureRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            captureRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            captureRow.Children.Add(new TextBlock { Text = "一键截屏快门", FontSize = 12.5, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+            var capturePill = ShortcutPill(ShortcutDisplay.Label(customTriggers.CaptureHotkey), true);
+            Grid.SetColumn(capturePill, 1);
+            captureRow.Children.Add(capturePill);
+            root.Children.Add(captureRow);
+            root.Children.Add(mt.SubText("截图快捷键默认关闭，避免占用系统已有组合键。"));
+            return mt.CardBox(root);
         }
 
         // ------------------------------------------------------------------ Top Frameless Segmented Icon Nav
@@ -1492,6 +1689,13 @@ namespace PolaClip
                 ctl.ApplyEdgeConfig(EdgeConfig.Load());
                 AcknowledgeBadge(SettingsCatalog.BadgeOnboardEdgeTrigger, true);
             }, out tEnable), SettingsCatalog.BadgeOnboardEdgeTrigger));
+            CheckBox bottomToggle;
+            c1.Children.Add(mt.ToggleRow("底边触发（自动避让任务栏）", "仅使用工作区底边中段，并自动避开屏幕四角 28px", customTriggers.BottomEdge, v =>
+            {
+                var next = CustomTriggerSettings.Load(new AppSettingsStore());
+                next.BottomEdge = v;
+                if (ctl.ApplyCustomTriggerSettings(next)) customTriggers = ctl.CustomTriggers;
+            }, out bottomToggle));
             c1.Children.Add(mt.Hairline());
 
             int pIdx = cfg.Placement == PlacementMode.Top ? 0 : (cfg.Placement == PlacementMode.Left ? 1 : (cfg.Placement == PlacementMode.Right ? 2 : 3));
@@ -1506,6 +1710,8 @@ namespace PolaClip
             placeSeg.Margin = new Thickness(0, 2, 0, 4);
             c1.Children.Add(placeSeg);
             root.Children.Add(mt.CardBox(c1));
+            root.Children.Add(BuildShortcutCard());
+            root.Children.Add(BuildCornerCard());
 
             if (!Privacy.AdvancedSettingsMode)
             {
@@ -1662,6 +1868,53 @@ namespace PolaClip
             }
 
             return root;
+        }
+
+        UIElement BuildCornerCard()
+        {
+            var card = new StackPanel();
+            card.Children.Add(mt.SectionHeader("屏幕四角"));
+            card.Children.Add(mt.SubText("四个角可以分别启用，指针在角落停留设定时长后唤出暗盒。"));
+            Slider cornerDwell;
+            TextBlock cornerDwellBadge;
+            card.Children.Add(mt.SliderRow("角落停留时长", 50, 600, customTriggers.CornerDwellMs, 10,
+                delegate(double value) { return value.ToString("0", CultureInfo.InvariantCulture) + " ms"; },
+                delegate(double value)
+                {
+                    var next = CustomTriggerSettings.Load(new AppSettingsStore());
+                    next.CornerDwellMs = value;
+                    if (ctl.ApplyCustomTriggerSettings(next)) customTriggers = ctl.CustomTriggers;
+                }, out cornerDwell, out cornerDwellBadge));
+            var grid = new Grid { Margin = new Thickness(0, 8, 0, 2) };
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(42) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(42) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            AddCornerToggle(grid, "左上", ScreenCorner.TopLeft, 0, 0);
+            AddCornerToggle(grid, "右上", ScreenCorner.TopRight, 0, 1);
+            AddCornerToggle(grid, "左下", ScreenCorner.BottomLeft, 1, 0);
+            AddCornerToggle(grid, "右下", ScreenCorner.BottomRight, 1, 1);
+            card.Children.Add(grid);
+            return mt.CardBox(card);
+        }
+
+        void AddCornerToggle(Grid grid, string title, ScreenCorner corner, int row, int column)
+        {
+            bool enabled = (customTriggers.Corners & corner) != 0;
+            CheckBox toggle;
+            var item = mt.ToggleRow(title, "独立开关", enabled, delegate(bool value)
+            {
+                var next = CustomTriggerSettings.Load(new AppSettingsStore());
+                next.Corners = value ? (next.Corners | corner) : (next.Corners & ~corner);
+                if (ctl.ApplyCustomTriggerSettings(next))
+                {
+                    customTriggers = ctl.CustomTriggers;
+                    pageHost.Content = BuildTriggerTab();
+                }
+            }, out toggle);
+            Grid.SetRow(item, row);
+            Grid.SetColumn(item, column);
+            grid.Children.Add(item);
         }
 
         void CommitTrigger()

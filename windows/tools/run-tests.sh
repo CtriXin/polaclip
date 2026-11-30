@@ -32,6 +32,7 @@ cat > "$T/t.csproj" <<CS
 <NoWarn>SYSLIB0014</NoWarn><StartupObject>ZipperTest</StartupObject></PropertyGroup>
 <ItemGroup>
   <Compile Include="$PWD/src/Zipper.cs" />
+  <Compile Include="$PWD/src/CustomTriggers.cs" />
   <Compile Include="$PWD/src/Feedback.cs" />
   <Compile Include="$PWD/src/TempStore.cs" />
   <Compile Include="$PWD/src/CacheHealthManager.cs" />
@@ -70,6 +71,7 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/tests/WindowsUxAlignmentTests.cs" />
   <Compile Include="$PWD/tests/CardActionsTestModel.cs" />
   <Compile Include="$PWD/tests/WindowsBigBangTests.cs" />
+  <Compile Include="$PWD/tests/CustomTriggersTests.cs" />
   <Compile Include="$PWD/tests/GuideStateTests.cs" />
   <Compile Include="$PWD/tests/CacheHealthTests.cs" />
   <Compile Include="$PWD/tests/CrossSyncTestShim.cs" />

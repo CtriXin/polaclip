@@ -1208,6 +1208,11 @@ namespace PolaClip
             t.Start();
         }
 
+        public void BeginCapture()
+        {
+            CaptureInteractiveScreenshot();
+        }
+
         public void NotifyLocalImageCaptured()
         {
             if (snipRestoreFallback != null) { snipRestoreFallback.Stop(); snipRestoreFallback = null; }

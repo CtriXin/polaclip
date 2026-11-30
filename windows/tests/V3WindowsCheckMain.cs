@@ -11,7 +11,8 @@ static class V3WindowsCheckMain
     {
         LocalWindowsHub.BindAddress = IPAddress.Loopback;   // no firewall prompt for a temp test exe
         string path = args.Length > 0 ? args[0] : V3VectorsTests.FindVectors();
-        int f = V3VectorsTests.Run(path);
+        int f = CustomTriggersTests.Run();
+        f += V3VectorsTests.Run(path);
         f += V3EngineTests.Run(path);
         f += V3RelayInteropTests.Run();
         f += TempSessionTests.Run();

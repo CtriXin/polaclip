@@ -36,6 +36,10 @@ namespace PolaClip
         readonly DispatcherTimer otpBurn = new DispatcherTimer();
         readonly DispatcherTimer cacheCleanupTimer = new DispatcherTimer(DispatcherPriority.Background);
         readonly CrossSync sync = CrossSync.Instance;
+        readonly CustomTriggerSettings customTriggers = CustomTriggerSettings.Load(new AppSettingsStore());
+        readonly ScreenCornerDetector cornerDetector;
+        readonly MiddleLongPressDetector middleLongPress = new MiddleLongPressDetector();
+        readonly InputTriggerHooks inputHooks;
 
         EdgeConfig cfg = EdgeConfig.Load();
         List<EdgeZone> zones = new List<EdgeZone>();
@@ -51,6 +55,8 @@ namespace PolaClip
         System.Drawing.Icon badgedIcon;
         bool trayBadge;
         TimeSpan lastCacheCleanup;
+        double bottomEdgeStartMs;
+        bool bottomEdgeFired;
 
         public System.Drawing.Icon TrayIcon { get; private set; }
         public PinboardStore Pinboard { get { return pinboard; } }
@@ -100,7 +106,11 @@ namespace PolaClip
                     Trace.Write("pinsync vault: " + error);
             };
 
-            watcher = new ClipboardWatcher(ToggleDrawer);
+            watcher = new ClipboardWatcher(ToggleDrawer, CaptureInteractiveScreenshot, customTriggers);
+            cornerDetector = new ScreenCornerDetector(customTriggers.CornerDwellMs);
+            inputHooks = new InputTriggerHooks(clock, delegate { Dispatch(ToggleDrawer); });
+            inputHooks.SetModifier(customTriggers.DoubleTap);
+            inputHooks.SetMouseButton(customTriggers.MouseButton);
             watcher.OnText = text => Dispatch(() => HandleLocalText(text));
             watcher.OnImage = png => Dispatch(() => HandleLocalImage(png));
 
@@ -216,6 +226,7 @@ namespace PolaClip
             Application.Current.Activated -= MaybeRunCacheCleanup;
             sync.Stop();
             watcher.Dispose();
+            inputHooks.Dispose();
             foreach (var h in handles) h.Close();
             drawer.Close(true);
             topGlow.Shutdown();
@@ -252,6 +263,57 @@ namespace PolaClip
         {
             cfg = next;
             RebuildHandles();
+        }
+
+        public bool ApplyCustomTriggerSettings(CustomTriggerSettings next)
+        {
+            if (next == null) return false;
+            CustomTriggerSettings old = customTriggers;
+            if (!inputHooks.SetModifier(next.DoubleTap)) return false;
+            if (!inputHooks.SetMouseButton(next.MouseButton))
+            {
+                inputHooks.SetModifier(old.DoubleTap);
+                return false;
+            }
+            if (!watcher.TrySetHotkey(false, next.DrawerHotkey))
+            {
+                inputHooks.SetModifier(old.DoubleTap);
+                inputHooks.SetMouseButton(old.MouseButton);
+                return false;
+            }
+            if (!watcher.TrySetHotkey(true, next.CaptureHotkey))
+            {
+                watcher.TrySetHotkey(false, old.DrawerHotkey);
+                inputHooks.SetModifier(old.DoubleTap);
+                inputHooks.SetMouseButton(old.MouseButton);
+                return false;
+            }
+            customTriggers.DoubleTap = next.DoubleTap;
+            customTriggers.MouseButton = next.MouseButton;
+            customTriggers.Corners = next.Corners;
+            customTriggers.BottomEdge = next.BottomEdge;
+            customTriggers.CornerDwellMs = next.CornerDwellMs;
+            customTriggers.DrawerHotkey = next.DrawerHotkey;
+            customTriggers.CaptureHotkey = next.CaptureHotkey;
+            cornerDetector.SetDwell(next.CornerDwellMs);
+            next.Save(new AppSettingsStore());
+            ResetCustomTriggerDwell();
+            return true;
+        }
+
+        public CustomTriggerSettings CustomTriggers { get { return customTriggers; } }
+
+        void CaptureInteractiveScreenshot()
+        {
+            Dispatch(delegate
+            {
+                if (drawer.IsOpen) drawer.BeginCapture();
+                else
+                {
+                    OpenAtDefaultZone();
+                    drawer.BeginCapture();
+                }
+            });
         }
 
         public void RefreshAppearance()
@@ -358,6 +420,8 @@ namespace PolaClip
                      || (Native.GetAsyncKeyState(Native.VK_RBUTTON) & 0x8000) != 0
                      || (Native.GetAsyncKeyState(Native.VK_MBUTTON) & 0x8000) != 0;
 
+            if (HandleCustomPointerTrigger(p, down)) return;
+
             EdgeZone hover = null;
             foreach (var z in zones)
                 if (z.Hit.Contains(p.X, p.Y)) { hover = z; break; }
@@ -413,6 +477,51 @@ namespace PolaClip
                 var h = HandleOf(active);
                 if (h != null) h.SetZipper(ZipperState.Pulling, zipper.Progress);
             }
+        }
+
+        bool HandleCustomPointerTrigger(Native.POINT p, bool down)
+        {
+            if (customTriggers.MouseButton == MouseTriggerOption.MiddleLongPress
+                && !drawer.IsOpen && middleLongPress.Update(clock.Elapsed.TotalMilliseconds,
+                    (Native.GetAsyncKeyState(Native.VK_MBUTTON) & 0x8000) != 0))
+            {
+                OpenAtDefaultZone();
+                return true;
+            }
+            var screen = Forms.Screen.FromPoint(new System.Drawing.Point(p.X, p.Y));
+            if (screen == null || IsFullscreenApp(screen)) return false;
+            var bounds = screen.Bounds;
+            var corner = cornerDetector.Update(clock.Elapsed.TotalMilliseconds, bounds,
+                new System.Drawing.Point(p.X, p.Y), customTriggers.Corners, !down && !drawer.IsOpen);
+            if (corner != ScreenCorner.None)
+            {
+                OpenAtDefaultZone();
+                return true;
+            }
+            if (!customTriggers.BottomEdge || drawer.IsOpen) return false;
+            var rect = BottomEdgeGeometry.TriggerRect(bounds, screen.WorkingArea);
+            bool inside = rect.Contains(p.X, p.Y) && !down;
+            if (!inside)
+            {
+                bottomEdgeStartMs = 0;
+                bottomEdgeFired = false;
+                return false;
+            }
+            if (bottomEdgeStartMs == 0) bottomEdgeStartMs = clock.Elapsed.TotalMilliseconds;
+            if (!bottomEdgeFired && clock.Elapsed.TotalMilliseconds - bottomEdgeStartMs >= cfg.DwellMs)
+            {
+                bottomEdgeFired = true;
+                OpenAtDefaultZone();
+                return true;
+            }
+            return false;
+        }
+
+        void ResetCustomTriggerDwell()
+        {
+            cornerDetector.Update(clock.Elapsed.TotalMilliseconds, new System.Drawing.Rectangle(), new System.Drawing.Point(), ScreenCorner.None, false);
+            bottomEdgeStartMs = 0;
+            bottomEdgeFired = false;
         }
 
         void OnZipperState(ZipperState s)

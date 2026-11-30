@@ -94,6 +94,24 @@ namespace PolaClip
         [DllImport("user32.dll")] public static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern IntPtr GetClipboardOwner();
 
+        public const int WH_KEYBOARD_LL = 13, WH_MOUSE_LL = 14;
+        public const int WM_XBUTTONDOWN = 0x020B;
+        public const uint LLKHF_INJECTED = 0x10, LLKHF_UP = 0x80, LLMHF_INJECTED = 0x01;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct LowLevelKeyboardData { public uint Key, ScanCode, Flags, Time; public UIntPtr ExtraInfo; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct LowLevelMouseData { public POINT Position; public uint MouseData, Flags, Time; public UIntPtr ExtraInfo; }
+
+        public delegate IntPtr HookProc(int code, IntPtr message, IntPtr data);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr SetWindowsHookEx(int hook, HookProc callback, IntPtr module, uint threadId);
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool UnhookWindowsHookEx(IntPtr hook);
+        [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string name);
+
         [DllImport("shell32.dll")]
         public static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags,
                                                       IntPtr token, out IntPtr path);
@@ -194,6 +212,106 @@ namespace PolaClip
             }
             return System.IO.Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots");
+        }
+    }
+
+    /// Owns opt-in input hooks on the WPF message loop. Callbacks only detect and enqueue a gesture.
+    sealed class InputTriggerHooks : IDisposable
+    {
+        readonly Native.HookProc keyboardProc, mouseProc;
+        readonly Action enqueueQuickOpen;
+        readonly System.Diagnostics.Stopwatch clock;
+        IntPtr keyboard, mouse;
+        DoubleTapModifierDetector detector;
+        MouseTriggerOption sideButton;
+        bool paused;
+
+        public InputTriggerHooks(System.Diagnostics.Stopwatch clock, Action enqueueQuickOpen)
+        {
+            this.clock = clock;
+            this.enqueueQuickOpen = enqueueQuickOpen;
+            keyboardProc = OnKeyboard;
+            mouseProc = OnMouse;
+        }
+
+        public bool SetModifier(DoubleTapModifier modifier)
+        {
+            if (modifier == DoubleTapModifier.None)
+            {
+                Remove(ref keyboard);
+                detector = null;
+                return true;
+            }
+            if (keyboard == IntPtr.Zero)
+                keyboard = Install(Native.WH_KEYBOARD_LL, keyboardProc);
+            if (keyboard == IntPtr.Zero) return false;
+            detector = new DoubleTapModifierDetector(modifier);
+            return true;
+        }
+
+        public bool SetMouseButton(MouseTriggerOption option)
+        {
+            if (option != MouseTriggerOption.XButton1 && option != MouseTriggerOption.XButton2)
+            {
+                Remove(ref mouse);
+                sideButton = MouseTriggerOption.None;
+                return true;
+            }
+            if (mouse == IntPtr.Zero)
+                mouse = Install(Native.WH_MOUSE_LL, mouseProc);
+            if (mouse == IntPtr.Zero) return false;
+            sideButton = option;
+            return true;
+        }
+
+        public void SetPaused(bool value)
+        {
+            paused = value;
+            if (detector != null) detector.Cancel();
+        }
+
+        public void Dispose()
+        {
+            Remove(ref keyboard);
+            Remove(ref mouse);
+        }
+
+        static IntPtr Install(int hook, Native.HookProc callback)
+        {
+            IntPtr handle = Native.SetWindowsHookEx(hook, callback, Native.GetModuleHandle(null), 0);
+            if (handle == IntPtr.Zero) Trace.Write("input hook " + hook + " failed: " + Marshal.GetLastWin32Error());
+            return handle;
+        }
+
+        static void Remove(ref IntPtr handle)
+        {
+            if (handle != IntPtr.Zero) Native.UnhookWindowsHookEx(handle);
+            handle = IntPtr.Zero;
+        }
+
+        IntPtr OnKeyboard(int code, IntPtr message, IntPtr data)
+        {
+            if (code == 0 && detector != null)
+            {
+                var input = Marshal.PtrToStructure<Native.LowLevelKeyboardData>(data);
+                if ((input.Flags & Native.LLKHF_INJECTED) != 0) detector.Cancel();
+                else if (detector.Update((int)input.Key, (input.Flags & Native.LLKHF_UP) == 0, clock.Elapsed.TotalMilliseconds)
+                    && !paused) enqueueQuickOpen();
+            }
+            return Native.CallNextHookEx(IntPtr.Zero, code, message, data);
+        }
+
+        IntPtr OnMouse(int code, IntPtr message, IntPtr data)
+        {
+            if (code == 0 && !paused && message.ToInt32() == Native.WM_XBUTTONDOWN)
+            {
+                var input = Marshal.PtrToStructure<Native.LowLevelMouseData>(data);
+                uint button = input.MouseData >> 16;
+                if ((input.Flags & Native.LLMHF_INJECTED) == 0 &&
+                    ((button == 1 && sideButton == MouseTriggerOption.XButton1) ||
+                     (button == 2 && sideButton == MouseTriggerOption.XButton2))) enqueueQuickOpen();
+            }
+            return Native.CallNextHookEx(IntPtr.Zero, code, message, data);
         }
     }
 }
