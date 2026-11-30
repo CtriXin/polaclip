@@ -626,6 +626,7 @@ private struct FloatingStickyNoteView: View {
     let onBurnComplete: () -> Void
 
     @ObservedObject private var settings = PolaSettings.shared
+    @ObservedObject private var speaker = SystemSpeechSpeaker.shared
     @Environment(\.colorScheme) private var scheme
     @State private var copiedLineID: Int?
     @State private var copiedAll = false
@@ -964,17 +965,22 @@ private struct FloatingStickyNoteView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(selectedCount == 0 && !copiedExploded)
+                let speakMeta = PolaCastQuickAction.compactButtonLabel(isSpeaking: speaker.isSpeaking)
                 Button {
                     let joined = TextTokenizer.joinSelected(tokens, selectedIDs: selectedTokenIDs)
-                    guard !joined.isEmpty else { return }
-                    PolaCastQuickAction.speak(joined, toast: onToast)
+                    if speaker.isSpeaking {
+                        PolaCastQuickAction.speak("", toast: onToast)
+                    } else {
+                        guard !joined.isEmpty else { return }
+                        PolaCastQuickAction.speak(joined, toast: onToast)
+                    }
                 } label: {
-                    Label("朗读", systemImage: "speaker.wave.2")
+                    Label(speakMeta.title, systemImage: speakMeta.symbol)
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(cardSecondary)
+                        .foregroundStyle(speaker.isSpeaking ? accent : cardSecondary)
                 }
                 .buttonStyle(.plain)
-                .disabled(selectedCount == 0)
+                .disabled(selectedCount == 0 && !speaker.isSpeaking)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

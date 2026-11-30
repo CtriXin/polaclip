@@ -788,54 +788,70 @@ struct PolaroidCardView: View {
         .overlay(alignment: .bottomLeading) {
             let recognizing = model.recognizingIDs.contains(item.id)
             if hovering || recognizing {
-                HStack(spacing: 6) {
+                HStack(spacing: 0) {
                     Button {
                         model.recognizeText(item)
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 3.5) {
                             Image(systemName: "text.viewfinder")
-                                .font(.system(size: 12.5, weight: .bold))
+                                .font(.system(size: 10.5, weight: .bold))
                             if recognizing {
                                 Text("识别中")
-                                    .font(.system(size: 11.8, weight: .bold))
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize()
                                 OcrWaveDots()
                             } else {
-                                Text("识别文字")
-                                    .font(.system(size: 11.8, weight: .bold))
+                                Text("识字")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize()
                             }
                         }
                         .foregroundStyle(Paper.accentForeground(for: scheme))
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5.5)
-                        .background(Capsule().fill(Paper.accent(for: scheme)))
-                        .overlay(
-                            Capsule().strokeBorder(
-                                Color.white.opacity(recognizing ? 0.88 : 0.52),
-                                lineWidth: 1.2
-                            )
-                        )
-                        .shadow(color: .black.opacity(0.46), radius: 6, y: 2)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 4)
+                        .background(Paper.accent(for: scheme))
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(recognizing)
+                    .help("离线识别图片中的文字并复制到剪贴板")
+
+                    Rectangle()
+                        .fill(Color.white.opacity(0.28))
+                        .frame(width: 0.75, height: 13)
 
                     Button {
                         model.recognizeBlocks(item)
                     } label: {
-                        Label("框选文字", systemImage: "rectangle.dashed.and.cursorarrow")
-                            .font(.system(size: 11.2, weight: .bold))
-                            .foregroundStyle(Paper.accentForeground(for: scheme))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5.5)
-                            .background(Capsule().fill(Color.black.opacity(0.48)))
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.68), lineWidth: 1.1))
-                            .shadow(color: .black.opacity(0.38), radius: 5, y: 2)
+                        HStack(spacing: 3) {
+                            Image(systemName: "rectangle.dashed")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("框选")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        .foregroundStyle(Color.white.opacity(0.95))
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 4)
+                        .background(Color.black.opacity(0.62))
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("在图片上点击或拖动框选 OCR 文字")
+                    .help("在图片上点击或拖动框选 OCR 文字（复杂排版建议用框选核查）")
                 }
-                .padding(6)
-                .help("离线识别图片中的文字并复制到剪贴板")
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule().strokeBorder(
+                        Color.white.opacity(recognizing ? 0.85 : 0.45),
+                        lineWidth: 0.9
+                    )
+                )
+                .shadow(color: .black.opacity(0.38), radius: 5, y: 1.5)
+                .fixedSize()
+                .padding(5)
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }

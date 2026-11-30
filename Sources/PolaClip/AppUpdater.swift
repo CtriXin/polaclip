@@ -435,32 +435,7 @@ final class AppUpdater: ObservableObject {
         state = .installing(info)
 
         let pid = ProcessInfo.processInfo.processIdentifier
-        let helperScript = """
-        PID="$1"
-        DMG="$2"
-        TARGET="$3"
-        while kill -0 "$PID" 2>/dev/null; do sleep 0.12; done
-        MOUNT_DIR=$(mktemp -d /tmp/polaclip-upd-mount.XXXXXX)
-        if /usr/bin/hdiutil attach -nobrowse -readonly -noverify -mountpoint "$MOUNT_DIR" "$DMG" >/dev/null 2>&1; then
-            STAGING="${TARGET}.new.$$"
-            BACKUP="/tmp/PolaClip-backup-$$.app"
-            if /usr/bin/ditto "$MOUNT_DIR/PolaClip.app" "$STAGING" >/dev/null 2>&1; then
-                if [ -d "$TARGET" ]; then
-                    mv "$TARGET" "$BACKUP" 2>/dev/null || true
-                fi
-                if mv "$STAGING" "$TARGET" 2>/dev/null; then
-                    /usr/bin/touch "$TARGET" 2>/dev/null || true
-                    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET" >/dev/null 2>&1 || true
-                    /usr/bin/open -n "$TARGET" >/dev/null 2>&1
-                elif [ -d "$BACKUP" ]; then
-                    mv "$BACKUP" "$TARGET" 2>/dev/null || true
-                    /usr/bin/open -n "$TARGET" >/dev/null 2>&1
-                fi
-            fi
-            /usr/bin/hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true
-        fi
-        rmdir "$MOUNT_DIR" 2>/dev/null || true
-        """
+        let helperScript = Self.buildInstallHelperScript()
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -473,6 +448,68 @@ final class AppUpdater: ObservableObject {
         } catch {
             AppIdentity.defaults.removeObject(forKey: Self.pendingWhatsNewKey)
             state = .error("无法启动更新程序：\(error.localizedDescription)", info: info)
+        }
+    }
+
+    /// Generates the atomic same-volume replacement script.
+    /// Uses hidden dot-prefixed stage/backup paths inside the target parent directory so:
+    /// 1. Launchpad / Dock / Finder never index a visible `.new.<pid>` app bundle;
+    /// 2. `mv` stays on the same volume (instant atomic rename, never cross-device into `/tmp`);
+    /// 3. Backup failure aborts cleanly without swallowing errors (`|| true` is forbidden).
+    nonisolated static func buildInstallHelperScript() -> String {
+        """
+        PID="$1"
+        DMG="$2"
+        TARGET="$3"
+        PARENT_DIR="$(/usr/bin/dirname "$TARGET")"
+        STAGING="${PARENT_DIR}/.polaclip-stage-$$"
+        BACKUP="${PARENT_DIR}/.polaclip-backup-$$"
+        while kill -0 "$PID" 2>/dev/null; do sleep 0.12; done
+        MOUNT_DIR=$(mktemp -d /tmp/polaclip-upd-mount.XXXXXX)
+        cleanup() {
+            /usr/bin/hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true
+            rmdir "$MOUNT_DIR" 2>/dev/null || true
+        }
+        trap cleanup EXIT
+        if /usr/bin/hdiutil attach -nobrowse -readonly -noverify -mountpoint "$MOUNT_DIR" "$DMG" >/dev/null 2>&1; then
+            if /usr/bin/ditto "$MOUNT_DIR/PolaClip.app" "$STAGING" >/dev/null 2>&1; then
+                HAD_TARGET=0
+                if [ -e "$TARGET" ]; then
+                    HAD_TARGET=1
+                    if ! /bin/mv "$TARGET" "$BACKUP" 2>/dev/null; then
+                        /bin/rm -rf "$STAGING" 2>/dev/null || true
+                        exit 1
+                    fi
+                fi
+                if /bin/mv "$STAGING" "$TARGET" 2>/dev/null; then
+                    if [ "$HAD_TARGET" = "1" ] && [ -e "$BACKUP" ]; then
+                        /bin/rm -rf "$BACKUP" 2>/dev/null || true
+                    fi
+                    /usr/bin/touch "$TARGET" 2>/dev/null || true
+                    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET" >/dev/null 2>&1 || true
+                    /usr/bin/open -n "$TARGET" >/dev/null 2>&1
+                else
+                    /bin/rm -rf "$STAGING" 2>/dev/null || true
+                    if [ "$HAD_TARGET" = "1" ] && [ -e "$BACKUP" ]; then
+                        /bin/mv "$BACKUP" "$TARGET" 2>/dev/null || true
+                        /usr/bin/open -n "$TARGET" >/dev/null 2>&1
+                    fi
+                    exit 1
+                fi
+            else
+                /bin/rm -rf "$STAGING" 2>/dev/null || true
+                exit 1
+            fi
+        fi
+        """
+    }
+
+    /// Always refreshes `updates.json` before retrying download so stale cached SHA-256/URL
+    /// metadata from an earlier manifest can never trigger false checksum mismatches.
+    func retryDownloadWithFreshManifest() async {
+        await checkForUpdates(userInitiated: true)
+        if case .available = state {
+            startDownload()
         }
     }
 
@@ -947,8 +984,7 @@ private struct AppUpdateSheetView: View {
                     Button("关闭", action: onClose)
                     Button("重试下载") {
                         Task {
-                            await updater.checkForUpdates(userInitiated: true)
-                            if updater.hasUpdate { updater.startDownload() }
+                            await updater.retryDownloadWithFreshManifest()
                         }
                     }
                         .buttonStyle(.borderedProminent)

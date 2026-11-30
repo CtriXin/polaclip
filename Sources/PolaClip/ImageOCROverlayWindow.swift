@@ -1,10 +1,89 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 
+/// Built-in macOS speech fallback (`AVSpeechSynthesizer`) when PolaCast is not installed.
+@MainActor
+final class SystemSpeechSpeaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    static let shared = SystemSpeechSpeaker()
+
+    @Published private(set) var isSpeaking = false
+    private let synthesizer = AVSpeechSynthesizer()
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    @discardableResult
+    func toggleSpeak(_ text: String) -> Bool {
+        if isSpeaking || synthesizer.isSpeaking {
+            stop()
+            return false
+        }
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return false }
+        let utterance = AVSpeechUtterance(string: cleaned)
+        let hasCJK = cleaned.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
+        utterance.voice = AVSpeechSynthesisVoice(language: hasCJK ? "zh-CN" : "en-US")
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        isSpeaking = true
+        synthesizer.speak(utterance)
+        return true
+    }
+
+    func stop() {
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
+        isSpeaking = false
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            self?.isSpeaking = false
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            self?.isSpeaking = false
+        }
+    }
+}
+
 enum PolaCastQuickAction {
+    /// Checks whether PolaCast (`polacast://speak`) is registered on this Mac.
+    static var isPolaCastInstalled: Bool {
+        guard let url = URL(string: "polacast://speak") else { return false }
+        return NSWorkspace.shared.urlForApplication(toOpen: url) != nil
+    }
+
+    static func buttonTitle(installed: Bool = isPolaCastInstalled, isSpeaking: Bool = false) -> String {
+        if installed { return "🔊 拍立播朗读" }
+        return isSpeaking ? "⏹ 停止朗读" : "🔊 系统朗读"
+    }
+
+    static func compactButtonLabel(installed: Bool = isPolaCastInstalled, isSpeaking: Bool = false) -> (title: String, symbol: String) {
+        if installed { return ("拍立播", "speaker.wave.2") }
+        return isSpeaking ? ("停止朗读", "stop.circle") : ("系统朗读", "speaker.wave.2")
+    }
+
     @MainActor
     static func speak(_ text: String, toast: ((String, String, String?) -> Void)? = nil) {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !isPolaCastInstalled {
+            if SystemSpeechSpeaker.shared.isSpeaking {
+                SystemSpeechSpeaker.shared.stop()
+                toast?("speaker.slash", "已停止系统朗读", nil)
+                return
+            }
+            guard !value.isEmpty else { return }
+            if SystemSpeechSpeaker.shared.toggleSpeak(value) {
+                toast?("speaker.wave.2", "正在系统朗读", "再次点击可停止")
+            }
+            return
+        }
         guard !value.isEmpty else { return }
         if value.count > 1800 {
             let pb = AppIdentity.pasteboard
@@ -17,7 +96,9 @@ enum PolaCastQuickAction {
         components.host = "speak"
         components.queryItems = [URLQueryItem(name: "text", value: value)]
         guard let url = components.url, NSWorkspace.shared.open(url) else {
-            toast?("speaker.slash", "未安装 PolaCast", "已将朗读内容复制到剪贴板")
+            if SystemSpeechSpeaker.shared.toggleSpeak(value) {
+                toast?("speaker.wave.2", "正在系统朗读", "再次点击可停止")
+            }
             return
         }
         toast?("speaker.wave.2", "已发送到 PolaCast", nil)
@@ -45,10 +126,11 @@ final class ImageOCROverlayWindow: NSObject, NSWindowDelegate {
 
         ImageOCR.recognizeBlocks(url: url) { result in
             Task { @MainActor in
+                model.isLoading = false
                 switch result {
                 case .success(let blocks):
                     model.blocks = blocks
-                    model.errorMessage = nil
+                    model.errorMessage = blocks.isEmpty ? "未在图片中识别到文字" : nil
                 case .failure:
                     model.blocks = []
                     model.errorMessage = "无法识别这张图片中的文字"
@@ -58,6 +140,7 @@ final class ImageOCROverlayWindow: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        SystemSpeechSpeaker.shared.stop()
         panel?.orderOut(nil)
         panel = nil
     }
@@ -80,6 +163,7 @@ final class ImageOCROverlayWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        SystemSpeechSpeaker.shared.stop()
         panel = nil
     }
 }
@@ -87,11 +171,13 @@ final class ImageOCROverlayWindow: NSObject, NSWindowDelegate {
 @MainActor
 private final class ImageOCROverlayModel: ObservableObject {
     @Published var blocks: [ImageOCR.LineBlock] = []
+    @Published var isLoading = true
     @Published var errorMessage: String?
 }
 
 private struct ImageOCROverlayView: View {
     @ObservedObject var model: ImageOCROverlayModel
+    @ObservedObject private var speaker = SystemSpeechSpeaker.shared
     let url: URL
     let toast: ((String, String, String?) -> Void)?
     let onClose: () -> Void
@@ -99,13 +185,24 @@ private struct ImageOCROverlayView: View {
     @State private var marquee: CGRect?
     @State private var image: NSImage?
 
+    private var headerHint: String {
+        if model.isLoading {
+            return "正在离线识别中…（复杂排版偶有误差，建议核对）"
+        }
+        if selected.isEmpty {
+            return "点击或拖动选区 · 复杂排版建议核对"
+        }
+        return "已选 \(selected.count) 段"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "text.viewfinder").foregroundStyle(Paper.accent)
                 Text("框选文字").font(.headline)
-                Text(selected.isEmpty ? "点击或拖动选区" : "已选 \(selected.count) 段")
+                Text(headerHint)
                     .font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Spacer()
                 Button("全选") { selected = Set(model.blocks.indices) }
                     .buttonStyle(.bordered)
@@ -226,10 +323,11 @@ private struct ImageOCROverlayView: View {
                 }
                 .buttonStyle(.bordered)
 
-                Button("🔊 拍立播朗读") {
+                Button(PolaCastQuickAction.buttonTitle(isSpeaking: speaker.isSpeaking)) {
                     PolaCastQuickAction.speak(selectedText, toast: toast)
                 }
                 .buttonStyle(.bordered)
+                .disabled(selectedText.isEmpty && !speaker.isSpeaking)
                 Spacer()
             }
             .padding(12)

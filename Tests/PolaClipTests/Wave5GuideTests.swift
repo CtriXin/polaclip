@@ -1,3 +1,5 @@
+import AppKit
+import Vision
 import XCTest
 @testable import PolaClip
 
@@ -194,5 +196,88 @@ final class Wave5GuideTests: XCTestCase {
         XCTAssertEqual(entries[0].features, ["新增原位 OCR"])
         XCTAssertEqual(entries[1].features, ["新增交互引导"])
         XCTAssertEqual(entries[1].improvements, ["优化动效"])
+    }
+
+    // MARK: - P0 Fixes Regression Tests (Wave 5)
+
+    func testUpdaterInstallHelperUsesHiddenSameVolumeAtomicSwap() {
+        let script = AppUpdater.buildInstallHelperScript()
+        XCTAssertTrue(script.contains("PARENT_DIR=\"$(/usr/bin/dirname \"$TARGET\")\""))
+        XCTAssertTrue(script.contains("STAGING=\"${PARENT_DIR}/.polaclip-stage-$$\""))
+        XCTAssertTrue(script.contains("BACKUP=\"${PARENT_DIR}/.polaclip-backup-$$\""))
+        XCTAssertFalse(script.contains("${TARGET}.new.$$"), "Must never create Launchpad-visible .new.<pid> app bundle")
+        XCTAssertFalse(script.contains("/tmp/PolaClip-backup"), "Must never move backup across volumes into /tmp")
+        XCTAssertFalse(script.contains("mv \"$TARGET\" \"$BACKUP\" 2>/dev/null || true"), "Must never swallow backup mv failure")
+        XCTAssertTrue(script.contains("if ! /bin/mv \"$TARGET\" \"$BACKUP\""))
+    }
+
+    func testVisionOCRConfigurationForMixedChineseEnglish() {
+        let req = VNRecognizeTextRequest()
+        ImageOCR.configureTextRequest(req)
+        XCTAssertEqual(req.recognitionLevel, .accurate)
+        XCTAssertTrue(req.usesLanguageCorrection)
+        XCTAssertEqual(req.recognitionLanguages, ["zh-Hans", "en-US", "zh-Hant"])
+        XCTAssertEqual(req.minimumTextHeight, 0.0)
+        if #available(macOS 13.0, *) {
+            XCTAssertEqual(req.revision, VNRecognizeTextRequestRevision3)
+            XCTAssertFalse(req.automaticallyDetectsLanguage)
+        }
+    }
+
+    func testVisionOCRMixedChineseEnglishMultiLineNoDroppedRows() throws {
+        let width = 920
+        let height = 340
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 28, weight: .medium),
+            .foregroundColor: NSColor.black,
+        ]
+        let sampleLines = [
+            "第一行 PolaClip Build 35 离线识别",
+            "Second Line 取餐码 849201 Oat Latte",
+            "第三行 Apple Vision Revision 3 测试",
+            "Fourth Line 会议室 B302 Review 方案",
+        ]
+        for (idx, line) in sampleLines.enumerated() {
+            let y = CGFloat(height - 70 - idx * 68)
+            (line as NSString).draw(at: NSPoint(x: 36, y: y), withAttributes: attrs)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let pngData = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ocr-mixed-\(UUID().uuidString).png")
+        try pngData.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let blocks = try ImageOCR.recognizeBlocksSync(url: url).get()
+        let joined = blocks.map(\.text).joined(separator: "\n")
+        XCTAssertGreaterThanOrEqual(blocks.count, 4, "Should recognize all 4 mixed zh/en lines, got: \(joined)")
+        XCTAssertTrue(joined.contains("849201"), "Missing OTP line in OCR result: \(joined)")
+        XCTAssertTrue(joined.contains("B302"), "Missing 4th line in OCR result: \(joined)")
+    }
+
+    func testSpeakButtonLabelAdaptsToPolaCastAvailability() {
+        XCTAssertEqual(PolaCastQuickAction.buttonTitle(installed: true, isSpeaking: false), "🔊 拍立播朗读")
+        XCTAssertEqual(PolaCastQuickAction.buttonTitle(installed: false, isSpeaking: false), "🔊 系统朗读")
+        XCTAssertEqual(PolaCastQuickAction.buttonTitle(installed: false, isSpeaking: true), "⏹ 停止朗读")
+        XCTAssertEqual(PolaCastQuickAction.compactButtonLabel(installed: true, isSpeaking: false).title, "拍立播")
+        XCTAssertEqual(PolaCastQuickAction.compactButtonLabel(installed: false, isSpeaking: false).title, "系统朗读")
+        XCTAssertEqual(PolaCastQuickAction.compactButtonLabel(installed: false, isSpeaking: true).title, "停止朗读")
     }
 }

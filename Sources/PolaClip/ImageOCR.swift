@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import Vision
 
 /// On-device offline OCR powered by Apple's built-in Vision framework.
@@ -71,18 +72,27 @@ enum ImageOCR {
         }
     }
 
+    /// Configures Apple Vision text recognition for high-recall CJK + English mixed screenshots.
+    /// Disables `automaticallyDetectsLanguage` (which can misclassify mixed zh/en lines and drop rows)
+    /// and sets `minimumTextHeight = 0.0` so small UI captions are never skipped.
+    static func configureTextRequest(_ request: VNRecognizeTextRequest) {
+        if #available(macOS 13.0, *) {
+            request.revision = VNRecognizeTextRequestRevision3
+            request.automaticallyDetectsLanguage = false
+        }
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = ["zh-Hans", "en-US", "zh-Hant"]
+        request.minimumTextHeight = 0.0
+    }
+
     static func recognizeBlocksSync(url: URL) -> Result<[LineBlock], Error> {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return .failure(OCRError.unreadableImage)
         }
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
-        if #available(macOS 13.0, *) {
-            request.automaticallyDetectsLanguage = true
-        }
-        let handler = VNImageRequestHandler(url: url, options: [:])
+        configureTextRequest(request)
+        let handler = makeImageHandler(url: url)
         do {
             try handler.perform([request])
             let blocks: [LineBlock] = (request.results ?? []).compactMap { obs in
@@ -94,6 +104,19 @@ enum ImageOCR {
         } catch {
             return .failure(error)
         }
+    }
+
+    /// Loads the image at full native pixel resolution (no downsampling) while respecting EXIF orientation.
+    private static func makeImageHandler(url: URL) -> VNImageRequestHandler {
+        let opts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        if let src = CGImageSourceCreateWithURL(url as CFURL, opts as CFDictionary),
+           let cgImage = CGImageSourceCreateImageAtIndex(src, 0, opts as CFDictionary) {
+            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+            let rawOrient = (props?[kCGImagePropertyOrientation] as? UInt32) ?? 1
+            let orientation = CGImagePropertyOrientation(rawValue: rawOrient) ?? .up
+            return VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
+        }
+        return VNImageRequestHandler(url: url, options: [:])
     }
 
     /// Returns the actual image rectangle produced by SwiftUI's `.scaledToFit`
