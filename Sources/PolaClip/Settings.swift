@@ -180,6 +180,10 @@ final class PolaSettings: ObservableObject {
         static let shortcutCode = "shortcut.keyCode"
         static let shortcutMods = "shortcut.modifiers"
         static let shortcutKey = "shortcut.key"
+        static let quickOpenBinding = "trigger.quickOpenBinding"
+        static let screenshotBinding = "trigger.screenshotBinding"
+        static let enabledScreenCorners = "trigger.enabledScreenCorners"
+        static let bottomEdgeEnabled = "trigger.bottomEdgeEnabled"
         static let seenUpdateBadges = "settings.seenUpdateBadges"
         static let advancedSettingsMode = "settings.advancedMode"
         static let acceptedPublicRelayTerms = "sync.acceptedPublicRelayTerms"
@@ -447,6 +451,22 @@ final class PolaSettings: ObservableObject {
             d.set(shortcut.key, forKey: K.shortcutKey)
         }
     }
+    /// Optional zero-travel trigger (double-tap modifier/fn, 2-modifier chord, mouse side button, or combo).
+    @Published var quickOpenBinding: TriggerBinding {
+        didSet { d.set(quickOpenBinding.encodeToString(), forKey: K.quickOpenBinding) }
+    }
+    /// Optional customizable global trigger for interactive screenshot shutter capture.
+    @Published var screenshotBinding: TriggerBinding {
+        didSet { d.set(screenshotBinding.encodeToString(), forKey: K.screenshotBinding) }
+    }
+    /// Independently enabled screen corners (`ScreenCorner.rawValue`), auto-avoiding macOS Hot Corners.
+    @Published var enabledScreenCorners: Set<String> {
+        didSet { d.set(Array(enabledScreenCorners).sorted(), forKey: K.enabledScreenCorners) }
+    }
+    /// Optional Dock-aware bottom-edge hover trigger.
+    @Published var bottomEdgeEnabled: Bool {
+        didSet { d.set(bottomEdgeEnabled, forKey: K.bottomEdgeEnabled) }
+    }
 
     /// `defaults` is injectable so tests use a throwaway suite, never the
     /// app's real preferences.
@@ -545,6 +565,10 @@ final class PolaSettings: ObservableObject {
         } else {
             shortcut = .standard
         }
+        quickOpenBinding = TriggerBinding.decode(from: d.string(forKey: K.quickOpenBinding))
+        screenshotBinding = TriggerBinding.decode(from: d.string(forKey: K.screenshotBinding))
+        enabledScreenCorners = Set(d.stringArray(forKey: K.enabledScreenCorners) ?? [])
+        bottomEdgeEnabled = bool(K.bottomEdgeEnabled, false)
         if defaults === AppIdentity.defaults { ClipStore.shared.limit = historyLimit }
     }
 

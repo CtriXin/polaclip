@@ -174,7 +174,7 @@ final class Wave5GuideTests: XCTestCase {
     // MARK: - Guide Catalog & Wording Rules
 
     func testGuideCatalogHighlightsAndWording() {
-        XCTAssertEqual(GuideCatalog.currentGuideBuild, 36)
+        XCTAssertEqual(GuideCatalog.currentGuideBuild, 37)
         XCTAssertEqual(GuideCatalog.highlights.count, 3)
         XCTAssertEqual(OnboardingStep.allCases.count, 5)
         for h in GuideCatalog.highlights {

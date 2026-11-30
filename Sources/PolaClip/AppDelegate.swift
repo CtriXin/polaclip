@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var clipboard: ClipboardWatcher!
     private var screenshots: ScreenshotWatcher?
     private var hotKey: HotKey?
+    private var globalTriggers: GlobalTriggerMonitor?
     private var otp: EphemeralOTPClipboard!
     private var demo: DemoDirector?
     private var cacheCleanupTimer: Timer?
@@ -83,7 +84,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edge.start()
 
         settingsWindow.onShortcutChanged = { [weak self] in self?.registerHotKey() }
-        settingsWindow.onEdgeSettingsChanged = { [weak self] in self?.edge.rebuild() }
+        settingsWindow.onEdgeSettingsChanged = { [weak self] in
+            self?.edge.rebuild()
+            self?.registerHotKey()
+        }
         settingsWindow.onRerunOnboarding = { [weak self] in self?.onboarding.show() }
         settingsWindow.onShowWhatsNew = { [weak self] in self?.whatsNewGuide.show() }
         settingsWindow.onTestShutter = { [weak self] in self?.playShutter(.shutter) }
@@ -468,12 +472,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func registerHotKey() {
         hotKey = nil
-        let s = settings.shortcut
-        hotKey = HotKey(keyCode: s.keyCode, modifiers: s.modifiers) { [weak self] in
-            MainActor.assumeIsolated { self?.drawer.toggle(reason: .hotkey) }
-        }
-        if hotKey?.isRegistered == false {
-            toast.show(symbol: "keyboard", title: "快捷键 \(s.display) 已被占用", detail: "可在设置 → 通用中更换")
+        let monitor = globalTriggers ?? {
+            let m = GlobalTriggerMonitor(settings: settings)
+            m.onOpenDrawer = { [weak self] in self?.drawer.toggle(reason: .hotkey) }
+            m.onCaptureScreenshot = { [weak self] in self?.drawer.captureInteractiveScreenshot() }
+            m.isDrawerOpen = { [weak self] in self?.drawer.isOpen ?? false }
+            globalTriggers = m
+            return m
+        }()
+        monitor.rebuild()
+        if !monitor.primaryHotKeyRegistered {
+            toast.show(symbol: "keyboard", title: "快捷键 \(settings.shortcut.display) 已被占用", detail: "可在设置 → 通用中更换")
         }
     }
 

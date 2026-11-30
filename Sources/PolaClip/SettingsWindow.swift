@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
@@ -914,36 +915,85 @@ struct GeneralTab: View {
                 Text("可随时重温一键快门、原位 OCR 框选炸词与桌面便利贴交互演示。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("快捷键") {
-                LabeledContent {
-                    HStack {
-                        Text(settings.shortcut.display).font(.system(.body, design: .monospaced)).padding(.horizontal, 8)
-                            .padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)))
-                        Button("更改…") {
-                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
-                            if let s = recordShortcut(current: settings.shortcut) {
-                                settings.shortcut = s
-                                onShortcutChanged()
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("打开抽屉")
-                        if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardShortcut) {
+            Section("快捷键与原地唤出") {
+                VStack(alignment: .leading, spacing: 10) {
+                    if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardShortcut) {
+                        HStack(spacing: 6) {
                             SettingsNewBadge(
                                 label: "必看",
-                                note: "默认 ⌃⌥P 随时呼出或收起暗盒",
+                                note: "点击右侧键帽框即可原地录制快捷键（支持组合键、双击 fn / ⌥、双修饰键与鼠标侧键）",
                                 onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut) }
                             )
                         }
                     }
+
+                    ChatterflyShortcutRow(
+                        title: "打开 / 收起暗盒",
+                        subtitle: "全局组合键，随时唤出或收起暗盒（免辅助功能权限）",
+                        binding: Binding(
+                            get: { TriggerBinding.from(shortcut: settings.shortcut) },
+                            set: { newVal in
+                                if let s = newVal.asShortcut {
+                                    settings.shortcut = s
+                                }
+                            }
+                        ),
+                        allowNonCombo: false,
+                        allowClear: false,
+                        defaultResetBinding: .from(shortcut: .standard),
+                        quickPresets: [
+                            ("⌃ ⌥ P（默认）", .from(shortcut: .standard)),
+                            ("⌥ Space", .combo(keyCode: kVK_Space, modifiers: optionKey, key: "Space")),
+                            ("⌘ ⇧ V", .combo(keyCode: kVK_ANSI_V, modifiers: cmdKey | shiftKey, key: "V")),
+                        ],
+                        onChanged: {
+                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
+                            onShortcutChanged()
+                        }
+                    )
+
+                    Divider().opacity(0.45)
+
+                    ChatterflyShortcutRow(
+                        title: "原地快捷唤出（大屏推荐）",
+                        subtitle: "支持双击 fn / 左⌥ / 右⌥ / ⌘ / ⌃、双修饰键（如 左⌥ + 左⌃）或鼠标侧键",
+                        binding: $settings.quickOpenBinding,
+                        allowNonCombo: true,
+                        allowClear: true,
+                        quickPresets: [
+                            ("双击 左 ⌥", .doubleTap(.leftOption)),
+                            ("双击 右 ⌥", .doubleTap(.rightOption)),
+                            ("双击 fn", .doubleTap(.fn)),
+                            ("左 ⌥ + 左 ⌃", .normalizedChord([.leftOption, .leftControl])),
+                            ("鼠标侧键 4（后退）", .mouseButton(.sideBack)),
+                            ("鼠标侧键 5（前进）", .mouseButton(.sideForward)),
+                            ("鼠标中键长按", .mouseButton(.middleLongPress)),
+                        ],
+                        onChanged: {
+                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
+                            onShortcutChanged()
+                        }
+                    )
+
+                    Divider().opacity(0.45)
+
+                    ChatterflyShortcutRow(
+                        title: "一键截屏快门",
+                        subtitle: "无需先打开暗盒，随时随地直接框选截屏并自动入盒",
+                        binding: $settings.screenshotBinding,
+                        allowNonCombo: true,
+                        allowClear: true,
+                        quickPresets: [
+                            ("⌃ ⌥ S", .combo(keyCode: kVK_ANSI_S, modifiers: controlKey | optionKey, key: "S")),
+                            ("双击 右 ⇧", .doubleTap(.rightShift)),
+                            ("鼠标侧键 5（前进）", .mouseButton(.sideForward)),
+                        ],
+                        onChanged: {
+                            onShortcutChanged()
+                        }
+                    )
                 }
-                .contentShape(Rectangle())
-                .simultaneousGesture(TapGesture().onEnded {
-                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
-                })
-                Text("默认 ⌃⌥P 随时打开抽屉。抽屉内：⌘1–9 复制、←→ 选择、Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组、下拉底片查看密钥、Esc 收起。")
+                Text("抽屉内：⌘1–9 复制、←→ 选择、Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组、下拉底片查看密钥、Esc 收起。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("收集") {
@@ -1165,6 +1215,13 @@ struct EdgeTriggerTab: View {
                 .simultaneousGesture(TapGesture().onEnded {
                     settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
                 })
+                Toggle("底边触发（自动避让 Dock）", isOn: $settings.bottomEdgeEnabled)
+                    .onChange(of: settings.bottomEdgeEnabled) { _, _ in onChanged() }
+                let dockInfo = SystemDockInspector.inspectDock()
+                Text(dockInfo.orientation == .bottom
+                     ? "已检测到系统 Dock 位于底部：仅在底边左右两侧空白区触发，自动避开中间 Dock 与四角，绝不误触。"
+                     : "已检测到系统 Dock 位于\(dockInfo.orientation.label)：屏幕底边正中可安全停留唤出暗盒。")
+                    .font(.caption).foregroundStyle(.secondary)
                 if settings.advancedSettingsMode {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("实时联调预览（同时展示控制条与暗盒）", isOn: $settings.livePreview)
@@ -1177,6 +1234,9 @@ struct EdgeTriggerTab: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+            }
+            Section("屏幕四角触发（自动避让系统触发角）") {
+                SmartScreenCornersCard(settings: settings, onChanged: onChanged)
             }
             if settings.placement == .top {
                 traySection

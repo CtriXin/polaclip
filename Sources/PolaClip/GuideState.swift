@@ -49,10 +49,10 @@ struct GuideHighlight: Identifiable, Equatable {
     let targetStep: OnboardingStep?
 }
 
-/// Centralized catalog for Wave 5.1 onboarding & What's New content on macOS.
+/// Centralized catalog for Wave 5.2 onboarding & What's New content on macOS.
 enum GuideCatalog {
-    /// Current Wave 5.1 macOS guide build number.
-    static let currentGuideBuild = 36
+    /// Current Wave 5.2 macOS guide build number.
+    static let currentGuideBuild = 37
 
     static func effectiveBuildNumber(bundleBuild: Int = AppIdentity.buildNumber) -> Int {
         bundleBuild > 0 ? bundleBuild : currentGuideBuild
@@ -60,28 +60,28 @@ enum GuideCatalog {
 
     static let highlights: [GuideHighlight] = [
         GuideHighlight(
+            id: "chatterfly-shortcuts",
+            symbol: "keyboard",
+            title: "全新内联键帽快捷键与原地零距离唤出",
+            detail: "像 Chatterfly 一样点击键帽框原地录制：支持组合键、双击 fn / 左⌥ / 右⌥、双修饰键和弦、鼠标侧键 4/5 及一键截屏快捷键。",
+            tryActionTitle: "看引导",
+            targetStep: .triggerAndShutter
+        ),
+        GuideHighlight(
+            id: "smart-corners-bottom",
+            symbol: "rectangle.inset.filled.and.person.filled",
+            title: "智能防冲突屏幕四角 + 避让 Dock 底边触发",
+            detail: "自动读取 macOS 系统触发角并锁定避让已占用角落（绝不冲撞睡眠/锁屏），大屏 iMac 也能顺手从底边或四角秒唤暗盒。",
+            tryActionTitle: "试一下",
+            targetStep: .triggerAndShutter
+        ),
+        GuideHighlight(
             id: "cache-health",
             symbol: "internaldrive",
             title: "缓存健康与按时间自动清理（防膨胀）",
-            detail: "支持 1/3/7/14/30 天自动过期与 80 MB 硬顶 LRU，设置页实时查看占用并可一键清理，绝不触碰常驻库。",
-            tryActionTitle: "看引导",
-            targetStep: .permissions
-        ),
-        GuideHighlight(
-            id: "ocr-bigbang",
-            symbol: "text.viewfinder",
-            title: "原位 OCR 框选 + 弹窗样式精修",
-            detail: "去除框选窗口重复关闭钮、放大更新弹窗底部留白、修复密文卡悬停挤压并过滤 2×1 无意义占位图。",
+            detail: "支持 1/3/7/14/30 天自动过期与 80 MB 硬顶 LRU，设置页实时查看占用并一键清理，绝不触碰常驻库。",
             tryActionTitle: "试一下",
             targetStep: .ocrBigBang
-        ),
-        GuideHighlight(
-            id: "fast-sync",
-            symbol: "bolt.horizontal.circle",
-            title: "更灵敏的跨设备 SSE 快重连",
-            detail: "收紧长连接断流检测与重连退避（25s / 1s），网络波动后更快恢复验证码与截图同步。",
-            tryActionTitle: "试一下",
-            targetStep: .pairing
         ),
     ]
 }

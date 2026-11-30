@@ -972,7 +972,7 @@ final class DrawerController {
     /// Uses `ScreenCaptureAccess.checkLive()` (`SCShareableContent`) so freshly toggled
     /// Screen Recording permissions work immediately without restarting PolaClip; if still
     /// denied, shows a floating draggable-app guide alongside System Settings.
-    private func captureInteractiveScreenshot() {
+    func captureInteractiveScreenshot() {
         let pinnedFrame = model.pinned && model.layout == .top && isOpen ? finalFrame : nil
         close()
         Task { @MainActor [weak self] in
