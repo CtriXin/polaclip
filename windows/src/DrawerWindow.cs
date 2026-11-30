@@ -2087,7 +2087,7 @@ namespace PolaClip
         void OnOcrClick(ClipItem item)
         {
             if (item == null || item.Png == null || recognizingIds.Contains(item.Id)) return;
-            recognizingIds.Add(item.Id); Rebuild(); if (ShowToast != null) ShowToast("正在识别中，稍后将会直接复制到剪贴板中");
+            recognizingIds.Add(item.Id); Rebuild(); if (ShowToast != null) ShowToast("正在离线识别中…（复杂排版偶有误差，建议核对或用「框选」核查）");
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try

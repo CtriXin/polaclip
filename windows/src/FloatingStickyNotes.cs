@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Windows;
+using Microsoft.Win32;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -398,7 +400,7 @@ namespace PolaClip
             AddSmallPill(actions, "全选", delegate { SetAllTokens(true); });
             AddSmallPill(actions, "清空", delegate { SetAllTokens(false); });
             AddSmallPill(actions, "复制已选 (0)", delegate { CopySelectedTokens(); });
-            AddSmallPill(actions, "🔊 朗读", delegate { SpeakSelectedTokens(); });
+            AddSmallPill(actions, IsPolaCastInstalled() ? "🔊 拍立播" : "🔊 系统朗读", delegate { SpeakSelectedTokens(); });
             DockPanel.SetDock(actions, Dock.Right);
             tools.Children.Add(actions);
             rows.Children.Add(tools);
@@ -504,12 +506,72 @@ namespace PolaClip
             CopyText(TextTokenizer.SmartJoin(selected));
         }
 
+        static object sapiVoice;
+
+        static bool IsPolaCastInstalled()
+        {
+            try
+            {
+                using (RegistryKey hkcu = Registry.CurrentUser.OpenSubKey(@"Software\Classes\polacast"))
+                {
+                    if (hkcu != null) return true;
+                }
+                using (RegistryKey hkcr = Registry.ClassesRoot.OpenSubKey("polacast"))
+                {
+                    if (hkcr != null) return true;
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
+        static bool SpeakWithWindowsSapi(string text)
+        {
+            try
+            {
+                if (sapiVoice == null)
+                {
+                    Type t = Type.GetTypeFromProgID("SAPI.SpVoice");
+                    if (t == null) return false;
+                    sapiVoice = Activator.CreateInstance(t);
+                }
+                // 3 = SVSFlagsAsync (1) | SVSFPurgeBeforeSpeak (2)
+                sapiVoice.GetType().InvokeMember("Speak", BindingFlags.InvokeMethod, null, sapiVoice, new object[] { text, 3 });
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         void SpeakSelectedTokens()
         {
             string text = TextTokenizer.SmartJoin(SelectedTokens());
             if (string.IsNullOrEmpty(text)) text = item.Text ?? "";
-            try { Process.Start(new ProcessStartInfo("polacast://speak?text=" + Uri.EscapeDataString(text)) { UseShellExecute = true }); }
-            catch (System.ComponentModel.Win32Exception) { status.Text = "无法打开朗读"; }
+            if (string.IsNullOrEmpty(text)) return;
+            if (IsPolaCastInstalled())
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo("polacast://speak?text=" + Uri.EscapeDataString(text)) { UseShellExecute = true });
+                    status.Text = "已发送到拍立播朗读";
+                    return;
+                }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                }
+            }
+            if (SpeakWithWindowsSapi(text))
+            {
+                status.Text = "正在系统朗读";
+            }
+            else
+            {
+                status.Text = "当前系统无可用语音引擎";
+            }
         }
 
         void AddFooterButton(DockPanel panel, string label, Action action)

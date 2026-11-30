@@ -66,7 +66,7 @@ namespace PolaClip
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            selectionLabel.Text = "拖选 OCR 区域";
+            selectionLabel.Text = "拖选 OCR 区域 · 复杂排版建议核对";
             selectionLabel.Foreground = ModernTheme.B(theme.TextSecondary);
             selectionLabel.VerticalAlignment = VerticalAlignment.Center;
             footer.Children.Add(selectionLabel);
