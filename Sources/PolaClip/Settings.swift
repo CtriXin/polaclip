@@ -141,6 +141,7 @@ final class PolaSettings: ObservableObject {
         static let watchClipboard = "clip.watchClipboard"
         static let watchScreenshots = "clip.watchScreenshots"
         static let historyLimit = "clip.historyLimit"
+        static let cacheRetentionDays = "cache.retentionDays"
         static let stripMarkdown = "clip.stripMarkdownOnDefaultCopy"
         static let maskSecrets = "privacy.maskSecrets"
         static let notSecretHashes = "privacy.notSecretHashes"
@@ -261,6 +262,14 @@ final class PolaSettings: ObservableObject {
             if c != historyLimit { historyLimit = c }
             d.set(c, forKey: K.historyLimit)
             ClipStore.shared.limit = c
+        }
+    }
+    /// Ephemeral temporary cache retention in days (1 / 3 / 7 / 14 / 30; default 7).
+    @Published var cacheRetentionDays: Int {
+        didSet {
+            let normalized = CacheRetentionOption.normalize(cacheRetentionDays)
+            if normalized != cacheRetentionDays { cacheRetentionDays = normalized }
+            d.set(normalized, forKey: K.cacheRetentionDays)
         }
     }
 
@@ -484,6 +493,10 @@ final class PolaSettings: ObservableObject {
         stripMarkdownOnDefaultCopy = bool(K.stripMarkdown, false)
         let limit = d.integer(forKey: K.historyLimit)
         historyLimit = limit > 0 ? HistoryLimit.clamp(limit) : HistoryLimit.defaultValue
+        let savedRetention = d.object(forKey: K.cacheRetentionDays) == nil
+            ? CacheRetentionOption.defaultOption.rawValue
+            : d.integer(forKey: K.cacheRetentionDays)
+        cacheRetentionDays = CacheRetentionOption.normalize(savedRetention)
         maskSecrets = bool(K.maskSecrets, true)
         d.removeObject(forKey: K.notSecretHashes)
         notSecretTags = d.stringArray(forKey: K.notSecretTags) ?? []

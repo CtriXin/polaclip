@@ -33,7 +33,7 @@ final class WhatsNewGuideController: NSObject, NSWindowDelegate {
         )
         .polaTint()
 
-        let size = NSSize(width: 486, height: 396)
+        let size = NSSize(width: 520, height: 456)
         if let w = window {
             w.contentViewController = NSHostingController(rootView: root)
             w.setContentSize(size)
@@ -41,11 +41,10 @@ final class WhatsNewGuideController: NSObject, NSWindowDelegate {
         } else {
             let w = NSWindow(
                 contentRect: NSRect(origin: .zero, size: size),
-                styleMask: [.titled, .closable, .fullSizeContentView],
+                styleMask: [.titled, .closable],
                 backing: .buffered,
                 defer: false
             )
-            w.titlebarAppearsTransparent = true
             w.title = "PolaClip 本次更新亮点"
             w.isMovableByWindowBackground = true
             w.isReleasedWhenClosed = false
@@ -105,50 +104,53 @@ private struct WhatsNewGuideView: View {
                 Spacer()
             }
             .padding(.horizontal, 24)
-            .padding(.top, 32)
+            .padding(.top, 20)
             .padding(.bottom, 16)
 
             Divider()
 
-            VStack(spacing: 10) {
-                ForEach(highlights) { item in
-                    HStack(alignment: .center, spacing: 12) {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Paper.accent)
-                            .frame(width: 34, height: 34)
-                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Paper.accent.opacity(0.12)))
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 11) {
+                    ForEach(highlights) { item in
+                        HStack(alignment: .center, spacing: 12) {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(Paper.accent)
+                                .frame(width: 34, height: 34)
+                                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Paper.accent.opacity(0.12)))
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.primary)
-                            Text(item.detail)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 8)
-                        if let actionTitle = item.tryActionTitle, let step = item.targetStep {
-                            Button(actionTitle) {
-                                onTry(step)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.title)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                Text(item.detail)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .tint(Paper.accent)
+                            Spacer(minLength: 10)
+                            if let actionTitle = item.tryActionTitle, let step = item.targetStep {
+                                Button(actionTitle) {
+                                    onTry(step)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .tint(Paper.accent)
+                                .fixedSize()
+                            }
                         }
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.04)))
                     }
-                    .padding(11)
-                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.04)))
                 }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Spacer(minLength: 0)
             Divider()
 
-            HStack {
+            HStack(spacing: 12) {
                 Text("可随时在 设置 → 通用 中重看完整引导")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -162,8 +164,9 @@ private struct WhatsNewGuideView: View {
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 24)
-            .padding(.vertical, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 18)
         }
-        .frame(width: 486, height: 396)
+        .frame(width: 520, height: 456)
     }
 }

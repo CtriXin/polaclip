@@ -822,7 +822,8 @@ private struct AppUpdateSheetView: View {
 
             footer
                 .padding(.horizontal, 20)
-                .padding(.vertical, 14)
+                .padding(.top, 14)
+                .padding(.bottom, 18)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -1054,7 +1055,8 @@ private struct WhatsNewSheetView: View {
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 18)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

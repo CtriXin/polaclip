@@ -174,7 +174,7 @@ final class Wave5GuideTests: XCTestCase {
     // MARK: - Guide Catalog & Wording Rules
 
     func testGuideCatalogHighlightsAndWording() {
-        XCTAssertEqual(GuideCatalog.currentGuideBuild, 35)
+        XCTAssertEqual(GuideCatalog.currentGuideBuild, 36)
         XCTAssertEqual(GuideCatalog.highlights.count, 3)
         XCTAssertEqual(OnboardingStep.allCases.count, 5)
         for h in GuideCatalog.highlights {
@@ -301,5 +301,92 @@ final class Wave5GuideTests: XCTestCase {
         let kept = ImageOCR.prepareImageForOCR(large)
         XCTAssertEqual(kept.width, 1800)
         XCTAssertEqual(kept.height, 900)
+    }
+
+    // MARK: - Wave 5.1 Cache Health & Spacer Image Filter
+
+    func testDegenerateSpacerImageFilteredOut() {
+        XCTAssertFalse(ClipboardWatcher.isUsableClipboardImage(CGSize(width: 2, height: 1)))
+        XCTAssertFalse(ClipboardWatcher.isUsableClipboardImage(CGSize(width: 7, height: 7)))
+        XCTAssertTrue(ClipboardWatcher.isUsableClipboardImage(CGSize(width: 8, height: 8)))
+        XCTAssertTrue(ClipboardWatcher.isUsableClipboardImage(CGSize(width: 1200, height: 800)))
+    }
+
+    func testCacheHealthRetentionExpiryOrphanGCAndLRUCap() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("polaclip-cache-test-\(UUID().uuidString)", isDirectory: true)
+        let cacheDir = root.appendingPathComponent("cache", isDirectory: true)
+        let updDir = root.appendingPathComponent("updates", isDirectory: true)
+        let vaultDir = root.appendingPathComponent("vault", isDirectory: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: updDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: vaultDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let now = Date()
+        func writeFile(_ url: URL, bytes: Int, ageSeconds: TimeInterval) throws {
+            try Data(repeating: 0x41, count: bytes).write(to: url)
+            try fm.setAttributes([.modificationDate: now.addingTimeInterval(-ageSeconds)], ofItemAtPath: url.path)
+        }
+
+        // 1. Expired update DMG (10 days old)
+        let oldDmg = updDir.appendingPathComponent("old.dmg")
+        try writeFile(oldDmg, bytes: 400, ageSeconds: 10 * 86_400)
+
+        // 2. Orphan image in cacheDir (2 hours old, not in activeReferencedPaths)
+        let orphanImg = cacheDir.appendingPathComponent("orphan.png")
+        try writeFile(orphanImg, bytes: 300, ageSeconds: 7200)
+
+        // 3. Two active images within retention window, combined 1000 bytes (> maxBytes 600)
+        let olderActive = cacheDir.appendingPathComponent("older.png")
+        let newerActive = cacheDir.appendingPathComponent("newer.png")
+        try writeFile(olderActive, bytes: 500, ageSeconds: 3600)
+        try writeFile(newerActive, bytes: 500, ageSeconds: 120)
+
+        // 4. Whitelisted Pinboard vault file (MUST NEVER BE TOUCHED)
+        let vaultFile = vaultDir.appendingPathComponent("pinboard.vault")
+        try writeFile(vaultFile, bytes: 900, ageSeconds: 90 * 86_400)
+
+        let report = CacheHealthManager.runAutomaticCleanup(
+            directories: [cacheDir, updDir],
+            primaryCacheDir: cacheDir,
+            activeReferencedPaths: [olderActive.path, newerActive.path],
+            retentionDays: 7,
+            maxBytes: 600,
+            now: now
+        )
+
+        XCTAssertFalse(fm.fileExists(atPath: oldDmg.path), "Expired DMG should be deleted")
+        XCTAssertFalse(fm.fileExists(atPath: orphanImg.path), "Orphan cache file should be GC'd")
+        XCTAssertFalse(fm.fileExists(atPath: olderActive.path), "Oldest file should be LRU-evicted to stay <= maxBytes")
+        XCTAssertTrue(fm.fileExists(atPath: newerActive.path), "Newest active file should remain")
+        XCTAssertTrue(fm.fileExists(atPath: vaultFile.path), "Vault outside managed dirs must remain untouched")
+        XCTAssertEqual(report.removedFiles, 3)
+        XCTAssertEqual(report.remainingBytes, 500)
+
+        // Manual clear wipes remaining temp cache, still preserving vault
+        let cleared = CacheHealthManager.clearAllTemporaryCaches(directories: [cacheDir, updDir])
+        XCTAssertEqual(cleared.remainingBytes, 0)
+        XCTAssertTrue(fm.fileExists(atPath: vaultFile.path))
+    }
+
+    func testCacheRetentionOptionNormalizationAndPersistence() {
+        XCTAssertEqual(CacheRetentionOption.normalize(1), 1)
+        XCTAssertEqual(CacheRetentionOption.normalize(3), 3)
+        XCTAssertEqual(CacheRetentionOption.normalize(7), 7)
+        XCTAssertEqual(CacheRetentionOption.normalize(14), 14)
+        XCTAssertEqual(CacheRetentionOption.normalize(30), 30)
+        XCTAssertEqual(CacheRetentionOption.normalize(99), 7)
+
+        let suite = "io.github.ctrixin.polaclip.tests.cache.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        MainActor.assumeIsolated {
+            let s = PolaSettings(defaults: defaults)
+            XCTAssertEqual(s.cacheRetentionDays, 7)
+            s.cacheRetentionDays = 14
+            XCTAssertEqual(PolaSettings(defaults: defaults).cacheRetentionDays, 14)
+        }
     }
 }

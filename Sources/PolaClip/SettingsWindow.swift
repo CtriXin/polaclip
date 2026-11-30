@@ -834,6 +834,8 @@ struct GeneralTab: View {
     var onShortcutChanged: () -> Void
     @State private var copiedVersion = false
     @State private var clearedRecent = false
+    @State private var cacheBytes: Int64 = 0
+    @State private var cacheCleaned = false
     @State private var showClearRecentConfirm = false
 
     var body: some View {
@@ -973,6 +975,36 @@ struct GeneralTab: View {
                 Toggle("桌面便利贴复制后自动阅后即焚（多行逐行焚毁）", isOn: $settings.stickyAutoBurnOnCopy)
                 Text("把卡片拖进暗盒下方虚线区（或右键）即可贴成置顶便利贴；默认需手动点 🔥 销毁，开启后多行便利贴复制一行即燃毁一行，全部复制完自动销毁整张。")
                     .font(.caption).foregroundStyle(.secondary)
+                LabeledContent("临时缓存自动清理") {
+                    PolaSelectMenu(
+                        selection: Binding(
+                            get: { CacheRetentionOption(rawValue: settings.cacheRetentionDays) ?? .defaultOption },
+                            set: { settings.cacheRetentionDays = $0.rawValue }
+                        ),
+                        options: CacheRetentionOption.allCases,
+                        label: "临时缓存自动清理",
+                        title: \.label,
+                        minWidth: 148
+                    )
+                }
+                LabeledContent {
+                    Button(cacheCleaned ? "已清理 ✓" : "立即清理临时缓存") {
+                        store.clear()
+                        let report = CacheHealthManager.clearAllTemporaryCaches()
+                        cacheBytes = report.remainingBytes
+                        cacheCleaned = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { cacheCleaned = false }
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("当前临时缓存占用：\(CacheHealthManager.formattedSize(cacheBytes))（上限 80 MB）")
+                        Text("自动清理超期或超限的临时图片与过期安装包；不影响常驻库（「常用」「密钥」「自定义分组」）与配对配置。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .onAppear {
+                    cacheBytes = CacheHealthManager.totalCacheBytes()
+                }
                 if settings.advancedSettingsMode {
                     HistoryLimitControl(settings: settings)
                     Text("所有内容只在内存与临时目录中，退出即清空。文字卡片右键可选「复制原文（含原格式）」「仅复制纯文字」「去 Markdown 标记复制」。")

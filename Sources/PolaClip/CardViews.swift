@@ -1376,34 +1376,47 @@ struct SecretFilmCanisterCard: View {
             // Upper darkroom archival negative sleeve pocket (click to copy, draggable as card)
             ZStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 0) {
+                    let compactHeaderActions = showSelectInset || (showInspectButton && onInspect != nil) || (showNotSecret && onNotSecret != nil)
                     HStack(spacing: 4) {
-                        Circle()
-                            .fill(Paper.vermilion)
-                            .frame(width: 5, height: 5)
-                        Text("POLA 400")
-                            .font(.system(size: 7.4, weight: .heavy, design: .monospaced))
-                            .tracking(0.6)
-                            .foregroundStyle(Color(red: 1.0, green: 0.47, blue: 0.34))
-                        Spacer(minLength: 4)
+                        if !compactHeaderActions {
+                            Circle()
+                                .fill(Paper.vermilion)
+                                .frame(width: 5, height: 5)
+                            Text("POLA 400")
+                                .font(.system(size: 7.4, weight: .heavy, design: .monospaced))
+                                .tracking(0.6)
+                                .foregroundStyle(Color(red: 1.0, green: 0.47, blue: 0.34))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        Spacer(minLength: 2)
                         if let otp = Secrets.extractOTP(secretText) {
-                            Button("复制验证码") {
+                            Button {
                                 ClipboardWatcher.copyConcealedSecret(otp)
+                            } label: {
+                                Text("复制验证码")
+                                    .font(.system(size: 7.5, weight: .bold))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .foregroundStyle(Color.black.opacity(0.88))
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color(red: 1.0, green: 0.76, blue: 0.28)))
                             }
-                            .font(.system(size: 7.5, weight: .bold))
-                            .foregroundStyle(Color.black.opacity(0.88))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color(red: 1.0, green: 0.76, blue: 0.28)))
                             .buttonStyle(.plain)
                         } else if let value = Secrets.extractSecretValue(secretText) {
-                            Button("仅复制密文") {
+                            Button {
                                 ClipboardWatcher.copyConcealedSecret(value)
+                            } label: {
+                                Text("仅复制密文")
+                                    .font(.system(size: 7.5, weight: .bold))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .foregroundStyle(Color.black.opacity(0.88))
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color(red: 1.0, green: 0.76, blue: 0.28)))
                             }
-                            .font(.system(size: 7.5, weight: .bold))
-                            .foregroundStyle(Color.black.opacity(0.88))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color(red: 1.0, green: 0.76, blue: 0.28)))
                             .buttonStyle(.plain)
                         }
                         if showInspectButton, let onInspect {
@@ -1413,26 +1426,34 @@ struct SecretFilmCanisterCard: View {
                                         .font(.system(size: 7.5, weight: .bold))
                                     Text("查看")
                                         .font(.system(size: 7.5, weight: .semibold))
+                                        .lineLimit(1)
+                                        .fixedSize()
                                 }
                                 .foregroundStyle(Color(red: 1.0, green: 0.85, blue: 0.56))
-                                .padding(.horizontal, 5).padding(.vertical, 1.5)
-                                .background(Capsule().fill(Color.white.opacity(0.14)))
+                                .padding(.horizontal, 5.5).padding(.vertical, 2)
+                                .background(Capsule().fill(Color.white.opacity(0.16)))
                             }
                             .buttonStyle(.plain)
+                            .fixedSize()
                             .help("临时展开逐行查看与复制（复制不进入「最近」，关闭即恢复隐藏）")
                         } else if showNotSecret, let onNotSecret {
                             Button(action: onNotSecret) {
                                 Text("非密码")
                                     .font(.system(size: 7.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize()
                                     .foregroundStyle(Paper.accent)
-                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .padding(.horizontal, 5.5).padding(.vertical, 1.5)
                                     .background(Capsule().fill(Paper.accent.opacity(0.22)))
                             }
                             .buttonStyle(.plain)
+                            .fixedSize()
                             .help("这不是密码：永久解除隐藏并显示原文")
                         } else {
                             Text("35MM")
                                 .font(.system(size: 7.4, weight: .bold, design: .monospaced))
+                                .lineLimit(1)
+                                .fixedSize()
                                 .foregroundStyle(Color(red: 0.83, green: 0.61, blue: 0.29))
                         }
                     }

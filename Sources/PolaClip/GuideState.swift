@@ -49,10 +49,10 @@ struct GuideHighlight: Identifiable, Equatable {
     let targetStep: OnboardingStep?
 }
 
-/// Centralized catalog for Wave 5 onboarding & What's New content on macOS.
+/// Centralized catalog for Wave 5.1 onboarding & What's New content on macOS.
 enum GuideCatalog {
-    /// Current Wave 5 macOS guide build number.
-    static let currentGuideBuild = 35
+    /// Current Wave 5.1 macOS guide build number.
+    static let currentGuideBuild = 36
 
     static func effectiveBuildNumber(bundleBuild: Int = AppIdentity.buildNumber) -> Int {
         bundleBuild > 0 ? bundleBuild : currentGuideBuild
@@ -60,28 +60,28 @@ enum GuideCatalog {
 
     static let highlights: [GuideHighlight] = [
         GuideHighlight(
+            id: "cache-health",
+            symbol: "internaldrive",
+            title: "缓存健康与按时间自动清理（防膨胀）",
+            detail: "支持 1/3/7/14/30 天自动过期与 80 MB 硬顶 LRU，设置页实时查看占用并可一键清理，绝不触碰常驻库。",
+            tryActionTitle: "看引导",
+            targetStep: .permissions
+        ),
+        GuideHighlight(
             id: "ocr-bigbang",
             symbol: "text.viewfinder",
-            title: "图片原位 OCR 框选 + 分词大爆炸",
-            detail: "在截图上直接拖框识别文字，瞬间炸开独立词块，涂抹挑词即可精准复制。",
+            title: "原位 OCR 框选 + 弹窗样式精修",
+            detail: "去除框选窗口重复关闭钮、放大更新弹窗底部留白、修复密文卡悬停挤压并过滤 2×1 无意义占位图。",
             tryActionTitle: "试一下",
             targetStep: .ocrBigBang
         ),
         GuideHighlight(
-            id: "floating-sticky",
-            symbol: "pin.fill",
-            title: "桌面浮动便利贴 · 逐行｜整段｜分词",
-            detail: "把任意卡片贴在窗口最前，支持三种视图随时切换与复制一行即焚毁一行。",
+            id: "fast-sync",
+            symbol: "bolt.horizontal.circle",
+            title: "更灵敏的跨设备 SSE 快重连",
+            detail: "收紧长连接断流检测与重连退避（25s / 1s），网络波动后更快恢复验证码与截图同步。",
             tryActionTitle: "试一下",
-            targetStep: .floatingSticky
-        ),
-        GuideHighlight(
-            id: "interactive-guide",
-            symbol: "camera.aperture",
-            title: "全新交互式新手引导与快门拍照动效",
-            detail: "内置可亲手试玩的示例样卡，随时可在「设置 → 通用」中重看或演示给朋友。",
-            tryActionTitle: "试一下",
-            targetStep: .triggerAndShutter
+            targetStep: .pairing
         ),
     ]
 }

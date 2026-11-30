@@ -583,7 +583,7 @@ final class CrossSync: ObservableObject {
     }
 
     private func runStream(_ gen: Int) async {
-        var backoff: Double = 5
+        var backoff: Double = 1
         while !Task.isCancelled, runGeneration == gen, let g = group {
             let useRelay = !g.relay.isEmpty && !g.relayClosed
             guard let ep = useRelay ? relayEndpoint(g) : hubEndpoint(g), let keys = try? g.groupKeys() else { return }
@@ -597,7 +597,7 @@ final class CrossSync: ObservableObject {
             }
             var query = ""
             if let since = lastStreamID ?? "0:0" as String? { query = "since=" + (since.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_"))) ?? since) }
-            guard var req = ep.makeRequest("GET", "events", query: query, timeout: 45,
+            guard var req = ep.makeRequest("GET", "events", query: query, timeout: 25,
                                            extraHeaders: hint.isEmpty ? [:] : ["X-Pola-Lan-Hint": hint]) else { return }
             req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
             do {

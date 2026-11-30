@@ -144,29 +144,37 @@ final class ClipboardWatcher {
             }
         }
         // Image data: a screenshot to the clipboard, or "Copy Image".
+        // Ignore degenerate tiny spacer images (< 8x8, e.g. 2x1 web/chat tracking pixels) so they
+        // never pollute the drawer or hijack accompanying plain text on the same pasteboard.
         if let rawPNG = pb.data(forType: .png) {
-            let hash = SHA256.hash(data: rawPNG).map { String(format: "%02x", $0) }.joined()
-            guard hash != lastImageHash else { return }
-            lastImageHash = hash
-            let item = store.addImage(data: rawPNG, sender: me, isRemote: false)
-            onCaptured?(nil, rawPNG, item)
-            return
+            let dims = Self.imageDimensions(data: rawPNG)
+            if Self.isUsableClipboardImage(dims) {
+                let hash = SHA256.hash(data: rawPNG).map { String(format: "%02x", $0) }.joined()
+                guard hash != lastImageHash else { return }
+                lastImageHash = hash
+                let item = store.addImage(data: rawPNG, sender: me, isRemote: false)
+                onCaptured?(nil, rawPNG, item)
+                return
+            }
         }
         if let tiff = pb.data(forType: .tiff), tiff.count <= Self.maxAutoSyncImageFileBytes * 2 {
-            let store = self.store
-            let onCaptured = self.onCaptured
-            Task { [weak self] in
-                guard let (png, hash) = await Task.detached(priority: .utility, operation: { () -> (Data, String)? in
-                    guard let png = Self.pngData(tiff) else { return nil }
-                    let hash = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
-                    return (png, hash)
-                }).value else { return }
-                guard let self, hash != self.lastImageHash else { return }
-                self.lastImageHash = hash
-                let item = store.addImage(data: png, sender: me, isRemote: false)
-                onCaptured?(nil, png, item)
+            let dims = Self.imageDimensions(data: tiff)
+            if Self.isUsableClipboardImage(dims) {
+                let store = self.store
+                let onCaptured = self.onCaptured
+                Task { [weak self] in
+                    guard let (png, hash) = await Task.detached(priority: .utility, operation: { () -> (Data, String)? in
+                        guard let png = Self.pngData(tiff) else { return nil }
+                        let hash = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
+                        return (png, hash)
+                    }).value else { return }
+                    guard let self, hash != self.lastImageHash else { return }
+                    self.lastImageHash = hash
+                    let item = store.addImage(data: png, sender: me, isRemote: false)
+                    onCaptured?(nil, png, item)
+                }
+                return
             }
-            return
         }
         if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            text.utf8.count <= 10 * 1024 * 1024 {
@@ -195,6 +203,11 @@ final class ClipboardWatcher {
         h.update(data: Data([0]))
         h.update(data: data)
         return h.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Filters out degenerate spacer/tracking pixel images (e.g. 2x1 PNGs copied by web/chat apps).
+    nonisolated static func isUsableClipboardImage(_ size: CGSize) -> Bool {
+        size.width >= 8 && size.height >= 8
     }
 
     /// Reads pixel dimensions from image headers via ImageIO without decoding the full bitmap.

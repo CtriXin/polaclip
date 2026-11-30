@@ -61,7 +61,7 @@ final class OnboardingController: NSObject, NSWindowDelegate {
                 onPinSampleSticky: { [weak self] in self?.onPinSampleSticky?() },
                 onDone: { [weak self] in self?.finish() }
             )
-            let size = NSRect(x: 0, y: 0, width: 700, height: 616)
+            let size = NSRect(x: 0, y: 0, width: 700, height: 644)
             let w = NSWindow(contentRect: size,
                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             w.titlebarAppearsTransparent = true
@@ -325,9 +325,10 @@ struct OnboardingView: View {
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 28)
-            .padding(.vertical, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 18)
         }
-        .frame(width: 700, height: 616)
+        .frame(width: 700, height: 644)
     }
 }
 

@@ -133,7 +133,7 @@ enum V3HTTP {
     private static func make(proxy: Bool, sse: Bool) -> URLSession {
         let cfg = URLSessionConfiguration.ephemeral
         if !proxy { cfg.connectionProxyDictionary = [:] }
-        cfg.timeoutIntervalForRequest = sse ? 45 : 30
+        cfg.timeoutIntervalForRequest = sse ? 25 : 30
         if sse { cfg.timeoutIntervalForResource = 0 }
         cfg.httpCookieStorage = nil
         cfg.urlCache = nil

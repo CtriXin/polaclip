@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotKey: HotKey?
     private var otp: EphemeralOTPClipboard!
     private var demo: DemoDirector?
+    private var cacheCleanupTimer: Timer?
     private var bag = Set<AnyCancellable>()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -165,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setUpClipboard()
         setUpScreenshots()
         setUpSync()
+        setUpCacheHealthAutoClean()
         AppUpdater.shared.startBackgroundChecks()
 
         let launchGuide = GuideState.decideLaunch(
@@ -191,10 +193,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        cacheCleanupTimer?.invalidate()
+        cacheCleanupTimer = nil
         Task { await TempSessionManager.shared.leaveOrClose() }
         sync.stop()
         ClipStore.wipeCache()
         DemoMode.shutdown()
+    }
+
+    private func setUpCacheHealthAutoClean() {
+        runCacheHealthCleanup()
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.runCacheHealthCleanup() }
+            .store(in: &bag)
+        cacheCleanupTimer?.invalidate()
+        let timer = Timer(timeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.runCacheHealthCleanup() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        cacheCleanupTimer = timer
+    }
+
+    private func runCacheHealthCleanup() {
+        guard !DemoMode.isActive else { return }
+        let days = settings.cacheRetentionDays
+        let cutoff = Date().addingTimeInterval(-Double(CacheRetentionOption.normalize(days)) * 86_400.0)
+        // Expire old ephemeral (non-pinned) recent items in memory.
+        _ = store.pruneExpired(olderThan: cutoff)
+        let activePaths = Set(store.items.compactMap { $0.imageURL?.path })
+        DispatchQueue.global(qos: .utility).async {
+            _ = CacheHealthManager.runAutomaticCleanup(
+                activeReferencedPaths: activePaths,
+                retentionDays: days
+            )
+        }
     }
 
     /// `--demo`: hands the real tray, store and mock sync to the director.

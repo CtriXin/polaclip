@@ -308,6 +308,17 @@ final class ClipStore: ObservableObject {
         unreadRemote = 0
     }
 
+    /// Removes ephemeral (non-pinned) recent items older than `cutoff` and cleans up owned temp files.
+    @discardableResult
+    func pruneExpired(olderThan cutoff: Date) -> Int {
+        let expired = items.filter { !$0.isPinned && $0.date < cutoff }
+        guard !expired.isEmpty else { return 0 }
+        let expiredIDs = Set(expired.map(\.id))
+        for item in expired { deleteFileIfOwned(item) }
+        items.removeAll { expiredIDs.contains($0.id) }
+        return expired.count
+    }
+
     func item(id: UUID) -> ClipItem? { items.first { $0.id == id } }
 
     /// The demo stage: replaces the strip with ready-made cards (leftmost

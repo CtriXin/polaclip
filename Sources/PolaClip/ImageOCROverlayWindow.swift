@@ -148,7 +148,7 @@ final class ImageOCROverlayWindow: NSObject, NSWindowDelegate {
     private func makePanel() -> NSPanel {
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 780, height: 650),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
@@ -199,19 +199,15 @@ private struct ImageOCROverlayView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "text.viewfinder").foregroundStyle(Paper.accent)
-                Text("框选文字").font(.headline)
                 Text(headerHint)
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer()
                 Button("全选") { selected = Set(model.blocks.indices) }
                     .buttonStyle(.bordered)
                 Button("清空") { selected.removeAll() }
                     .buttonStyle(.bordered)
-                Button { onClose() } label: {
-                    Image(systemName: "xmark").frame(width: 22, height: 22)
-                }
-                .buttonStyle(.plain)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -330,7 +326,9 @@ private struct ImageOCROverlayView: View {
                 .disabled(selectedText.isEmpty && !speaker.isSpeaking)
                 Spacer()
             }
-            .padding(12)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 16)
         }
         .frame(minWidth: 620, minHeight: 520)
         .background(.regularMaterial)
