@@ -136,6 +136,7 @@ static class ZipperTest
         failures += WindowsUxAlignmentTests.Run();
         failures += WindowsBigBangTests.Run();
         failures += GuideStateTests.Run();
+        failures += CacheHealthTests.Run();
         Console.WriteLine(failures == 0 ? "ALL PASS" : failures + " FAILED");
         Environment.Exit(failures == 0 ? 0 : 1);
     }

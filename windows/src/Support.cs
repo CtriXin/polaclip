@@ -105,6 +105,17 @@ namespace PolaClip
             set { SetString("guide.lastSeenBuild", value.ToString(CultureInfo.InvariantCulture)); }
         }
 
+        public static int CacheRetentionDays
+        {
+            get
+            {
+                int days;
+                return int.TryParse(GetString("cache.retentionDays"), NumberStyles.Integer, CultureInfo.InvariantCulture, out days)
+                    ? CacheHealthManager.NormalizeRetentionDays(days) : CacheHealthManager.DefaultRetentionDays;
+            }
+            set { SetString("cache.retentionDays", CacheHealthManager.NormalizeRetentionDays(value).ToString(CultureInfo.InvariantCulture)); }
+        }
+
         public static bool HighContrast
         {
             get { return Get("appearance.highContrast", false); }
@@ -450,9 +461,11 @@ namespace PolaClip
 
     static class SyncTemp
     {
+        static readonly string localRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PolaClip");
         public static readonly TempStore Store = new TempStore(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PolaClip", "SyncTemp"),
-            24, 96L * 1024 * 1024);
+            Path.Combine(localRoot, "SyncTemp"), 24, CacheHealthManager.MaxCacheBytes,
+            Path.Combine(localRoot, "cache"), Path.Combine(Path.GetTempPath(), "PolaClip"));
     }
 
     static class Sounds

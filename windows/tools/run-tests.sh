@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the platform-independent Windows tests with a .NET 8 SDK on macOS/Linux:
-#   zipper, discreet feedback, SyncTemp LRU, hub outbox, MarkdownStripper, PinboardStore,
+#   zipper, discreet feedback, SyncTemp LRU, cache health, hub outbox, MarkdownStripper, PinboardStore,
 #   Falbe security audit tests, and Protocol v3:
 #   - Gate 1: all 87 spec/v3/vectors.json vectors + 20 negative tamper cases (V3VectorsTests),
 #   - v3 LAN hub / inbox / pairing-window / LAN-only group tests (V3EngineTests),
@@ -34,6 +34,7 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/src/Zipper.cs" />
   <Compile Include="$PWD/src/Feedback.cs" />
   <Compile Include="$PWD/src/TempStore.cs" />
+  <Compile Include="$PWD/src/CacheHealthManager.cs" />
   <Compile Include="$PWD/src/FrameQueue.cs" />
   <Compile Include="$PWD/src/SyncProtocol.cs" />
   <Compile Include="$PWD/src/RelayConfig.cs" />
@@ -70,6 +71,7 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/tests/CardActionsTestModel.cs" />
   <Compile Include="$PWD/tests/WindowsBigBangTests.cs" />
   <Compile Include="$PWD/tests/GuideStateTests.cs" />
+  <Compile Include="$PWD/tests/CacheHealthTests.cs" />
   <Compile Include="$PWD/tests/CrossSyncTestShim.cs" />
 </ItemGroup></Project>
 CS

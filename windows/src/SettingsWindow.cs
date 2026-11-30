@@ -842,7 +842,7 @@ namespace PolaClip
 
             switch (activeTab)
             {
-                case 0: pageHost.Content = BuildPage("通用", "外观、复制行为与系统集成", BuildGeneralTab()); break;
+                case 0: pageHost.Content = BuildPage("通用", "外观、复制行为、缓存与系统集成", BuildGeneralTab()); break;
                 case 1: pageHost.Content = BuildPage("触发区域", "调整暗盒出现的位置、尺寸与边缘手势", BuildTriggerTab()); break;
                 case 2: pageHost.Content = BuildPage("跨设备同步", "Protocol v3 端到端加密、配对与设备状态", BuildSyncTab()); RefreshSyncFromModel(); break;
                 case 3: pageHost.Content = BuildPage("收藏分组", "管理常驻条目、密钥暗盒与分组保留策略", BuildPinboardTab()); break;
@@ -1010,6 +1010,7 @@ namespace PolaClip
             c1.Children.Add(mt.ToggleRow("便利贴复制后即焚", "多项便利贴逐行焚毁，最后一项复制后关闭（每张便利贴底部可单独切换）。", StickySettings.GetAutoBurn(settings), v => StickySettings.SetAutoBurn(settings, v), out stickyBurn));
             c1.Children.Add(mt.DangerButton("清空最近…", () => ConfirmClearRecent(this, ctl.ClearRecentHistory), 30));
             root.Children.Add(mt.CardBox(c1));
+            root.Children.Add(BuildCacheHealthCard());
 
             // Card 1B: Feedback sounds & capture animation (macOS Build 29 parity)
             var cFb = new StackPanel();
@@ -1155,6 +1156,53 @@ namespace PolaClip
             c3.Children.Add(guideButtons);
             root.Children.Add(mt.CardBox(c3));
             return root;
+        }
+
+        UIElement BuildCacheHealthCard()
+        {
+            var card = new StackPanel();
+            card.Children.Add(mt.SectionHeader("缓存健康与自动清理"));
+            int[] days = { 1, 3, 7, 14, 30 };
+            string[] labels = { "1 天", "3 天", "7 天（默认）", "14 天", "30 天" };
+            var size = mt.SubText("", new Thickness(0, 6, 0, 8));
+            Action refreshSize = delegate
+            {
+                size.Text = "当前临时缓存占用：" + CacheHealthManager.FormatMb(SyncTemp.Store.TotalCacheBytes()) + "（上限 80 MB）";
+            };
+            var retentionRow = new DockPanel { Margin = new Thickness(0, 2, 0, 4) };
+            var selector = mt.SelectMenu(labels, Array.IndexOf(days, Settings.CacheRetentionDays), delegate(int index)
+            {
+                if (Settings.CacheRetentionDays == days[index]) return;
+                Settings.CacheRetentionDays = days[index];
+                ctl.RunCacheCleanup();
+                refreshSize();
+            });
+            DockPanel.SetDock(selector, Dock.Right);
+            retentionRow.Children.Add(selector);
+            retentionRow.Children.Add(new TextBlock
+            {
+                Text = "临时缓存自动清理",
+                FontSize = 12.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ModernTheme.B(mt.TextPrimary)
+            });
+            card.Children.Add(retentionRow);
+            card.Children.Add(mt.SubText("超过保留天数的临时文件与「最近」记录会自动清理。"));
+            card.Children.Add(size);
+            var clear = mt.SecondaryButton("立即清理临时缓存", delegate
+            {
+                SyncTemp.Store.ClearTemporaryCaches();
+                refreshSize();
+            }, 32);
+            clear.HorizontalAlignment = HorizontalAlignment.Left;
+            card.Children.Add(clear);
+            card.Children.Add(mt.SubText("不影响常驻库与配对配置", new Thickness(0, 6, 0, 0)));
+
+            var ticker = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(5) };
+            ticker.Tick += delegate { refreshSize(); };
+            card.Loaded += delegate { refreshSize(); ticker.Start(); };
+            card.Unloaded += delegate { ticker.Stop(); };
+            return mt.CardBox(card);
         }
 
         // ------------------------------------------------------------------ Tab 1: 触发区域

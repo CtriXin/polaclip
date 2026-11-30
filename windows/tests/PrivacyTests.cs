@@ -43,7 +43,8 @@ static class PrivacyTests
 
     static void Temp()
     {
-        string dir = Path.Combine(Path.GetTempPath(), "polaclip-test-" + Guid.NewGuid().ToString("N"));
+        // The system temp path can have a symlink ancestor on macOS.
+        string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "polaclip-test-" + Guid.NewGuid().ToString("N"));
         try
         {
             DateTime now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);

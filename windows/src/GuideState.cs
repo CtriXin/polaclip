@@ -21,7 +21,7 @@ namespace PolaClip
 
     static class GuideState
     {
-        public const int CurrentGuideBuild = 5;
+        public const int CurrentGuideBuild = 6;
 
         public static GuideLaunchAction Decide(GuideSnapshot snapshot)
         {

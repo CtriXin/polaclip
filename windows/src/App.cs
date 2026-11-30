@@ -16,6 +16,7 @@ namespace PolaClip
     sealed class Controller
     {
         const int MaxHistory = 60;
+        static readonly TimeSpan CacheCleanupThrottle = TimeSpan.FromMinutes(15);
 
         readonly List<ClipItem> history = new List<ClipItem>();
         readonly List<EdgeHandleWindow> handles = new List<EdgeHandleWindow>();
@@ -33,6 +34,7 @@ namespace PolaClip
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
         readonly DispatcherTimer otpBurn = new DispatcherTimer();
+        readonly DispatcherTimer cacheCleanupTimer = new DispatcherTimer(DispatcherPriority.Background);
         readonly CrossSync sync = CrossSync.Instance;
 
         EdgeConfig cfg = EdgeConfig.Load();
@@ -48,6 +50,7 @@ namespace PolaClip
         Forms.ToolStripMenuItem pinItem, edgeItem, captureItem, loginItem;
         System.Drawing.Icon badgedIcon;
         bool trayBadge;
+        TimeSpan lastCacheCleanup;
 
         public System.Drawing.Icon TrayIcon { get; private set; }
         public PinboardStore Pinboard { get { return pinboard; } }
@@ -130,7 +133,7 @@ namespace PolaClip
                 FeedbackRemoteArrival(item.Device, true);
             });
 
-            SyncTemp.Store.Clean();
+            RunCacheCleanup();
             sync.OnRemote = c => Dispatch(() => HandleRemote(c));
             sync.Changed += delegate { Dispatch(drawer.Refresh); };
             sync.OnRevoked = status => Dispatch(() =>
@@ -180,6 +183,11 @@ namespace PolaClip
                 if (automaticGuide == GuideLaunchAction.None) SetUpFirstRun();
             }
             After(0.35, delegate { ShowAutomaticGuide(automaticGuide); });
+
+            cacheCleanupTimer.Interval = TimeSpan.FromHours(6);
+            cacheCleanupTimer.Tick += MaybeRunCacheCleanup;
+            cacheCleanupTimer.Start();
+            Application.Current.Activated += MaybeRunCacheCleanup;
         }
 
         void ShowAutomaticGuide(GuideLaunchAction action)
@@ -204,6 +212,8 @@ namespace PolaClip
         public void Shutdown()
         {
             poll.Stop();
+            cacheCleanupTimer.Stop();
+            Application.Current.Activated -= MaybeRunCacheCleanup;
             sync.Stop();
             watcher.Dispose();
             foreach (var h in handles) h.Close();
@@ -445,6 +455,7 @@ namespace PolaClip
 
         void OpenDrawer(EdgeZone zone, bool peek)
         {
+            MaybeRunCacheCleanup(this, EventArgs.Empty);
             foreach (var h in handles) h.SetUnread(false);
             SetTrayBadge(false);
             drawer.OpenAt(zone, peek);
@@ -743,6 +754,26 @@ namespace PolaClip
         {
             history.Clear();
             drawer.ResetRecentSelection();
+        }
+
+        void MaybeRunCacheCleanup(object sender, EventArgs e)
+        {
+            if (clock.Elapsed - lastCacheCleanup >= CacheCleanupThrottle) RunCacheCleanup();
+        }
+
+        public void RunCacheCleanup()
+        {
+            lastCacheCleanup = clock.Elapsed;
+            DateTime now = DateTime.UtcNow;
+            int days = Settings.CacheRetentionDays;
+            TimeSpan retention = TimeSpan.FromDays(days);
+            int expired = history.RemoveAll(item => !item.IsPinnedEntry && now - item.At.ToUniversalTime() > retention);
+            if (expired > 0) drawer.ResetRecentSelection();
+
+            var activePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in history)
+                if (item.Kind == ClipKind.Image) activePaths.Add(Path.Combine(SyncTemp.Store.Dir, item.TempName));
+            SyncTemp.Store.RunAutomaticCleanup(activePaths, days, now);
         }
 
         void CopyToClipboard(ClipItem item, bool stripMarkdown)
