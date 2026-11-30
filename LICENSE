@@ -35,3 +35,10 @@ The MIT License above covers the source code. It does not grant any rights
 to the Tendedero name or the Tendedero icon. PolaClip uses its own name and
 its own icon (assets/brand), and does not suggest that it is Tendedero or is
 endorsed by its author.
+
+---
+
+Third-party components and assets
+
+Third-party open-source libraries, optional offline OCR models (Apache-2.0),
+and CC0 1.0 public-domain audio assets are listed in THIRD_PARTY_LICENSES.md.

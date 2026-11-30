@@ -115,7 +115,7 @@ bash ios/tests/check-keyboard-binary.sh ios/build/PolaClip-b<N>.xcarchive
 
 ### 1. 构建链路与环境
 - **构建方式**：零 Gradle 纯 SDK 脚本 [android/build.sh](../android/build.sh)（`aapt2` → `javac --release 11` → `d8 --min-api 26` → `zip` → `zipalign -p 4` → `apksigner`）。
-- **构建主机**：`home-mini`（执行前加载 `source /Users/xin/android-sdk-niuma/env.sh`）。
+- **构建主机**：`home-mini`（执行前加载本地 Android SDK 环境脚本 `source "$ANDROID_SDK_ENV"`）。
 - **测试命令**（需确保 staging 同级包含 `android/`、`relay/`、`spec/`）：
   ```bash
   bash android/tests/run-tests.sh
