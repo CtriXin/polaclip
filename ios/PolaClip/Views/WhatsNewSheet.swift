@@ -19,7 +19,7 @@ struct WhatsNewSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text("PolaClip 1.0.0\nBuild 11")
+                        Text("PolaClip 1.0.0\nBuild 12")
                             .font(.system(.caption2, design: .monospaced).weight(.bold))
                             .multilineTextAlignment(.trailing)
                             .foregroundStyle(PolaTheme.coral)
@@ -42,6 +42,12 @@ struct WhatsNewSheet: View {
                         title: "跨设备配对与权限提示",
                         detail: "从引导直接进入 E2EE 配对、相册权限和系统键盘设置。",
                         step: 3
+                    )
+                    updateRow(
+                        icon: "internaldrive.fill",
+                        title: "Wave 5.1 缓存健康与自动清理",
+                        detail: "临时图片缓存按保留时间自动清理，并在超过 30 MB 时优先淘汰最旧内容。",
+                        step: nil
                     )
 
                     Button("知道了") {
@@ -76,7 +82,7 @@ struct WhatsNewSheet: View {
         .presentationDragIndicator(.visible)
     }
 
-    private func updateRow(icon: String, title: String, detail: String, step: Int) -> some View {
+    private func updateRow(icon: String, title: String, detail: String, step: Int?) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
                 .font(.title3.weight(.bold))
@@ -92,12 +98,14 @@ struct WhatsNewSheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("试一下") { onTry(step) }
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(PolaTheme.cobalt)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(PolaTheme.cobalt.opacity(0.10), in: Capsule())
+                if let step {
+                    Button("试一下") { onTry(step) }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(PolaTheme.cobalt)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(PolaTheme.cobalt.opacity(0.10), in: Capsule())
+                }
             }
             Spacer(minLength: 0)
         }

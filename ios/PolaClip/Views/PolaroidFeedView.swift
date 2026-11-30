@@ -446,6 +446,7 @@ struct PolaroidFeedView: View {
                 if phase == .background { hideAllSecrets() }
                 guard phase == .active else { return }
                 Task {
+                    runCacheCleanup()
                     sync.handleForegroundResume()
                     if let msg = await ScreenshotCollector.collectRecentScreenshotIfNeeded(sync: sync) {
                         showToast(msg, isError: false)
@@ -1997,6 +1998,18 @@ struct PolaroidFeedView: View {
     private func openSettings(_ tab: QRPairingView.Tab) {
         settingsTab = tab
         showPairingSheet = true
+    }
+
+    private func runCacheCleanup() {
+        let manager = CacheHealthManager()
+        _ = manager.runAutomaticCleanupIfNeeded(
+            directories: CacheHealthManager.defaultDirectories(),
+            primaryCacheDir: CacheHealthManager.primaryCacheDirectory(),
+            activeReferencedPaths: sync.temporaryCacheReferencedPaths(),
+            retentionDays: CacheHealthManager.retentionDays()
+        )
+        _ = PolaClipSharedStore.pruneExpiredRecent(retentionDays: CacheHealthManager.retentionDays())
+        _ = sync.pruneExpiredImages()
     }
 
     private func evaluateGuideIfNeeded() {

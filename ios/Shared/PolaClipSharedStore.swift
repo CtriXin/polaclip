@@ -13,6 +13,35 @@ enum PolaClipSharedStore {
         let kind: String
         let text: String
         let device: String
+        let createdAt: Date
+
+        init(id: Int64, kind: String, text: String, device: String, createdAt: Date = Date()) {
+            self.id = id
+            self.kind = kind
+            self.text = text
+            self.device = device
+            self.createdAt = createdAt
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, kind, text, device, createdAt }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decode(Int64.self, forKey: .id)
+            kind = try values.decode(String.self, forKey: .kind)
+            text = try values.decode(String.self, forKey: .text)
+            device = try values.decode(String.self, forKey: .device)
+            createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt) ?? .distantPast
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(id, forKey: .id)
+            try values.encode(kind, forKey: .kind)
+            try values.encode(text, forKey: .text)
+            try values.encode(device, forKey: .device)
+            try values.encode(createdAt, forKey: .createdAt)
+        }
     }
 
     struct ShareOutboxItem: Codable, Hashable {
@@ -47,6 +76,17 @@ enum PolaClipSharedStore {
         var list = recent(defaults: defaults).filter { $0.id != clip.id && $0.text != clip.text }
         list.insert(clip, at: 0)
         if let data = try? JSONEncoder().encode(Array(list.prefix(recentLimit))) { defaults.set(data, forKey: recentKey) }
+    }
+
+    @discardableResult
+    static func pruneExpiredRecent(retentionDays: Int, now: Date = Date(),
+                                   defaults: UserDefaults = Self.defaults) -> Int {
+        let cutoff = now.addingTimeInterval(-Double(max(0, retentionDays)) * 86_400)
+        let all = recent(defaults: defaults)
+        let kept = all.filter { $0.createdAt >= cutoff }
+        let removed = all.count - kept.count
+        if removed > 0, let data = try? JSONEncoder().encode(kept) { defaults.set(data, forKey: recentKey) }
+        return removed
     }
 
     static func enqueueShareOutboxText(_ text: String, kind: String, device: String,

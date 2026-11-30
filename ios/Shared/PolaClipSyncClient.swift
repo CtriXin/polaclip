@@ -534,6 +534,16 @@ final class PolaClipSyncClient: ObservableObject {
         return removedCount
     }
 
+    /// Paths currently owned by the image-cache index, used to keep active files out of orphan GC.
+    func temporaryCacheReferencedPaths() -> Set<String> {
+        imageCache.referencedPaths()
+    }
+
+    /// Clears the in-memory index and app-private image files together.
+    func clearTemporaryImageCache() {
+        imageCache.clearAll()
+    }
+
     /// Every write is `localOnly` (never handed to Universal Clipboard); secrets additionally expire after 60 s
     /// and are never altered by Markdown stripping unless the user explicitly unmasked this clip as non-secret.
     func copyToPasteboard(_ clip: Clip, raw: Bool = false, unmasked: Bool = false) async {
@@ -657,6 +667,7 @@ private final class PrivateImageLRUCache {
         let fileURL = dirURL.appendingPathComponent(fileName)
         do {
             try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: fileURL.path)
             excludeFromBackup(fileURL)
         } catch {
             return
@@ -687,6 +698,7 @@ private final class PrivateImageLRUCache {
             return nil
         }
         entries[idx].lastAccessAt = Date()
+        try? fm.setAttributes([.modificationDate: entries[idx].lastAccessAt], ofItemAtPath: fileURL.path)
         saveIndex()
         return data
     }
@@ -699,6 +711,8 @@ private final class PrivateImageLRUCache {
     func touch(hash: String) {
         guard let idx = entries.firstIndex(where: { $0.hash == hash }) else { return }
         entries[idx].lastAccessAt = Date()
+        let fileURL = dirURL.appendingPathComponent(entries[idx].fileName)
+        try? fm.setAttributes([.modificationDate: entries[idx].lastAccessAt], ofItemAtPath: fileURL.path)
         saveIndex()
     }
 
@@ -715,6 +729,10 @@ private final class PrivateImageLRUCache {
         entries.removeAll()
         try? fm.removeItem(at: dirURL)
         ensureDirectory()
+    }
+
+    func referencedPaths() -> Set<String> {
+        Set(entries.map { dirURL.appendingPathComponent($0.fileName).standardizedFileURL.path })
     }
 
     private func evictIfNeeded() {

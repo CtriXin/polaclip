@@ -135,6 +135,72 @@ struct Build10Tests {
         s.check(guideTokens.contains(where: { $0.text == "849201" }), "guide OCR sample exposes OTP token")
         s.eq(TextTokenizer.joinSelected(guideTokens, selectedIDs: Set(guideTokens.map(\.id))),
              GuideDemoContent.ocrText, "guide OCR sample round-trips through tokenizer")
+
+        let cacheDefaultsName = "CacheHealthTests.\(UUID().uuidString)"
+        let cacheDefaults = UserDefaults(suiteName: cacheDefaultsName)!
+        defer { cacheDefaults.removePersistentDomain(forName: cacheDefaultsName) }
+        s.eq(CacheHealthManager.retentionDays(from: cacheDefaults), 7, "cache retention defaults to 7 days")
+        cacheDefaults.set(3, forKey: CacheHealthManager.retentionKey)
+        s.eq(CacheHealthManager.retentionDays(from: cacheDefaults), 3, "cache retention persists supported value")
+        cacheDefaults.set(999, forKey: CacheHealthManager.retentionKey)
+        s.eq(CacheHealthManager.retentionDays(from: cacheDefaults), 7, "invalid cache retention normalizes to default")
+        s.eq(CacheRetentionOption.allCases.map(\.title), ["1 天", "3 天", "7 天（默认）", "14 天", "30 天"],
+             "cache retention labels are complete")
+        s.eq(CacheHealthManager.formattedSize(30 * 1024 * 1024), "30.0 MB", "cache size formatter")
+
+        let cacheRoot = FileManager.default.temporaryDirectory.appendingPathComponent("CacheHealthTests-\(UUID().uuidString)", isDirectory: true)
+        let primary = cacheRoot.appendingPathComponent("PolaClipRecentImages", isDirectory: true)
+        let outbox = cacheRoot.appendingPathComponent("ShareOutbox", isDirectory: true)
+        let lruDirectory = cacheRoot.appendingPathComponent("LRU", isDirectory: true)
+        let vault = cacheRoot.appendingPathComponent("PinboardVault", isDirectory: true)
+        try? FileManager.default.createDirectory(at: primary, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: lruDirectory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: cacheRoot) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func seed(_ name: String, bytes count: Int, in directory: URL, age: TimeInterval) -> URL {
+            let url = directory.appendingPathComponent(name)
+            try? Data(repeating: 0x41, count: count).write(to: url)
+            try? FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-age)], ofItemAtPath: url.path)
+            return url
+        }
+
+        let expired = seed("expired.img", bytes: 10, in: primary, age: 8 * 86_400)
+        let orphan = seed("orphan.img", bytes: 10, in: primary, age: 61)
+        let active = seed("active.img", bytes: 10, in: primary, age: 8 * 86_400)
+        let fresh = seed("fresh.img", bytes: 10, in: outbox, age: 10)
+        let protectedVault = seed("vault.pcvault", bytes: 10, in: vault, age: 8 * 86_400)
+        let manager = CacheHealthManager(defaults: cacheDefaults)
+        _ = manager.runAutomaticCleanup(directories: [primary, outbox, vault], primaryCacheDir: primary,
+                                        activeReferencedPaths: [active.path], retentionDays: 7, maxBytes: 30 * 1024 * 1024, now: now)
+        s.check(!FileManager.default.fileExists(atPath: expired.path), "retention removes expired temporary cache")
+        s.check(!FileManager.default.fileExists(atPath: orphan.path), "orphan image older than 60 seconds is collected")
+        s.check(FileManager.default.fileExists(atPath: active.path), "active referenced cache remains available")
+        s.check(FileManager.default.fileExists(atPath: fresh.path), "fresh outbox cache remains available")
+        s.check(FileManager.default.fileExists(atPath: protectedVault.path), "Pinboard vault file is protected")
+
+        let lruOld = seed("lru-old.img", bytes: 16 * 1024 * 1024, in: lruDirectory, age: 3_000)
+        _ = seed("lru-new.img", bytes: 16 * 1024 * 1024, in: lruDirectory, age: 2_000)
+        _ = seed("lru-latest.img", bytes: 4 * 1024 * 1024, in: lruDirectory, age: 1_000)
+        _ = manager.runAutomaticCleanup(directories: [lruDirectory], primaryCacheDir: primary,
+                                        retentionDays: 30, maxBytes: 30 * 1024 * 1024, now: now)
+        s.check(!FileManager.default.fileExists(atPath: lruOld.path), "30 MB cap evicts oldest cache first")
+        s.check(manager.totalCacheBytes(directories: [lruDirectory]) <= 30 * 1024 * 1024, "30 MB cap is enforced")
+
+        _ = seed("manual.img", bytes: 128, in: primary, age: 1)
+        _ = manager.clearAllTemporaryCaches(directories: [primary, outbox, vault])
+        s.eq(manager.totalCacheBytes(directories: [primary, outbox]), 0, "manual clear removes temporary cache files")
+        s.check(FileManager.default.fileExists(atPath: protectedVault.path), "manual clear preserves Pinboard vault files")
+
+        let recentDefaultsName = "CacheRecentTests.\(UUID().uuidString)"
+        let recentDefaults = UserDefaults(suiteName: recentDefaultsName)!
+        defer { recentDefaults.removePersistentDomain(forName: recentDefaultsName) }
+        PolaClipSharedStore.remember(.init(id: 1, kind: "text", text: "old", device: "test", createdAt: now.addingTimeInterval(-8 * 86_400)), defaults: recentDefaults)
+        PolaClipSharedStore.remember(.init(id: 2, kind: "text", text: "fresh", device: "test", createdAt: now), defaults: recentDefaults)
+        s.eq(PolaClipSharedStore.pruneExpiredRecent(retentionDays: 7, now: now, defaults: recentDefaults), 1,
+             "expired recent records are pruned without touching settings")
+        s.eq(PolaClipSharedStore.recent(defaults: recentDefaults).map(\.text), ["fresh"], "fresh recent record remains")
         return s
     }
 }

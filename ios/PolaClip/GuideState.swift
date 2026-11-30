@@ -27,7 +27,7 @@ struct GuideLegacyUsage: Equatable {
 final class GuideState {
     static let onboardingDoneKey = "polaclip.onboarding.done"
     static let lastSeenGuideBuildKey = "polaclip.guide.lastSeenBuild"
-    static let currentBuild = 11
+    static let currentBuild = 12
 
     let defaults: UserDefaults
     let build: Int

@@ -14,6 +14,14 @@ struct PolaClipApp: App {
 
     init() {
         NotSecretOverrides.removeLegacyPreferences()
+        let cacheManager = CacheHealthManager()
+        _ = cacheManager.runAutomaticCleanup(
+            directories: CacheHealthManager.defaultDirectories(),
+            primaryCacheDir: CacheHealthManager.primaryCacheDirectory(),
+            activeReferencedPaths: sync.temporaryCacheReferencedPaths(),
+            retentionDays: CacheHealthManager.retentionDays()
+        )
+        _ = PolaClipSharedStore.pruneExpiredRecent(retentionDays: CacheHealthManager.retentionDays())
     }
 
     var body: some Scene {

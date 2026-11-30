@@ -42,6 +42,8 @@ struct QRPairingView: View {
     @State private var showOnboardingGuide = false
     @State private var showWhatsNewGuide = false
     @State private var guideDemoStep = 0
+    @AppStorage(CacheHealthManager.retentionKey, store: PolaClipSharedStore.defaults) private var cacheRetentionDays = CacheHealthManager.defaultRetentionDays
+    @State private var cacheBytes = 0
     private let guideState = GuideState()
 
     @AppStorage(PolaClipSyncClient.syncSecretsKey, store: PolaClipSharedStore.defaults) private var syncSecrets = false
@@ -86,6 +88,7 @@ struct QRPairingView: View {
                             }
                         case .privacy:
                             clipboardPrivacyCard
+                            cacheHealthCard
                             PinboardPrivacyCard(store: pinboard, access: pinAccess)
                             if sync.isPaired { PinSyncSettings(sync: pinSync, access: pinAccess) }
                             keyboardGuideCard
@@ -112,6 +115,7 @@ struct QRPairingView: View {
         .onAppear {
             deviceNameDraft = sync.displayDeviceName
             relayDraft = sync.userRelay
+            refreshCacheBytes()
             updateLanBrowsing()
         }
         .onDisappear { lan.stop() }
@@ -741,6 +745,58 @@ struct QRPairingView: View {
         .padding(14)
         .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+    }
+
+    private var cacheHealthCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("缓存健康与自动清理", systemImage: "internaldrive.fill")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(PolaTheme.ink)
+
+            Picker("临时缓存自动清理", selection: $cacheRetentionDays) {
+                ForEach(CacheRetentionOption.allCases) { option in
+                    Text(option.title).tag(option.rawValue)
+                }
+            }
+            .pickerStyle(.menu)
+            .onChange(of: cacheRetentionDays) { _, raw in
+                cacheRetentionDays = CacheHealthManager.normalizedRetentionDays(raw)
+                refreshCacheBytes()
+            }
+
+            Text("当前临时缓存占用：\(CacheHealthManager.formattedSize(cacheBytes))（上限 30 MB）")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(PolaTheme.ink)
+
+            Button {
+                let manager = CacheHealthManager()
+                _ = manager.clearAllTemporaryCaches(directories: CacheHealthManager.defaultDirectories())
+                sync.clearTemporaryImageCache()
+                _ = PolaClipSharedStore.pruneExpiredRecent(retentionDays: CacheHealthManager.retentionDays())
+                refreshCacheBytes()
+            } label: {
+                Label("立即清理临时缓存", systemImage: "trash")
+                    .font(.footnote.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(PolaTheme.coral, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+
+            Text("不影响常驻库与配对配置")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+    }
+
+    private func refreshCacheBytes() {
+        let manager = CacheHealthManager()
+        cacheBytes = manager.totalCacheBytes(directories: CacheHealthManager.defaultDirectories())
     }
 
     private var guideCard: some View {
