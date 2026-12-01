@@ -313,6 +313,22 @@ struct PolaroidCardView: View {
                         .padding(.top, compact ? 14 : 12)
                         .padding(.trailing, compact ? 8 : 14)
                         .transition(.scale(scale: 1.7).combined(with: .opacity))
+                } else if item.kind == .image && hovering && !isMultiSelected && model.multiSelectedIDs.isEmpty {
+                    Button {
+                        model.annotateImage(item)
+                    } label: {
+                        Image(systemName: "pencil.tip")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(Color.black.opacity(0.56)))
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.82), lineWidth: 1.5))
+                            .shadow(color: .black.opacity(0.28), radius: 2.5, x: 0, y: 0.5)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 11)
+                    .padding(.trailing, 11)
+                    .help("快速标注（红框 / 箭头 / 马赛克 / 文字）")
                 }
             }
             .overlay {

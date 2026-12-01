@@ -1,0 +1,130 @@
+import AppKit
+import XCTest
+@testable import PolaClip
+
+final class ImageQuickAnnotatorTests: XCTestCase {
+
+    func testNormalizedCoordinatesClampAndRoundTripAcrossAspectRatios() {
+        let sizes = [CGSize(width: 600, height: 400), CGSize(width: 1248, height: 1972), CGSize(width: 2560, height: 1440)]
+        for sz in sizes {
+            let p1 = ImageAnnotationRenderer.normalize(CGPoint(x: -50, y: sz.height + 80), in: sz)
+            XCTAssertEqual(p1.x, 0)
+            XCTAssertEqual(p1.y, 1)
+
+            let start = ImageAnnotationRenderer.normalize(CGPoint(x: sz.width * 0.75, y: sz.height * 0.8), in: sz)
+            let end = ImageAnnotationRenderer.normalize(CGPoint(x: sz.width * 0.25, y: sz.height * 0.2), in: sz)
+            let rect = ImageAnnotationRenderer.denormalizedRect(start: start, end: end, in: sz)
+            XCTAssertEqual(rect.minX, sz.width * 0.25, accuracy: 0.01)
+            XCTAssertEqual(rect.minY, sz.height * 0.20, accuracy: 0.01)
+            XCTAssertEqual(rect.width, sz.width * 0.50, accuracy: 0.01)
+            XCTAssertEqual(rect.height, sz.height * 0.60, accuracy: 0.01)
+        }
+    }
+
+    func testFullResolutionExportPreservesDimensionsDrawsRedRectAndPixelatesMosaic() throws {
+        // High-contrast 400x300 checkerboard so mosaic blurring produces a measurable variance drop.
+        let w = 400, h = 300
+        let src = makeCheckerboard(width: w, height: h, cell: 4)
+
+        let items: [AnnotationItem] = [
+            // Mosaic in upper-left quadrant [0.05..0.45, 0.05..0.45]
+            .mosaic(id: UUID(), start: CGPoint(x: 0.05, y: 0.05), end: CGPoint(x: 0.45, y: 0.45)),
+            // Vermilion red box in lower-right [0.55..0.90, 0.55..0.90]
+            .rect(id: UUID(), start: CGPoint(x: 0.55, y: 0.55), end: CGPoint(x: 0.90, y: 0.90), color: .vermilion, width: .thick),
+            // Arrow + freehand + text
+            .arrow(id: UUID(), start: CGPoint(x: 0.50, y: 0.20), end: CGPoint(x: 0.85, y: 0.40), color: .amber, width: .medium),
+            .pen(id: UUID(), points: [CGPoint(x: 0.1, y: 0.7), CGPoint(x: 0.2, y: 0.8), CGPoint(x: 0.3, y: 0.75)], color: .azure, width: .thin),
+            .text(id: UUID(), origin: CGPoint(x: 0.55, y: 0.12), content: "重点标记", color: .white, width: .medium),
+        ]
+
+        let png = try XCTUnwrap(ImageAnnotationRenderer.renderAnnotatedPNG(source: src, items: items))
+        let outDims = ClipboardWatcher.imageDimensions(data: png)
+        XCTAssertEqual(Int(outDims.width), w, "Export must preserve exact original pixel width")
+        XCTAssertEqual(Int(outDims.height), h, "Export must preserve exact original pixel height")
+
+        let outCG = try XCTUnwrap(ImageAnnotationRenderer.renderAnnotatedCGImage(source: src, items: items))
+        let stats = analyzeExport(outCG)
+        XCTAssertGreaterThan(stats.vermilionPixels, 400, "Vermilion rect should draw crisp red border pixels")
+        XCTAssertLessThan(stats.mosaicRegionContrast, 0.45, "Mosaic region should pixelate/average away high-frequency checkerboard contrast")
+    }
+
+    @MainActor
+    func testModelUndoClearAndTextCommitInvariants() {
+        let src = makeCheckerboard(width: 200, height: 150, cell: 8)
+        let model = QuickAnnotatorModel(cgImage: src)
+        XCTAssertEqual(model.tool, .rect, "Default tool must be rect for instant drag-box on open")
+        XCTAssertEqual(model.color, .vermilion, "Default color must be vermilion")
+        XCTAssertFalse(model.canUndo)
+
+        model.pendingTextOrigin = CGPoint(x: 0.3, y: 0.3)
+        model.pendingTextDraft = "Bug here"
+        model.commitPendingText()
+        XCTAssertEqual(model.items.count, 1)
+        XCTAssertNil(model.pendingTextOrigin)
+        XCTAssertTrue(model.canUndo)
+
+        model.undo()
+        XCTAssertTrue(model.items.isEmpty)
+        XCTAssertFalse(model.canUndo)
+    }
+
+    // MARK: - Helpers
+
+    private func makeCheckerboard(width: Int, height: Int, cell: Int) -> CGImage {
+        let bpr = width * 4
+        var data = Data(count: bpr * height)
+        data.withUnsafeMutableBytes { raw in
+            let p = raw.bindMemory(to: UInt8.self)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let dark = ((x / cell) + (y / cell)) % 2 == 0
+                    let v: UInt8 = dark ? 20 : 240
+                    let off = (y * width + x) * 4
+                    p[off] = v; p[off + 1] = v; p[off + 2] = v; p[off + 3] = 255
+                }
+            }
+        }
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        let provider = CGDataProvider(data: data as CFData)!
+        return CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: bpr, space: cs, bitmapInfo: CGBitmapInfo(rawValue: info),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        )!
+    }
+
+    private func analyzeExport(_ img: CGImage) -> (vermilionPixels: Int, mosaicRegionContrast: Double) {
+        let w = img.width, h = img.height
+        let bpr = w * 4
+        var data = Data(count: bpr * h)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        data.withUnsafeMutableBytes { ptr in
+            if let base = ptr.baseAddress,
+               let ctx = CGContext(data: base, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bpr, space: cs, bitmapInfo: info) {
+                ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+        }
+        var vermilion = 0
+        var mosaicDiffSum = 0.0
+        var mosaicSamples = 0
+        data.withUnsafeBytes { raw in
+            let p = raw.bindMemory(to: UInt8.self)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let off = (y * w + x) * 4
+                    let b = Int(p[off]), g = Int(p[off + 1]), r = Int(p[off + 2])
+                    if r > 180 && g < 110 && b < 90 { vermilion += 1 }
+                    if x >= 40 && x <= 140 && y >= 40 && y <= 110 && x + 4 < w {
+                        let off2 = (y * w + (x + 4)) * 4
+                        let diff = abs(Double(r) - Double(p[off2 + 2])) / 255.0
+                        mosaicDiffSum += diff
+                        mosaicSamples += 1
+                    }
+                }
+            }
+        }
+        return (vermilion, mosaicDiffSum / Double(max(1, mosaicSamples)))
+    }
+}

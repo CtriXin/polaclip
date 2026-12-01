@@ -251,6 +251,7 @@ final class DrawerController {
             guard let self, let url = item.imageURL else { return }
             ImageOCROverlayWindow.shared.present(url: url, toast: self.toast)
         }
+        model.onAnnotateImage = { [weak self] item in self?.annotateImage(item) }
         model.onHover = { [weak self] item, inside, frame in self?.hoverChanged(item, inside: inside, cardFrame: frame) }
         model.onSendToDevice = { [weak self] item, dev in self?.send(item, to: dev) }
         model.onDropProviders = { [weak self] providers, dev in self?.ingest(providers, target: dev) }
@@ -1186,8 +1187,32 @@ final class DrawerController {
         close()
         let mgr = FloatingStickyNoteManager.shared
         mgr.onOCR = { [weak self] target in self?.recognizeText(target, asMarkdown: false) }
+        mgr.onAnnotate = { [weak self] target in self?.annotateImage(target) }
         mgr.onToast = { [weak self] sym, title, detail in self?.toast?(sym, title, detail) }
         _ = mgr.pin(item, near: point)
+    }
+
+    private func annotateImage(_ item: ClipItem) {
+        guard item.kind == .image, let url = item.imageURL else { return }
+        hidePreview()
+        close()
+        ImageQuickAnnotatorWindow.shared.present(url: url, onSavePNG: { [weak self] png in
+            guard let self else { return }
+            let me = ClipSender(name: self.sync.deviceName, id: self.sync.deviceID, platform: "macos")
+            // Save as a new card so the original unedited screenshot is always preserved.
+            if let annotated = self.store.addImage(data: png, sender: me, isRemote: false) {
+                ClipboardWatcher.copy(annotated)
+                if self.sync.isEnabled {
+                    _ = self.sync.pushImage(png)
+                }
+            } else {
+                let pb = AppIdentity.pasteboard
+                pb.clearContents()
+                pb.setData(png, forType: .png)
+                ClipboardWatcher.ownChangeCount = pb.changeCount
+            }
+            self.toast?("pencil.tip", "已标注并复制到剪贴板", "原图保留在暗盒中")
+        }, onToast: toast)
     }
 
     static func writeOCRText(_ text: String, concealed: Bool = true, to pb: NSPasteboard = AppIdentity.pasteboard) {

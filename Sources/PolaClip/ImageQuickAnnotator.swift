@@ -1,0 +1,928 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Data Model (Normalized [0, 1] Coordinates — Resolution-Independent)
+
+enum AnnotationTool: String, CaseIterable, Identifiable {
+    case rect
+    case arrow
+    case pen
+    case mosaic
+    case text
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .rect: return "红框"
+        case .arrow: return "箭头"
+        case .pen: return "画笔"
+        case .mosaic: return "马赛克"
+        case .text: return "文字"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .rect: return "rectangle"
+        case .arrow: return "arrow.up.right"
+        case .pen: return "scribble.variable"
+        case .mosaic: return "square.grid.3x3.fill"
+        case .text: return "textformat"
+        }
+    }
+
+    var shortcutHint: String {
+        switch self {
+        case .rect: return "1"
+        case .arrow: return "2"
+        case .pen: return "3"
+        case .mosaic: return "4"
+        case .text: return "5"
+        }
+    }
+}
+
+struct AnnotationColor: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let r: CGFloat
+    let g: CGFloat
+    let b: CGFloat
+
+    var swiftUIColor: Color { Color(red: r, green: g, blue: b) }
+    var cgColor: CGColor { NSColor(red: r, green: g, blue: b, alpha: 1.0).cgColor }
+
+    static let vermilion = AnnotationColor(id: "vermilion", name: "朱红", r: 0.90, g: 0.28, b: 0.18)
+    static let amber     = AnnotationColor(id: "amber",     name: "琥珀黄", r: 0.96, g: 0.65, b: 0.14)
+    static let azure     = AnnotationColor(id: "azure",     name: "湖蓝", r: 0.18, g: 0.53, b: 0.87)
+    static let white     = AnnotationColor(id: "white",     name: "纯白", r: 0.99, g: 0.99, b: 0.99)
+
+    static let presets: [AnnotationColor] = [.vermilion, .amber, .azure, .white]
+}
+
+enum AnnotationStrokeWidth: String, CaseIterable, Identifiable {
+    case thin
+    case medium
+    case thick
+
+    var id: String { rawValue }
+
+    /// Base stroke width in a 720px reference coordinate space.
+    var referenceWidth: CGFloat {
+        switch self {
+        case .thin: return 2.4
+        case .medium: return 4.0
+        case .thick: return 6.4
+        }
+    }
+
+    var dotDiameter: CGFloat {
+        switch self {
+        case .thin: return 5
+        case .medium: return 7.5
+        case .thick: return 10
+        }
+    }
+}
+
+enum AnnotationItem: Equatable, Identifiable {
+    case rect(id: UUID, start: CGPoint, end: CGPoint, color: AnnotationColor, width: AnnotationStrokeWidth)
+    case arrow(id: UUID, start: CGPoint, end: CGPoint, color: AnnotationColor, width: AnnotationStrokeWidth)
+    case pen(id: UUID, points: [CGPoint], color: AnnotationColor, width: AnnotationStrokeWidth)
+    case mosaic(id: UUID, start: CGPoint, end: CGPoint)
+    case text(id: UUID, origin: CGPoint, content: String, color: AnnotationColor, width: AnnotationStrokeWidth)
+
+    var id: UUID {
+        switch self {
+        case .rect(let id, _, _, _, _),
+             .arrow(let id, _, _, _, _),
+             .pen(let id, _, _, _),
+             .mosaic(let id, _, _),
+             .text(let id, _, _, _, _):
+            return id
+        }
+    }
+}
+
+// MARK: - Pure Geometry & Full-Resolution Renderer (Testable, Zero Dependencies)
+
+enum ImageAnnotationRenderer {
+
+    /// Normalizes a view-space point into clamped `[0, 1] × [0, 1]` image coordinates.
+    static func normalize(_ pt: CGPoint, in size: CGSize) -> CGPoint {
+        guard size.width > 0, size.height > 0 else { return .zero }
+        return CGPoint(
+            x: min(max(pt.x / size.width, 0), 1),
+            y: min(max(pt.y / size.height, 0), 1)
+        )
+    }
+
+    /// Converts normalized `[0, 1]` rect endpoints into a non-negative rect in target `size`.
+    static func denormalizedRect(start: CGPoint, end: CGPoint, in size: CGSize) -> CGRect {
+        let x1 = start.x * size.width
+        let y1 = start.y * size.height
+        let x2 = end.x * size.width
+        let y2 = end.y * size.height
+        return CGRect(x: min(x1, x2), y: min(y1, y2), width: abs(x2 - x1), height: abs(y2 - y1))
+    }
+
+    /// Builds a fast, irreversible nearest-neighbor pixelated copy of `source` for 120fps live mosaic
+    /// preview and full-res export. Zero CoreImage overhead.
+    static func makePixelatedImage(from source: CGImage, blockFraction: CGFloat = 0.022) -> CGImage? {
+        let w = source.width
+        let h = source.height
+        guard w >= 4, h >= 4 else { return source }
+        let blockPx = max(6, Int((CGFloat(max(w, h)) * blockFraction).rounded()))
+        let smallW = max(2, w / blockPx)
+        let smallH = max(2, h / blockPx)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+
+        guard let smallCtx = CGContext(
+            data: nil, width: smallW, height: smallH,
+            bitsPerComponent: 8, bytesPerRow: smallW * 4,
+            space: cs, bitmapInfo: info
+        ) else { return nil }
+        smallCtx.interpolationQuality = .low
+        smallCtx.draw(source, in: CGRect(x: 0, y: 0, width: smallW, height: smallH))
+        guard let tiny = smallCtx.makeImage() else { return nil }
+
+        guard let fullCtx = CGContext(
+            data: nil, width: w, height: h,
+            bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: cs, bitmapInfo: info
+        ) else { return nil }
+        fullCtx.interpolationQuality = .none
+        fullCtx.draw(tiny, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return fullCtx.makeImage()
+    }
+
+    /// Renders all vector annotations + mosaic blocks onto a full-resolution PNG matching `source` 1:1.
+    static func renderAnnotatedPNG(source: CGImage, items: [AnnotationItem], pixelated: CGImage? = nil) -> Data? {
+        guard let cg = renderAnnotatedCGImage(source: source, items: items, pixelated: pixelated) else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    static func renderAnnotatedCGImage(source: CGImage, items: [AnnotationItem], pixelated: CGImage? = nil) -> CGImage? {
+        let w = source.width
+        let h = source.height
+        guard w > 0, h > 0 else { return nil }
+
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        )
+        guard let rep, let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsCtx
+        let cg = nsCtx.cgContext
+        let fullRect = CGRect(x: 0, y: 0, width: w, height: h)
+
+        // Draw original image in standard AppKit bottom-left coordinates first
+        cg.draw(source, in: fullRect)
+
+        // Flip into top-left coordinates to match SwiftUI Canvas 1:1
+        cg.saveGState()
+        cg.translateBy(x: 0, y: CGFloat(h))
+        cg.scaleBy(x: 1, y: -1)
+
+        let canvasSize = CGSize(width: w, height: h)
+        let scale = max(0.75, CGFloat(max(w, h)) / 720.0)
+        let mosaicSource = items.contains(where: { if case .mosaic = $0 { return true }; return false })
+            ? (pixelated ?? makePixelatedImage(from: source))
+            : nil
+
+        for item in items {
+            switch item {
+            case .mosaic(_, let start, let end):
+                guard let mImg = mosaicSource else { continue }
+                let r = denormalizedRect(start: start, end: end, in: canvasSize)
+                guard r.width >= 2, r.height >= 2 else { continue }
+                cg.saveGState()
+                cg.clip(to: r)
+                // Un-flip inside clip so CGImage draws right-side up
+                cg.translateBy(x: 0, y: CGFloat(h))
+                cg.scaleBy(x: 1, y: -1)
+                cg.draw(mImg, in: fullRect)
+                cg.restoreGState()
+
+            case .rect(_, let start, let end, let color, let width):
+                let r = denormalizedRect(start: start, end: end, in: canvasSize)
+                guard r.width >= 2, r.height >= 2 else { continue }
+                let lw = width.referenceWidth * scale
+                let radius = min(4.0 * scale, min(r.width, r.height) * 0.25)
+                let path = CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                cg.saveGState()
+                cg.setShadow(offset: CGSize(width: 0, height: 1 * scale), blur: 3 * scale, color: NSColor.black.withAlphaComponent(0.28).cgColor)
+                cg.setStrokeColor(color.cgColor)
+                cg.setLineWidth(lw)
+                cg.setLineJoin(.round)
+                cg.addPath(path)
+                cg.strokePath()
+                cg.restoreGState()
+
+            case .arrow(_, let start, let end, let color, let width):
+                let p1 = CGPoint(x: start.x * canvasSize.width, y: start.y * canvasSize.height)
+                let p2 = CGPoint(x: end.x * canvasSize.width, y: end.y * canvasSize.height)
+                let dx = p2.x - p1.x
+                let dy = p2.y - p1.y
+                let dist = hypot(dx, dy)
+                guard dist >= 4 else { continue }
+                let lw = width.referenceWidth * scale
+                let headLen = min(dist * 0.52, max(14 * scale, lw * 4.2))
+                let headHalfW = headLen * 0.46
+                let angle = atan2(dy, dx)
+                let shaftEnd = CGPoint(
+                    x: p2.x - cos(angle) * (headLen * 0.72),
+                    y: p2.y - sin(angle) * (headLen * 0.72)
+                )
+                let leftWing = CGPoint(
+                    x: p2.x - cos(angle) * headLen + sin(angle) * headHalfW,
+                    y: p2.y - sin(angle) * headLen - cos(angle) * headHalfW
+                )
+                let rightWing = CGPoint(
+                    x: p2.x - cos(angle) * headLen - sin(angle) * headHalfW,
+                    y: p2.y - sin(angle) * headLen + cos(angle) * headHalfW
+                )
+
+                cg.saveGState()
+                cg.setShadow(offset: CGSize(width: 0, height: 1 * scale), blur: 3 * scale, color: NSColor.black.withAlphaComponent(0.30).cgColor)
+                cg.setStrokeColor(color.cgColor)
+                cg.setFillColor(color.cgColor)
+                cg.setLineWidth(lw)
+                cg.setLineCap(.round)
+                cg.beginPath()
+                cg.move(to: p1)
+                cg.addLine(to: shaftEnd)
+                cg.strokePath()
+
+                cg.beginPath()
+                cg.move(to: p2)
+                cg.addLine(to: leftWing)
+                cg.addLine(to: rightWing)
+                cg.closePath()
+                cg.fillPath()
+                cg.restoreGState()
+
+            case .pen(_, let points, let color, let width):
+                guard points.count >= 2 else { continue }
+                let lw = width.referenceWidth * scale
+                cg.saveGState()
+                cg.setStrokeColor(color.cgColor)
+                cg.setLineWidth(lw)
+                cg.setLineCap(.round)
+                cg.setLineJoin(.round)
+                cg.beginPath()
+                let first = CGPoint(x: points[0].x * canvasSize.width, y: points[0].y * canvasSize.height)
+                cg.move(to: first)
+                for i in 1..<points.count {
+                    let prev = CGPoint(x: points[i - 1].x * canvasSize.width, y: points[i - 1].y * canvasSize.height)
+                    let cur = CGPoint(x: points[i].x * canvasSize.width, y: points[i].y * canvasSize.height)
+                    let mid = CGPoint(x: (prev.x + cur.x) * 0.5, y: (prev.y + cur.y) * 0.5)
+                    cg.addQuadCurve(to: mid, control: prev)
+                }
+                if let last = points.last {
+                    cg.addLine(to: CGPoint(x: last.x * canvasSize.width, y: last.y * canvasSize.height))
+                }
+                cg.strokePath()
+                cg.restoreGState()
+
+            case .text(_, let origin, let content, let color, let width):
+                let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                let fontSize = (15.5 + (width.referenceWidth - 2.4) * 2.1) * scale
+                let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: font,
+                    .foregroundColor: NSColor(red: color.r, green: color.g, blue: color.b, alpha: 1.0),
+                ]
+                let nsText = trimmed as NSString
+                let textSize = nsText.size(withAttributes: attrs)
+                let padX = 7 * scale
+                let padY = 4 * scale
+                let px = min(max(origin.x * canvasSize.width, padX), max(padX, canvasSize.width - textSize.width - padX))
+                let py = min(max(origin.y * canvasSize.height, padY), max(padY, canvasSize.height - textSize.height - padY))
+                let pillRect = CGRect(x: px - padX, y: py - padY, width: textSize.width + padX * 2, height: textSize.height + padY * 2)
+
+                cg.saveGState()
+                let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 6 * scale, cornerHeight: 6 * scale, transform: nil)
+                cg.setFillColor(NSColor(red: 0.08, green: 0.08, blue: 0.09, alpha: 0.76).cgColor)
+                cg.addPath(pillPath)
+                cg.fillPath()
+                cg.restoreGState()
+
+                // Draw text right-side-up in flipped NSGraphicsContext coordinates
+                let flippedNS = NSGraphicsContext(cgContext: cg, flipped: true)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = flippedNS
+                nsText.draw(at: CGPoint(x: px, y: py), withAttributes: attrs)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+        }
+
+        cg.restoreGState()
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.cgImage
+    }
+}
+
+// MARK: - View Model
+
+@MainActor
+final class QuickAnnotatorModel: ObservableObject {
+    @Published var tool: AnnotationTool = .rect
+    @Published var color: AnnotationColor = .vermilion
+    @Published var strokeWidth: AnnotationStrokeWidth = .medium
+    @Published var items: [AnnotationItem] = []
+    @Published var draftItem: AnnotationItem? = nil
+
+    // Inline text placement state
+    @Published var pendingTextOrigin: CGPoint? = nil
+    @Published var pendingTextDraft: String = ""
+
+    let sourceCGImage: CGImage
+    let sourceNSImage: NSImage
+    let pixelatedNSImage: NSImage?
+    let pixelatedCGImage: CGImage?
+
+    init(cgImage: CGImage) {
+        self.sourceCGImage = cgImage
+        let sz = NSSize(width: cgImage.width, height: cgImage.height)
+        self.sourceNSImage = NSImage(cgImage: cgImage, size: sz)
+        let pix = ImageAnnotationRenderer.makePixelatedImage(from: cgImage)
+        self.pixelatedCGImage = pix
+        self.pixelatedNSImage = pix.map { NSImage(cgImage: $0, size: sz) }
+    }
+
+    var canUndo: Bool { !items.isEmpty }
+
+    func undo() {
+        guard !items.isEmpty else { return }
+        items.removeLast()
+    }
+
+    func clearAll() {
+        items.removeAll()
+        draftItem = nil
+        pendingTextOrigin = nil
+        pendingTextDraft = ""
+    }
+
+    func commitPendingText() {
+        guard let origin = pendingTextOrigin else { return }
+        let trimmed = pendingTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            items.append(.text(id: UUID(), origin: origin, content: trimmed, color: color, width: strokeWidth))
+        }
+        pendingTextOrigin = nil
+        pendingTextDraft = ""
+    }
+
+    func cancelPendingText() {
+        pendingTextOrigin = nil
+        pendingTextDraft = ""
+    }
+
+    func exportPNG() -> Data? {
+        commitPendingText()
+        return ImageAnnotationRenderer.renderAnnotatedPNG(
+            source: sourceCGImage,
+            items: items,
+            pixelated: pixelatedCGImage
+        )
+    }
+}
+
+// MARK: - Floating Darkroom Annotator Window Controller (Lazy, Zero Idle RAM)
+
+@MainActor
+final class ImageQuickAnnotatorWindow {
+    static let shared = ImageQuickAnnotatorWindow()
+
+    private final class KeyPanel: NSPanel {
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { true }
+    }
+
+    private var panel: KeyPanel?
+    private var keyMonitor: Any?
+
+    func present(url: URL, onSavePNG: @escaping (Data) -> Void, onToast: ((String, String, String?) -> Void)? = nil) {
+        close()
+        guard let data = try? Data(contentsOf: url),
+              let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            onToast?("exclamationmark.triangle", "无法打开图片标注", "图片文件可能已过期")
+            return
+        }
+
+        let model = QuickAnnotatorModel(cgImage: cgImage)
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
+        let vis = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+
+        let toolbarH: CGFloat = 54
+        let chromePad: CGFloat = 24
+        let maxCanvasW = min(vis.width * 0.78, 1080) - chromePad * 2
+        let maxCanvasH = min(vis.height * 0.78, 760) - toolbarH - chromePad * 2
+        let imgW = CGFloat(cgImage.width)
+        let imgH = CGFloat(cgImage.height)
+        let scale = min(1.0, min(maxCanvasW / max(1, imgW), maxCanvasH / max(1, imgH)))
+        let displayW = max(320, (imgW * scale).rounded())
+        let displayH = max(200, (imgH * scale).rounded())
+
+        let winW = max(560, displayW + chromePad * 2)
+        let winH = max(320, displayH + toolbarH + chromePad * 2)
+        let origin = CGPoint(
+            x: (vis.midX - winW / 2).rounded(),
+            y: (vis.midY - winH / 2).rounded()
+        )
+
+        let p = KeyPanel(
+            contentRect: NSRect(origin: origin, size: CGSize(width: winW, height: winH)),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.level = .floating
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.isMovableByWindowBackground = true
+        p.sharingType = PolaSettings.shared.windowSharingType
+
+        let finish: () -> Void = { [weak self, weak model] in
+            guard let self, let model else { return }
+            let png = model.exportPNG()
+            self.close()
+            if let png {
+                onSavePNG(png)
+            }
+        }
+        let cancel: () -> Void = { [weak self] in
+            self?.close()
+        }
+
+        let root = QuickAnnotatorView(
+            model: model,
+            canvasSize: CGSize(width: displayW, height: displayH),
+            onCancel: cancel,
+            onDone: finish
+        )
+        p.contentView = NSHostingView(rootView: root)
+        p.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        panel = p
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak model] event in
+            guard let self, let model, self.panel?.isKeyWindow == true else { return event }
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+            // When typing inline text, only intercept Escape and Cmd+Enter
+            if model.pendingTextOrigin != nil {
+                if event.keyCode == 53 { // Esc
+                    model.cancelPendingText()
+                    return nil
+                }
+                if event.keyCode == 36 && mods.contains(.command) {
+                    finish()
+                    return nil
+                }
+                return event
+            }
+
+            if event.keyCode == 53 { // Esc
+                self.close()
+                return nil
+            }
+            if event.keyCode == 36 || event.keyCode == 76 { // Return / Enter
+                finish()
+                return nil
+            }
+            if mods.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "z" {
+                model.undo()
+                return nil
+            }
+            if mods.isEmpty, let ch = event.charactersIgnoringModifiers {
+                switch ch {
+                case "1": model.tool = .rect; return nil
+                case "2": model.tool = .arrow; return nil
+                case "3": model.tool = .pen; return nil
+                case "4": model.tool = .mosaic; return nil
+                case "5": model.tool = .text; return nil
+                default: break
+                }
+            }
+            return event
+        }
+    }
+
+    func close() {
+        if let m = keyMonitor {
+            NSEvent.removeMonitor(m)
+            keyMonitor = nil
+        }
+        panel?.orderOut(nil)
+        panel?.contentView = nil
+        panel = nil
+    }
+}
+
+// MARK: - SwiftUI Darkroom Annotator View
+
+private struct QuickAnnotatorView: View {
+    @ObservedObject var model: QuickAnnotatorModel
+    let canvasSize: CGSize
+    let onCancel: () -> Void
+    let onDone: () -> Void
+
+    @FocusState private var textFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Compact Darkroom Toolbar
+            toolbar
+                .padding(.horizontal, 14)
+                .frame(height: 54)
+                .background(Color(red: 0.12, green: 0.12, blue: 0.13))
+
+            Divider().overlay(Color.white.opacity(0.08))
+
+            // Interactive Canvas Stage
+            ZStack {
+                Color(red: 0.08, green: 0.08, blue: 0.09)
+                canvasStage
+                    .frame(width: canvasSize.width, height: canvasSize.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color(red: 0.10, green: 0.10, blue: 0.11))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+        )
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 10) {
+            // 5 atomic tools
+            HStack(spacing: 3) {
+                ForEach(AnnotationTool.allCases) { t in
+                    let active = model.tool == t
+                    Button {
+                        if model.pendingTextOrigin != nil { model.commitPendingText() }
+                        model.tool = t
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: t.symbol)
+                                .font(.system(size: 11.5, weight: .semibold))
+                            Text(t.title)
+                                .font(.system(size: 11, weight: active ? .bold : .medium))
+                        }
+                        .foregroundStyle(active ? Color.white : Color.white.opacity(0.72))
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 5.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(active ? Paper.vermilion : Color.white.opacity(0.06))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("\(t.title)（快捷键 \(t.shortcutHint)）")
+                }
+            }
+
+            Divider().frame(height: 18).overlay(Color.white.opacity(0.12))
+
+            // 4 high-contrast colors (hidden only when mosaic is active)
+            if model.tool != .mosaic {
+                HStack(spacing: 6) {
+                    ForEach(AnnotationColor.presets) { c in
+                        let selected = model.color == c
+                        Button { model.color = c } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(c.swiftUIColor)
+                                    .frame(width: 14, height: 14)
+                                if selected {
+                                    Circle()
+                                        .strokeBorder(Color.white, lineWidth: 2)
+                                        .frame(width: 20, height: 20)
+                                }
+                            }
+                            .frame(width: 20, height: 20)
+                        }
+                        .buttonStyle(.plain)
+                        .help(c.name)
+                    }
+                }
+
+                // 3 stroke weights
+                HStack(spacing: 4) {
+                    ForEach(AnnotationStrokeWidth.allCases) { w in
+                        let selected = model.strokeWidth == w
+                        Button { model.strokeWidth = w } label: {
+                            Circle()
+                                .fill(selected ? Color.white : Color.white.opacity(0.40))
+                                .frame(width: w.dotDiameter, height: w.dotDiameter)
+                                .frame(width: 18, height: 18)
+                                .background(
+                                    Circle().fill(selected ? Color.white.opacity(0.16) : Color.clear)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            } else {
+                Text("拖选区域实时打码")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.58))
+            }
+
+            Spacer(minLength: 6)
+
+            // Undo & Clear
+            Button { model.undo() } label: {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(model.canUndo ? Color.white.opacity(0.85) : Color.white.opacity(0.28))
+                    .frame(width: 26, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06)))
+            }
+            .buttonStyle(.plain)
+            .disabled(!model.canUndo)
+            .help("撤销（⌘Z）")
+
+            if model.canUndo {
+                Button { model.clearAll() } label: {
+                    Text("清空")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.65))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button("取消", action: onCancel)
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.68))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .help("取消（Esc）")
+
+            Button(action: onDone) {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10.5, weight: .bold))
+                    Text("完成并复制")
+                        .font(.system(size: 11.5, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Paper.vermilion))
+            }
+            .buttonStyle(.plain)
+            .help("导出原图分辨率并复制到剪贴板、同步到暗盒（Enter）")
+        }
+    }
+
+    private var canvasStage: some View {
+        let allItems = model.items + (model.draftItem.map { [$0] } ?? [])
+        let previewScale = max(0.55, max(canvasSize.width, canvasSize.height) / 720.0)
+
+        return ZStack(alignment: .topLeading) {
+            // Base image
+            Image(nsImage: model.sourceNSImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: canvasSize.width, height: canvasSize.height)
+                .allowsHitTesting(false)
+
+            // Real-time pixelated mosaic regions clipped from precomputed pixelated image
+            if let pixImg = model.pixelatedNSImage {
+                ForEach(allItems) { item in
+                    if case .mosaic(_, let start, let end) = item {
+                        let r = ImageAnnotationRenderer.denormalizedRect(start: start, end: end, in: canvasSize)
+                        Image(nsImage: pixImg)
+                            .resizable()
+                            .interpolation(.none)
+                            .frame(width: canvasSize.width, height: canvasSize.height)
+                            .clipShape(Rectangle().path(in: r))
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+
+            // Crisp vector annotations layer (rects, arrows, freehand pen, committed text)
+            Canvas { ctx, size in
+                for item in allItems {
+                    drawPreview(item: item, ctx: &ctx, size: size, scale: previewScale)
+                }
+            }
+            .allowsHitTesting(false)
+
+            // Drag/tap gesture surface
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            handleDragChanged(value)
+                        }
+                        .onEnded { value in
+                            handleDragEnded(value)
+                        }
+                )
+
+            // Inline text input popover right where user clicked
+            if let origin = model.pendingTextOrigin {
+                let px = min(max(origin.x * canvasSize.width, 8), max(8, canvasSize.width - 176))
+                let py = min(max(origin.y * canvasSize.height, 8), max(8, canvasSize.height - 34))
+                TextField("输入标注文字，回车确认", text: $model.pendingTextDraft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(model.color.swiftUIColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .frame(width: 170)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color(red: 0.08, green: 0.08, blue: 0.09).opacity(0.88))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(model.color.swiftUIColor.opacity(0.85), lineWidth: 1.2)
+                            )
+                    )
+                    .focused($textFocused)
+                    .onSubmit { model.commitPendingText() }
+                    .onAppear { textFocused = true }
+                    .position(x: px + 85, y: py + 15)
+            }
+        }
+    }
+
+    private func handleDragChanged(_ value: DragGesture.Value) {
+        if model.tool == .text { return }
+        if model.pendingTextOrigin != nil { model.commitPendingText() }
+        let start = ImageAnnotationRenderer.normalize(value.startLocation, in: canvasSize)
+        let cur = ImageAnnotationRenderer.normalize(value.location, in: canvasSize)
+
+        switch model.tool {
+        case .rect:
+            model.draftItem = .rect(id: UUID(), start: start, end: cur, color: model.color, width: model.strokeWidth)
+        case .arrow:
+            model.draftItem = .arrow(id: UUID(), start: start, end: cur, color: model.color, width: model.strokeWidth)
+        case .mosaic:
+            model.draftItem = .mosaic(id: UUID(), start: start, end: cur)
+        case .pen:
+            if case .pen(let id, var pts, let c, let w) = model.draftItem {
+                if let last = pts.last, hypot(cur.x - last.x, cur.y - last.y) > 0.002 {
+                    pts.append(cur)
+                }
+                model.draftItem = .pen(id: id, points: pts, color: c, width: w)
+            } else {
+                model.draftItem = .pen(id: UUID(), points: [start, cur], color: model.color, width: model.strokeWidth)
+            }
+        case .text:
+            break
+        }
+    }
+
+    private func handleDragEnded(_ value: DragGesture.Value) {
+        if model.tool == .text {
+            if model.pendingTextOrigin != nil { model.commitPendingText() }
+            model.pendingTextOrigin = ImageAnnotationRenderer.normalize(value.location, in: canvasSize)
+            model.pendingTextDraft = ""
+            textFocused = true
+            return
+        }
+        guard let draft = model.draftItem else { return }
+        model.draftItem = nil
+
+        switch draft {
+        case .rect(_, let s, let e, _, _), .mosaic(_, let s, let e):
+            let r = ImageAnnotationRenderer.denormalizedRect(start: s, end: e, in: canvasSize)
+            if r.width >= 4 && r.height >= 4 { model.items.append(draft) }
+        case .arrow(_, let s, let e, _, _):
+            let dist = hypot((e.x - s.x) * canvasSize.width, (e.y - s.y) * canvasSize.height)
+            if dist >= 6 { model.items.append(draft) }
+        case .pen(_, let pts, _, _):
+            if pts.count >= 2 { model.items.append(draft) }
+        case .text:
+            break
+        }
+    }
+
+    private func drawPreview(item: AnnotationItem, ctx: inout GraphicsContext, size: CGSize, scale: CGFloat) {
+        switch item {
+        case .mosaic(_, let start, let end):
+            // Subtle dashed outline while actively dragging a mosaic box
+            if model.draftItem?.id == item.id {
+                let r = ImageAnnotationRenderer.denormalizedRect(start: start, end: end, in: size)
+                ctx.stroke(
+                    Path(r),
+                    with: .color(.white.opacity(0.85)),
+                    style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
+                )
+            }
+        case .rect(_, let start, let end, let color, let width):
+            let r = ImageAnnotationRenderer.denormalizedRect(start: start, end: end, in: size)
+            guard r.width >= 2, r.height >= 2 else { return }
+            let lw = width.referenceWidth * scale
+            let cr = min(4 * scale, min(r.width, r.height) * 0.25)
+            ctx.stroke(
+                Path(roundedRect: r, cornerRadius: cr),
+                with: .color(color.swiftUIColor),
+                style: StrokeStyle(lineWidth: lw, lineJoin: .round)
+            )
+        case .arrow(_, let start, let end, let color, let width):
+            let p1 = CGPoint(x: start.x * size.width, y: start.y * size.height)
+            let p2 = CGPoint(x: end.x * size.width, y: end.y * size.height)
+            let dx = p2.x - p1.x
+            let dy = p2.y - p1.y
+            let dist = hypot(dx, dy)
+            guard dist >= 4 else { return }
+            let lw = width.referenceWidth * scale
+            let headLen = min(dist * 0.52, max(14 * scale, lw * 4.2))
+            let headHalfW = headLen * 0.46
+            let angle = atan2(dy, dx)
+            let shaftEnd = CGPoint(
+                x: p2.x - cos(angle) * (headLen * 0.72),
+                y: p2.y - sin(angle) * (headLen * 0.72)
+            )
+            let leftWing = CGPoint(
+                x: p2.x - cos(angle) * headLen + sin(angle) * headHalfW,
+                y: p2.y - sin(angle) * headLen - cos(angle) * headHalfW
+            )
+            let rightWing = CGPoint(
+                x: p2.x - cos(angle) * headLen - sin(angle) * headHalfW,
+                y: p2.y - sin(angle) * headLen + cos(angle) * headHalfW
+            )
+            var shaft = Path()
+            shaft.move(to: p1)
+            shaft.addLine(to: shaftEnd)
+            ctx.stroke(shaft, with: .color(color.swiftUIColor), style: StrokeStyle(lineWidth: lw, lineCap: .round))
+
+            var head = Path()
+            head.move(to: p2)
+            head.addLine(to: leftWing)
+            head.addLine(to: rightWing)
+            head.closeSubpath()
+            ctx.fill(head, with: .color(color.swiftUIColor))
+
+        case .pen(_, let points, let color, let width):
+            guard points.count >= 2 else { return }
+            let lw = width.referenceWidth * scale
+            var path = Path()
+            let first = CGPoint(x: points[0].x * size.width, y: points[0].y * size.height)
+            path.move(to: first)
+            for i in 1..<points.count {
+                let prev = CGPoint(x: points[i - 1].x * size.width, y: points[i - 1].y * size.height)
+                let cur = CGPoint(x: points[i].x * size.width, y: points[i].y * size.height)
+                let mid = CGPoint(x: (prev.x + cur.x) * 0.5, y: (prev.y + cur.y) * 0.5)
+                path.addQuadCurve(to: mid, control: prev)
+            }
+            if let last = points.last {
+                path.addLine(to: CGPoint(x: last.x * size.width, y: last.y * size.height))
+            }
+            ctx.stroke(path, with: .color(color.swiftUIColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+
+        case .text(_, let origin, let content, let color, let width):
+            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let fontSize = (15.5 + (width.referenceWidth - 2.4) * 2.1) * scale
+            let resolved = ctx.resolve(
+                Text(trimmed)
+                    .font(.system(size: fontSize, weight: .bold))
+                    .foregroundStyle(color.swiftUIColor)
+            )
+            let textSize = resolved.measure(in: CGSize(width: size.width, height: size.height))
+            let padX = 7 * scale
+            let padY = 4 * scale
+            let px = min(max(origin.x * size.width, padX), max(padX, size.width - textSize.width - padX))
+            let py = min(max(origin.y * size.height, padY), max(padY, size.height - textSize.height - padY))
+            let pill = CGRect(x: px - padX, y: py - padY, width: textSize.width + padX * 2, height: textSize.height + padY * 2)
+            ctx.fill(
+                Path(roundedRect: pill, cornerRadius: 6 * scale),
+                with: .color(Color(red: 0.08, green: 0.08, blue: 0.09).opacity(0.76))
+            )
+            ctx.draw(resolved, at: CGPoint(x: px, y: py), anchor: .topLeading)
+        }
+    }
+}

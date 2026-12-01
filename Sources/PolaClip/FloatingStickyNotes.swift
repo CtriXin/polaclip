@@ -340,6 +340,7 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
     private var entries: [UUID: Entry] = [:]
     private var cascadeIndex = 0
     var onOCR: ((ClipItem) -> Void)?
+    var onAnnotate: ((ClipItem) -> Void)?
     var onToast: ((String, String, String?) -> Void)?
 
     var openCount: Int { entries.count }
@@ -398,6 +399,7 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
                 }
             },
             onOCR: item.kind == .image ? { [weak self] in self?.onOCR?(item) } : nil,
+            onAnnotate: item.kind == .image ? { [weak self] in self?.onAnnotate?(item) } : nil,
             onToast: { [weak self] symbol, title, detail in
                 self?.onToast?(symbol, title, detail)
             },
@@ -762,6 +764,7 @@ struct FloatingStickyNoteView: View {
     let onCopyLine: (String, Bool) -> Void
     let onCopyImage: (Bool) -> Void
     let onOCR: (() -> Void)?
+    let onAnnotate: (() -> Void)?
     let onToast: (String, String, String?) -> Void
     let onBurnComplete: () -> Void
 
@@ -790,7 +793,7 @@ struct FloatingStickyNoteView: View {
          initialMode: StickyTextMode = .lines,
          onCopyLine: @escaping (String, Bool) -> Void,
          onCopyImage: @escaping (Bool) -> Void,
-         onOCR: (() -> Void)?, onToast: @escaping (String, String, String?) -> Void,
+         onOCR: (() -> Void)?, onAnnotate: (() -> Void)? = nil, onToast: @escaping (String, String, String?) -> Void,
          onBurnComplete: @escaping () -> Void) {
         self.item = item
         self.isSecret = isSecret
@@ -798,6 +801,7 @@ struct FloatingStickyNoteView: View {
         self.onCopyLine = onCopyLine
         self.onCopyImage = onCopyImage
         self.onOCR = onOCR
+        self.onAnnotate = onAnnotate
         self.onToast = onToast
         self.onBurnComplete = onBurnComplete
         _localAutoBurn = State(initialValue: PolaSettings.shared.stickyAutoBurnOnCopy)
@@ -982,6 +986,9 @@ struct FloatingStickyNoteView: View {
             .allowsHitTesting(false)
             Spacer(minLength: 4)
             if item.kind == .image {
+                if let onAnnotate {
+                    headerChip("标注", symbol: "pencil.tip", action: onAnnotate)
+                }
                 if let onOCR {
                     headerChip("OCR", symbol: "text.viewfinder", action: onOCR)
                 }
