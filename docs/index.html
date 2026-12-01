@@ -261,7 +261,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 /* Highlights sub-grid inside card #5 */
 .mini-grid{
   display:grid;
-  grid-template-columns:repeat(5,minmax(0,1fr));
+  grid-template-columns:repeat(3,minmax(0,1fr));
   gap:12px;
   margin-top:6px;
 }
@@ -284,19 +284,19 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   .mini-grid{grid-template-columns:1fr}
 }
 
-/* Interactive 3-Scene Real-Machine Showcase */
+/* Interactive 4-Scene Real-Machine Showcase */
 .showcase{
   display:grid;
   grid-template-columns:minmax(0,370px) minmax(0,1fr);
   gap:22px;
   align-items:start;
 }
-.scene-list{display:flex;flex-direction:column;gap:12px}
+.scene-list{display:flex;flex-direction:column;gap:10px}
 .scene-btn{
   flex:1;
-  display:flex;flex-direction:column;justify-content:center;gap:7px;
+  display:flex;flex-direction:column;justify-content:center;gap:5px;
   text-align:left;
-  padding:20px 20px 20px 22px;
+  padding:15px 18px 15px 20px;
   border-radius:var(--radius-card);
   border:1px solid var(--line);
   background:var(--surface);
@@ -453,15 +453,33 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   padding-top:4px;
 }
 .dl-go{
-  margin-top:6px;padding-top:12px;border-top:1px solid var(--line);
+  margin-top:6px;padding:10px 13px;border-radius:10px;
+  border:1px solid var(--line);background:var(--surface);
   display:flex;align-items:center;justify-content:space-between;
-  font-size:14.2px;font-weight:650;color:var(--ink);
+  font-size:14px;font-weight:650;color:var(--ink);
+  transition:background .15s,border-color .15s,color .15s;
 }
-.dl-card.recommended .dl-go{color:var(--accent)}
+.dl-go:hover{border-color:var(--ink);background:var(--ink);color:#fff}
+.dl-card.recommended .dl-go{
+  background:var(--accent);border-color:var(--accent);color:#fff;
+  box-shadow:0 4px 12px var(--accent-ring);
+}
+.dl-card.recommended .dl-go:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.dl-sub-row{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font-size:12px;color:var(--faint);padding:2px 2px 0;
+}
+.dl-mirror{
+  color:var(--muted);font-weight:600;text-decoration:underline;text-underline-offset:3px;
+  transition:color .15s;
+}
+.dl-mirror:hover{color:var(--accent)}
 .dl-foot{
   margin:18px 0 0;font-size:13.5px;color:var(--muted);
-  display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;
+  display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;line-height:1.65;
 }
+.dl-foot a{color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.dl-foot a:hover{color:var(--accent-hover)}
 
 /* Privacy & Plain-Language Sync Section */
 .trust-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
@@ -581,7 +599,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
         <h1 data-ih="hero_h1">平时隐身，抬手即得的<span class="nowrap"><span class="accent">拍立得</span>剪贴板</span></h1>
         <p class="lede" data-i="hero_lede">截完图自动静默收进屏幕顶边，不弹窗、不抢焦点。鼠标滑到顶边轻停，磨砂拍立得暗盒顺滑落下——支持多选批量拖出发图、同 Wi-Fi 自动局域网直连、离线识字与端到端加密。</p>
         <div class="hero-actions">
-          <a class="btn-primary" id="primaryDl" href="/downloads/PolaClip-1.0.0.dmg">
+          <a class="btn-primary" id="primaryDl" href="https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
             <span id="primaryDlLabel" data-i="cta_mac">下载 macOS 版</span>
           </a>
@@ -718,21 +736,25 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
               <strong data-i="h5_t">🌓 三色外观自由切换</strong>
               <span data-i="h5_p">浅色、深色、跟随系统三选一，暗盒、拍立得相纸与设置窗口实时统一换肤。</span>
             </div>
+            <div class="mini-item">
+              <strong data-i="h6_t">📝 临时便利贴 &amp; 临时互联</strong>
+              <span data-i="h6_p">拖出变桌面便签，支持大爆炸分词、系统朗读与复制即焚；或开 30 分钟 / 2 小时纯内存房间免入组快传。</span>
+            </div>
           </div>
         </article>
       </div>
     </div>
   </section>
 
-  <!-- 3-Scene Real-Machine Interactive Showcase -->
+  <!-- 4-Scene Real-Machine Interactive Showcase -->
   <section class="sec" id="showcase">
     <div class="wrap">
       <div class="sec-head">
         <div>
-          <span class="sec-eyebrow" data-i="show_kicker">REAL MACOS BUILD 9</span>
+          <span class="sec-eyebrow" data-i="show_kicker">REAL MACOS BUILD 38</span>
           <h2 data-i="show_h2">真实真机界面，切换看细节</h2>
         </div>
-        <p data-i="show_sub">以下全部画面均由最新 Build 9 真机直接渲染录制，非概念图——点选下方切换开关可现场体验外观与隐私对比。</p>
+        <p data-i="show_sub">以下全部画面均由最新 Build 38 真机直接渲染录制，非概念图——点选下方切换开关可现场体验外观与隐私对比。</p>
       </div>
 
       <div class="showcase">
@@ -750,18 +772,27 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
             <span class="scene-kicker">02 · POLAROID TRAY &amp; THEMES</span>
             <h3>
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><rect x="7" y="6" width="10" height="9" rx="1"/><path d="M14 18h3"/></svg>
-              <span data-i="sc2_t">玻璃蚀刻暗盒、快门与 35mm 密钥底片</span>
+              <span data-i="sc2_t">右侧相机握柄、出血镜头与 35mm 密钥底片</span>
             </h3>
-            <p data-i="sc2_p">0° 垂直拍立得相纸、无框拍立得镜头蚀刻与朱红快门、OCR 三点波浪识字动效、35mm 密钥底片与 ⚡ 局域网设备标一应俱全，支持浅色 / 深色 / 跟随系统。</p>
+            <p data-i="sc2_p">全新右侧相机握柄固定分组与大号朱红快门、放大出血镜头玻璃蚀刻、OCR 三点波浪识字动效、35mm 密钥底片与 ⚡ 局域网设备标一应俱全，支持浅色 / 深色 / 跟随系统。</p>
           </button>
 
           <button class="scene-btn" role="tab" aria-selected="false" data-scene="sync">
             <span class="scene-kicker">03 · LAN DIRECT &amp; PRIVACY</span>
             <h3>
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
-              <span data-i="sc3_t">局域网 ⚡ 直连、8 位短码配对与排除 App</span>
+              <span data-i="sc3_t">局域网 ⚡ 直连、8 位短码配对与隐私保护</span>
             </h3>
-            <p data-i="sc3_p">在清爽的设置中心一眼看到哪台设备正在局域网直连，随时生成 8 位短配对码拉新设备入组；把敏感 App 图标直接拖进去即可停止记录。</p>
+            <p data-i="sc3_p">在清爽的设置中心一眼看到哪台设备正在局域网直连，随时生成 8 位短配对码拉新设备入组；一键开启防投屏隐身、密文显影时长与排除敏感 App。</p>
+          </button>
+
+          <button class="scene-btn" role="tab" aria-selected="false" data-scene="extra">
+            <span class="scene-kicker">04 · STICKY NOTE &amp; TEMP ROOM</span>
+            <h3>
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>
+              <span data-i="sc4_t">临时便利贴大爆炸分词 &amp; 临时互联房间</span>
+            </h3>
+            <p data-i="sc4_p">把相纸拖出即可钉在桌面成临时便利贴，支持涂抹大爆炸分词、系统朗读与复制即焚；临时给同事传图可开 30 分钟 / 2 小时纯内存房间，不影响永久同步组。</p>
           </button>
         </div>
 
@@ -819,6 +850,24 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
               <div class="seg-switch" role="group" aria-label="切换设置页视图">
                 <button class="seg-btn active" type="button" data-settings="sync" data-i="sc3_sync">跨设备同步</button>
                 <button class="seg-btn" type="button" data-settings="privacy" data-i="sc3_priv">隐私与安全</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scene 4: Real Sticky Note (Big-Bang tokenization) & Ephemeral Temp Room -->
+          <div class="scene-panel" data-panel="extra">
+            <div class="scene-media" id="extraMedia">
+              <img src="assets/media/feature-sticky-note.jpg?v=b38" alt="PolaClip 临时便利贴：大爆炸分词、涂抹选词、系统朗读与复制即焚" width="1600" height="1000">
+              <img class="alt-layer" src="assets/media/feature-temp-room.jpg?v=b38" alt="PolaClip 临时互联：30 分钟或 2 小时纯内存端到端加密临时房间，6 位房间码即连即用" width="1600" height="1000">
+            </div>
+            <div class="scene-bar">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <span class="scene-pill" id="extraBadge"><i aria-hidden="true"></i><span data-i="sc4_badge_s">真机实拍 · 临时便利贴与大爆炸分词</span></span>
+                <span><strong data-i="sc4_bar_b">涂抹选词 · 朗读 · 复制即焚 / 纯内存临时房</strong></span>
+              </div>
+              <div class="seg-switch" role="group" aria-label="切换便利贴或临时互联">
+                <button class="seg-btn active" type="button" data-extra="sticky" data-i="sc4_sticky">桌面便利贴</button>
+                <button class="seg-btn" type="button" data-extra="room" data-i="sc4_room">临时互联房间</button>
               </div>
             </div>
           </div>
@@ -883,7 +932,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
       </div>
 
       <div class="dl-grid">
-        <a class="dl-card" data-os="mac" href="/downloads/PolaClip-1.0.0.dmg">
+        <div class="dl-card" data-os="mac">
           <div class="dl-top">
             <span class="dl-os">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
@@ -897,10 +946,14 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
           </div>
           <p class="dl-desc" data-i="dl_mac">macOS 14 及以上（Apple 芯片 / Intel 通用），已通过 Apple 公证，支持 App 内一键自动更新。</p>
           <div class="dl-updated" data-i="dl_upd_mac">最后更新：2026-12-01 · Build 38</div>
-          <span class="dl-go"><span data-i="dl_act_mac">下载 macOS 安装包</span><span>↓</span></span>
-        </a>
+          <a class="dl-go" href="https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg" rel="noopener"><span data-i="dl_act_mac">下载 macOS 安装包</span><span>↓</span></a>
+          <div class="dl-sub-row">
+            <span data-i="dl_cdn">GitHub Releases CDN</span>
+            <a class="dl-mirror" href="/downloads/PolaClip-1.0.0.dmg" data-i="dl_mirror">国内备用直链</a>
+          </div>
+        </div>
 
-        <a class="dl-card" data-os="win" href="/downloads/PolaClip-Windows.zip">
+        <div class="dl-card" data-os="win">
           <div class="dl-top">
             <span class="dl-os">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>
@@ -914,10 +967,14 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
           </div>
           <p class="dl-desc" data-i="dl_win">Windows 10 / 11，解压后双击 Install-PolaClip.cmd 自动安装，不需要管理员权限。</p>
           <div class="dl-updated" data-i="dl_upd_win">最后更新：2026-11-29 · Build 9</div>
-          <span class="dl-go"><span data-i="dl_act_win">下载 Windows 压缩包</span><span>↓</span></span>
-        </a>
+          <a class="dl-go" href="https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-Windows.zip" rel="noopener"><span data-i="dl_act_win">下载 Windows 压缩包</span><span>↓</span></a>
+          <div class="dl-sub-row">
+            <span data-i="dl_cdn">GitHub Releases CDN</span>
+            <a class="dl-mirror" href="/downloads/PolaClip-Windows.zip" data-i="dl_mirror">国内备用直链</a>
+          </div>
+        </div>
 
-        <a class="dl-card" data-os="and" href="/downloads/PolaClip.apk">
+        <div class="dl-card" data-os="and">
           <div class="dl-top">
             <span class="dl-os">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
@@ -931,10 +988,14 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
           </div>
           <p class="dl-desc" data-i="dl_and">Android 8 及以上，适配折叠屏双栏显示，支持离线 OCR、缓存自动清理与短信验证码秒发电脑。</p>
           <div class="dl-updated" data-i="dl_upd_and">最后更新：2026-11-30 · Build 18</div>
-          <span class="dl-go"><span data-i="dl_act_and">下载 Android APK</span><span>↓</span></span>
-        </a>
+          <a class="dl-go" href="https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip.apk" rel="noopener"><span data-i="dl_act_and">下载 Android APK</span><span>↓</span></a>
+          <div class="dl-sub-row">
+            <span data-i="dl_cdn">GitHub Releases CDN</span>
+            <a class="dl-mirror" href="/downloads/PolaClip.apk" data-i="dl_mirror">国内备用直链</a>
+          </div>
+        </div>
 
-        <a class="dl-card" data-os="ios" href="https://testflight.apple.com/" target="_blank" rel="noopener">
+        <div class="dl-card" data-os="ios">
           <div class="dl-top">
             <span class="dl-os">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M10 5h4"/></svg>
@@ -948,11 +1009,15 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
           </div>
           <p class="dl-desc" data-i="dl_ios">iOS 17 及以上，含拍立得主应用、系统分享菜单、本地识字朗读，以及离线隔离的快捷粘贴键盘。</p>
           <div class="dl-updated" data-i="dl_upd_ios">最后更新：2026-11-30 · Build 12</div>
-          <span class="dl-go"><span data-i="dl_act_ios">打开 TestFlight</span><span>→</span></span>
-        </a>
+          <a class="dl-go" href="https://testflight.apple.com/" target="_blank" rel="noopener"><span data-i="dl_act_ios">打开 TestFlight</span><span>→</span></a>
+          <div class="dl-sub-row">
+            <span data-i="dl_cdn_tf">Apple TestFlight</span>
+            <a class="dl-mirror" href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener" data-i="dl_all_rel">查看全部发布</a>
+          </div>
+        </div>
       </div>
 
-      <p class="dl-foot" data-i="dl_foot">所有安装包均由本站直链高速提供；安装后随时可在任意客户端「设置 → 关于 PolaClip」核对当前版本号。</p>
+      <p class="dl-foot" data-ih="dl_foot">默认优先通过 <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener">GitHub Releases 全球 CDN</a> 高速分发（附 SHA-256 校验）；如网络受限可点卡片下方「国内备用直链」。安装后可在「设置 → 关于 PolaClip」核对版本号。</p>
     </div>
   </section>
 
@@ -1077,6 +1142,7 @@ var I18N={
     h3_t:"📷 玻璃蚀刻暗盒 + 一键快门",h3_p:"无框磨砂拍立得机身蚀刻，点一下红色快门就能框选截屏，卡片满了自动让位顶栏。",
     h4_t:"📌 常驻收藏分组",h4_p:"常用开票信息、代码片段、回复模板分门别类收藏，多设备实时加密同步。",
     h5_t:"🌓 三色外观自由切换",h5_p:"浅色、深色、跟随系统三选一，暗盒、拍立得相纸与设置窗口实时统一换肤。",
+    h6_t:"📝 临时便利贴 & 临时互联",h6_p:"拖出变桌面便签，支持大爆炸分词、系统朗读与复制即焚；或开 30 分钟 / 2 小时纯内存房间免入组快传。",
     show_kicker:"REAL MACOS BUILD 38",show_h2:"真实真机界面，切换看细节",show_sub:"以下全部画面均由最新 Build 38 真机直接渲染录制，非概念图——点选下方切换开关可现场体验外观与隐私对比。",
     sc1_t:"4pt 克制微光，开会投屏完全隐身",sc1_p:"默认飞翼仅 4pt，截图时沿着屏幕顶边轻柔呼吸提醒，不再张扬突兀。打开共享屏幕或录屏时，PolaClip 抽屉、胶囊与设置页默认自动隐身。",
     sc1_badge_you:"你的屏幕视角 · 4pt 微光提醒",sc1_badge_share:"对方投屏视角 · PolaClip 已自动隐身",
@@ -1087,6 +1153,9 @@ var I18N={
     sc3_t:"局域网 ⚡ 直连、8 位短码配对与隐私保护",sc3_p:"在清爽的设置中心一眼看到哪台设备正在局域网直连，随时生成 8 位短配对码拉新设备入组；一键开启防投屏隐身、密文显影时长与排除敏感 App。",
     sc3_badge_s:"Build 38 真机 · 跨设备同步与局域网 ⚡ 直连",sc3_badge_p:"Build 38 真机 · 隐私与安全保护",
     sc3_bar_b:"同 Wi-Fi 自动局域网直连",sc3_bar_s:"支持任意成员邀请新设备与防投屏隐身",sc3_sync:"跨设备同步",sc3_priv:"隐私与安全",
+    sc4_t:"临时便利贴大爆炸分词 & 临时互联房间",sc4_p:"把相纸拖出即可钉在桌面成临时便利贴，支持涂抹大爆炸分词、系统朗读与复制即焚；临时给同事传图可开 30 分钟 / 2 小时纯内存房间，不影响永久同步组。",
+    sc4_badge_s:"真机实拍 · 临时便利贴与大爆炸分词",sc4_badge_r:"真机实拍 · 临时互联（纯内存 E2EE 房间）",
+    sc4_bar_b:"涂抹选词 · 朗读 · 复制即焚 / 纯内存临时房",sc4_sticky:"桌面便利贴",sc4_room:"临时互联房间",
     why_kicker:"WHY POLACLIP",why_h2:"为什么它比传统剪贴板更值得常驻？",why_sub:"不需要为订阅买单，也不必把工作截图和聊天内容交给云端账号。",
     w1_tag:"● 零门槛上手",w1_h:"免注册账号，扫码 10 秒连好全套设备",w1_p:"不用填邮箱、不用绑手机号、没有云盘账号体系。在任意一台设备建组后，用手机或另一台电脑扫码或输 8 位短码、面对面核对 6 位确认数字就配对完成。",
     w2_tag:"● 真全平台原生",w2_h:"打破苹果与 Windows / 安卓的生态墙",w2_p:"办公室用 Windows、家里用 Mac、口袋里揣着安卓折叠屏或 iPhone——全都能自然互传图片、文字与验证码，不用再开「文件传输助手」来回转发。",
@@ -1101,7 +1170,8 @@ var I18N={
     dl_ios:"iOS 17 及以上，含拍立得主应用、系统分享菜单、本地识字朗读，以及离线隔离的快捷粘贴键盘。",
     dl_upd_mac:"最后更新：2026-12-01 · Build 38",dl_upd_win:"最后更新：2026-11-29 · Build 9",dl_upd_and:"最后更新：2026-11-30 · Build 18",dl_upd_ios:"最后更新：2026-11-30 · Build 12",
     dl_act_mac:"下载 macOS 安装包",dl_act_win:"下载 Windows 压缩包",dl_act_and:"下载 Android APK",dl_act_ios:"打开 TestFlight",
-    dl_foot:"所有安装包均由本站直链高速提供；安装后随时可在任意客户端「设置 → 关于 PolaClip」核对当前版本号。",
+    dl_cdn:"GitHub Releases CDN",dl_cdn_tf:"Apple TestFlight",dl_mirror:"国内备用直链",dl_all_rel:"查看全部发布",
+    dl_foot:'默认优先通过 <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener">GitHub Releases 全球 CDN</a> 高速分发（附 SHA-256 校验）；如网络受限可点卡片下方「国内备用直链」。安装后可在「设置 → 关于 PolaClip」核对版本号。',
     priv_kicker:"PRIVACY & SYNC",priv_h2:"你的剪贴板，只有你自己的设备看得懂",priv_sub:"不用理解复杂密码学，记住三件事就够了：发出去之前已经锁好、中继绝不落盘、同 Wi-Fi 直接局域网秒传。",
     tr1_h:"为什么可以放心用公共同步中继",tr1_p:"默认内置免费公共中继，装好软件就能跨网络同步，不需要任何配置，也不用注册账号。",
     tr1_p1:"<strong>离开本机前就已经加密</strong>：文字、截图和设备名都在你的设备里锁好才发出，中继服务器没有钥匙，永远看不到内容。",
@@ -1143,6 +1213,7 @@ var I18N={
     h3_t:"📷 Etched camera tray + Shutter",h3_p:"Frameless Polaroid glass etching with a real red shutter button to capture screenshots.",
     h4_t:"📌 Synced Pinboard shelves",h4_p:"Keep templates, snippets, and addresses organized across all devices.",
     h5_t:"🌓 Light / Dark / System",h5_p:"Switch appearance freely — tray, Polaroids, and Settings adapt in real time.",
+    h6_t:"📝 Sticky Note & Temp Room",h6_p:"Pin clips as floating notes with word-chip selection, speech & burn-after-copy — or spin up a 30m/2h in-memory E2EE room.",
     show_kicker:"REAL MACOS BUILD 38",show_h2:"Real Build 38 UI — toggle to inspect",show_sub:"Every frame below is captured directly from Build 38, not mockups. Use the switches to compare themes and privacy modes.",
     sc1_t:"Restrained 4pt glow & screen-share stealth",sc1_p:"The default 4pt wing hugs the notch with quiet precision. During screen sharing or recording, PolaClip windows hide automatically from viewers.",
     sc1_badge_you:"Your screen · 4pt subtle glow",sc1_badge_share:"Screen-share view · PolaClip hidden",
@@ -1153,6 +1224,9 @@ var I18N={
     sc3_t:"⚡ LAN Direct, 8-char codes & privacy controls",sc3_p:"See every connected device with live LAN lightning status, invite new devices with an 8-char short code, and configure screen-share stealth and secret reveal timing.",
     sc3_badge_s:"Build 38 Real UI · Multi-Device Sync & ⚡ LAN",sc3_badge_p:"Build 38 Real UI · Privacy & Security",
     sc3_bar_b:"Automatic LAN direct on same Wi-Fi",sc3_bar_s:"Any member can invite · screen-share stealth",sc3_sync:"Sync Center",sc3_priv:"Privacy & Security",
+    sc4_t:"Sticky Note word chips & Ephemeral Temp Room",sc4_p:"Drag a card onto your desktop as a floating Sticky Note with swipe word-selection, speech, and burn-after-copy — or open a 30m / 2h in-memory E2EE room without touching your main group.",
+    sc4_badge_s:"Real Capture · Floating Sticky Note & Word Chips",sc4_badge_r:"Real Capture · Ephemeral Temp Room (In-Memory E2EE)",
+    sc4_bar_b:"Word chips · Speech · Burn-after-copy / Temp Room",sc4_sticky:"Sticky Note",sc4_room:"Temp Room",
     why_kicker:"WHY POLACLIP",why_h2:"Why people stick with PolaClip",why_sub:"No subscriptions, no accounts, and no uploading your clipboard history to a cloud database.",
     w1_tag:"● Zero friction",w1_h:"No account required — pair in 10 seconds",w1_p:"No email, no phone number, no login wall. Create a group on one device, scan or enter an 8-char code, confirm 6 digits face-to-face, and you're synced.",
     w2_tag:"● Truly cross-platform",w2_h:"Native across Apple, Windows & Android",w2_p:"Work on Windows, create on Mac, carry Android or iPhone — move screenshots, links, and OTP codes seamlessly without messaging yourself.",
@@ -1167,7 +1241,8 @@ var I18N={
     dl_ios:"iOS 17+, includes Polaroid feed, Share extension, on-device OCR & offline-isolated keyboard.",
     dl_upd_mac:"Updated: 2026-12-01 · Build 38",dl_upd_win:"Updated: 2026-11-29 · Build 9",dl_upd_and:"Updated: 2026-11-30 · Build 18",dl_upd_ios:"Updated: 2026-11-30 · Build 12",
     dl_act_mac:"Download DMG",dl_act_win:"Download Zip",dl_act_and:"Download APK",dl_act_ios:"Open TestFlight",
-    dl_foot:"Direct downloads hosted here. Verify your installed build anytime in Settings → About PolaClip.",
+    dl_cdn:"GitHub Releases CDN",dl_cdn_tf:"Apple TestFlight",dl_mirror:"Direct mirror",dl_all_rel:"All releases",
+    dl_foot:'Primary downloads are served via <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener">GitHub Releases global CDN</a> with SHA-256 checksums, plus a direct mirror on each card. Verify your build in Settings → About PolaClip.',
     priv_kicker:"PRIVACY & SYNC",priv_h2:"Only your own devices can read your clips",priv_sub:"No cryptography jargon needed: locked before leaving your device, never written to disk, and direct over Wi-Fi.",
     tr1_h:"Why the built-in public relay is safe to use",tr1_p:"Works out of the box across networks with zero setup and no account.",
     tr1_p1:"<strong>Encrypted before leaving your device</strong>: text, images, and metadata are locked locally — the relay never holds your keys.",
@@ -1191,6 +1266,7 @@ var toastTimer=null;
 var stealthAlt=false;
 var trayAlt=false;
 var settingsAlt=false;
+var extraAlt=false;
 
 function showToast(msg){
   var el=$("#toast");
@@ -1207,10 +1283,11 @@ function detectOS(){
   if(/Windows/i.test(ua)) return "win";
   return "mac";
 }
+var GH_REL="https://github.com/CtriXin/polaclip/releases/latest/download/";
 var OS_MAP={
-  mac:{href:"/downloads/PolaClip-1.0.0.dmg",key:"cta_mac"},
-  win:{href:"/downloads/PolaClip-Windows.zip",key:"cta_win"},
-  and:{href:"/downloads/PolaClip.apk",key:"cta_and"},
+  mac:{href:GH_REL+"PolaClip-1.0.0.dmg",key:"cta_mac"},
+  win:{href:GH_REL+"PolaClip-Windows.zip",key:"cta_win"},
+  and:{href:GH_REL+"PolaClip.apk",key:"cta_and"},
   ios:{href:"https://testflight.apple.com/",key:"cta_ios"}
 };
 var visitorOS=detectOS();
@@ -1221,6 +1298,8 @@ function syncSceneLabels(){
   $("#stealthBadge").classList.toggle("green",stealthAlt);
   $("#trayBadge span").textContent=trayAlt?t.sc2_badge_d:t.sc2_badge_l;
   $("#settingsBadge span").textContent=settingsAlt?t.sc3_badge_p:t.sc3_badge_s;
+  $("#extraBadge span").textContent=extraAlt?t.sc4_badge_r:t.sc4_badge_s;
+  $("#extraBadge").classList.toggle("green",extraAlt);
   var hv=$("#heroVideo");
   if(hv) $("#heroPlayBtn").textContent=hv.paused?t.hero_play:t.hero_pause;
 }
@@ -1329,6 +1408,16 @@ $$("[data-settings]").forEach(function(btn){
     settingsAlt=btn.getAttribute("data-settings")==="privacy";
     $$("[data-settings]").forEach(function(b){b.classList.toggle("active",b===btn);});
     $("#settingsMedia").classList.toggle("show-alt",settingsAlt);
+    syncSceneLabels();
+  });
+});
+
+/* Scene 4: Sticky Note / Temp Room */
+$$("[data-extra]").forEach(function(btn){
+  btn.addEventListener("click",function(){
+    extraAlt=btn.getAttribute("data-extra")==="room";
+    $$("[data-extra]").forEach(function(b){b.classList.toggle("active",b===btn);});
+    $("#extraMedia").classList.toggle("show-alt",extraAlt);
     syncSceneLabels();
   });
 });

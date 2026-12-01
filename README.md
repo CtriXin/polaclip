@@ -1,198 +1,171 @@
-<p align="center"><img src="assets/brand/PolaClip-1024.png" width="128" alt="PolaClip emblem"></p>
+<p align="center">
+  <img src="assets/brand/PolaClip-1024.png" width="112" alt="PolaClip emblem">
+</p>
 
-# PolaClip 拍立贴
+<h1 align="center">PolaClip 拍立贴</h1>
 
-> **屏幕边缘的拍立得剪贴板暗袋**  
-> *The Polaroid Edge-Pocket Clipboard for All Your Devices*
+<p align="center">
+  <strong>平时隐身，抬手即得的拍立得剪贴板</strong><br>
+  <em>Invisible until needed — your end-to-end encrypted Polaroid clipboard for Mac, Windows, Android &amp; iPhone</em>
+</p>
 
-[中文](#中文) · [English](#english) · [Landing page](docs/index.html) · [Protocol v3](PROTOCOL_V3.md) · [Relay](relay/README.md) · [Design spec](DESIGN_SPEC.md)
+<p align="center">
+  <a href="https://polaclip.evilsngx.ccwu.cc"><img src="https://img.shields.io/badge/Website-polaclip.evilsngx.ccwu.cc-FF5A36?style=flat-square" alt="Website"></a>
+  <a href="https://github.com/CtriXin/polaclip/releases/latest"><img src="https://img.shields.io/github/v/release/CtriXin/polaclip?style=flat-square&color=128954&label=Download" alt="Latest Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0F141A?style=flat-square" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-3B82F6?style=flat-square" alt="Platforms">
+</p>
+
+<p align="center">
+  <a href="#中文">中文介绍</a> ·
+  <a href="#下载安装">下载安装</a> ·
+  <a href="#真机界面">真机界面</a> ·
+  <a href="#english">English</a> ·
+  <a href="https://polaclip.evilsngx.ccwu.cc">交互官网</a> ·
+  <a href="PROTOCOL_V3.md">Protocol v3</a> ·
+  <a href="relay/README.md">自建中继</a>
+</p>
+
+<p align="center">
+  <a href="https://polaclip.evilsngx.ccwu.cc">
+    <img src="docs/assets/media/hero-demo-github.gif" width="880" alt="PolaClip 宽屏真实桌面演示：4pt 顶边微光 → 悬停唤出暗盒 → ⌘ 多选 2 张截图批量拖入聊天窗 → 手机验证码局域网直达">
+  </a>
+  <br>
+  <sub>真实桌面演示：平时完全隐身、顶边 4pt 微光静默收纳 → 悬停或快捷键唤出暗盒 → <code>⌘</code> 多选批量拖出发图 → 手机验证码局域网直达（<a href="https://polaclip.evilsngx.ccwu.cc">打开官网观看 1080p 流畅视频</a>）</sub>
+</p>
 
 ---
 
 ## 中文
 
-PolaClip 把剪贴板历史收进屏幕顶部正中的一只「暗袋」。每条内容都是一张拍立得相纸：独立、可定向投递，四个平台之间端到端加密同步。
+**PolaClip 拍立贴** 是一款免费开源、免注册账号的跨设备剪贴板。它把你的截图、文字、链接和密码收进屏幕顶边的一只磨砂拍立得暗盒——**平时完全隐身、不弹窗不抢焦点，需要时抬手即得**，在 Mac、Windows、Android 和 iPhone 之间自动局域网直连或端到端加密同步。
 
-设计语言：Dieter Rams × Polaroid——`#F7F4EE` 档案暖纸（另有 Obsidian 暗房模式）、唯一的 `#FF5A36` 朱红点缀、拉丝金属板夹与双层相纸轮廓。
+### 下载安装
 
-### 功能
+> 推荐通过 **GitHub Releases** 全球 CDN 下载；如遇网络波动，也可使用官网国内备用直链。
 
-| 能力 | 说明 |
-|---|---|
-| **顶部正中悬浮胶片暗袋** | 默认在光标所在屏幕的顶部正中真空带展开，双显示器交界与 Chrome 垂直标签栏零冲突；光标停稳 `0.16s`（默认，可调 `0.05–0.60s`）展开，离开 28pt 以上 `0.22s` 收回，点击外部 0ms 收起；可改为左 / 右侧拉链或悬停边缘 |
-| **硬件自适应刘海 / 灵动岛光效** | M1 刘海 U 形轮廓光、Dynamic Island 外环、外接屏顶部光条；截图或复制图片时不弹抽屉，只亮快门红点并把空白相纸吸入刘海 |
-| **防截屏 / 投屏** | macOS：暗袋与提示胶囊 `sharingType = .none`，菜单栏一键切换「远程桌面可见」；Windows：`SetWindowDisplayAffinity`（`WDA_EXCLUDEFROMCAPTURE`，默认关闭以便远程桌面，托盘菜单一键开启）；Android：敏感页面 `FLAG_SECURE` |
-| **有手感的相纸卡片** | 悬停转正上浮、右上朱红折角翻起；点击盖 `✓ COPIED`；密钥卡 `CONFIDENTIAL` 未显影，按住 ⌥ 翻面、3 秒自动翻回；富文本可去 Markdown 语法复制纯文本；纯鼠标可用 `‹` `›` 与滚轮横向浏览 |
-| **Paste 式加密 Pinboard** | `最近 / 常用 / 密钥 / 自定义 Tag` 分组，AES-GCM 加密落盘（密钥存放见下方「本机存储」） |
-| **跨设备同步** | 在线设备口：把卡片拖到 Mac / Win / Fold / iPhone 即定向发送；远端内容默认只进抽屉，不覆盖本机剪贴板 |
-| **Android 验证码 60s 焚毁** | OTP 直达电脑剪贴板，`ephemeral` + 60 秒 TTL，不写入历史，提示胶囊默认不显示明文 |
+| 平台 | 最新版本 | 更新日期 | 包体 | GitHub Releases（推荐） | 备用下载 |
+|---|---|---|---|---|---|
+| **macOS 14+** (Apple 芯片 / Intel) | `v1.0.0 · Build 38` | `2026-12-01` | 9.0 MB | **[下载 PolaClip-1.0.0.dmg](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg)** | [官网备用](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-1.0.0.dmg) |
+| **Windows 10 / 11** (免管理员) | `v1.0.0 · Build 9` | `2026-11-29` | 698 KB | **[下载 PolaClip-Windows.zip](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-Windows.zip)** | [官网备用](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-Windows.zip) |
+| **Android 8+** (适配折叠屏) | `v1.0.0 · Build 18` | `2026-11-30` | 19 MB | **[下载 PolaClip.apk](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip.apk)** | [官网备用](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip.apk) |
+| **iOS 17+** (主应用 + 离线键盘) | `v1.0.0 · Build 12` | `2026-11-30` | TestFlight | **[打开 TestFlight](https://testflight.apple.com/)** | [源码工程](ios/) |
 
-### 同步：Protocol v3 端到端加密
+<details>
+<summary>安装小贴士 &amp; SHA-256 校验</summary>
 
-- **单群主同步组**：HKDF-SHA256 派生密钥，每条内容是 AES-256-GCM 信封，11 行 AAD 绑定房间 / epoch / 发送者 / 实例 / 序号 / 时间 / 类型 / 阅后即焚 / TTL / 目标设备，内层二进制分帧。
-- **请求认证**：每个请求 HMAC-SHA256 签名（`X-Pola-*` 头，时钟校正、nonce 防重放），不再有 bearer token 或 `?token=`。
-- **配对**：群主点「添加设备」打开限时窗口，新设备显示 6 位 SAS，在群主端输入确认（尝试次数受限）。macOS / Android / iOS 支持二维码；Windows 生成可复制的 `polaclip://v3/pair` 邀请链接。旧版 `polaclip://pair`、`polaclip://e2ee` 配对码会被拒绝，并提示「PolaClip 已升级为端到端加密，请重新配对」。
-- **踢出设备**：永久吊销凭据 + 原子轮换 epoch + 每台设备独立的加密 rekey 邮箱，离线设备上线后先从邮箱追上。
-- **局域网直连**：加密的 `lan_hint` 让同一网络内的设备直连（单条最大 12 MiB）；中继不可达时只走局域网，并提示「跨网络暂不可用」。
+- **macOS**：已通过 Apple Developer ID 签名与公证，拖进「应用程序」即可使用，后续支持 App 内一键自动检查更新。
+- **Windows**：解压后双击 `Install-PolaClip.cmd` 即可完成安装，无需管理员权限。
+- **Android**：授予通知读取权限后，可自动提取短信验证码并在 60 秒后焚毁，不写入历史记录。
+- **校验和**：每次发版均附带 [`SHA256SUMS.txt`](https://github.com/CtriXin/polaclip/releases/latest/download/SHA256SUMS.txt)。
 
-### 本机存储
+</details>
 
-| 平台 | 同步组密钥与 Pinboard 密钥 |
-|---|---|
-| macOS | Developer ID 签名版存入 Keychain；`swift test` / 开发 / ad-hoc 构建回退为权限 `0600` 的本地文件 |
-| Windows | DPAPI（当前用户） |
-| Android | 不可导出的 AndroidKeyStore AES/GCM 密钥，排除云备份 |
-| iOS | 主 App 的 Keychain，不放进 App Group，键盘扩展读不到 |
+### 核心亮点
 
-### 公共中继
+- **平时彻底隐身，抬手即得**：截完图只在屏幕顶边轻闪一道克制的 **4pt 微翼微光**，绝不弹窗抢焦点；支持顶边滑出、双击 `fn` / 修饰键原地唤出、鼠标侧键、智能防冲突屏幕四角、以及自动避让 Dock 的底边触发。
+- **全新右侧相机握柄暗盒 & 120Hz 弹簧动画**：右侧固定常驻分组（最近 / 常用 / 密钥 / 自定义分组）与大号朱红快门，搭配放大出血镜头玻璃蚀刻，浅色 / 深色 / 跟随系统三外观自由切换。
+- **多选批量拖出 & 桌面临时便利贴**：像 Finder 一样 `⌘` 点击多选 / `⇧` 连续选择，一次拖出多张截图直发飞书、微信或文档；拖到桌面还能变成**悬浮临时便利贴**，支持**大爆炸按字/词涂抹选词、系统朗读、复制即焚**。
+- **多设备无缝衔接 & 临时互联房间**：Mac / Windows / Android / iPhone 免注册账号配对，**同 Wi-Fi 自动 `⚡` 局域网直连（不限速不限流）**；跨网走端到端加密中继；支持 **8 位短配对码**、**任意成员邀请新设备**，以及**30 分钟 / 2 小时纯内存临时互联房间**（不用退出自己的永久同步组就能和同事/朋友快传）。
+- **极致私密与避光保护**：全链路端到端加密（Protocol v3）；密码和 API 密钥自动装进 **35mm 密钥底片**避光保护，支持按行隐身查看复制、拖入排除 1Password / 钥匙串等敏感 App，开会共享屏幕默认**一键防投屏隐身**。
+- **离线 OCR 识字 & Markdown 洗净**：截图纯本机离线识别文字 / 框选局部识字（带高对比三点波浪动效）；复制带星号/井号/表格的 Markdown 文本默认自动洗成干净纯文字；内置缓存健康自动清理与同步到达彻底静音。
 
-跨网络同步默认使用内置公共中继 **`https://polaclip.evilsngx.ccwu.cc`**。它运行的就是本仓库的 [`polaclip-relay`](relay/)（`public` 配置）。可以在任意设备的设置里换成你自己的中继，配对二维码 / 邀请链接里的中继地址优先于设置，设置优先于内置常量。
+### 真机界面
 
-1. **只转发密文**：中继只看到端到端加密信封，看不到剪贴板明文、设备名或局域网 IP。它能看到的元数据只有：谁在线、何时发送、大小、`meta_kind`（文字 / 图片）、是否阅后即焚、是否定向。
-2. **剪贴内容不落盘**：内容只在内存中保留，`public` 配置最多 10 分钟，重启即清空；只有设备登记、吊销列表和加密邮箱以 `0600` 权限写盘，这些都无法解密任何内容。
-3. **无需账号**：没有注册、邮箱或手机号。同步组只来自配对；24 小时内没有第二台设备加入的房间会被回收。
-4. **`public` 配置限额**：
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/media/feature-tray-light.jpg" alt="PolaClip 浅色拍立得暗盒"><br>
+      <sub><b>浅色磨砂拍立得暗盒</b>：右侧相机握柄、朱红快门、离线 OCR 识字与 35mm 密钥底片</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/media/feature-tray-dark.jpg" alt="PolaClip 深色拍立得暗盒"><br>
+      <sub><b>深色暗房外观</b>：支持浅色 / 深色 / 跟随系统三色实时切换</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/media/feature-sticky-note.jpg" alt="桌面临时便利贴与大爆炸分词"><br>
+      <sub><b>桌面临时便利贴</b>：支持按字/词大爆炸涂抹选词、系统朗读、复制即焚</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/media/feature-temp-room.jpg" alt="临时互联房间"><br>
+      <sub><b>临时互联房间</b>：纯内存 E2EE、30 分钟 / 2 小时即建即用，不影响永久同步组</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/media/feature-sync-settings.jpg" alt="跨设备同步与局域网直连"><br>
+      <sub><b>多设备无缝衔接</b>：同 Wi-Fi 自动 ⚡ 局域网直连，支持 8 位短配对码与任意成员邀请</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/media/feature-privacy-settings.jpg" alt="隐私与安全设置"><br>
+      <sub><b>隐私与安全中心</b>：防投屏隐身、密文显影保持时间、拖入排除敏感 App</sub>
+    </td>
+  </tr>
+</table>
 
-   | 限制 | 值 |
-   |---|---|
-   | 文字 / 验证码单条 | 256 KiB |
-   | 图片单张 | 5 MiB |
-   | 每组设备数 | 6 |
-   | 每组每分钟 | 60 条 |
-   | 每组每天（密文） | 200 MiB |
-   | 历史保留 | 10 分钟 |
-   | 每 IP 每小时新建组 | 5 |
+### 隐私安全与自建中继
 
-   同一局域网直连不受这些限额影响（单条最大 12 MiB）。
-5. **一条命令自建**（放在 TLS 反向代理之后，然后把各设备的中继地址改为你的域名，例如 `https://relay.example.com`）：
+- **离开本机前就已经加密**：所有文字、截图和设备名都在你的设备上用 AES-256-GCM 加密后才发出，公共中继服务器没有密钥，永远看不到内容。
+- **只过手、不存盘**：默认内置免费公共中继（`https://polaclip.evilsngx.ccwu.cc`），跨网密文只在内存暂存最多 10 分钟、不写硬盘；**同一 Wi-Fi 下自动走局域网直连，不限速、不限流**（单条最高 12 MB）。
+- **无账号零门槛**：不需要邮箱或手机号；新设备入组须当面核对 6 位数字，移除旧设备立即吊销权限并轮换密钥。
 
-   ```bash
-   polaclip-relay -profile private -admin-token-file ./admin.token -state-file ./state.json
-   ```
+<details>
+<summary>开发者选项：自建私有中继 / 从源码构建 / 发布 GitHub Release</summary>
 
-   生成 admin token、`public` 配置和全部参数见 [`relay/README.md`](relay/README.md)。
-6. **尽力而为**：公共中继会限流，管理员可以关闭房间，届时客户端回落到局域网同步。重要场景请自建中继。
-
-### 下载 Beta
-
-| 平台 | 获取方式 |
-|---|---|
-| macOS 14+ | `PolaClip-1.0.0.dmg`，拖入 Applications（GitHub Releases） |
-| Windows 10 / 11 | 无需管理员：在 [`windows/`](windows/) 运行 `build.ps1` 生成 `PolaClip.exe`，再运行 `install.ps1` 安装 |
-| Android 8+ | `PolaClip.apk`（GitHub Releases）；授予通知访问后启用 OTP 直达电脑 |
-| iOS 17+ | TestFlight（含键盘与分享扩展）；工程见 [`ios/`](ios/) |
-
-### 从源码构建
-
-```bash
-swift test && scripts/build-app.sh      # macOS：自动查找本机 Developer ID 证书，找不到则 ad-hoc 签名
-scripts/make-dmg.sh                     # 可选：SIGN_IDENTITY / NOTARY_PROFILE 环境变量
-android/build.sh                        # Android：见下方签名说明
-```
-
-**Android 签名**：设置 `POLACLIP_KEYSTORE`、`POLACLIP_KEYSTORE_PASS`、`POLACLIP_KEY_ALIAS`（可选 `POLACLIP_KEY_PASS`，默认同 keystore 密码）即用你的 release keystore 签名，密码通过 `env:` 传给 `apksigner`，不出现在命令行；未设置时自动生成 / 复用本地 `android/build/debug.keystore`（不提交）。
-
-**iOS**：
+#### 1. 一条命令启动私有中继（客户端内也支持一键复制英文 AI 自动部署 Prompt）
 
 ```bash
-cd ios
-xcodegen generate          # 由 project.yml 生成 PolaClip.xcodeproj
-xcodebuild -project PolaClip.xcodeproj -scheme PolaClip -sdk iphonesimulator \
-  -configuration Debug CODE_SIGNING_ALLOWED=NO build
-DEVELOPMENT_TEAM=<YOUR_TEAM_ID> ./scripts/build-testflight.sh   # Release archive + 导出 ipa
+polaclip-relay -profile private -admin-token-file ./admin.token -state-file ./state.json
 ```
 
-三个 target：`PolaClip`（App）、`PolaClipKeyboard`（键盘）、`PolaClipShare`（分享扩展）。Team ID 从环境变量 `DEVELOPMENT_TEAM` 或未提交的 `ios/Local.xcconfig` 读取，仓库内不写死。需在 Developer Portal 注册 Bundle ID `io.github.ctrixin.polaclip`、`.keyboard`、`.share` 与 App Group `group.io.github.ctrixin.polaclip`（fork 时换成你自己的前缀）。
+详见 [`relay/README.md`](relay/README.md) 与 [`PROTOCOL_V3.md`](PROTOCOL_V3.md)。
+
+#### 2. 从源码构建四端
+
+```bash
+swift test && scripts/build-app.sh      # macOS（自动查找本机 Developer ID，否则 ad-hoc 签名）
+scripts/make-dmg.sh                     # 生成 DMG（支持 SIGN_IDENTITY / NOTARY_PROFILE）
+android/build.sh                        # Android APK
+```
+
+- **Windows**：在 [`windows/`](windows/) 运行 `build.ps1` 生成 `PolaClip.exe`，再运行 `install.ps1` 安装。
+- **iOS**：在 [`ios/`](ios/) 运行 `xcodegen generate`，详见 [`ios/scripts/build-testflight.sh`](ios/scripts/build-testflight.sh)。
+
+#### 3. 发布安装包到 GitHub Releases（推荐，零服务器下载带宽压力）
+
+```bash
+scripts/publish-github-release.sh v1.0.0 /path/to/release-artifacts
+```
+
+</details>
 
 ---
 
 ## English
 
-PolaClip tucks your clipboard history into a tray at the top-center of the screen. Every item is a Polaroid print: independent, targetable, and synced end-to-end encrypted across four platforms.
+**PolaClip** is a free, open-source, account-free Polaroid clipboard for **macOS, Windows, Android, and iPhone**. It stays completely hidden until you need it — no popups, no focus stealing — with a subtle **4pt top-edge glow**, **automatic LAN direct (`⚡`)** on the same Wi-Fi, **end-to-end encryption (Protocol v3)** across networks, **multi-select batch drag**, **floating Sticky Notes with word-level selection & burn-after-copy**, **ephemeral Temp Rooms**, and **100% offline OCR**.
 
-Design language: Dieter Rams × Polaroid — `#F7F4EE` archival warm paper (plus an Obsidian darkroom mode), a single `#FF5A36` vermilion accent, and a brushed-metal clipboard clip over layered instant-photo sheets.
+### Downloads (GitHub Releases CDN)
 
-### Features
+| Platform | Latest Build | Updated | Size | Download (GitHub Releases) | Mirror |
+|---|---|---|---|---|---|
+| **macOS 14+** (Universal) | `v1.0.0 · Build 38` | `2026-12-01` | 9.0 MB | **[PolaClip-1.0.0.dmg](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg)** | [Direct](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-1.0.0.dmg) |
+| **Windows 10 / 11** | `v1.0.0 · Build 9` | `2026-11-29` | 698 KB | **[PolaClip-Windows.zip](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-Windows.zip)** | [Direct](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-Windows.zip) |
+| **Android 8+** | `v1.0.0 · Build 18` | `2026-11-30` | 19 MB | **[PolaClip.apk](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip.apk)** | [Direct](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip.apk) |
+| **iOS 17+** | `v1.0.0 · Build 12` | `2026-11-30` | TestFlight | **[Open TestFlight](https://testflight.apple.com/)** | [Source](ios/) |
 
-| Capability | Details |
-|---|---|
-| **Top-center floating film tray** | Opens in the empty top-center band of the screen under the cursor — no clash with dual-monitor seams or Chrome vertical tabs. Opens after a `0.16 s` rest (default, adjustable `0.05–0.60 s`), retracts `0.22 s` after you move 28 pt+ away, dismisses at 0 ms on an outside click; left/right zipper or hover edge are optional |
-| **Hardware-adaptive notch / Island glow** | M1 notch U-contour glow, Dynamic Island outer ring, external-monitor top light bar. Capturing never pops the tray: a shutter dot flashes and a blank print is drawn into the notch |
-| **Screen-capture protection** | macOS: tray and capsule use `sharingType = .none`, with a menu-bar toggle to make them visible to remote desktop; Windows: `SetWindowDisplayAffinity` (`WDA_EXCLUDEFROMCAPTURE`, off by default so remote desktop keeps working, one click in the tray menu); Android: `FLAG_SECURE` on sensitive screens |
-| **Tactile Polaroid cards** | Hover straightens and lifts the card while a vermilion corner peels; click stamps `✓ COPIED`; secret cards stay `CONFIDENTIAL` until you hold ⌥ (auto-hides after 3 s); rich text copies as plain text with Markdown stripped; mouse-only `‹` `›` and wheel scrolling |
-| **Paste-style encrypted pinboard** | `Recent / Favorites / Secrets / custom tags`, AES-GCM encrypted at rest (see *Local storage* for where the key lives) |
-| **Cross-device sync** | Online device ports — drag a card onto Mac / Win / Fold / iPhone to send it to that device only; remote content goes to the drawer and never overwrites the local clipboard |
-| **Android OTP, 60 s auto-burn** | Codes land on the computer's clipboard (`ephemeral`, 60 s TTL), never in history; the capsule hides the digits by default |
+### Highlights
 
-### Sync: Protocol v3, end-to-end encrypted
-
-- **Single-owner groups**: keys derived with HKDF-SHA256; every clip is an AES-256-GCM envelope whose 11-line AAD binds room / epoch / sender / instance / seq / timestamp / kind / ephemeral / TTL / target, with binary inner framing.
-- **Request auth**: every request is HMAC-SHA256 signed (`X-Pola-*` headers, clock-corrected, nonce replay cache) — no bearer tokens, no `?token=`.
-- **Pairing**: the owner opens a short 「添加设备」 (Add device) window, the new device shows a 6-digit SAS, and the owner types it in (limited attempts). macOS / Android / iOS support QR codes; Windows offers a copyable `polaclip://v3/pair` invite link. Older `polaclip://pair` / `polaclip://e2ee` codes are refused with a prompt to re-pair.
-- **Kick**: permanent credential revocation + atomic epoch rotation + a per-device encrypted rekey mailbox; offline devices catch up from the mailbox first.
-- **LAN fast path**: an encrypted `lan_hint` lets devices on the same network talk directly (up to 12 MiB per item); if the relay is unreachable, sync stays LAN-only and says 「跨网络暂不可用」.
-
-### Local storage
-
-| Platform | Group secrets and pinboard key |
-|---|---|
-| macOS | Keychain on Developer ID signed builds; `swift test` / dev / ad-hoc builds fall back to a `0600` file |
-| Windows | DPAPI (current user) |
-| Android | Non-exportable AndroidKeyStore AES/GCM key, excluded from cloud backup |
-| iOS | Main-app Keychain, outside the App Group, so the keyboard extension cannot read it |
-
-### Public relay
-
-Cross-network sync uses the built-in public relay **`https://polaclip.evilsngx.ccwu.cc`** by default. It runs this repository's [`polaclip-relay`](relay/) with the `public` profile. You can switch any device to your own relay in Settings; a relay in a pairing QR / invite link wins over Settings, and Settings win over the built-in constant.
-
-1. **Ciphertext only**: the relay only sees end-to-end encrypted envelopes — no clipboard plaintext, device names or LAN IPs. The metadata it does see: who is online, when and how much is sent, `meta_kind` (text / image), and whether a clip is ephemeral or targeted.
-2. **No clip persistence**: clips stay in RAM only — at most 10 minutes on the `public` profile — and vanish on restart. Only the device registry, revocation list and encrypted mailboxes are written to disk (`0600`), none of which can decrypt anything.
-3. **No accounts**: no sign-up, e-mail or phone number. Groups come from pairing; a room with no second device after 24 h is reclaimed.
-4. **`public` profile limits**:
-
-   | Limit | Value |
-   |---|---|
-   | Text / OTP per item | 256 KiB |
-   | Image per item | 5 MiB |
-   | Devices per group | 6 |
-   | Clips per group per minute | 60 |
-   | Ciphertext per group per day | 200 MiB |
-   | History | 10 min |
-   | New groups per IP per hour | 5 |
-
-   Direct LAN sync is not subject to these limits (up to 12 MiB per item).
-5. **Self-host in one command** (behind a TLS reverse proxy, then point every device at your domain, e.g. `https://relay.example.com`):
-
-   ```bash
-   polaclip-relay -profile private -admin-token-file ./admin.token -state-file ./state.json
-   ```
-
-   Admin-token generation, the `public` profile and every flag are in [`relay/README.md`](relay/README.md).
-6. **Best effort**: the public relay is rate-limited and an admin can close rooms; clients then fall back to LAN sync. For critical workloads, self-host.
-
-### Beta downloads
-
-| Platform | How |
-|---|---|
-| macOS 14+ | `PolaClip-1.0.0.dmg`, drag to Applications (GitHub Releases) |
-| Windows 10 / 11 | No admin rights: run `build.ps1` in [`windows/`](windows/) to produce `PolaClip.exe`, then `install.ps1` |
-| Android 8+ | `PolaClip.apk` (GitHub Releases); grant notification access to enable OTP to computer |
-| iOS 17+ | TestFlight (keyboard + share extensions); project in [`ios/`](ios/) |
-
-### Building from source
-
-```bash
-swift test && scripts/build-app.sh      # macOS: finds a local Developer ID identity, else signs ad hoc
-scripts/make-dmg.sh                     # optional SIGN_IDENTITY / NOTARY_PROFILE env vars
-android/build.sh                        # Android: see signing below
-```
-
-**Android signing**: set `POLACLIP_KEYSTORE`, `POLACLIP_KEYSTORE_PASS` and `POLACLIP_KEY_ALIAS` (optional `POLACLIP_KEY_PASS`, defaults to the keystore password) to sign with your release keystore; passwords reach `apksigner` via `env:` and never appear on the command line. When unset, a local `android/build/debug.keystore` (not committed) is generated / reused.
-
-**iOS**: see the commands above. Three targets — `PolaClip` (app), `PolaClipKeyboard`, `PolaClipShare`. The Team ID comes from the `DEVELOPMENT_TEAM` env var or an untracked `ios/Local.xcconfig`; none is committed. Register the three Bundle IDs and the App Group `group.io.github.ctrixin.polaclip` (use your own prefix in a fork) before archiving.
+- **Stealth-first & flexible wake**: 4pt top-edge glow on capture, hover top-center, double-tap `fn`/modifier keys, mouse side buttons, smart conflict-free 2×2 screen corners, and Dock-aware bottom edge.
+- **Tactile Polaroid camera-grip tray**: Right-hand permanent shelves & vermilion shutter, enlarged bleed lens etching, 120Hz GPU spring animations, and Light / Dark / System appearances.
+- **Batch drag & floating Sticky Notes**: `⌘`-click / `⇧`-click multi-select to drag stacked screenshots straight into chat apps, or drag onto your desktop as a floating **Sticky Note** with word/character segmentation, text-to-speech, and burn-after-copy.
+- **Seamless sync & Temp Rooms**: Zero-account E2EE groups with automatic same-Wi-Fi `⚡` LAN direct, 8-char short codes, any-member invites, Android 60s auto-burn SMS OTP sync, and **30m / 2h memory-only Temp Rooms** for quick sharing with colleagues.
+- **Darkroom privacy & offline OCR**: 35mm secret film cards with line-by-line concealed inspect, drag-in excluded apps, screen-share stealth by default, on-device OCR & Markdown cleanup, and automatic cache health cleanup.
 
 ---
 
 ## License
 
-MIT. PolaClip builds on **Tendedero** (© Alejandro Buján) via its derivative Clipline; PolaClip changes © CtriXin. See [LICENSE](LICENSE).
+MIT. PolaClip builds on **Tendedero** (© Alejandro Buján) via its derivative Clipline; PolaClip changes © CtriXin. See [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
