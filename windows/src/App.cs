@@ -57,6 +57,8 @@ namespace PolaClip
         TimeSpan lastCacheCleanup;
         double bottomEdgeStartMs;
         bool bottomEdgeFired;
+        readonly Dictionary<string, double> recentRemoteKeys = new Dictionary<string, double>();
+        const double RemoteKeySuppressSeconds = 30.0;
 
         public System.Drawing.Icon TrayIcon { get; private set; }
         public PinboardStore Pinboard { get { return pinboard; } }
@@ -685,10 +687,47 @@ namespace PolaClip
                 sync.PushText(text);
         }
 
+        void RecordRemoteKey(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            double now = clock.Elapsed.TotalSeconds;
+            PruneRecentRemoteKeys(now);
+            recentRemoteKeys[key] = now + RemoteKeySuppressSeconds;
+        }
+
+        bool IsRecentRemoteKey(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return false;
+            double now = clock.Elapsed.TotalSeconds;
+            PruneRecentRemoteKeys(now);
+            double expiry;
+            return recentRemoteKeys.TryGetValue(key, out expiry) && now <= expiry;
+        }
+
+        void PruneRecentRemoteKeys(double now)
+        {
+            if (recentRemoteKeys.Count == 0) return;
+            List<string> stale = null;
+            foreach (var kv in recentRemoteKeys)
+            {
+                if (kv.Value < now)
+                {
+                    if (stale == null) stale = new List<string>();
+                    stale.Add(kv.Key);
+                }
+            }
+            if (stale != null)
+            {
+                for (int i = 0; i < stale.Count; i++) recentRemoteKeys.Remove(stale[i]);
+            }
+        }
+
         void HandleLocalText(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
             bool isSecret = SecretDetector.LooksSecret(text) && !Privacy.IsNotSecret(text);
+            var probe = new ClipItem { Kind = ClipKind.Text, Text = text, Secret = isSecret };
+            if (IsRecentRemoteKey(ContentKey(probe))) return;
             TempSession.Shared.SendText(text, false);
             string appName = Native.ForegroundProcessName();
             var top = history.FirstOrDefault();
@@ -716,6 +755,8 @@ namespace PolaClip
 
         void HandleLocalImage(byte[] png)
         {
+            string imgKey = HistoryDedup.ContentKey("image", null, png);
+            if (IsRecentRemoteKey(imgKey)) return;
             TempSession.Shared.SendImage(png, "image/png", false);
             string appName = Native.ForegroundProcessName();
             var item = new ClipItem
@@ -813,6 +854,7 @@ namespace PolaClip
             var item = new ClipItem { Device = c.Device, DeviceId = c.DeviceId, Platform = c.Platform };
             if (c.Kind == "image" && c.Png != null) { item.Kind = ClipKind.Image; item.Png = c.Png; }
             else { item.Kind = ClipKind.Text; item.Text = c.Text ?? ""; item.Secret = SecretDetector.LooksSecret(item.Text); }
+            RecordRemoteKey(ContentKey(item));
             AddHistory(item);
 
             if (item.Kind == ClipKind.Image)
@@ -975,7 +1017,6 @@ namespace PolaClip
             {
                 toast.Present(PreferredZone(), code, c.Device, ttl, otpCopied, Privacy.ShowPlaintextOtpInToast);
                 topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip, cfg.GlowLineWidthDip, cfg.TopCenterPct);
-                Sounds.Tink();
             }
             else
             {
