@@ -149,9 +149,11 @@ private struct AsyncCardThumbnail: View {
     let url: URL
     var maxPixel: Int = 720
     @State private var loaded: NSImage?
+    @State private var loadedURL: URL?
 
     var body: some View {
-        let img = Thumbnails.cachedImage(for: url, maxPixel: maxPixel) ?? loaded
+        let cached = Thumbnails.cachedImage(for: url, maxPixel: maxPixel)
+        let img = cached ?? (loadedURL == url ? loaded : nil)
         Group {
             if let img {
                 Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
@@ -160,11 +162,23 @@ private struct AsyncCardThumbnail: View {
                     .overlay(Image(systemName: "photo").foregroundStyle(.tertiary))
             }
         }
+        .onAppear {
+            if let hit = Thumbnails.cachedImage(for: url, maxPixel: maxPixel),
+               loadedURL != url || loaded == nil {
+                loaded = hit
+                loadedURL = url
+            }
+        }
         .task(id: url) {
-            if Thumbnails.cachedImage(for: url, maxPixel: maxPixel) != nil { return }
+            if let hit = Thumbnails.cachedImage(for: url, maxPixel: maxPixel) {
+                loaded = hit
+                loadedURL = url
+                return
+            }
             let decoded = await Thumbnails.loadAsync(for: url, maxPixel: maxPixel)
             if !Task.isCancelled {
                 loaded = decoded
+                loadedURL = url
             }
         }
     }

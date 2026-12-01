@@ -244,6 +244,17 @@ final class ClipStore: ObservableObject {
         return item
     }
 
+    static func detectedImageExtension(for data: Data, fallback: String = "png") -> String {
+        guard data.count >= 12 else { return fallback }
+        let b = [UInt8](data.prefix(12))
+        if b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF { return "jpg" }
+        if b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47 { return "png" }
+        if b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x38 { return "gif" }
+        if b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 &&
+           b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50 { return "webp" }
+        return fallback
+    }
+
     @discardableResult
     func addImage(data: Data, sender: ClipSender, isRemote: Bool, ext: String = "png") -> ClipItem? {
         guard !data.isEmpty else { return nil }
@@ -251,7 +262,8 @@ final class ClipStore: ObservableObject {
         if let existing = bringToTopIfPresent(hash) { return existing }
         let dir = Self.clipsFolder
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("PolaClip \(Self.stamp()) \(UUID().uuidString.prefix(4))").appendingPathExtension(ext)
+        let resolvedExt = Self.detectedImageExtension(for: data, fallback: ext)
+        let url = dir.appendingPathComponent("PolaClip \(Self.stamp()) \(UUID().uuidString.prefix(4))").appendingPathExtension(resolvedExt)
         do { try data.write(to: url, options: .atomic) } catch {
             log.error("could not save image: \(error.localizedDescription, privacy: .public)")
             return nil

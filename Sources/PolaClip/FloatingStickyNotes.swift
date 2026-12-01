@@ -1270,7 +1270,10 @@ struct FloatingStickyNoteView: View {
                     }
                 }
                 .task(id: url) {
-                    if Thumbnails.cachedImage(for: url, maxPixel: 1000) != nil { return }
+                    if let hit = Thumbnails.cachedImage(for: url, maxPixel: 1000) {
+                        if stickyImage == nil { stickyImage = hit }
+                        return
+                    }
                     let decoded = await Thumbnails.loadAsync(for: url, maxPixel: 1000)
                     if !Task.isCancelled { stickyImage = decoded }
                 }
