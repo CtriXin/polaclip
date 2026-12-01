@@ -923,18 +923,39 @@ struct GeneralTab: View {
     @State private var showClearRecentConfirm = false
 
     var body: some View {
-        Form {
+        ScrollView(.vertical, showsIndicators: true) {
+            generalContent
+        }
+        .background(SettingsCanvasPalette.canvas(scheme))
+        .id(settings.accentTheme)
+    }
+
+    var generalContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PolaSettingsPageHeader(
+                title: "设置",
+                subtitle: "外观主题、全局快捷键、声音动效与本机临时缓存"
+            )
             SettingsUpdateBanner(tab: .general, settings: settings)
-            Section("外观") {
-                Picker("主题模式", selection: $settings.appearance) {
-                    ForEach(AppAppearance.allCases) { mode in
-                        Text(mode.label).tag(mode)
+
+            // Island 1: Appearance & Startup
+            PolaSettingsSectionLabel(title: "外观与启动")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                PolaSettingsRow(title: "主题模式") {
+                    Picker("主题模式", selection: $settings.appearance) {
+                        ForEach(AppAppearance.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 210)
                 }
-                .pickerStyle(.segmented)
+                PolaSettingsDivider()
                 VStack(alignment: .leading, spacing: 8) {
                     Text("主题色")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 86), spacing: 7), count: 3),
                               spacing: 7) {
                         ForEach(AccentTheme.allCases) { theme in
@@ -963,42 +984,51 @@ struct GeneralTab: View {
                                             .font(.system(size: 10, weight: .bold))
                                     }
                                 }
-                                .foregroundStyle(selected ? fgColor : Color.primary)
+                                .foregroundStyle(selected ? fgColor : SettingsCanvasPalette.ink(scheme))
                                 .padding(.horizontal, 9)
-                                .frame(height: 29)
+                                .frame(height: 30)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(selected ? swatchColor : Color.primary.opacity(0.055))
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(selected ? swatchColor : SettingsCanvasPalette.tagFill(scheme))
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(selected ? swatchColor : Color.primary.opacity(0.12),
-                                                      lineWidth: 1)
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .strokeBorder(selected ? swatchColor : SettingsCanvasPalette.hairline(scheme),
+                                                      lineWidth: 0.85)
                                 )
                             }
                             .buttonStyle(.plain)
                         }
                     }
                 }
-                Toggle("高对比度增强", isOn: $settings.highContrastMode)
-                Text("切换后立即作用于暗盒、侧边抽屉、悬浮预览与设置窗口。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("启动") {
-                Toggle("登录时启动 PolaClip", isOn: Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0 }))
-                Toggle("隐藏菜单栏图标", isOn: $settings.hideMenuBarIcon)
-                if settings.hideMenuBarIcon {
-                    Text("隐藏后可随时通过暗盒右上角 ⚙ 图标，或在聚焦搜索 / 访达中再次打开 PolaClip 进入设置。")
-                        .font(.caption).foregroundStyle(.secondary)
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "高对比度增强", subtitle: "即时作用于暗盒、侧边抽屉、悬浮预览与设置窗口") {
+                    PolaMinimalSwitch(isOn: $settings.highContrastMode)
                 }
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "登录时启动 PolaClip", subtitle: "开机后安静驻留后台，随时滑边唤出") {
+                    PolaMinimalSwitch(isOn: Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0 }))
+                }
+                PolaSettingsDivider()
+                PolaSettingsRow(
+                    title: "隐藏菜单栏图标",
+                    subtitle: settings.hideMenuBarIcon
+                        ? "已隐藏：可随时通过暗盒右上角 ⚙ 或聚焦搜索重新打开设置"
+                        : "保持顶部状态栏图标，方便随时查看同步状态"
+                ) {
+                    PolaMinimalSwitch(isOn: $settings.hideMenuBarIcon)
+                }
+                PolaSettingsDivider()
                 HStack(spacing: 10) {
                     Button("重新观看引导教程…", action: onRerunOnboarding)
                     Button("查看本版更新亮点…", action: onShowWhatsNew)
+                    Spacer()
                 }
-                Text("可随时重温一键快门、原位 OCR 框选炸词与桌面便利贴交互演示。")
-                    .font(.caption).foregroundStyle(.secondary)
             }
-            Section("快捷键与原地唤出") {
+
+            // Island 2: Shortcuts
+            PolaSettingsSectionLabel(title: "快捷键与原地唤出")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 VStack(alignment: .leading, spacing: 10) {
                     if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardShortcut) {
                         HStack(spacing: 6) {
@@ -1035,7 +1065,7 @@ struct GeneralTab: View {
                         }
                     )
 
-                    Divider().opacity(0.45)
+                    PolaSettingsDivider()
 
                     ChatterflyShortcutRow(
                         title: "原地快捷唤出（大屏推荐）",
@@ -1058,7 +1088,7 @@ struct GeneralTab: View {
                         }
                     )
 
-                    Divider().opacity(0.45)
+                    PolaSettingsDivider()
 
                     ChatterflyShortcutRow(
                         title: "一键截屏快门",
@@ -1077,23 +1107,40 @@ struct GeneralTab: View {
                     )
                 }
                 Text("抽屉内：⌘1–9 复制、←→ 选择、Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组、下拉底片查看密钥、Esc 收起。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
             }
-            Section("收集") {
-                Toggle("记录剪贴板", isOn: $settings.watchClipboard)
-                Toggle("收集新截图（系统截图文件夹）", isOn: $settings.watchScreenshots)
-                Toggle("复制 Markdown 文本时默认去除标记", isOn: $settings.stripMarkdownOnDefaultCopy)
-                LabeledContent {
+
+            // Island 3: Collection & Cache
+            PolaSettingsSectionLabel(title: "收集与临时缓存")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                PolaSettingsRow(title: "记录剪贴板") {
+                    PolaMinimalSwitch(isOn: $settings.watchClipboard)
+                }
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "收集新截图（系统截图文件夹）") {
+                    PolaMinimalSwitch(isOn: $settings.watchScreenshots)
+                }
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "复制 Markdown 文本时默认去除标记") {
+                    PolaMinimalSwitch(isOn: $settings.stripMarkdownOnDefaultCopy)
+                }
+                PolaSettingsDivider()
+                PolaSettingsRow(
+                    title: "桌面便利贴复制后自动阅后即焚",
+                    subtitle: "多行便利贴复制一行燃毁一行，全部复制完自动销毁整张"
+                ) {
+                    PolaMinimalSwitch(isOn: $settings.stickyAutoBurnOnCopy)
+                }
+                PolaSettingsDivider()
+                PolaSettingsRow(
+                    title: "最近临时记录（当前 \(store.items.count) 项）",
+                    subtitle: "仅清空本机「最近」，不会删除「常用」「密钥」等常驻分组"
+                ) {
                     Button(clearedRecent ? "已清空 ✓" : "清空最近记录", role: .destructive) {
                         showClearRecentConfirm = true
                     }
                     .disabled(store.items.isEmpty && !clearedRecent)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("最近临时记录（当前 \(store.items.count) 项）")
-                        Text("仅清空本机「最近」临时记录，不会删除「常用」「密钥」等常驻分组。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
                 }
                 .alert("清空「最近」全部 \(store.items.count) 项？", isPresented: $showClearRecentConfirm) {
                     Button("取消", role: .cancel) {}
@@ -1105,10 +1152,8 @@ struct GeneralTab: View {
                 } message: {
                     Text("仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。")
                 }
-                Toggle("桌面便利贴复制后自动阅后即焚（多行逐行焚毁）", isOn: $settings.stickyAutoBurnOnCopy)
-                Text("把卡片拖进暗盒下方虚线区（或右键）即可贴成置顶便利贴；默认需手动点 🔥 销毁，开启后多行便利贴复制一行即燃毁一行，全部复制完自动销毁整张。")
-                    .font(.caption).foregroundStyle(.secondary)
-                LabeledContent("临时缓存自动清理") {
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "临时缓存自动清理") {
                     PolaSelectMenu(
                         selection: Binding(
                             get: { CacheRetentionOption(rawValue: settings.cacheRetentionDays) ?? .defaultOption },
@@ -1120,94 +1165,114 @@ struct GeneralTab: View {
                         minWidth: 148
                     )
                 }
-                LabeledContent {
-                    Button(cacheCleaned ? "已清理 ✓" : "立即清理临时缓存") {
+                PolaSettingsDivider()
+                PolaSettingsRow(
+                    title: "当前临时缓存占用：\(CacheHealthManager.formattedSize(cacheBytes))（上限 80 MB）",
+                    subtitle: "自动清理超期或超限的临时图片与过期安装包；不影响常驻库与配对配置"
+                ) {
+                    Button(cacheCleaned ? "已清理 ✓" : "立即清理") {
                         store.clear()
                         let report = CacheHealthManager.clearAllTemporaryCaches()
                         cacheBytes = report.remainingBytes
                         cacheCleaned = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { cacheCleaned = false }
                     }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("当前临时缓存占用：\(CacheHealthManager.formattedSize(cacheBytes))（上限 80 MB）")
-                        Text("自动清理超期或超限的临时图片与过期安装包；不影响常驻库（「常用」「密钥」「自定义分组」）与配对配置。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
                 }
                 .onAppear {
                     cacheBytes = CacheHealthManager.totalCacheBytes()
                 }
                 if settings.advancedSettingsMode {
+                    PolaSettingsDivider()
                     HistoryLimitControl(settings: settings)
                     Text("所有内容只在内存与临时目录中，退出即清空。文字卡片右键可选「复制原文（含原格式）」「仅复制纯文字」「去 Markdown 标记复制」。")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Section("反馈") {
-                Toggle("触发时播放轻提示音", isOn: $settings.sound)
-                LabeledContent("截图快门声") {
+
+            // Island 4: Feedback & Sound
+            PolaSettingsSectionLabel(title: "声音与动效")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                PolaSettingsRow(title: "触发时播放轻提示音") {
+                    PolaMinimalSwitch(isOn: $settings.sound)
+                }
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "截图快门声") {
                     HStack(spacing: 8) {
                         PolaSelectMenu(selection: $settings.shutterSoundStyle,
                                        options: ShutterSoundStyle.allCases,
                                        label: "截图快门声",
                                        title: \.title,
-                                       minWidth: 168)
+                                       minWidth: 156)
                         PolaSettingsActionButton(title: "试听", symbol: "speaker.wave.2",
                                                 action: { SoundEngine.shared.previewShutter() },
                                                 disabled: !settings.sound || settings.shutterSoundStyle == .none)
                     }
                 }
-                LabeledContent("复制内容声") {
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "复制内容声") {
                     HStack(spacing: 8) {
                         PolaSelectMenu(selection: $settings.copySoundStyle,
                                        options: CopySoundStyle.allCases,
                                        label: "复制内容声",
                                        title: \.title,
-                                       minWidth: 168)
+                                       minWidth: 156)
                         PolaSettingsActionButton(title: "试听", symbol: "speaker.wave.2",
                                                 action: { SoundEngine.shared.previewCopy() },
                                                 disabled: !settings.sound || settings.copySoundStyle == .none)
                     }
                 }
-                LabeledContent("截屏出片动效") {
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "截屏出片动效", subtitle: ScreenshotAnimationStyle.detail) {
                     HStack(spacing: 8) {
                         PolaSelectMenu(selection: $settings.screenshotAnimationStyle,
                                        options: ScreenshotAnimationStyle.allCases,
                                        label: "截屏出片动效",
                                        title: \.title,
-                                       minWidth: 168)
+                                       minWidth: 156)
                         PolaSettingsActionButton(title: "试看", symbol: "camera.aperture",
                                                 action: { NotificationCenter.default.post(name: .polaPreviewScreenshotAnimation, object: nil) },
                                                 disabled: settings.screenshotAnimationStyle == .off)
                     }
                 }
-                Text(ScreenshotAnimationStyle.detail)
-                    .font(.caption).foregroundStyle(.secondary)
                 if settings.advancedSettingsMode {
+                    PolaSettingsDivider()
                     FeedbackModePicker(settings: settings)
                 }
             }
-            ExpandAdvancedSectionCard(summary: "历史条数上限、新手引导重置、详细反馈模式等", settings: settings)
-            Section("关于 PolaClip") {
-                LabeledContent("当前版本") {
+
+            if !settings.advancedSettingsMode {
+                PolaSettingsIsland(padding: 14, cornerRadius: 16) {
+                    ExpandAdvancedSectionCard(summary: "历史条数上限、详细反馈模式、应用标识等精细参数", settings: settings)
+                }
+            }
+
+            // Island 5: About
+            PolaSettingsSectionLabel(title: "关于 PolaClip")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                PolaSettingsRow(title: "当前版本") {
                     Text(AppIdentity.versionDisplay)
-                        .font(.system(.body, design: .monospaced))
+                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                         .textSelection(.enabled)
                 }
                 if settings.advancedSettingsMode {
-                    LabeledContent("同步协议") {
+                    PolaSettingsDivider()
+                    PolaSettingsRow(title: "同步协议") {
                         Text("Protocol v3 · 端到端加密")
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 12))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     }
-                    LabeledContent("应用标识") {
+                    PolaSettingsDivider()
+                    PolaSettingsRow(title: "应用标识") {
                         Text(AppIdentity.bundleID)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                             .textSelection(.enabled)
                     }
                 }
+                PolaSettingsDivider()
                 HStack {
                     Button(updater.hasUpdate ? "发现新版本，查看更新…" : "检查更新…") {
                         UpdateWindowController.shared.showUpdate(checkNow: !updater.hasUpdate)
@@ -1222,14 +1287,15 @@ struct GeneralTab: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        .id(settings.accentTheme)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 20)
     }
 }
 
 // MARK: Edge trigger (live WYSIWYG)
 
 struct EdgeTriggerTab: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var settings: PolaSettings
     let edge: EdgeTriggerController
     var onChanged: () -> Void
@@ -1372,6 +1438,8 @@ struct EdgeTriggerTab: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(SettingsCanvasPalette.canvas(scheme))
     }
 
     private var topSection: some View {
@@ -1554,6 +1622,7 @@ struct EdgeTriggerTab: View {
 /// LAN-only Hub, Join), explicit built-in relay visibility, Polaroid QR +
 /// 2-step SAS pairing wizard, and collapsed Advanced custom-relay controls.
 struct SyncTab: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var sync: CrossSync
     @ObservedObject var settings: PolaSettings
     @ObservedObject var lan: LanDiscovery
@@ -1689,6 +1758,8 @@ struct SyncTab: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(SettingsCanvasPalette.canvas(scheme))
         .onAppear {
             guard !sync.isPaired else { return }
             lan.start()
@@ -3119,6 +3190,7 @@ struct PairingCard: View {
 // MARK: Pinboard & Privacy
 
 struct PinboardTab: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var settings: PolaSettings
     @ObservedObject var sync: CrossSync
 
@@ -3127,89 +3199,65 @@ struct PinboardTab: View {
             PinboardSettingsSection(pinboard: .shared, settings: settings, sync: sync)
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(SettingsCanvasPalette.canvas(scheme))
         .id(settings.accentTheme)
     }
 }
 
 struct PrivacyTab: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var settings: PolaSettings
     @ObservedObject var sync: CrossSync
     @State private var newApp = ""
     @State private var appDropTargeted = false
 
     var body: some View {
-        Form {
+        ScrollView(.vertical, showsIndicators: true) {
+            privacyContent
+        }
+        .background(SettingsCanvasPalette.canvas(scheme))
+    }
+
+    var privacyContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PolaSettingsPageHeader(
+                title: "隐私与安全",
+                subtitle: "密码自动遮挡、录屏防窥保护与到达提醒方式"
+            )
             SettingsUpdateBanner(tab: .privacy, settings: settings)
-            Section("到达提示") {
-                FeedbackModePicker(settings: settings)
-                if settings.advancedSettingsMode {
-                    if settings.syncFeedbackMode == .capsule {
-                        Toggle("提示胶囊中显示明文验证码", isOn: $settings.showPlaintextOTPInToast)
-                    }
-                    if settings.syncFeedbackMode != .silent {
-                        Toggle("本机复制文字时提示", isOn: $settings.flashOnLocalText)
-                        Toggle("本机截图或复制图片时提示", isOn: $settings.flashOnLocalImage)
-                        Toggle("远端内容到达时提示", isOn: $settings.flashOnRemoteArrival)
-                        LabeledContent("提示显示在") {
-                            PolaSelectMenu(selection: $settings.feedbackScreenScope,
-                                           options: FeedbackScreenScope.allCases,
-                                           label: "提示显示在",
-                                           title: \.label,
-                                           minWidth: 238)
-                        }
-                    }
+
+            // Island 1: Core Privacy & Secret Shield
+            PolaSettingsSectionLabel(title: "密码与防窥保护")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                SecretShieldMiniPreview()
+
+                PolaSettingsRow(title: "自动遮挡密码与密钥", subtitle: "自动识别密码、API Key 与私钥，默认打码显示") {
+                    PolaMinimalSwitch(isOn: $settings.maskSecrets)
                 }
-            }
-            Section("隐私与安全") {
-                Toggle("自动遮挡密码与密钥", isOn: $settings.maskSecrets)
-                VStack(alignment: .leading, spacing: 5) {
-                    Picker("显影后保持时间", selection: $settings.secretRevealSeconds) {
-                        ForEach(SecretRevealDuration.allCases) { duration in
-                            Text(duration.label).tag(duration.rawValue)
+                PolaSettingsDivider()
+                VStack(alignment: .leading, spacing: 6) {
+                    PolaSettingsRow(title: "显影后保持时间") {
+                        Picker("显影后保持时间", selection: $settings.secretRevealSeconds) {
+                            ForEach(SecretRevealDuration.allCases) { duration in
+                                Text(duration.label).tag(duration.rawValue)
+                            }
                         }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 240)
                     }
-                    .pickerStyle(.segmented)
                     Text("按住 ⌥ 显影密文；选择「永久」后再次按住 ⌥ 可手动隐藏，关闭抽屉时始终恢复封存。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }
-                Toggle(isOn: Binding(
-                    get: { settings.syncSecrets },
-                    set: {
-                        settings.syncSecrets = $0
-                        settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets)
-                    }
-                )) {
-                    HStack(spacing: 6) {
-                        Text("同步密码与密钥到其他设备")
-                        if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardSyncSecrets) {
-                            SettingsNewBadge(
-                                label: "必看",
-                                note: "密钥默认仅留本机避光保护，按需开启跨设备同步",
-                                onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets) }
-                            )
-                        }
-                    }
-                }
-                .contentShape(Rectangle())
-                .simultaneousGesture(TapGesture().onEnded {
-                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets)
-                })
-                VStack(alignment: .leading, spacing: 3) {
-                    Toggle("同步常驻「密钥」分组", isOn: $settings.pinSyncSecrets)
-                    Text("同步「密钥」标签内收藏的密码底片，需发送与接收端均开启（与「收藏分组」页联动）。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Toggle(isOn: Binding(
-                        get: { settings.hideFromScreenCapture },
-                        set: {
-                            settings.hideFromScreenCapture = $0
-                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardCaptureGuard)
-                        }
-                    )) {
+                PolaSettingsDivider()
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2.5) {
                         HStack(spacing: 6) {
                             Text("防投屏隐身")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardCaptureGuard) {
                                 SettingsNewBadge(
                                     label: "必看",
@@ -3218,20 +3266,118 @@ struct PrivacyTab: View {
                                 )
                             }
                         }
+                        Text("在录屏、投屏与远程桌面中隐藏窗口，可在顶部菜单栏一键开关（远控时请关闭）。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text("在录屏、投屏与远程桌面中隐藏窗口，可在顶部菜单栏一键开关（远控时请关闭）。")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    PolaMinimalSwitch(isOn: Binding(
+                        get: { settings.hideFromScreenCapture },
+                        set: {
+                            settings.hideFromScreenCapture = $0
+                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardCaptureGuard)
+                        }
+                    ))
                 }
                 .contentShape(Rectangle())
                 .simultaneousGesture(TapGesture().onEnded {
                     settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardCaptureGuard)
                 })
+                PolaSettingsDivider()
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        HStack(spacing: 6) {
+                            Text("同步密码与密钥到其他设备")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                            if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardSyncSecrets) {
+                                SettingsNewBadge(
+                                    label: "必看",
+                                    note: "密钥默认仅留本机避光保护，按需开启跨设备同步",
+                                    onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets) }
+                                )
+                            }
+                        }
+                        Text("默认关闭：密码与密钥仅留本机，避免误同步到其他终端")
+                            .font(.system(size: 11))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    }
+                    Spacer(minLength: 8)
+                    PolaMinimalSwitch(isOn: Binding(
+                        get: { settings.syncSecrets },
+                        set: {
+                            settings.syncSecrets = $0
+                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets)
+                        }
+                    ))
+                }
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded {
+                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets)
+                })
+                PolaSettingsDivider()
+                PolaSettingsRow(
+                    title: "同步常驻「密钥」分组",
+                    subtitle: "同步「密钥」标签内收藏的密码底片，需发送与接收端均开启（与「钉板」页联动）"
+                ) {
+                    PolaMinimalSwitch(isOn: $settings.pinSyncSecrets)
+                }
                 if settings.advancedSettingsMode {
-                    Toggle("链接卡片显示网站图标", isOn: $settings.loadFavicons)
+                    PolaSettingsDivider()
+                    PolaSettingsRow(title: "链接卡片显示网站图标") {
+                        PolaMinimalSwitch(isOn: $settings.loadFavicons)
+                    }
                 }
             }
+
+            // Island 2: Arrival feedback
+            PolaSettingsSectionLabel(title: "到达提示")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                FeedbackModePicker(settings: settings)
+                if settings.advancedSettingsMode {
+                    if settings.syncFeedbackMode == .capsule {
+                        PolaSettingsDivider()
+                        PolaSettingsRow(title: "提示胶囊中显示明文验证码") {
+                            PolaMinimalSwitch(isOn: $settings.showPlaintextOTPInToast)
+                        }
+                    }
+                    if settings.syncFeedbackMode != .silent {
+                        PolaSettingsDivider()
+                        PolaSettingsRow(title: "本机复制文字时提示") {
+                            PolaMinimalSwitch(isOn: $settings.flashOnLocalText)
+                        }
+                        PolaSettingsDivider()
+                        PolaSettingsRow(title: "本机截图或复制图片时提示") {
+                            PolaMinimalSwitch(isOn: $settings.flashOnLocalImage)
+                        }
+                        PolaSettingsDivider()
+                        PolaSettingsRow(title: "远端内容到达时提示") {
+                            PolaMinimalSwitch(isOn: $settings.flashOnRemoteArrival)
+                        }
+                        PolaSettingsDivider()
+                        PolaSettingsRow(title: "提示显示在") {
+                            PolaSelectMenu(selection: $settings.feedbackScreenScope,
+                                           options: FeedbackScreenScope.allCases,
+                                           label: "提示显示在",
+                                           title: \.label,
+                                           minWidth: 220)
+                        }
+                    }
+                }
+            }
+
             if settings.advancedSettingsMode {
-                Section {
+                // Island 3: Excluded Apps
+                HStack {
+                    PolaSettingsSectionLabel(title: "不记录这些 App")
+                    Spacer()
+                    Text("支持直接把 .app 拖入下方卡片")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        .padding(.top, 4)
+                }
+                PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                     ForEach(settings.excludedApps, id: \.self) { bid in
                         let info = ExcludedAppInfo.resolve(bundleID: bid)
                         HStack(spacing: 10) {
@@ -3258,7 +3404,6 @@ struct PrivacyTab: View {
                                 .buttonStyle(.borderless)
                                 .help("移出排除列表")
                         }
-                        .padding(.vertical, 1)
                     }
                     HStack(spacing: 8) {
                         Button {
@@ -3274,12 +3419,12 @@ struct PrivacyTab: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
                             .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color(nsColor: .textBackgroundColor))
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(SettingsCanvasPalette.subtleSurface(scheme))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.9)
                             )
                             .labelsHidden()
                         Button("添加") {
@@ -3289,28 +3434,28 @@ struct PrivacyTab: View {
                         }
                         .disabled(newApp.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                } header: {
-                    HStack {
-                        Text("不记录这些 App")
-                        Spacer()
-                        Text("支持直接把 .app 拖入此处")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
                 }
                 .onDrop(of: [.fileURL], isTargeted: $appDropTargeted) { providers in
                     handleExcludedAppDrop(providers)
                 }
                 .overlay {
                     if appDropTargeted {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .strokeBorder(Paper.accent, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
                             .allowsHitTesting(false)
                     }
                 }
-                Section {
+
+                // Island 4: Paired devices aliases/blocking
+                PolaSettingsSectionLabel(title: "已配对设备")
+                PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                    Text(DeviceGroupRow.subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     if sync.otherDevices.isEmpty && settings.blockedDevices.isEmpty {
-                        Text("连接同步后，这里会列出其他设备。").foregroundStyle(.secondary)
+                        Text("连接同步后，这里会列出其他设备。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     }
                     ForEach(sync.otherDevices) { dev in
                         DeviceGroupRow(settings: settings, key: dev.id, name: dev.name, platform: dev.sourcePlatform)
@@ -3322,19 +3467,15 @@ struct PrivacyTab: View {
                             Button("解除屏蔽") { settings.blockedDevices.removeAll { $0 == key } }
                         }
                     }
-                } header: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("已配对设备")
-                        Text(DeviceGroupRow.subtitle)
-                            .font(.caption).fontWeight(.regular).foregroundStyle(.secondary)
-                            .textCase(nil)
-                    }
                 }
             } else {
-                ExpandAdvancedSectionCard(summary: "3 项独立轻闪开关、明文验证码提示、Favicon、忽略 App 列表、设备别名与屏蔽", settings: settings)
+                PolaSettingsIsland(padding: 14, cornerRadius: 16) {
+                    ExpandAdvancedSectionCard(summary: "3 项独立轻闪开关、明文验证码提示、Favicon、忽略 App 列表、设备别名与屏蔽", settings: settings)
+                }
             }
         }
-        .formStyle(.grouped)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 20)
     }
 
     private func pickExcludedApp() {

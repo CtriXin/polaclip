@@ -200,6 +200,25 @@ enum ImageAnnotationRenderer {
         return normalize(snapped, in: canvasSize)
     }
 
+    /// Photoshop / Figma-style Shift 45°-increment snapping for Arrow in pixel space
+    /// (snaps strictly to 0°, 45°, 90°, 135°, 180° while preserving exact pixel length).
+    static func snappedArrowEndpoint(from start: CGPoint, to end: CGPoint, in canvasSize: CGSize) -> CGPoint {
+        guard canvasSize.width > 1, canvasSize.height > 1 else { return end }
+        let p1 = CGPoint(x: start.x * canvasSize.width, y: start.y * canvasSize.height)
+        let p2 = CGPoint(x: end.x * canvasSize.width, y: end.y * canvasSize.height)
+        let dx = p2.x - p1.x
+        let dy = p2.y - p1.y
+        let dist = hypot(dx, dy)
+        guard dist >= 1 else { return end }
+        let step = CGFloat.pi / 4.0 // 45°
+        let snappedAngle = (atan2(dy, dx) / step).rounded() * step
+        let snapped = CGPoint(
+            x: p1.x + cos(snappedAngle) * dist,
+            y: p1.y + sin(snappedAngle) * dist
+        )
+        return normalize(snapped, in: canvasSize)
+    }
+
     /// Renders all vector annotations + mosaic blocks onto a full-resolution PNG matching `source` 1:1.
     static func renderAnnotatedPNG(source: CGImage, items: [AnnotationItem], pixelated: CGImage? = nil) -> Data? {
         guard let cg = renderAnnotatedCGImage(source: source, items: items, pixelated: pixelated) else { return nil }
@@ -712,7 +731,11 @@ struct QuickAnnotatorView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(t == .pen ? "画笔（快捷键 3 · 按住 ⇧ 画直线 / Shift+点击连线）" : "\(t.title)（快捷键 \(t.shortcutHint)）")
+                    .help(
+                        t == .pen ? "画笔（快捷键 3 · 按住 ⇧ 画直线 / Shift+点击连线）" :
+                        t == .arrow ? "箭头（快捷键 2 · 按住 ⇧ 吸附水平/垂直/45°）" :
+                        "\(t.title)（快捷键 \(t.shortcutHint)）"
+                    )
                 }
             }
             .padding(2)
@@ -773,11 +796,12 @@ struct QuickAnnotatorView: View {
                 }
                 .fixedSize()
 
-                if model.tool == .pen {
+                if model.tool == .pen || model.tool == .arrow {
+                    let isArrow = model.tool == .arrow
                     HStack(spacing: 3) {
                         Text("⇧")
                             .font(.system(size: 10.5, weight: .bold))
-                        Text("直线")
+                        Text(isArrow ? "对齐" : "直线")
                             .font(.system(size: 10.5, weight: .semibold))
                             .lineLimit(1)
                     }
@@ -793,7 +817,9 @@ struct QuickAnnotatorView: View {
                             )
                     )
                     .fixedSize()
-                    .help("参考 Photoshop：按住 ⇧ Shift 拖拽画直线（支持水平/垂直/45° 磁吸），或按住 ⇧ 点击连接上一笔终点")
+                    .help(isArrow
+                          ? "按住 ⇧ Shift 拖拽，箭头自动吸附到 0° 水平、45° 斜角或 90° 垂直"
+                          : "参考 Photoshop：按住 ⇧ Shift 拖拽画直线（支持水平/垂直/45° 磁吸），或按住 ⇧ 点击连接上一笔终点")
                 }
             } else {
                 Text("拖选打码")
@@ -951,7 +977,9 @@ struct QuickAnnotatorView: View {
         case .rect:
             model.draftItem = .rect(id: UUID(), start: start, end: cur, color: model.color, width: model.strokeWidth)
         case .arrow:
-            model.draftItem = .arrow(id: UUID(), start: start, end: cur, color: model.color, width: model.strokeWidth)
+            let shiftDown = model.isShiftPressed || NSEvent.modifierFlags.contains(.shift)
+            let endPt = shiftDown ? ImageAnnotationRenderer.snappedArrowEndpoint(from: start, to: cur, in: canvasSize) : cur
+            model.draftItem = .arrow(id: UUID(), start: start, end: endPt, color: model.color, width: model.strokeWidth)
         case .mosaic:
             model.draftItem = .mosaic(id: UUID(), start: start, end: cur)
         case .pen:

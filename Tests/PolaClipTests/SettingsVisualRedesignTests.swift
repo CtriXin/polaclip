@@ -66,10 +66,22 @@ final class SettingsVisualRedesignTests: XCTestCase {
         .frame(width: 780, height: 650)
         .environment(\.colorScheme, .light)
 
+        let privacyTab = PrivacyTab(settings: settings, sync: sync)
+        let privacyView = HStack(spacing: 0) {
+            MockSidebarForSnapshot(selected: .privacy)
+            Rectangle().fill(SettingsCanvasPalette.hairline(.light)).frame(width: 1)
+            privacyTab.privacyContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background(SettingsCanvasPalette.canvas(.light))
+        }
+        .frame(width: 780, height: 700)
+        .environment(\.colorScheme, .light)
+
         let cases: [(AnyView, CGSize, String)] = [
             (AnyView(homeView), CGSize(width: 780, height: 650), "settings_home.png"),
             (AnyView(skillsView), CGSize(width: 780, height: 740), "settings_skills.png"),
             (AnyView(edgeVisualCards), CGSize(width: 780, height: 650), "settings_edge.png"),
+            (AnyView(privacyView), CGSize(width: 780, height: 700), "settings_privacy.png"),
         ]
 
         for (view, size, filename) in cases {

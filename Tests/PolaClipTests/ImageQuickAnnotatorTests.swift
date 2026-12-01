@@ -197,6 +197,22 @@ final class ImageQuickAnnotatorTests: XCTestCase {
         XCTAssertEqual(freeAngle.x, 0.5, accuracy: 0.001)
         XCTAssertEqual(freeAngle.y, 0.45, accuracy: 0.001)
 
+        // Arrow Shift snapping: strictly snaps to 0° / 45° / 90°
+        let arrowHoriz = ImageAnnotationRenderer.snappedArrowEndpoint(
+            from: CGPoint(x: 0.2, y: 0.5),
+            to: CGPoint(x: 0.7, y: 0.56), // ~6.8°
+            in: canvas
+        )
+        XCTAssertEqual(arrowHoriz.y, 0.5, accuracy: 0.001, "Arrow + Shift near horizontal must snap to 0°")
+        let arrowDiag = ImageAnnotationRenderer.snappedArrowEndpoint(
+            from: CGPoint(x: 0.2, y: 0.2),
+            to: CGPoint(x: 0.45, y: 0.68), // pixel dx=100, dy=96 (~43.8°)
+            in: canvas
+        )
+        let diagDx = (arrowDiag.x - 0.2) * canvas.width
+        let diagDy = (arrowDiag.y - 0.2) * canvas.height
+        XCTAssertEqual(diagDx, diagDy, accuracy: 0.5, "Arrow + Shift near 45° must snap to exact 45° diagonal")
+
         if let dir = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_ANNOTATOR_UI"] {
             let outDir = URL(fileURLWithPath: dir, isDirectory: true)
             try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)

@@ -144,6 +144,54 @@ struct PolaSettingsKbdPill: View {
     }
 }
 
+struct PolaSettingsDivider: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Rectangle()
+            .fill(SettingsCanvasPalette.hairline(scheme))
+            .frame(height: 0.75)
+    }
+}
+
+struct PolaSettingsSectionLabel: View {
+    @Environment(\.colorScheme) private var scheme
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+            .padding(.horizontal, 4)
+            .padding(.top, 4)
+    }
+}
+
+struct PolaSettingsRow<Trailing: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    let title: String
+    var subtitle: String? = nil
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2.5) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            trailing()
+        }
+    }
+}
+
 /// Matte charcoal/white switch matching the calm Chatterfly aesthetic.
 struct PolaMinimalSwitch: View {
     @Environment(\.colorScheme) private var scheme
