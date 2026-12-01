@@ -78,22 +78,82 @@ enum Paper {
     }
 }
 
-/// Downsampled thumbnails, so a drawer full of 5K screenshots stays light.
-@MainActor
+/// Downsampled thumbnails with LRU `NSCache` + async off-main-thread decoding,
+/// so scrolling a drawer full of 5K screenshots stays locked at 120 fps.
 enum Thumbnails {
-    private static var cache: [URL: NSImage] = [:]
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 180
+        return c
+    }()
 
-    static func image(for url: URL, maxPixel: Int = 720) -> NSImage? {
-        if let hit = cache[url] { return hit }
+    private static func key(for url: URL, maxPixel: Int) -> NSString {
+        "\(url.path)|\(maxPixel)" as NSString
+    }
+
+    static func cachedImage(for url: URL, maxPixel: Int = 720) -> NSImage? {
+        cache.object(forKey: key(for: url, maxPixel: maxPixel))
+    }
+
+    static func decodeSync(for url: URL, maxPixel: Int = 720) -> NSImage? {
+        let k = key(for: url, maxPixel: maxPixel)
+        if let hit = cache.object(forKey: k) { return hit }
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                      kCGImageSourceCreateThumbnailWithTransform: true,
                                      kCGImageSourceThumbnailMaxPixelSize: maxPixel]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
         let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-        if cache.count > 120 { cache.removeAll() }
-        cache[url] = img
+        cache.setObject(img, forKey: k)
         return img
+    }
+
+    static func image(for url: URL, maxPixel: Int = 720) -> NSImage? {
+        decodeSync(for: url, maxPixel: maxPixel)
+    }
+
+    static func loadAsync(for url: URL, maxPixel: Int = 720) async -> NSImage? {
+        if let hit = cachedImage(for: url, maxPixel: maxPixel) { return hit }
+        return await Task.detached(priority: .userInitiated) {
+            decodeSync(for: url, maxPixel: maxPixel)
+        }.value
+    }
+
+    static func prewarm(urls: [URL], maxPixel: Int = 720) {
+        let missing = urls.filter { cachedImage(for: $0, maxPixel: maxPixel) == nil }
+        guard !missing.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for url in missing {
+                _ = decodeSync(for: url, maxPixel: maxPixel)
+            }
+        }
+    }
+}
+
+/// Renders a cached thumbnail synchronously on frame 0 (zero flicker) and decodes
+/// uncached screenshots off the main thread so horizontal scrolling never hitches.
+private struct AsyncCardThumbnail: View {
+    let url: URL
+    var maxPixel: Int = 720
+    @State private var loaded: NSImage?
+
+    var body: some View {
+        let img = Thumbnails.cachedImage(for: url, maxPixel: maxPixel) ?? loaded
+        Group {
+            if let img {
+                Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                Rectangle().fill(Color.gray.opacity(0.18))
+                    .overlay(Image(systemName: "photo").foregroundStyle(.tertiary))
+            }
+        }
+        .task(id: url) {
+            if Thumbnails.cachedImage(for: url, maxPixel: maxPixel) != nil { return }
+            let decoded = await Thumbnails.loadAsync(for: url, maxPixel: maxPixel)
+            if !Task.isCancelled {
+                loaded = decoded
+            }
+        }
     }
 }
 
@@ -244,17 +304,23 @@ struct PolaroidCardView: View {
                         .allowsHitTesting(false)
                 }
             }
+            .background(
+                RoundedRectangle(cornerRadius: effectiveSecret ? 7 : 4, style: .continuous)
+                    .fill(effectiveSecret ? Color.black : (scheme == .dark ? Paper.dark : Paper.light))
+                    .shadow(
+                        color: .black.opacity(hovering ? 0.28 : 0.15),
+                        radius: hovering ? 9 : 4.5,
+                        y: hovering ? 6 : 2.5
+                    )
+            )
             .background(GeometryReader { g in
                 let _ = { frameBox.rect = g.frame(in: .global) }()
                 Color.clear
             })
             .rotationEffect(.degrees(tilt))
             .offset(y: hovering ? -5 : 0)
-            // Layered shadow: a tight contact shadow plus a soft ambient one that deepens on lift.
-            .shadow(color: .black.opacity(hovering ? 0.22 : 0.16), radius: 1.2, y: hovering ? 1.5 : 1)
-            .shadow(color: .black.opacity(hovering ? 0.30 : 0.14), radius: hovering ? 12 : 5, y: hovering ? 9 : 3)
-            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: hovering)
-            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: model.selectedID)
+            .animation(.spring(response: 0.20, dampingFraction: 0.78), value: hovering)
+            .animation(.spring(response: 0.22, dampingFraction: 0.80), value: model.selectedID == item.id)
             .contentShape(Rectangle())
             .onHover { inside in
                 hovering = inside
@@ -776,8 +842,8 @@ struct PolaroidCardView: View {
 
     private var imageBody: some View {
         Group {
-            if let url = item.imageURL, let img = Thumbnails.image(for: url) {
-                Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
+            if let url = item.imageURL {
+                AsyncCardThumbnail(url: url)
             } else {
                 Rectangle().fill(Color.gray.opacity(0.3))
                     .overlay(Image(systemName: "photo").foregroundStyle(.secondary))

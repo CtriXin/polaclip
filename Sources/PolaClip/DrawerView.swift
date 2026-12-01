@@ -11,7 +11,9 @@ final class DrawerModel: ObservableObject {
     @Published var selectedID: UUID?
     @Published var multiSelectedIDs: Set<UUID> = []
     private var lastMultiSelectID: UUID?
-    @Published var hoveredID: UUID?
+    /// Tracked imperatively for ⌥ secret reveal; non-@Published so gliding the mouse
+    /// across cards never triggers full-drawer SwiftUI re-renders.
+    var hoveredID: UUID?
     /// Drives the 40 ms staggered landing of the cards.
     @Published var presented = false
     @Published var pinned = false
@@ -1264,6 +1266,7 @@ struct PreviewView: View {
     @ObservedObject private var settings = PolaSettings.shared
     let revealed: Bool
     @Environment(\.colorScheme) private var scheme
+    @State private var hiResImage: NSImage?
 
     private var previewText: String {
         if item.isEffectiveSecret && !revealed { return item.displayText }
@@ -1273,14 +1276,45 @@ struct PreviewView: View {
         return PolaSettings.shared.maskSecrets ? item.displayText : (item.text ?? "")
     }
 
+    /// Deterministic aspect-fitted preview size computed purely from `item.imageSize`
+    /// so `NSHostingView.fittingSize` never blocks waiting for disk image decoding.
+    private var fittedImageSize: CGSize? {
+        let sz = item.imageSize
+        guard sz.width > 0, sz.height > 0 else { return nil }
+        let maxW: CGFloat = 480, maxH: CGFloat = 420
+        let scale = min(maxW / sz.width, maxH / sz.height, 1.0)
+        return CGSize(width: max(80, (sz.width * scale).rounded()), height: max(60, (sz.height * scale).rounded()))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             switch item.kind {
             case .image:
-                if let url = item.imageURL, let img = Thumbnails.image(for: url, maxPixel: 1400) {
-                    Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: 480, maxHeight: 420)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                if let url = item.imageURL {
+                    let cachedHi = Thumbnails.cachedImage(for: url, maxPixel: 1400)
+                    let displayImg = cachedHi ?? hiResImage ?? Thumbnails.cachedImage(for: url, maxPixel: 720)
+                    Group {
+                        if let img = displayImg {
+                            Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
+                        } else {
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(Color.gray.opacity(0.16))
+                                .overlay(Image(systemName: "photo").foregroundStyle(.tertiary))
+                        }
+                    }
+                    .frame(
+                        width: fittedImageSize?.width,
+                        height: fittedImageSize?.height
+                    )
+                    .frame(maxWidth: 480, maxHeight: 420)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .task(id: url) {
+                        if Thumbnails.cachedImage(for: url, maxPixel: 1400) != nil { return }
+                        let decoded = await Thumbnails.loadAsync(for: url, maxPixel: 1400)
+                        if !Task.isCancelled {
+                            hiResImage = decoded
+                        }
+                    }
                 }
             case .text, .link, .secret:
                 ScrollView {

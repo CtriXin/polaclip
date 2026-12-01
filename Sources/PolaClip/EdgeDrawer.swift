@@ -386,8 +386,10 @@ final class DrawerController {
         dragOutActive = false
         store.drawerIsOpen = true
         store.unreadRemote = 0
-        // Pre-allocate the Sticky Drop Dock NSPanel & GPU layers off the open frame so
-        // dragging any card down to the sticky zone has 0 ms first-drag setup latency.
+        // Pre-decode visible screenshot thumbnails off the main thread & pre-allocate
+        // the Sticky Drop Dock NSPanel so scrolling and dragging stay at 120 fps.
+        let visibleImageURLs = store.items.prefix(12).compactMap(\.imageURL)
+        Thumbnails.prewarm(urls: visibleImageURLs)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
             StickyDropDockController.shared.prewarm()
         }
@@ -747,7 +749,7 @@ final class DrawerController {
             case .convert: return Self.horizontalScroll(e)
             }
         }
-        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
         RunLoop.main.add(t, forMode: .common)
@@ -1315,13 +1317,21 @@ final class DrawerController {
     private func hoverChanged(_ item: ClipItem, inside: Bool, cardFrame: CGRect) {
         previewWork?.cancel()
         if inside {
+            // Start background 1400px preview decode immediately on pointer enter
+            // so the crisp image is ready by the time the popover appears.
+            if item.kind == .image, let url = item.imageURL {
+                Thumbnails.prewarm(urls: [url], maxPixel: 1400)
+            }
             let work = DispatchWorkItem { [weak self] in self?.showPreview(item, cardFrame: cardFrame) }
             previewWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + (previewPanel.isVisible ? 0.08 : 0.4), execute: work)
+            // Snappy 140ms initial reveal (down from 400ms) and 20ms glide when switching cards.
+            let delay: TimeInterval = previewPanel.isVisible ? 0.02 : 0.14
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         } else if previewItemID == item.id {
             let work = DispatchWorkItem { [weak self] in self?.hidePreview() }
             previewWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+            // 220ms grace lets the pointer cross the 18pt inter-card gap without resetting to initial delay.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
         }
     }
 
@@ -1348,11 +1358,11 @@ final class DrawerController {
                                                    pointerY: NSEvent.mouseLocation.y, visibleFrame: vis)
         }
         if frame.size != size { host.frame = NSRect(origin: .zero, size: frame.size) }
-        previewPanel.setFrame(frame, display: true)
+        previewPanel.setFrame(frame, display: false)
         if !previewPanel.isVisible {
             previewPanel.alphaValue = 0
             previewPanel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.12; previewPanel.animator().alphaValue = 1 }
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.07; previewPanel.animator().alphaValue = 1 }
         }
     }
 

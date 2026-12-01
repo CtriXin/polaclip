@@ -100,7 +100,17 @@ final class ClipboardWatcher {
     private var lastCount = AppIdentity.pasteboard.changeCount
     private var lastImageHash: String?
 
-    private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp"]
+    private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp", "bmp"]
+    /// Raw raster image pasteboard types beyond `.png` and `.tiff` commonly written by
+    /// Feishu/Lark, Chromium, Electron, WeChat, and Safari.
+    nonisolated static let extraImagePasteboardTypes: [NSPasteboard.PasteboardType] = [
+        NSPasteboard.PasteboardType("public.jpeg"),
+        NSPasteboard.PasteboardType("org.webmproject.webp"),
+        NSPasteboard.PasteboardType("public.webp"),
+        NSPasteboard.PasteboardType("com.compuserve.gif"),
+        NSPasteboard.PasteboardType("public.heic"),
+        NSPasteboard.PasteboardType("com.microsoft.bmp"),
+    ]
     /// Copying >4 image files at once in Finder is a bulk file operation (moving/copying
     /// folders/batches), not a single clipboard snippet — never choke the main thread or
     /// flood the drawer & E2EE sync with 20+ multi-megabyte PNG re-encodes.
@@ -171,42 +181,28 @@ final class ClipboardWatcher {
         if let bid = front?.bundleIdentifier, excludedApps().contains(bid) { return }
         let me = ClipSender(name: CrossSync.shared.deviceName, id: CrossSync.shared.deviceID, platform: "macos")
 
-        // Image file(s) copied in Finder: keep file references without blocking the main thread.
+        // Image file(s) copied in Finder or chat apps (including extension-less cache files
+        // written by Feishu/Lark/WeChat): keep file references without blocking the main thread.
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            let images = urls.filter { Self.imageExtensions.contains($0.pathExtension.lowercased()) }
-            if !images.isEmpty {
-                // Bulk multi-image selection in Finder (e.g. 20+ photos): ignore to avoid freezing Mac & flooding history.
-                guard images.count <= Self.maxBatchImageFiles else { return }
-                let readable = images.filter(Self.canRead)
-                if !readable.isEmpty {
-                    let store = self.store
-                    let onCaptured = self.onCaptured
-                    let wantSyncImages = CrossSync.shared.syncImages
-                    Task.detached(priority: .utility) {
-                        for url in readable {
-                            let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                            guard fileSize > 0, fileSize <= Self.maxAutoSyncImageFileBytes,
-                                  let raw = try? Data(contentsOf: url) else { continue }
-                            let hash = Self.sha256ImageHash(raw)
-                            let imgSize = Self.imageDimensions(data: raw)
-                            let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension.lowercased()
-                            let cachedURL = Self.saveToClipsCache(raw, ext: ext) ?? url
-                            let pngForSync: Data? = wantSyncImages ? Self.pngData(raw) : nil
-                            await MainActor.run {
-                                guard !Self.isRecentlyRemoteHash(hash) else { return }
-                                let item = store.addImageFilePrecomputed(cachedURL, size: imgSize, hash: hash, sender: me)
-                                if let item, item.isRemote { return }
-                                if let png = pngForSync { onCaptured?(nil, png, item) }
-                            }
-                        }
+            let localFiles = urls.filter(\.isFileURL)
+            if !localFiles.isEmpty && localFiles.count <= Self.maxBatchImageFiles {
+                let images = localFiles.filter { Self.isImageFileCandidate($0) }
+                if !images.isEmpty {
+                    let readable = images.filter(Self.canRead)
+                    if !readable.isEmpty {
+                        ingestImageFileURLs(readable, sender: me)
+                        return
                     }
-                    return
+                    // Unreadable container URL (e.g. WeChat right-click copy without Full Disk Access):
+                    // fall through to raw image / HTML data on the same pasteboard!
                 }
-                // Unreadable container URL (e.g. WeChat right-click copy without Full Disk Access):
-                // fall through to raw .png / .tiff data on the same pasteboard!
+            } else if localFiles.count > Self.maxBatchImageFiles,
+                      localFiles.contains(where: { Self.imageExtensions.contains($0.pathExtension.lowercased()) }) {
+                // Bulk multi-image selection in Finder (e.g. 20+ photos): ignore to avoid freezing Mac & flooding history.
+                return
             }
         }
-        // Image data: a screenshot to the clipboard, or "Copy Image".
+        // Image data: a screenshot to the clipboard, or "Copy Image" (PNG, TIFF, JPEG, WebP, GIF, HEIC, or NSImage).
         // Ignore degenerate tiny spacer images (< 8x8, e.g. 2x1 web/chat tracking pixels) so they
         // never pollute the drawer or hijack accompanying plain text on the same pasteboard.
         if let rawPNG = pb.data(forType: .png) {
@@ -223,29 +219,24 @@ final class ClipboardWatcher {
                 return
             }
         }
+        if let rawExtra = Self.firstUsableExtraImageData(from: pb) {
+            ingestRawImageBytesAsync(rawExtra, sender: me)
+            return
+        }
         if let tiff = pb.data(forType: .tiff), tiff.count <= Self.maxAutoSyncImageFileBytes * 2 {
             let dims = Self.imageDimensions(data: tiff)
             if Self.isUsableClipboardImage(dims) {
-                let store = self.store
-                let onCaptured = self.onCaptured
-                Task { [weak self] in
-                    guard let (png, hash, contentHash) = await Task.detached(priority: .utility, operation: { () -> (Data, String, String)? in
-                        guard let png = Self.pngData(tiff) else { return nil }
-                        let hash = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
-                        let contentHash = Self.sha256ImageHash(png)
-                        return (png, hash, contentHash)
-                    }).value else { return }
-                    guard let self, !Self.isRecentlyRemoteHash(contentHash), hash != self.lastImageHash else { return }
-                    self.lastImageHash = hash
-                    let item = store.addImage(data: png, sender: me, isRemote: false)
-                    guard item?.isRemote != true else { return }
-                    onCaptured?(nil, png, item)
-                }
+                ingestRawImageBytesAsync(tiff, sender: me)
                 return
             }
         }
-        if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           text.utf8.count <= 10 * 1024 * 1024 {
+        // Plain text (skipping pure object-replacement characters `\u{FFFC}` emitted by rich-text image copies).
+        let rawString = pb.string(forType: .string)
+        let cleanedPlain = rawString?
+            .replacingOccurrences(of: "\u{FFFC}", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let text = rawString, !cleanedPlain.isEmpty, text.utf8.count <= 10 * 1024 * 1024 {
+            lastImageHash = nil
             let normalized = ClipStore.normalizedTextForHash(text)
             let textHash = ClipStore.hash(Data(normalized.utf8), kind: "text")
             guard !Self.isRecentlyRemoteHash(textHash) else { return }
@@ -253,7 +244,167 @@ final class ClipboardWatcher {
             let item = store.addText(text, sender: me, isRemote: false, sourceApp: source(of: pb, front: front), rich: rich)
             guard item?.isRemote != true else { return }
             onCaptured?(text, nil, item)
+            return
         }
+        // Rich HTML image copy (e.g. Feishu Docs / Feishu chat `⌘C` on an image bubble):
+        // falls back to `<img src="data:image/...;base64,...">` or readable `<img src="file://...">`.
+        if let html = Self.htmlString(from: pb), let extracted = Self.extractImageFromHTML(html) {
+            switch extracted {
+            case .inlineBytes(let bytes):
+                if Self.isUsableClipboardImage(Self.imageDimensions(data: bytes)) {
+                    ingestRawImageBytesAsync(bytes, sender: me)
+                    return
+                }
+            case .localFileURL(let url):
+                if Self.canRead(url), Self.isImageFileCandidate(url) {
+                    ingestImageFileURLs([url], sender: me)
+                    return
+                }
+            }
+        }
+        // Final fallback: any other AppKit-readable NSImage representation on the pasteboard.
+        if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
+           let img = images.first,
+           Self.isUsableClipboardImage(img.size),
+           let tiff = img.tiffRepresentation,
+           tiff.count <= Self.maxAutoSyncImageFileBytes * 2 {
+            ingestRawImageBytesAsync(tiff, sender: me)
+        }
+    }
+
+    private func ingestImageFileURLs(_ readable: [URL], sender me: ClipSender) {
+        let store = self.store
+        let onCaptured = self.onCaptured
+        let wantSyncImages = CrossSync.shared.syncImages
+        Task.detached(priority: .utility) {
+            for url in readable {
+                let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                guard fileSize > 0, fileSize <= Self.maxAutoSyncImageFileBytes,
+                      let raw = try? Data(contentsOf: url) else { continue }
+                let imgSize = Self.imageDimensions(data: raw)
+                guard Self.isUsableClipboardImage(imgSize) else { continue }
+                let hash = Self.sha256ImageHash(raw)
+                let ext = Self.resolvedImageExtension(for: url, data: raw)
+                let cachedURL = Self.saveToClipsCache(raw, ext: ext) ?? url
+                let pngForSync: Data? = wantSyncImages ? Self.pngData(raw) : nil
+                await MainActor.run {
+                    guard !Self.isRecentlyRemoteHash(hash) else { return }
+                    let item = store.addImageFilePrecomputed(cachedURL, size: imgSize, hash: hash, sender: me)
+                    if let item, item.isRemote { return }
+                    if let png = pngForSync { onCaptured?(nil, png, item) }
+                }
+            }
+        }
+    }
+
+    private func ingestRawImageBytesAsync(_ raw: Data, sender me: ClipSender) {
+        let store = self.store
+        let onCaptured = self.onCaptured
+        Task { [weak self] in
+            guard let (png, hash, contentHash) = await Task.detached(priority: .utility, operation: { () -> (Data, String, String)? in
+                guard let png = Self.pngData(raw) else { return nil }
+                let hash = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
+                let contentHash = Self.sha256ImageHash(png)
+                return (png, hash, contentHash)
+            }).value else { return }
+            guard let self, !Self.isRecentlyRemoteHash(contentHash), hash != self.lastImageHash else { return }
+            self.lastImageHash = hash
+            let item = store.addImage(data: png, sender: me, isRemote: false)
+            guard item?.isRemote != true else { return }
+            onCaptured?(nil, png, item)
+        }
+    }
+
+    /// Checks whether a local file URL is an image either by extension or by ImageIO header magic bytes
+    /// (handles extension-less cache files written by Feishu / Lark / WeChat).
+    nonisolated static func isImageFileCandidate(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        let ext = url.pathExtension.lowercased()
+        if imageExtensions.contains(ext) { return true }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else {
+            return false
+        }
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetCount(src) > 0 else { return false }
+        return isUsableClipboardImage(imageDimensions(url: url))
+    }
+
+    nonisolated static func imageDimensions(url: URL) -> CGSize {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? CGFloat,
+              let h = props[kCGImagePropertyPixelHeight] as? CGFloat, w > 0, h > 0
+        else { return .zero }
+        return CGSize(width: w, height: h)
+    }
+
+    nonisolated static func resolvedImageExtension(for url: URL, data: Data) -> String {
+        let ext = url.pathExtension.lowercased()
+        if imageExtensions.contains(ext) { return ext }
+        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "png" }
+        if data.starts(with: [0xFF, 0xD8, 0xFF]) { return "jpg" }
+        if data.starts(with: [0x47, 0x49, 0x46, 0x38]) { return "gif" }
+        if data.count >= 12,
+           data[0] == 0x52, data[1] == 0x49, data[2] == 0x46, data[3] == 0x46,
+           data[8] == 0x57, data[9] == 0x45, data[10] == 0x42, data[11] == 0x50 { return "webp" }
+        return "png"
+    }
+
+    private static func firstUsableExtraImageData(from pb: NSPasteboard) -> Data? {
+        for type in extraImagePasteboardTypes {
+            guard let data = pb.data(forType: type),
+                  !data.isEmpty,
+                  data.count <= maxAutoSyncImageFileBytes * 2 else { continue }
+            if isUsableClipboardImage(imageDimensions(data: data)) {
+                return data
+            }
+        }
+        return nil
+    }
+
+    private static func htmlString(from pb: NSPasteboard) -> String? {
+        if let s = pb.string(forType: .html), !s.isEmpty { return s }
+        if let data = pb.data(forType: .html), !data.isEmpty, data.count <= 25 * 1024 * 1024 {
+            return String(data: data, encoding: .utf8)
+        }
+        return nil
+    }
+
+    enum HTMLImageExtract: Equatable {
+        case inlineBytes(Data)
+        case localFileURL(URL)
+    }
+
+    /// Extracts an embedded image from rich-HTML clipboard payloads (e.g. Feishu Docs / chat image copy).
+    nonisolated static func extractImageFromHTML(_ html: String) -> HTMLImageExtract? {
+        let ns = html as NSString
+        guard let regex = try? NSRegularExpression(
+            pattern: #"<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']"#,
+            options: [.caseInsensitive]
+        ) else { return nil }
+        let matches = regex.matches(in: html, range: NSRange(location: 0, length: ns.length))
+        for m in matches {
+            guard m.numberOfRanges >= 2 else { continue }
+            let rawSrc = ns.substring(with: m.range(at: 1))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if rawSrc.lowercased().hasPrefix("data:image/"),
+               let comma = rawSrc.firstIndex(of: ",") {
+                let header = rawSrc[..<comma].lowercased()
+                guard header.contains(";base64") else { continue }
+                let b64 = String(rawSrc[rawSrc.index(after: comma)...])
+                    .replacingOccurrences(of: "\r", with: "")
+                    .replacingOccurrences(of: "\n", with: "")
+                    .replacingOccurrences(of: " ", with: "")
+                if let decoded = Data(base64Encoded: b64), !decoded.isEmpty {
+                    return .inlineBytes(decoded)
+                }
+            } else if rawSrc.lowercased().hasPrefix("file://"),
+                      let url = URL(string: rawSrc) ?? URL(string: rawSrc.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "") {
+                return .localFileURL(url)
+            }
+        }
+        return nil
     }
 
     /// A pasteboard flavour, only when it fits the rich-text budget.
