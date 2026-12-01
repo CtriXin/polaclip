@@ -334,7 +334,16 @@ struct TopTrayView: View {
         .animation(.spring(response: 0.24, dampingFraction: 0.85), value: model.confirmClearRecent)
         .animation(.spring(response: 0.24, dampingFraction: 0.85), value: model.pinPrompt != nil)
         .animation(.spring(response: 0.24, dampingFraction: 0.85), value: model.inspectedSecretItem?.id)
-        .onDrop(of: DrawerView.dropTypes, isTargeted: $model.drawerDropTargeted) { providers in
+        .onDrop(of: DrawerView.dropTypes, isTargeted: Binding(
+            get: { model.drawerDropTargeted },
+            set: { targeted in
+                // Never publish drawerDropTargeted during an internal card drag-out:
+                // mutating it on tray exit/enter forces a full TopTray SwiftUI re-render
+                // right as the pointer moves down into the Sticky Drop Dock.
+                let next = model.draggingItemID == nil ? targeted : false
+                if model.drawerDropTargeted != next { model.drawerDropTargeted = next }
+            }
+        )) { providers in
             guard model.draggingItemID == nil else { return false }
             if let group = model.shelf.groupName { return model.pinProviders(providers, group: group) }
             model.onDropProviders?(providers, nil)

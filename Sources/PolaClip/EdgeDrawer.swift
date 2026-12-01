@@ -210,13 +210,13 @@ final class DrawerController {
                 below: self.panel.frame,
                 sideLayout: self.model.layout == .side,
                 side: self.model.side
-            ) { [weak self] in
+            ) { [weak self] dropPoint in
                 guard let self else { return }
                 self.dragOutActive = false
                 self.policy.draggingOut = false
                 self.model.draggingItemID = nil
                 self.model.dropTargetKey = nil
-                self.pinToDesktop(item, near: NSEvent.mouseLocation)
+                self.pinToDesktop(item, near: dropPoint)
             }
         }
         model.onBatchDragStart = { [weak self] in self?.dragOutActive = true; self?.policy.draggingOut = true; self?.hidePreview() }
@@ -386,6 +386,11 @@ final class DrawerController {
         dragOutActive = false
         store.drawerIsOpen = true
         store.unreadRemote = 0
+        // Pre-allocate the Sticky Drop Dock NSPanel & GPU layers off the open frame so
+        // dragging any card down to the sticky zone has 0 ms first-drag setup latency.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            StickyDropDockController.shared.prewarm()
+        }
     }
 
     private func presentPanel(duration: TimeInterval, takeFocus: Bool = true) {

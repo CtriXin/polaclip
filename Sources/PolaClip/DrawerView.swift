@@ -450,6 +450,8 @@ final class DrawerModel: ObservableObject {
 
     /// `frame` is the card in the hosting view's (top-left) coordinates.
     func hover(_ item: ClipItem, inside: Bool, frame: CGRect = .zero) {
+        // Ignore hover churn while actively dragging a card out toward the Sticky Drop Dock.
+        guard draggingItemID == nil else { return }
         if inside { hoveredID = item.id } else if hoveredID == item.id { hoveredID = nil }
         onHover?(item, inside, frame)
     }
@@ -600,7 +602,13 @@ struct DrawerView: View {
         .overlayPreferenceValue(TopBarHoverTooltipPreferenceKey.self) { entries in
             TopBarHoverTooltipLayer(entries: entries)
         }
-        .onDrop(of: Self.dropTypes, isTargeted: $model.drawerDropTargeted) { providers in
+        .onDrop(of: Self.dropTypes, isTargeted: Binding(
+            get: { model.drawerDropTargeted },
+            set: { targeted in
+                let next = model.draggingItemID == nil ? targeted : false
+                if model.drawerDropTargeted != next { model.drawerDropTargeted = next }
+            }
+        )) { providers in
             guard model.draggingItemID == nil, model.shelf == .recent else { return false }
             model.onDropProviders?(providers, nil)
             return true
