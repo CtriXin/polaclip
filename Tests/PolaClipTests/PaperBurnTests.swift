@@ -51,21 +51,64 @@ final class PaperBurnTests: XCTestCase {
         XCTAssertGreaterThan(statsMid.emberPixels, 150, "Mid-burn frame should contain visible incandescent ember pixels")
         // At t=1.0: card completely consumed (transparent)
         XCTAssertLessThan(statsEnd.opaqueRatio, 0.01, "Card should be completely vanished at progress=1.0")
+    }
 
-        // Optional visual preview export when POLACLIP_EXPORT_BURN_PREVIEW is set
-        if let dir = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_BURN_PREVIEW"] {
+    @MainActor
+    func testLiveFloatingStickySnapshotHasVisiblePixelsAndMetalLayerHostsCorrectly() throws {
+        let engine = MetalPaperBurnEngine.shared
+        guard engine.isAvailable else {
+            throw XCTSkip("No Metal GPU device available in this environment")
+        }
+
+        let item = ClipItem(
+            kind: .text,
+            text: "HOST=relay.polaclip.app:8766\nTOKEN=pk_live_984a2f0c",
+            imageURL: nil,
+            sender: ClipSender(name: "TestMac", id: "dev-1", platform: "macos"),
+            isRemote: false,
+            contentHash: "test-sticky-burn"
+        )
+        let view = FloatingStickyNoteView(
+            item: item,
+            isSecret: false,
+            initiallyOverflowing: false,
+            onCopyLine: { _, _ in },
+            onCopyImage: { _ in },
+            onOCR: nil,
+            onToast: { _, _, _ in },
+            onBurnComplete: {}
+        )
+        let snapshot = try XCTUnwrap(view.renderBurnSnapshot(size: CGSize(width: 340, height: 220), scale: 2.0))
+        XCTAssertTrue(MetalPaperBurnEngine.hasVisiblePixels(snapshot), "Live FloatingStickyNoteView snapshot MUST NOT be transparent/blank")
+        XCTAssertGreaterThanOrEqual(snapshot.width, 600)
+        XCTAssertGreaterThanOrEqual(snapshot.height, 400)
+
+        // Verify MetalPaperBurnNSView properly hosts CAMetalLayer inside a real NSWindow
+        let metalView = MetalPaperBurnNSView(frame: NSRect(x: 0, y: 0, width: 340, height: 220))
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 340, height: 220),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        win.contentView = metalView
+        metalView.layoutSubtreeIfNeeded()
+        XCTAssertTrue(metalView.layer === metalView.metalLayer, "MetalPaperBurnNSView must host CAMetalLayer as its backing layer")
+        XCTAssertGreaterThan(metalView.metalLayer.drawableSize.width, 200)
+        XCTAssertGreaterThan(metalView.metalLayer.drawableSize.height, 150)
+
+        // Verify burning the ACTUAL FloatingStickyNoteView snapshot opens organic holes with glowing embers
+        let midBurn = try XCTUnwrap(engine.renderOffscreen(source: snapshot, progress: 0.44, time: 0.46, seed: 3.14))
+        let stats = analyzeImage(midBurn)
+        XCTAssertGreaterThan(stats.emberPixels, 150, "Real sticky burn frame must show bright incandescent embers")
+
+        if let dir = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_LIVE_STICKY"] {
             let outDir = URL(fileURLWithPath: dir, isDirectory: true)
             try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-            for (tag, p, t) in [("01_start", Float(0.22), Float(0.23)),
-                                ("02_holes", Float(0.42), Float(0.44)),
-                                ("03_merge", Float(0.64), Float(0.67)),
-                                ("04_embers", Float(0.82), Float(0.86))] {
-                if let img = engine.renderOffscreen(source: src, progress: p, time: t, seed: 2.41) {
-                    let composited = compositeOnDarkDesktop(img)
-                    let rep = NSBitmapImageRep(cgImage: composited)
-                    if let png = rep.representation(using: .png, properties: [:]) {
-                        try png.write(to: outDir.appendingPathComponent("metal_burn_\(tag).png"))
-                    }
+            for (name, cg) in [("live_snapshot.png", compositeOnDarkDesktop(snapshot)),
+                               ("live_midburn.png", compositeOnDarkDesktop(midBurn))] {
+                if let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+                    try png.write(to: outDir.appendingPathComponent(name))
                 }
             }
         }

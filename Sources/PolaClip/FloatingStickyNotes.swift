@@ -755,7 +755,7 @@ private struct StickyWindowEdgeResizeOverlay: NSViewRepresentable {
 
 // MARK: - Sticky Note View with Ember Burn-After-Reading Animation
 
-private struct FloatingStickyNoteView: View {
+struct FloatingStickyNoteView: View {
     let item: ClipItem
     let isSecret: Bool
     let initiallyOverflowing: Bool
@@ -776,7 +776,7 @@ private struct FloatingStickyNoteView: View {
     @State private var burnStartedAt: Date? = nil
     @State private var burnSnapshot: CGImage? = nil
     @State private var burnSeed: Float = 1.37
-    @State private var captureCardSnapshot: (() -> CGImage?)? = nil
+    @State private var readCardMetrics: (() -> (size: CGSize, scale: CGFloat)?)? = nil
     @State private var stickyImage: NSImage? = nil
     @State private var localAutoBurn: Bool
     @State private var textMode: StickyTextMode
@@ -849,6 +849,7 @@ private struct FloatingStickyNoteView: View {
                 MetalPaperBurnOverlay(snapshot: snap, seed: burnSeed) {
                     onBurnComplete()
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .allowsHitTesting(false)
             } else if burning, let start = burnStartedAt {
                 TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
@@ -859,8 +860,8 @@ private struct FloatingStickyNoteView: View {
             } else {
                 stickyShell(burnProgress: 0, elapsed: 0)
                     .background(
-                        StickySnapshotAnchor { capture in
-                            captureCardSnapshot = capture
+                        StickySnapshotAnchor { metrics in
+                            readCardMetrics = metrics
                         }
                         .allowsHitTesting(false)
                     )
@@ -921,16 +922,53 @@ private struct FloatingStickyNoteView: View {
         .padding(6)
     }
 
-    private var stickyCardInner: some View {
+    private func stickyCardInnerView(forSnapshot: Bool) -> some View {
         VStack(spacing: 0) {
-            stickyHeaderBar
+            stickyHeaderBar(forSnapshot: forSnapshot)
             Divider().opacity(isSecret ? 0.18 : 0.12)
-            stickyBodyContent
+            stickyBodyContent(forSnapshot: forSnapshot)
             stickyFooterBar
         }
     }
 
-    private var stickyHeaderBar: some View {
+    private var stickyCardInner: some View {
+        stickyCardInnerView(forSnapshot: false)
+    }
+
+    /// Pure SwiftUI card snapshot free of `NSViewRepresentable` children so `ImageRenderer`
+    /// renders crisp 2x Retina pixels directly (works even with screen-capture protection on).
+    @MainActor
+    func renderBurnSnapshot(size: CGSize, scale: CGFloat) -> CGImage? {
+        let shadowAlpha: Double = scheme == .dark ? 0.36 : 0.18
+        let borderColor: Color = isSecret
+            ? Color(red: 0.98, green: 0.68, blue: 0.22).opacity(0.32)
+            : Paper.vermilion.opacity(0.28)
+        let card = ZStack {
+            stickyCardInnerView(forSnapshot: true)
+                .background(cardFill)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: 1.0)
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(cardFill)
+                        .shadow(color: .black.opacity(shadowAlpha), radius: 8, y: 4)
+                )
+                .padding(8)
+        }
+        .padding(6)
+        .frame(width: size.width, height: size.height)
+        .environment(\.colorScheme, scheme)
+
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = scale
+        renderer.proposedSize = ProposedViewSize(size)
+        return renderer.cgImage
+    }
+
+    private func stickyHeaderBar(forSnapshot: Bool) -> some View {
         HStack(spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: isSecret ? "key.fill" : (item.kind == .image ? "photo.fill" : "pin.fill"))
@@ -983,23 +1021,86 @@ private struct FloatingStickyNoteView: View {
         .background(
             ZStack {
                 (isSecret ? Color.white.opacity(0.05) : Paper.vermilion.opacity(scheme == .dark ? 0.10 : 0.06))
-                StickyWindowDragArea()
+                if !forSnapshot {
+                    StickyWindowDragArea()
+                }
             }
         )
     }
 
     @ViewBuilder
-    private var stickyBodyContent: some View {
+    private func stickyBodyContent(forSnapshot: Bool) -> some View {
         if item.kind == .image {
-            imageBody
-                .background(StickyWindowDragArea())
-                .overlay { StickyWindowDragArea() }
+            if forSnapshot {
+                imageBody
+            } else {
+                imageBody
+                    .background(StickyWindowDragArea())
+                    .overlay { StickyWindowDragArea() }
+            }
+        } else if forSnapshot {
+            // Pure SwiftUI body without ScrollView (AppKit NSScrollView is skipped by ImageRenderer).
+            snapshotTextBody
         } else if textMode == .explode {
             explodeBody
         } else if lines.count > 1 && textMode == .lines {
             textLinesBody
         } else {
             wholeTextBody
+        }
+    }
+
+    @ViewBuilder
+    private var snapshotTextBody: some View {
+        if lines.count > 1 && textMode == .lines {
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(visibleLines.prefix(12)) { line in
+                    HStack(alignment: .top, spacing: 6) {
+                        if let label = line.label {
+                            Text(label)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(cardSecondary)
+                                .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .fill(isSecret ? Color.white.opacity(0.08) : Color.primary.opacity(0.06))
+                                )
+                                .fixedSize()
+                                .padding(.top, 1)
+                        }
+                        Text(line.label != nil ? line.copyValue : line.rawLine)
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(cardInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("复制")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Paper.vermilion)
+                            .padding(.horizontal, 7).padding(.vertical, 2.5)
+                            .background(Capsule().fill(Paper.vermilion.opacity(isSecret ? 0.20 : 0.12)))
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isSecret ? Color.white.opacity(0.055) : Color.black.opacity(scheme == .dark ? 0.18 : 0.04))
+                    )
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
+        } else {
+            Text(item.text ?? "")
+                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                .foregroundStyle(cardInk)
+                .lineSpacing(3.5)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .clipped()
         }
     }
 
@@ -1439,11 +1540,14 @@ private struct FloatingStickyNoteView: View {
         guard !burning else { return }
         burnStartedAt = Date()
         burnSeed = Float.random(in: 0.7...23.9)
-        if MetalPaperBurnEngine.shared.isAvailable, let snap = captureCardSnapshot?() {
+        let metrics = readCardMetrics?() ?? (size: CGSize(width: 340, height: 240), scale: NSScreen.main?.backingScaleFactor ?? 2.0)
+        if MetalPaperBurnEngine.shared.isAvailable,
+           let snap = renderBurnSnapshot(size: metrics.size, scale: metrics.scale),
+           MetalPaperBurnEngine.hasVisiblePixels(snap) {
             burnSnapshot = snap
             burning = true
             // Safety fallback timer in case window closes or Metal display drops a frame.
-            DispatchQueue.main.asyncAfter(deadline: .now() + MetalPaperBurnEngine.duration + 0.18) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + MetalPaperBurnEngine.duration + 0.22) {
                 onBurnComplete()
             }
         } else {

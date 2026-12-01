@@ -77,6 +77,40 @@ final class MetalPaperBurnEngine: @unchecked Sendable {
 
     var isAvailable: Bool { device != nil && commandQueue != nil && pipelineState != nil }
 
+    /// Fast pixel-alpha validation guaranteeing a snapshot actually contains visible card
+    /// pixels before handing off to the Metal burn overlay (prevents invisible vanish bugs).
+    static func hasVisiblePixels(_ cgImage: CGImage) -> Bool {
+        let w = cgImage.width
+        let h = cgImage.height
+        guard w >= 8, h >= 8 else { return false }
+        let sampleW = 24
+        let sampleH = 24
+        let bpr = sampleW * 4
+        var buf = Data(count: bpr * sampleH)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        let ok: Bool = buf.withUnsafeMutableBytes { ptr in
+            guard let base = ptr.baseAddress,
+                  let ctx = CGContext(
+                    data: base, width: sampleW, height: sampleH,
+                    bitsPerComponent: 8, bytesPerRow: bpr,
+                    space: cs, bitmapInfo: info
+                  ) else { return false }
+            ctx.clear(CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
+            return true
+        }
+        guard ok else { return false }
+        var visible = 0
+        buf.withUnsafeBytes { raw in
+            let p = raw.bindMemory(to: UInt8.self)
+            for i in stride(from: 3, to: sampleW * sampleH * 4, by: 4) {
+                if p[i] > 32 { visible += 1 }
+            }
+        }
+        return visible >= 16
+    }
+
     /// Uploads a CGImage (e.g. a Retina snapshot of a live sticky note) into an MTLTexture.
     func makeTexture(from cgImage: CGImage) -> MTLTexture? {
         guard let dev = device else { return nil }
@@ -467,9 +501,9 @@ final class MetalPaperBurnEngine: @unchecked Sendable {
 /// Transparent CAMetalLayer-backed NSView rendering `MetalPaperBurnEngine` at native 120fps.
 @MainActor
 final class MetalPaperBurnNSView: NSView {
-    private let metalLayer = CAMetalLayer()
+    let metalLayer = CAMetalLayer()
     private var sourceTexture: MTLTexture?
-    private var startedAt: CFTimeInterval = 0
+    private var startedAt: CFTimeInterval?
     private var seed: Float = 1.37
     private var frameTimer: Timer?
     private var completed = false
@@ -477,26 +511,51 @@ final class MetalPaperBurnNSView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
+        autoresizingMask = [.width, .height]
         metalLayer.device = MetalPaperBurnEngine.shared.device
         metalLayer.pixelFormat = .bgra8Unorm
         metalLayer.framebufferOnly = true
         metalLayer.isOpaque = false
         metalLayer.backgroundColor = NSColor.clear.cgColor
+        metalLayer.presentsWithTransaction = false
         metalLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        // Official AppKit layer-hosting setup: assign `layer` via `makeBackingLayer()` + `wantsLayer = true`.
         layer = metalLayer
+        wantsLayer = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func makeBackingLayer() -> CALayer {
+        metalLayer
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        syncDrawableSize()
+        renderFrame()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncDrawableSize()
+        renderFrame()
+    }
+
     override func layout() {
         super.layout()
+        syncDrawableSize()
+    }
+
+    private func syncDrawableSize() {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         metalLayer.contentsScale = scale
-        metalLayer.drawableSize = CGSize(
-            width: max(1, bounds.width * scale),
-            height: max(1, bounds.height * scale)
-        )
+        metalLayer.frame = bounds
+        let targetW = max(1, (bounds.width * scale).rounded())
+        let targetH = max(1, (bounds.height * scale).rounded())
+        if metalLayer.drawableSize.width != targetW || metalLayer.drawableSize.height != targetH {
+            metalLayer.drawableSize = CGSize(width: targetW, height: targetH)
+        }
     }
 
     func startBurn(snapshot: CGImage, seed: Float, onFinished: @escaping () -> Void) {
@@ -504,8 +563,9 @@ final class MetalPaperBurnNSView: NSView {
         self.seed = seed
         self.completed = false
         self.sourceTexture = MetalPaperBurnEngine.shared.makeTexture(from: snapshot)
-        self.startedAt = CACurrentMediaTime()
-        layout()
+        // Defer `startedAt` until the view has real non-zero layout bounds so frame 0 starts cleanly.
+        self.startedAt = (bounds.width > 4 && bounds.height > 4) ? CACurrentMediaTime() : nil
+        syncDrawableSize()
         renderFrame()
 
         frameTimer?.invalidate()
@@ -527,7 +587,12 @@ final class MetalPaperBurnNSView: NSView {
 
     private func renderFrame() {
         guard !completed else { return }
-        let elapsed = CACurrentMediaTime() - startedAt
+        guard bounds.width > 4, bounds.height > 4 else { return }
+        syncDrawableSize()
+
+        let now = CACurrentMediaTime()
+        if startedAt == nil { startedAt = now }
+        let elapsed = now - (startedAt ?? now)
         let rawProgress = Float(min(max(elapsed / MetalPaperBurnEngine.duration, 0), 1))
 
         if let queue = MetalPaperBurnEngine.shared.commandQueue,
@@ -562,7 +627,7 @@ final class MetalPaperBurnNSView: NSView {
             cmd.commit()
         }
 
-        if elapsed >= MetalPaperBurnEngine.duration + 0.03 {
+        if elapsed >= MetalPaperBurnEngine.duration + 0.04 {
             completed = true
             stop()
             onFinished?()
@@ -589,10 +654,10 @@ struct MetalPaperBurnOverlay: NSViewRepresentable {
     }
 }
 
-/// Invisible NSView anchor placed on the sticky card so `triggerBurn()` can snapshot the
-/// exact live Retina card pixels (`bitmapImageRepForCachingDisplay`) in < 2 ms.
+/// Invisible NSView anchor placed on the sticky card to report live window size & backing scale
+/// (used by SwiftUI `ImageRenderer` to capture a guaranteed non-blank Retina snapshot).
 struct StickySnapshotAnchor: NSViewRepresentable {
-    let onCaptureReady: (@escaping () -> CGImage?) -> Void
+    let onMetricsReady: (@escaping () -> (size: CGSize, scale: CGFloat)?) -> Void
 
     final class AnchorView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -603,13 +668,12 @@ struct StickySnapshotAnchor: NSViewRepresentable {
         v.wantsLayer = true
         v.layer?.backgroundColor = NSColor.clear.cgColor
         DispatchQueue.main.async { [weak v] in
-            onCaptureReady { [weak v] in
+            onMetricsReady { [weak v] in
                 guard let v, let target = v.superview ?? v.window?.contentView else { return nil }
-                let bounds = target.bounds
-                guard bounds.width > 4, bounds.height > 4,
-                      let rep = target.bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
-                target.cacheDisplay(in: bounds, to: rep)
-                return rep.cgImage
+                let size = target.bounds.size
+                guard size.width > 8, size.height > 8 else { return nil }
+                let scale = target.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+                return (size, scale)
             }
         }
         return v
