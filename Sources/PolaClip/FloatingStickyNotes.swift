@@ -1030,12 +1030,6 @@ struct FloatingStickyNoteView: View {
             .allowsHitTesting(false)
             Spacer(minLength: 4)
             if item.kind == .image {
-                if let onAnnotate {
-                    headerChip("标注", symbol: "pencil.tip", action: onAnnotate)
-                }
-                if let onOCR {
-                    headerChip("OCR", symbol: "text.viewfinder", action: onOCR)
-                }
                 headerChip(copiedAll ? "已复制 ✓" : "复制", symbol: "doc.on.doc") {
                     let autoBurn = localAutoBurn
                     onCopyImage(autoBurn)
@@ -1057,12 +1051,14 @@ struct FloatingStickyNoteView: View {
                         .font(.system(size: 10, weight: .bold))
                     Text("焚毁")
                         .font(.system(size: 10, weight: .bold))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(Paper.vermilion)
                 .padding(.horizontal, 6.5)
                 .padding(.vertical, 3)
                 .background(Capsule().fill(Paper.vermilion.opacity(isSecret ? 0.22 : 0.13)))
                 .contentShape(Capsule())
+                .fixedSize()
             }
             .buttonStyle(.plain)
             .help("阅后即焚：立即销毁这张临时便利贴（原内容保留在暗盒中）")
@@ -1083,9 +1079,9 @@ struct FloatingStickyNoteView: View {
     private func stickyBodyContent(forSnapshot: Bool) -> some View {
         if item.kind == .image {
             if forSnapshot {
-                imageBody
+                imageBody(forSnapshot: true)
             } else {
-                imageBody
+                imageBody(forSnapshot: false)
                     .background(StickyWindowDragArea())
                     .overlay { StickyWindowDragArea() }
             }
@@ -1174,11 +1170,27 @@ struct FloatingStickyNoteView: View {
                 .padding(1.5)
                 .background(Capsule().fill(Color.primary.opacity(0.06)))
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+                .fixedSize()
                 .help("切换「逐行」单行卡片、「整段」自由划选、或「分词」涂抹炸词")
-            } else if isSecret {
-                Text("密文")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(cardSecondary)
+            } else {
+                HStack(spacing: 4) {
+                    if let onAnnotate {
+                        footerActionChip("标注", symbol: "pencil.tip", action: onAnnotate)
+                            .help("快速标注（红框 / 箭头 / 马赛克 / 文字）")
+                    }
+                    if let onOCR {
+                        footerActionChip("OCR", symbol: "text.viewfinder", action: onOCR)
+                            .help("识别图片中的文字")
+                    }
+                    if isSecret {
+                        Text("密文")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(cardSecondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                .fixedSize()
             }
 
             Spacer(minLength: 4)
@@ -1202,12 +1214,14 @@ struct FloatingStickyNoteView: View {
                          ? (isLineBurn ? "逐行即焚 · 剩 \(visibleLines.count) 项" : "复制即焚 · 开")
                          : (isLineBurn ? "逐行即焚 · 关" : "复制即焚 · 关"))
                         .font(.system(size: 8.5, weight: localAutoBurn ? .semibold : .medium))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(localAutoBurn ? Paper.vermilion : cardSecondary)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(Capsule().fill(localAutoBurn ? Paper.vermilion.opacity(0.13) : Color.primary.opacity(0.05)))
                 .overlay(Capsule().strokeBorder(localAutoBurn ? Paper.vermilion.opacity(0.45) : Color.primary.opacity(0.12), lineWidth: 0.7))
+                .fixedSize()
             }
             .buttonStyle(.plain)
             .help("点击切换（仅对当前便利贴生效）：开启后复制即销毁，关闭则保留原文")
@@ -1216,12 +1230,30 @@ struct FloatingStickyNoteView: View {
         .padding(.vertical, 5)
     }
 
-    private var imageBody: some View {
+    private func footerActionChip(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: symbol).font(.system(size: 8.5, weight: .semibold))
+                Text(title).font(.system(size: 8.5, weight: .semibold)).lineLimit(1)
+            }
+            .foregroundStyle(cardInk.opacity(0.84))
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(isSecret ? Color.white.opacity(0.10) : Color.primary.opacity(0.06)))
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+            .contentShape(Capsule())
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func imageBody(forSnapshot: Bool) -> some View {
         Group {
             if let url = item.imageURL {
                 let displayImg = Thumbnails.cachedImage(for: url, maxPixel: 1000)
                     ?? stickyImage
                     ?? Thumbnails.cachedImage(for: url, maxPixel: 720)
+                    ?? (forSnapshot ? NSImage(contentsOf: url) : nil)
                 Group {
                     if let img = displayImg {
                         Image(nsImage: img)
@@ -1229,6 +1261,8 @@ struct FloatingStickyNoteView: View {
                             .aspectRatio(contentMode: .fit)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .padding(6)
+                    } else if forSnapshot {
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ProgressView()
                             .controlSize(.small)
@@ -1541,12 +1575,13 @@ struct FloatingStickyNoteView: View {
         Button(action: action) {
             HStack(spacing: 3) {
                 Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
-                Text(title).font(.system(size: 9.5, weight: .semibold))
+                Text(title).font(.system(size: 9.5, weight: .semibold)).lineLimit(1)
             }
             .foregroundStyle(cardInk.opacity(0.85))
             .padding(.horizontal, 6).padding(.vertical, 2.5)
             .background(Capsule().fill(isSecret ? Color.white.opacity(0.10) : Color.primary.opacity(0.07)))
             .contentShape(Capsule())
+            .fixedSize()
         }
         .buttonStyle(.plain)
     }

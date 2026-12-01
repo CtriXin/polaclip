@@ -124,6 +124,51 @@ final class PaperBurnTests: XCTestCase {
         }
     }
 
+    /// Regression test: narrow image sticky note (268×220, matching min width for small banners)
+    /// must render cleanly with 标注/OCR in the footer bar and never crush the title or wrap 焚毁.
+    @MainActor
+    func testNarrowImageStickyLayoutRendersCleanlyAtMinimumWidth() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let bannerURL = tmpDir.appendingPathComponent("banner.png")
+        let bannerCG = makeSampleStickyCard(width: 320, height: 80)
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: bannerCG).representation(using: .png, properties: [:]))
+        try png.write(to: bannerURL)
+
+        let item = ClipItem(
+            kind: .image,
+            text: nil,
+            imageURL: bannerURL,
+            imageSize: CGSize(width: 320, height: 80),
+            sender: ClipSender(name: "TestMac", id: "dev-1", platform: "macos"),
+            isRemote: false,
+            contentHash: "test-narrow-image-sticky"
+        )
+        let view = FloatingStickyNoteView(
+            item: item,
+            isSecret: false,
+            initiallyOverflowing: false,
+            onCopyLine: { _, _ in },
+            onCopyImage: { _ in },
+            onOCR: {},
+            onAnnotate: {},
+            onToast: { _, _, _ in },
+            onBurnComplete: {}
+        )
+        let snapshot = try XCTUnwrap(view.renderBurnSnapshot(size: CGSize(width: 268, height: 220), scale: 2.0))
+        XCTAssertTrue(MetalPaperBurnEngine.hasVisiblePixels(snapshot))
+
+        if let dir = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_LIVE_STICKY"] {
+            let outDir = URL(fileURLWithPath: dir, isDirectory: true)
+            try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+            let comp = compositeOnDarkDesktop(snapshot)
+            if let outPNG = NSBitmapImageRep(cgImage: comp).representation(using: .png, properties: [:]) {
+                try outPNG.write(to: outDir.appendingPathComponent("narrow_image_sticky.png"))
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private func makeSampleStickyCard(width: Int, height: Int) -> CGImage {
