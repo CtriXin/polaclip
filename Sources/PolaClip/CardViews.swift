@@ -270,28 +270,33 @@ struct PolaroidCardView: View {
                         model.toggleMultiSelect(item, shift: shift, store: ClipStore.shared)
                     } label: {
                         if isMultiSelected {
-                            ZStack {
+                            ZStack(alignment: .center) {
                                 Circle()
                                     .fill(Color.white)
                                     .frame(width: 22, height: 22)
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 20, weight: .bold))
-                                    .foregroundStyle(.white, Paper.accent)
+                                Circle()
+                                    .fill(Paper.accent)
+                                    .frame(width: 18, height: 18)
+                                CenteredCheckmarkGlyph()
+                                    .stroke(Color.white, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+                                    .frame(width: 10, height: 10)
                             }
-                            .shadow(color: .black.opacity(0.32), radius: 3, y: 1)
+                            .frame(width: 22, height: 22)
+                            .shadow(color: .black.opacity(0.28), radius: 2.5, x: 0, y: 0.5)
                         } else {
-                            ZStack {
+                            ZStack(alignment: .center) {
                                 Circle()
                                     .fill(Color.black.opacity(hovering ? 0.46 : 0.30))
                                     .overlay(
-                                        Circle().strokeBorder(Color.white.opacity(hovering ? 0.95 : 0.78), lineWidth: 1.75)
+                                        Circle().strokeBorder(Color.white.opacity(hovering ? 0.95 : 0.78), lineWidth: 2.0)
                                     )
                                     .frame(width: 20, height: 20)
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .foregroundStyle(Color.white.opacity(hovering ? 0.72 : 0.32))
+                                CenteredCheckmarkGlyph()
+                                    .stroke(Color.white.opacity(hovering ? 0.82 : 0.38), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                                    .frame(width: 10, height: 10)
                             }
-                            .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
+                            .frame(width: 20, height: 20)
+                            .shadow(color: .black.opacity(0.24), radius: 2.5, x: 0, y: 0.5)
                         }
                     }
                     .buttonStyle(.plain)
@@ -1673,5 +1678,16 @@ struct OcrWaveDots: View {
             }
             .frame(height: 9)
         }
+    }
+}
+
+/// Mathematically centered checkmark vector path (zero SF Symbol font-baseline drift).
+private struct CenteredCheckmarkGlyph: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + rect.width * 0.16, y: rect.minY + rect.height * 0.52))
+        p.addLine(to: CGPoint(x: rect.minX + rect.width * 0.42, y: rect.minY + rect.height * 0.78))
+        p.addLine(to: CGPoint(x: rect.minX + rect.width * 0.86, y: rect.minY + rect.height * 0.24))
+        return p
     }
 }

@@ -1398,7 +1398,8 @@ struct CameraControlGrip: View {
     private var rowHeight: CGFloat { isCompact ? 26 : (isLarge ? 28 : 27) }
     private var rowSpacing: CGFloat { isCompact ? 4 : 4.5 }
     private var shutterRingSize: CGFloat { isCompact ? 32 : 36 }
-    private var shutterCoreSize: CGFloat { isCompact ? 22 : 25 }
+    // Strictly even diameter so (shutterRingSize - shutterCoreSize) / 2 is an exact integer (5pt / 6pt) with zero subpixel drift.
+    private var shutterCoreSize: CGFloat { isCompact ? 22 : 24 }
     private var shutterZoneHeight: CGFloat { isCompact ? 50 : (isLarge ? 58 : 54) }
     private var maxVisibleRowsWithoutScroll: Int { isCompact ? 4 : (isLarge ? 6 : 5) }
 
@@ -1532,28 +1533,29 @@ struct CameraControlGrip: View {
             }
         } label: {
             HStack(spacing: 7) {
-                ZStack {
+                ZStack(alignment: .center) {
                     Circle()
                         .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.55))
                         .overlay(
                             Circle().strokeBorder(
                                 (scheme == .dark ? Color.white : Color.black).opacity(shutterHover ? 0.28 : 0.14),
-                                lineWidth: 1.2
+                                lineWidth: 1.0
                             )
                         )
                         .frame(width: shutterRingSize, height: shutterRingSize)
-                        .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.10), radius: 4, y: 1.5)
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.32 : 0.10), radius: 3.5, x: 0, y: 0.5)
                     Circle()
                         .fill(
                             RadialGradient(
                                 colors: settings.accentTheme.shutterGradientColors.map(Color.init(nsColor:)),
-                                center: .topLeading, startRadius: 2, endRadius: 18
+                                center: UnitPoint(x: 0.38, y: 0.34), startRadius: 1, endRadius: 18
                             )
                         )
                         .frame(width: shutterCoreSize, height: shutterCoreSize)
                         .scaleEffect(shutterPressed ? 0.88 : (shutterHover ? 1.06 : 1.0))
-                        .shadow(color: Paper.vermilion.opacity(shutterHover ? 0.48 : 0.28), radius: shutterHover ? 6 : 3, y: 1)
+                        .shadow(color: Paper.vermilion.opacity(shutterHover ? 0.48 : 0.26), radius: shutterHover ? 5 : 2.5, x: 0, y: 0)
                 }
+                .frame(width: shutterRingSize, height: shutterRingSize)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("截屏")
                         .font(.system(size: 10.5, weight: .bold))
