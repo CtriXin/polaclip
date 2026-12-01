@@ -27,7 +27,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .rect: return "rectangle"
         case .arrow: return "arrow.up.right"
         case .pen: return "scribble.variable"
-        case .mosaic: return "square.grid.3x3.fill"
+        case .mosaic: return "checkerboard.rectangle"
         case .text: return "textformat"
         }
     }
@@ -608,11 +608,40 @@ struct QuickAnnotatorView: View {
             Image(systemName: "scribble.variable")
                 .font(.system(size: 13, weight: .semibold))
         case .mosaic:
-            Image(systemName: "square.grid.3x3.fill")
-                .font(.system(size: 12, weight: .medium))
+            MosaicCheckerboardGlyph()
+                .frame(width: 14, height: 14)
         case .text:
             Text("T")
                 .font(.system(size: 14, weight: .bold, design: .serif))
+        }
+    }
+
+    /// Classic WeChat-style flush 4×4 alternating checkerboard mosaic icon (exact 3pt tiles inside a 14×14 frame).
+    private struct MosaicCheckerboardGlyph: View {
+        var body: some View {
+            ZStack {
+                Canvas { ctx, size in
+                    let inset: CGFloat = 1.0
+                    let gridRect = CGRect(x: inset, y: inset, width: size.width - inset * 2, height: size.height - inset * 2)
+                    let cols = 4
+                    let cellW = gridRect.width / CGFloat(cols)
+                    let cellH = gridRect.height / CGFloat(cols)
+                    for r in 0..<cols {
+                        for c in 0..<cols where (r + c) % 2 == 0 {
+                            let tile = CGRect(
+                                x: gridRect.minX + CGFloat(c) * cellW,
+                                y: gridRect.minY + CGFloat(r) * cellH,
+                                width: cellW,
+                                height: cellH
+                            )
+                            ctx.fill(Path(tile), with: .foreground)
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 2.5, style: .continuous))
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .strokeBorder(lineWidth: 1.25)
+            }
         }
     }
 
