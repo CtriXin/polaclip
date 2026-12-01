@@ -88,7 +88,7 @@ namespace PolaClip
         string probedRelay;
         bool sasFocusDone;
         bool setupCrossNet;
-        bool showPublicRelayTerms;
+        bool showPublicRelayTerms = true;
         TextBox selfHostRelayBox;
 
         public static void ShowSingleton(Controller ctl, int tab)
@@ -2276,63 +2276,47 @@ namespace PolaClip
             }
             else
             {
-                // Option A: Tailscale / ZeroTier virtual LAN
-                var tsBox = new StackPanel();
-                tsBox.Children.Add(new TextBlock { Text = "方式 A · 已有 Tailscale / ZeroTier 虚拟内网（推荐 · 零流量限制）", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
-                tsBox.Children.Add(new TextBlock { Text = "直接开启纯局域网主机即可：在另一台同 Tailscale 网的设备上填本机 Tailscale 地址，全程端到端直连，不经任何公网服务器。", FontSize = 11.1, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
-                var tsBtn = mt.SecondaryButton("开启主机（用于 Tailscale / 内网直连）", () => ConfirmCreate(""), 28);
-                tsBtn.HorizontalAlignment = HorizontalAlignment.Left;
-                tsBox.Children.Add(tsBtn);
-                c1.Children.Add(Subtle(tsBox));
-
-                // Option B: Self-hosted private relay
-                var shBox = new StackPanel();
-                shBox.Children.Add(new TextBlock { Text = "方式 B · 使用自己的云服务器自建中继（长期稳定 · 无公共配额限制）", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
-                shBox.Children.Add(new TextBlock { Text = "单二进制零依赖，服务器仅转发密文无法解密。在你的 VPS 上运行：polaclip-relay -profile private -admin-token-file ./admin.token", FontSize = 11.1, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
-                var shRow = new Grid { Margin = new Thickness(0, 0, 0, 4) };
-                shRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                shRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var shIn = mt.RoundedInput(out selfHostRelayBox, "填入你的中继地址，例如 https://relay.yourdomain.com", 30, true);
-                if (!string.IsNullOrEmpty(sync.RelayUrl)) selfHostRelayBox.Text = sync.RelayUrl;
-                shIn.Margin = new Thickness(0, 0, 8, 0);
-                shRow.Children.Add(shIn);
-                var shBtn = mt.PrimaryButton("用我的服务器建组", () =>
+                Action<SyncAISetupPromptKind, string> copyAiPrompt = (kind, label) =>
                 {
-                    string custom = (selfHostRelayBox.Text ?? "").Trim();
-                    if (custom.Length == 0 || V3.NormalizeBase(custom) == null) { SetFeedback("请输入有效的自建中继地址，例如 " + RelayConfig.ExampleRelayUrl, true); return; }
-                    sync.RelayUrl = custom;
-                    ConfirmCreate(custom);
-                }, 30);
-                Grid.SetColumn(shBtn, 1);
-                shRow.Children.Add(shBtn);
-                shBox.Children.Add(shRow);
-                c1.Children.Add(Subtle(shBox));
+                    try
+                    {
+                        string text = SyncAISetupPrompts.BuildPrompt(kind, sync.DeviceName, null);
+                        ClipboardWatcher.IgnoreNext();
+                        Clipboard.SetText(text);
+                        Sounds.PlayCopy();
+                        SetFeedback("已复制英文 AI Prompt（" + label + "），直接粘贴给你的 AI 助手即可开始自动配置。", false);
+                    }
+                    catch (Exception ex) { SetFeedback("复制失败：" + ex.Message, true); }
+                };
 
-                // Option C: Collapsed fallback — Built-in Official Demo Relay + Explicit Terms Consent
-                var pubBox = new StackPanel { Margin = new Thickness(0, 2, 0, 8) };
-                var toggleBtn = mt.SecondaryButton(showPublicRelayTerms ? "▾ 收起官方预设体验中继" : "▸ 我没有服务器也懒得折腾，先用官方预设体验中继", () =>
+                // Option 1 (Most accessible): Built-in Official E2EE Relay upfront + Terms Consent
+                var pubBox = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+                var pubHeader = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+                pubHeader.Children.Add(new TextBlock { Text = "方式 1 · 官方内置 E2EE 体验中继（免配置 · 扫码即用）", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+                var toggleBtn = mt.SecondaryButton(showPublicRelayTerms ? "▾ 收起" : "▸ 展开", () =>
                 {
                     showPublicRelayTerms = !showPublicRelayTerms;
                     RebuildSyncCards();
-                }, 28);
-                toggleBtn.HorizontalAlignment = HorizontalAlignment.Left;
-                pubBox.Children.Add(toggleBtn);
+                }, 24);
+                toggleBtn.Margin = new Thickness(8, 0, 0, 0);
+                pubHeader.Children.Add(toggleBtn);
+                pubBox.Children.Add(pubHeader);
+                pubBox.Children.Add(new TextBlock { Text = "已内置好端到端加密中继，无需买服务器或配置任何东西；建组后手机扫码、电脑输 8 位短码即可跨网同步。", FontSize = 11.1, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
 
                 if (showPublicRelayTerms)
                 {
                     var termsBox = new StackPanel();
-                    termsBox.Children.Add(new TextBlock { Text = "官方体验中继服务条款与免费边界", FontSize = 11.8, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), Margin = new Thickness(0, 0, 0, 4) });
                     termsBox.Children.Add(new TextBlock
                     {
                         Text = "1. 真·端到端加密：仅转发本机加密后的密文，服务器无法解密内容；剪贴内容仅在内存暂存最多 10 分钟、不写入硬盘。\n" +
                                "2. 免费体验配额：体验节点（" + RelayHostLabel(effectiveRelay) + "）单图 ≤ 5 MB、单组 ≤ 6 台、日流量上限 200 MB；同 Wi-Fi 下仍优先走局域网直连。\n" +
-                               "3. 非永久免费承诺：官方公共中继为公益体验服务，不承诺永久免费或高可用 SLA，未来用户增多时可能限流、下调额度或转为付费/自建。",
+                               "3. 非永久免费承诺：官方公共中继为公益体验服务，不承诺永久免费或高可用 SLA，未来用户增多时可能限流或转为自建。",
                         FontSize = 11, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, LineHeight = 16.5, Margin = new Thickness(0, 0, 0, 8)
                     });
                     Button pubCreateBtn = null;
                     var termsCheck = new CheckBox
                     {
-                        Content = "我已阅读并同意上述服务条款，了解官方体验中继的免费边界",
+                        Content = "我已阅读并同意服务条款，了解官方体验中继的免费边界",
                         IsChecked = Privacy.AcceptedPublicRelayTerms,
                         FontSize = 11.5,
                         Foreground = ModernTheme.B(mt.TextPrimary),
@@ -2352,11 +2336,60 @@ namespace PolaClip
                         BorderBrush = ModernTheme.B(Color.FromArgb(0x55, 0xF5, 0x9E, 0x0B)),
                         BorderThickness = new Thickness(1),
                         Padding = new Thickness(12, 9, 12, 9),
-                        Margin = new Thickness(0, 6, 0, 0),
+                        Margin = new Thickness(0, 4, 0, 0),
                         Child = termsBox
                     });
                 }
-                c1.Children.Add(pubBox);
+                c1.Children.Add(Subtle(pubBox));
+
+                // AI One-Click Prompt Banner (English-first)
+                var aiBox = new StackPanel();
+                aiBox.Children.Add(new TextBlock { Text = "想用自己的 VPS 或 Tailscale，但不想手动敲命令？", FontSize = 11.8, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
+                aiBox.Children.Add(new TextBlock { Text = "一键复制英文 Prompt，粘贴给你的 AI 助手（Claude / Codex / Cursor 等）即可自动部署并返回可填入的地址。", FontSize = 11, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
+                var aiAutoBtn = mt.SecondaryButton("一键复制通用 AI 配置 Prompt (EN)", () => copyAiPrompt(SyncAISetupPromptKind.AutoChoose, "VPS / Tailscale 通用"), 28);
+                aiAutoBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                aiBox.Children.Add(aiAutoBtn);
+                c1.Children.Add(Subtle(aiBox));
+
+                // Option 2: Tailscale / ZeroTier virtual LAN
+                var tsBox = new StackPanel();
+                tsBox.Children.Add(new TextBlock { Text = "方式 2 · Tailscale / ZeroTier 虚拟内网（零服务器 · 无限流量）", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
+                tsBox.Children.Add(new TextBlock { Text = "直接开启纯局域网主机即可：在另一台同 Tailscale 网的设备上填本机 Tailscale 地址，全程端到端直连，不经任何公网服务器。", FontSize = 11.1, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
+                var tsBtns = new StackPanel { Orientation = Orientation.Horizontal };
+                var tsBtn = mt.SecondaryButton("开启主机（用于 Tailscale / 内网直连）", () => ConfirmCreate(""), 28);
+                var tsAiBtn = mt.SecondaryButton("复制给 AI 配 Tailscale (EN)", () => copyAiPrompt(SyncAISetupPromptKind.TailscaleDirect, "Tailscale 直连"), 28);
+                tsAiBtn.Margin = new Thickness(8, 0, 0, 0);
+                tsBtns.Children.Add(tsBtn);
+                tsBtns.Children.Add(tsAiBtn);
+                tsBox.Children.Add(tsBtns);
+                c1.Children.Add(Subtle(tsBox));
+
+                // Option 3: Self-hosted private relay
+                var shBox = new StackPanel();
+                shBox.Children.Add(new TextBlock { Text = "方式 3 · 使用自己的云服务器自建中继（长期稳定 · 无公共配额限制）", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary) });
+                shBox.Children.Add(new TextBlock { Text = "单二进制零依赖，服务器仅转发密文无法解密。在你的 VPS 上运行：polaclip-relay -profile private -admin-token-file ./admin.token", FontSize = 11.1, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
+                var shAiBtn = mt.SecondaryButton("一键复制给 AI 部署 VPS (EN)", () => copyAiPrompt(SyncAISetupPromptKind.VpsRelay, "VPS 私有中继"), 26);
+                shAiBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                shAiBtn.Margin = new Thickness(0, 0, 0, 6);
+                shBox.Children.Add(shAiBtn);
+                var shRow = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+                shRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                shRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var shIn = mt.RoundedInput(out selfHostRelayBox, "填入你的中继地址，例如 https://relay.yourdomain.com", 30, true);
+                if (!string.IsNullOrEmpty(sync.RelayUrl)) selfHostRelayBox.Text = sync.RelayUrl;
+                shIn.Margin = new Thickness(0, 0, 8, 0);
+                shRow.Children.Add(shIn);
+                var shBtn = mt.PrimaryButton("用我的服务器建组", () =>
+                {
+                    string custom = (selfHostRelayBox.Text ?? "").Trim();
+                    if (custom.Length == 0 || V3.NormalizeBase(custom) == null) { SetFeedback("请输入有效的自建中继地址，例如 " + RelayConfig.ExampleRelayUrl, true); return; }
+                    sync.RelayUrl = custom;
+                    ConfirmCreate(custom);
+                }, 30);
+                Grid.SetColumn(shBtn, 1);
+                shRow.Children.Add(shBtn);
+                shBox.Children.Add(shRow);
+                c1.Children.Add(Subtle(shBox));
             }
 
             // —— join details (§7.3, §8.2) — unified smart join input (short code / host#code / LAN / Tailscale / v3 URI)
