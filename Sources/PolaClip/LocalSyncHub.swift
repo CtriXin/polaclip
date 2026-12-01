@@ -78,6 +78,22 @@ final class LocalSyncHub: @unchecked Sendable {
     private var nextN: Int64 = 0
     private var history: [(id: String, n: Int64, at: Date, sender: String, full: Data)] = []
     private var nonces: [String: [String: Date]] = [:]
+    /// Queue-confined ISO-8601 formatter: avoids ~100x per-clip/per-subscriber ICU allocation cost.
+    private let isoFormatter = ISO8601DateFormatter()
+    /// Lock-guarded RFC-7231 HTTP date formatter reused across all replies (thread-safe).
+    private static let httpDateLock = NSLock()
+    private static let sharedHTTPDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "GMT")
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return f
+    }()
+    /// Reference-backed byte accumulator so multi-MB chunked reads append in-place O(N) without CoW reallocation.
+    private final class BodyBuffer {
+        var data: Data
+        init(_ initial: Data = Data()) { self.data = initial }
+    }
 
     let pairBox: V3PairBox?
 
@@ -125,11 +141,11 @@ final class LocalSyncHub: @unchecked Sendable {
         let lanHint: String
         let connectedAt: String
         var pending = 0
-        init(conn: NWConnection, deviceID: String, lanHint: String) {
+        init(conn: NWConnection, deviceID: String, lanHint: String, connectedAt: String) {
             self.conn = conn
             self.deviceID = deviceID
             self.lanHint = lanHint
-            connectedAt = ISO8601DateFormatter().string(from: Date())
+            self.connectedAt = connectedAt
         }
     }
     private var subs: [ObjectIdentifier: Sub] = [:]
@@ -218,11 +234,18 @@ final class LocalSyncHub: @unchecked Sendable {
             guard let self else { return }
             if context.epoch != self.ctx.epoch { self.history.removeAll() }
             self.ctx = context
-            // drop streams of devices no longer allowed
+            // Drop streams of devices no longer allowed and broadcast updated roster
+            // (removing from `subs` before `cancel()` previously prevented the cancel
+            // handler from triggering `broadcastDevices`, leaving ghost online peers).
+            var droppedAny = false
             for (k, s) in self.subs where context.lanKeys[s.deviceID] == nil {
                 s.conn.cancel()
                 self.subs.removeValue(forKey: k)
+                droppedAny = true
             }
+            // Prune nonce caches for revoked or removed devices to prevent unbounded map growth.
+            self.pruneNonceMap(now: Date())
+            if droppedAny { self.broadcastDevices(left: nil) }
         }
     }
 
@@ -235,7 +258,22 @@ final class LocalSyncHub: @unchecked Sendable {
                 s.conn.send(content: frame, completion: .contentProcessed { _ in s.conn.cancel() })
                 self.subs.removeValue(forKey: k)
             }
+            self.nonces.removeValue(forKey: "d:" + deviceID)
+            self.nonces.removeValue(forKey: "g:" + deviceID)
             self.broadcastDevices(left: deviceID)
+        }
+    }
+
+    private func pruneNonceMap(now: Date) {
+        for (scope, entries) in nonces {
+            let dev = String(scope.dropFirst(2))
+            if ctx.revoked.contains(dev) || (!ctx.rosterIDs.contains(dev) && ctx.lanKeys[dev] == nil) {
+                nonces.removeValue(forKey: scope)
+                continue
+            }
+            let live = entries.filter { $0.value > now }
+            if live.isEmpty { nonces.removeValue(forKey: scope) }
+            else if live.count != entries.count { nonces[scope] = live }
         }
     }
 
@@ -277,7 +315,7 @@ final class LocalSyncHub: @unchecked Sendable {
         }
         c.start(queue: queue)
         arm(key, Self.requestReadTimeout)
-        receive(c, Data())
+        receive(c, BodyBuffer())
     }
 
     private func arm(_ key: ObjectIdentifier, _ secs: TimeInterval) {
@@ -304,20 +342,24 @@ final class LocalSyncHub: @unchecked Sendable {
         }
     }
 
-    private func receive(_ c: NWConnection, _ buffer: Data) {
+    private static let headerTerminator = Data("\r\n\r\n".utf8)
+
+    private func receive(_ c: NWConnection, _ buffer: BodyBuffer) {
         c.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, done, err in
             guard let self else { return }
             if err != nil { c.cancel(); return }
-            var buf = buffer
-            if let data { buf.append(data) }
-            guard let hr = buf.range(of: Data("\r\n\r\n".utf8)) else {
-                if buf.count > 64 * 1024 { self.reply(c, 431, "{\"error\":\"headers\"}"); return }
+            let prevCount = buffer.data.count
+            if let data { buffer.data.append(data) }
+            // Only need to scan starting 3 bytes before the previous end to catch split "\r\n\r\n".
+            let scanStart = max(0, prevCount - 3)
+            guard let hr = buffer.data.range(of: Self.headerTerminator, options: [], in: scanStart..<buffer.data.count) else {
+                if buffer.data.count > 64 * 1024 { self.reply(c, 431, "{\"error\":\"headers\"}"); return }
                 if done { c.cancel(); return }
-                self.receive(c, buf)
+                self.receive(c, buffer)
                 return
             }
-            if buffer.range(of: Data("\r\n\r\n".utf8)) == nil { self.arm(ObjectIdentifier(c), Self.bodyReadTimeout) }
-            guard let head = String(data: buf.subdata(in: 0..<hr.lowerBound), encoding: .utf8) else { c.cancel(); return }
+            self.arm(ObjectIdentifier(c), Self.bodyReadTimeout)
+            guard let head = String(data: buffer.data.subdata(in: 0..<hr.lowerBound), encoding: .utf8) else { c.cancel(); return }
             let lines = head.components(separatedBy: "\r\n")
             let parts = lines.first?.split(separator: " ") ?? []
             guard parts.count >= 2 else { c.cancel(); return }
@@ -344,32 +386,34 @@ final class LocalSyncHub: @unchecked Sendable {
             // body-dependent HMAC runs afterwards, in `auth`.
             if let early = self.authPreflight(req, connection: ObjectIdentifier(c)) { self.reply(c, early.0, early.1, extra: early.2); return }
             let start = hr.upperBound
-            if buf.count - start >= cl {
-                req.body = cl == 0 ? Data() : buf.subdata(in: start..<(start + cl))
+            if buffer.data.count - start >= cl {
+                req.body = cl == 0 ? Data() : buffer.data.subdata(in: start..<(start + cl))
                 self.disarm(ObjectIdentifier(c))
                 self.route(c, req)
                 return
             }
             if done { c.cancel(); return }
-            self.receiveMore(c, req, buf, start, cl)
+            if cl > buffer.data.count - start {
+                buffer.data.reserveCapacity(start + cl)
+            }
+            self.receiveMore(c, req, buffer, start, cl)
         }
     }
 
-    private func receiveMore(_ c: NWConnection, _ req: Request, _ buffer: Data, _ start: Int, _ cl: Int) {
+    private func receiveMore(_ c: NWConnection, _ req: Request, _ buffer: BodyBuffer, _ start: Int, _ cl: Int) {
         c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, err in
             guard let self else { return }
             if err != nil { c.cancel(); return }
-            var buf = buffer
-            if let data { buf.append(data) }
-            if buf.count - start >= cl {
+            if let data { buffer.data.append(data) }
+            if buffer.data.count - start >= cl {
                 var r = req
-                r.body = buf.subdata(in: start..<(start + cl))
+                r.body = buffer.data.subdata(in: start..<(start + cl))
                 self.disarm(ObjectIdentifier(c))
                 self.route(c, r)
                 return
             }
             if done { c.cancel(); return }
-            self.receiveMore(c, req, buf, start, cl)
+            self.receiveMore(c, req, buffer, start, cl)
         }
     }
 
@@ -507,7 +551,8 @@ final class LocalSyncHub: @unchecked Sendable {
         let registered = grp ? ctx.rosterIDs.contains(dev) : (mode == .ownerHub && ctx.lanKeys[dev] != nil)
         guard registered else { return (401, "{\"error\":\"auth\"}", [:]) }
         let scope = (grp ? "g:" : "d:") + dev
-        let seen = (nonces[scope] ?? [:]).filter { $0.value > Date() }
+        let nowDate = Date()
+        let seen = (nonces[scope] ?? [:]).filter { $0.value > nowDate }
         guard seen[nonce] == nil else { return (401, "{\"error\":\"auth\"}", [:]) }
         guard seen.count < 4096 else { return (429, "{\"error\":\"rate_limited\"}", [:]) }
         // Track the connection while it reads the body. Only auth consumes the nonce.
@@ -524,7 +569,8 @@ final class LocalSyncHub: @unchecked Sendable {
               let sig = r.h("X-Pola-Sig").flatMap({ V3.b64uDecode($0, length: 32) }) else {
             reply(c, 401, "{\"error\":\"auth\"}"); return nil
         }
-        let now = Int64(Date().timeIntervalSince1970)
+        let nowDate = Date()
+        let now = Int64(nowDate.timeIntervalSince1970)
         guard V3.skewOK(ts, now: now) else {
             reply(c, 401, "{\"error\":\"stale_ts\"}", extra: ["X-Pola-Server-Ts": String(now)]); return nil
         }
@@ -538,7 +584,7 @@ final class LocalSyncHub: @unchecked Sendable {
         }
         guard let key else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
         let scope = (grp ? "g:" : "d:") + dev
-        var seen = (nonces[scope] ?? [:]).filter { $0.value > Date() }
+        var seen = (nonces[scope] ?? [:]).filter { $0.value > nowDate }
         let canon = V3.canonical(.req, method: r.method, path: r.path, rawQuery: r.rawQuery, deviceID: dev, ts: ts, nonce: nonce, body: r.body)
         guard V3.equal(V3.hmac(key, canon), sig) else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
         if owner {
@@ -550,7 +596,7 @@ final class LocalSyncHub: @unchecked Sendable {
         }
         guard seen[nonce] == nil else { reply(c, 401, "{\"error\":\"auth\"}"); return nil }
         guard seen.count < 4096 else { reply(c, 429, "{\"error\":\"rate_limited\"}"); return nil }
-        seen[nonce] = Date().addingTimeInterval(120)
+        seen[nonce] = nowDate.addingTimeInterval(120)
         nonces[scope] = seen
         // Only per-device authentication establishes who sent this request.
         if !grp { onAuthenticated?(dev) }
@@ -593,7 +639,7 @@ final class LocalSyncHub: @unchecked Sendable {
         if let id { theID = id } else { nextN += 1; theID = "\(bootID):\(nextN)" }
         var full = e.marshal()
         full.removeLast()
-        full.append(Data(",\"id\":\"\(theID)\",\"created_at\":\"\(ISO8601DateFormatter().string(from: Date()))\"}".utf8))
+        full.append(Data(",\"id\":\"\(theID)\",\"created_at\":\"\(isoFormatter.string(from: Date()))\"}".utf8))
         let f = Self.frame("clip", data: full)
         var n = 0
         for s in subs.values where s.deviceID != sender && (e.targetDeviceID.isEmpty || e.targetDeviceID == s.deviceID) {
@@ -647,7 +693,7 @@ final class LocalSyncHub: @unchecked Sendable {
         for (k, s) in subs where s.deviceID == dev { s.conn.cancel(); subs.removeValue(forKey: k) }
         let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
             + "Date: \(Self.httpDate())\r\nConnection: keep-alive\r\n\r\n"
-        let sub = Sub(conn: c, deviceID: dev, lanHint: hint)
+        let sub = Sub(conn: c, deviceID: dev, lanHint: hint, connectedAt: isoFormatter.string(from: Date()))
         subs[ObjectIdentifier(c)] = sub
         c.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
         pruneHistory()
@@ -741,11 +787,9 @@ final class LocalSyncHub: @unchecked Sendable {
     // MARK: Responses
 
     static func httpDate() -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "GMT")
-        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-        return f.string(from: Date())
+        httpDateLock.lock()
+        defer { httpDateLock.unlock() }
+        return sharedHTTPDateFormatter.string(from: Date())
     }
 
     private static let reasons: [Int: String] = [200: "OK", 201: "Created", 202: "Accepted", 204: "No Content", 400: "Bad Request",

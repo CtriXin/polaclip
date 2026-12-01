@@ -490,10 +490,12 @@ final class EdgeTriggerController {
         tickTimer = nil
     }
 
+    private var lastIdlePollPoint: CGPoint = .zero
+
     private func poll() {
         let pressed = NSEvent.pressedMouseButtons != 0
-        let dragPB = dragPasteboard
-        if pressed && !buttonsWereDown { dragPBCountAtPress = dragPB.changeCount }
+        let dragPB: NSPasteboard? = (pressed || buttonsWereDown) ? dragPasteboard : nil
+        if pressed && !buttonsWereDown { dragPBCountAtPress = dragPB?.changeCount }
         if !pressed { dragPBCountAtPress = nil }
         buttonsWereDown = pressed
 
@@ -503,17 +505,28 @@ final class EdgeTriggerController {
         }
 
         if isSideHover {
-            pollHover(pressed: pressed, now: ProcessInfo.processInfo.systemUptime)
+            if pressed || hoverTrigger.state == .dwelling {
+                pollHover(pressed: pressed, now: ProcessInfo.processInfo.systemUptime)
+            } else {
+                let p = NSEvent.mouseLocation
+                if p != lastIdlePollPoint {
+                    lastIdlePollPoint = p
+                    pollHover(pressed: false, now: ProcessInfo.processInfo.systemUptime)
+                }
+            }
         } else if trigger.state == .idle, !pressed, !isSuspended(), !trigger.zones.isEmpty {
             let p = NSEvent.mouseLocation
-            if trigger.zones.contains(where: { $0.contains(p) }) {
-                feed(point: p, time: ProcessInfo.processInfo.systemUptime, buttons: false)
+            if p != lastIdlePollPoint {
+                lastIdlePollPoint = p
+                if trigger.zones.contains(where: { $0.contains(p) }) {
+                    feed(point: p, time: ProcessInfo.processInfo.systemUptime, buttons: false)
+                }
             }
         }
 
         // External drag exception: an image or file dragged from another app
         // near a handle peeks the drawer open to catch the drop.
-        guard pressed, let start = dragPBCountAtPress, dragPB.changeCount != start, !isSuspended() else { return }
+        guard pressed, let dragPB, let start = dragPBCountAtPress, dragPB.changeCount != start, !isSuspended() else { return }
         let types = dragPB.types ?? []
         guard types.contains(.fileURL) || types.contains(.png) || types.contains(.tiff) || types.contains(.string) else { return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -522,24 +535,30 @@ final class EdgeTriggerController {
         onDragPeek?(trigger.zones[hit.zone], hit.y)
     }
 
-    private func pollTop(pressed: Bool, dragPB: NSPasteboard) {
+    private func pollTop(pressed: Bool, dragPB: NSPasteboard?) {
         guard !isSuspended() else { return }
-        let now = ProcessInfo.processInfo.systemUptime
         if !pressed {
             let p = NSEvent.mouseLocation
             if topTrigger.state == .dwelling {
+                let now = ProcessInfo.processInfo.systemUptime
                 applyTop(topTrigger.handle(point: p, time: now, buttonsDown: false))
                 applyTop(topTrigger.tick(time: now))
-            } else if topTrigger.state == .suppressed || topTrigger.zones.contains(where: { $0.contains(p) }) {
-                applyTop(topTrigger.handle(point: p, time: now, buttonsDown: false))
+            } else if topTrigger.state == .suppressed {
+                applyTop(topTrigger.handle(point: p, time: ProcessInfo.processInfo.systemUptime, buttonsDown: false))
+            } else if p != lastIdlePollPoint {
+                lastIdlePollPoint = p
+                if topTrigger.zones.contains(where: { $0.contains(p) }) {
+                    applyTop(topTrigger.handle(point: p, time: ProcessInfo.processInfo.systemUptime, buttonsDown: false))
+                }
             }
             return
         }
         // External drag exception: a file or image dragged into the zone opens
         // the tray in 0 ms to catch the drop.
-        guard let start = dragPBCountAtPress, dragPB.changeCount != start else { return }
+        guard let dragPB, let start = dragPBCountAtPress, dragPB.changeCount != start else { return }
         let types = dragPB.types ?? []
         guard types.contains(.fileURL) || types.contains(.png) || types.contains(.tiff) || types.contains(.string) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
         guard now - lastDragPeek > 1.0, let hit = topTrigger.externalDragTarget(point: NSEvent.mouseLocation) else { return }
         lastDragPeek = now
         onTopTrigger?(topTrigger.zones[hit.zone], hit.x, true)

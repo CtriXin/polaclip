@@ -100,7 +100,7 @@ final class ClipboardWatcher {
     private var lastCount = AppIdentity.pasteboard.changeCount
     private var lastImageHash: String?
 
-    private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp", "bmp"]
+    nonisolated private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp", "bmp"]
     /// Raw raster image pasteboard types beyond `.png` and `.tiff` commonly written by
     /// Feishu/Lark, Chromium, Electron, WeChat, and Safari.
     nonisolated static let extraImagePasteboardTypes: [NSPasteboard.PasteboardType] = [
@@ -376,13 +376,16 @@ final class ClipboardWatcher {
         case localFileURL(URL)
     }
 
+    private nonisolated static let htmlImgSrcRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']"#,
+        options: [.caseInsensitive]
+    )
+
     /// Extracts an embedded image from rich-HTML clipboard payloads (e.g. Feishu Docs / chat image copy).
+    /// Skips tiny tracking/spacer pixels (< 8×8) so a leading spacer never masks the real image.
     nonisolated static func extractImageFromHTML(_ html: String) -> HTMLImageExtract? {
+        guard let regex = htmlImgSrcRegex else { return nil }
         let ns = html as NSString
-        guard let regex = try? NSRegularExpression(
-            pattern: #"<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']"#,
-            options: [.caseInsensitive]
-        ) else { return nil }
         let matches = regex.matches(in: html, range: NSRange(location: 0, length: ns.length))
         for m in matches {
             guard m.numberOfRanges >= 2 else { continue }
@@ -396,7 +399,9 @@ final class ClipboardWatcher {
                     .replacingOccurrences(of: "\r", with: "")
                     .replacingOccurrences(of: "\n", with: "")
                     .replacingOccurrences(of: " ", with: "")
-                if let decoded = Data(base64Encoded: b64), !decoded.isEmpty {
+                if let decoded = Data(base64Encoded: b64),
+                   !decoded.isEmpty,
+                   isUsableClipboardImage(imageDimensions(data: decoded)) {
                     return .inlineBytes(decoded)
                 }
             } else if rawSrc.lowercased().hasPrefix("file://"),

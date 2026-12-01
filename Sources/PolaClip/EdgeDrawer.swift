@@ -1268,11 +1268,23 @@ final class DrawerController {
         case .text, .link, .secret:
             sync.pushText(item.text ?? "", target: device, completion: done)
         case .image:
-            guard let url = item.imageURL, let data = try? Data(contentsOf: url), let png = ClipboardWatcher.pngData(data),
-                  sync.pushImage(png, target: device, completion: done) else {
+            guard let url = item.imageURL else {
                 item.syncing = false
                 toast?("photo", "图片同步已关闭或图片过大", nil)
                 return
+            }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self, weak item] in
+                let png = (try? Data(contentsOf: url)).flatMap { ClipboardWatcher.pngData($0) }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, let item else { return }
+                        guard let png, self.sync.pushImage(png, target: device, completion: done) else {
+                            item.syncing = false
+                            self.toast?("photo", "图片同步已关闭或图片过大", nil)
+                            return
+                        }
+                    }
+                }
             }
         }
     }
@@ -1284,28 +1296,28 @@ final class DrawerController {
             if provider.hasItemConformingToTypeIdentifier("public.file-url") {
                 _ = provider.loadObject(ofClass: NSURL.self) { [weak self] obj, _ in
                     guard let url = obj as? URL else { return }
-                    let data = try? Data(contentsOf: url)
-                    DispatchQueue.main.async { self?.acceptDropped(data: data, text: nil, name: url.lastPathComponent, sender: me, target: target) }
+                    let png = (try? Data(contentsOf: url)).flatMap { ClipboardWatcher.pngData($0) }
+                    DispatchQueue.main.async { self?.acceptDropped(data: png, preEncodedPNG: true, text: nil, name: url.lastPathComponent, sender: me, target: target) }
                 }
             } else if provider.canLoadObject(ofClass: NSImage.self) {
                 _ = provider.loadObject(ofClass: NSImage.self) { [weak self] obj, _ in
                     let png = (obj as? NSImage)?.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
-                    DispatchQueue.main.async { self?.acceptDropped(data: png, text: nil, name: nil, sender: me, target: target) }
+                    DispatchQueue.main.async { self?.acceptDropped(data: png, preEncodedPNG: true, text: nil, name: nil, sender: me, target: target) }
                 }
             } else if provider.canLoadObject(ofClass: NSString.self) {
                 _ = provider.loadObject(ofClass: NSString.self) { [weak self] obj, _ in
                     let s = obj as? String
-                    DispatchQueue.main.async { self?.acceptDropped(data: nil, text: s, name: nil, sender: me, target: target) }
+                    DispatchQueue.main.async { self?.acceptDropped(data: nil, preEncodedPNG: false, text: s, name: nil, sender: me, target: target) }
                 }
             }
         }
     }
 
-    private func acceptDropped(data: Data?, text: String?, name: String?, sender: ClipSender, target: CrossSync.RemoteDevice?) {
+    private func acceptDropped(data: Data?, preEncodedPNG: Bool = false, text: String?, name: String?, sender: ClipSender, target: CrossSync.RemoteDevice?) {
         if let text, !text.isEmpty {
             guard let item = store.addText(text, sender: sender, isRemote: false) else { return }
             pushNew(item, target: target)
-        } else if let data, let png = ClipboardWatcher.pngData(data) {
+        } else if let data, let png = preEncodedPNG ? data : ClipboardWatcher.pngData(data) {
             guard let item = store.addImage(data: png, sender: sender, isRemote: false) else { return }
             pushNew(item, target: target)
         } else {
@@ -1325,16 +1337,24 @@ final class DrawerController {
             guard !ok, let self, let reason = self.sync.lastActionMessage, reason != noticeBefore else { return }
             self.toast?("exclamationmark.triangle", "未同步到其他设备", reason)
         }
-        let started: Bool
         switch item.kind {
         case .image:
-            if let url = item.imageURL, let data = try? Data(contentsOf: url) {
-                started = sync.pushImage(data, completion: done)
-            } else { started = false }
+            guard let url = item.imageURL else { item.syncing = false; return }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self, weak item] in
+                let data = try? Data(contentsOf: url)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, let item else { return }
+                        guard let data, self.sync.pushImage(data, completion: done) else {
+                            item.syncing = false
+                            return
+                        }
+                    }
+                }
+            }
         default:
-            started = sync.pushText(item.text ?? "", completion: done)
+            if !sync.pushText(item.text ?? "", completion: done) { item.syncing = false }
         }
-        if !started { item.syncing = false }
     }
 
     // MARK: Hover preview

@@ -571,8 +571,9 @@ struct TopTrayView: View {
                 .padding(.bottom, TrayLayout.stripBottomPadding)
                 .animation(.spring(response: 0.34, dampingFraction: 0.84), value: items.map(\.id))
                 .background(EnclosingScrollViewFinder { sv in
-                    model.stripScroller.onMetricsChange = { [weak stripEdgeState] offset, contentW, svVisibleW in
-                        guard let stripEdgeState else { return }
+                    let edgeState = stripEdgeState
+                    model.stripScroller.onMetricsChange = { [weak edgeState] offset, contentW, svVisibleW in
+                        guard let edgeState else { return }
                         let count = model.visibleItems(store).count + (model.shelf.groupName != nil ? 1 : 0)
                         let expW = Self.stripContentWidth(itemCount: count, cardWidth: cardSize.width)
                         let next = StripMetrics(
@@ -580,7 +581,7 @@ struct TopTrayView: View {
                             contentWidth: max(contentW, expW),
                             visibleWidth: svVisibleW > 0 ? svVisibleW : stripWidth
                         )
-                        stripEdgeState.update(next)
+                        edgeState.update(next)
                     }
                     model.stripScroller.attach(sv)
                 })

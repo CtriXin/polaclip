@@ -335,12 +335,25 @@ final class ClipStore: ObservableObject {
         unreadRemote = 0
     }
 
+    private static let stampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        return f
+    }()
+
     private func insert(_ item: ClipItem) {
         items.insert(item, at: 0)
         if item.isRemote && !drawerIsOpen { unreadRemote += 1 }
         while items.count > limit {
-            let dropped = items.removeLast()
-            deleteFileIfOwned(dropped)
+            // Invariant: evict the oldest unpinned card first so pinned cards and their
+            // owned image files are never silently destroyed by recent copy bursts.
+            if let victimIdx = items.lastIndex(where: { !$0.isPinned }) {
+                let dropped = items.remove(at: victimIdx)
+                deleteFileIfOwned(dropped)
+            } else {
+                let dropped = items.removeLast()
+                deleteFileIfOwned(dropped)
+            }
         }
     }
 
@@ -358,8 +371,6 @@ final class ClipStore: ObservableObject {
     }
 
     private static func stamp() -> String {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        return f.string(from: Date())
+        stampFormatter.string(from: Date())
     }
 }

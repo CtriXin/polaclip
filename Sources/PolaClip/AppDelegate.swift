@@ -124,10 +124,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         shutter.scope = { [weak self] in self?.settings.feedbackScreenScope ?? .default }
 
-        // Any edge-related preference change redraws the real handle at once.
+        // Only edge-geometry/appearance preferences should trigger edge.rebuild();
+        // unrelated toggles (sound, privacy, cache, sync, update checks) must never
+        // tear down handle panels or abort an in-flight edge gesture.
+        var lastEdgeSig = EdgeRebuildSignature(settings: settings)
         settings.objectWillChange
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.edge.rebuild() }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let next = EdgeRebuildSignature(settings: self.settings)
+                guard next != lastEdgeSig else { return }
+                lastEdgeSig = next
+                self.edge.rebuild()
+            }
             .store(in: &bag)
         // 防投屏隐身 (menu bar or Settings) re-applies to every open window at once.
         settings.$hideFromScreenCapture
@@ -567,9 +576,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.drawer.screenshotEnteredStore(item)
             self.announce(.localCapture, screenshotIngested: true)
             // Screenshots stay on this Mac unless the user opted in (A13).
-            if self.settings.syncScreenshots, let data = try? Data(contentsOf: url),
-               let png = ClipboardWatcher.pngData(data) {
-                self.pushLocal(text: nil, png: png, item: item)
+            // Read and PNG-encode off the main actor so full-resolution 5K captures never stall UI.
+            if self.settings.syncScreenshots {
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    guard let data = try? Data(contentsOf: url),
+                          let png = ClipboardWatcher.pngData(data) else { return }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            self?.pushLocal(text: nil, png: png, item: item)
+                        }
+                    }
+                }
             }
             return true
         }, onChange: {})
@@ -693,5 +710,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sync.join(.uri(uri))
             settingsWindow.show(tab: .sync)
         }
+    }
+}
+
+/// Complete, equatable projection of every `PolaSettings` field read by
+/// `EdgeController.rebuild()` / `rebuildTop()`. Used to prevent unrelated
+/// preference mutations from rebuilding overlay windows or aborting gestures.
+struct EdgeRebuildSignature: Equatable {
+    var edgeEnabled: Bool
+    var placement: TriggerPlacement
+    var sideTriggerBehavior: SideTriggerBehavior
+    var edgeConfig: EdgeHandleConfig
+    var pullDistance: Double
+    var hoverDwellDelay: Double
+    var topConfig: TopTriggerConfig
+    var topGlowStyle: TopGlowStyle
+    var glowTuning: TopGlowTuning
+
+    @MainActor
+    init(settings s: PolaSettings) {
+        self.edgeEnabled = s.edgeEnabled
+        self.placement = s.placement
+        self.sideTriggerBehavior = s.sideTriggerBehavior
+        self.edgeConfig = s.edgeConfig
+        self.pullDistance = s.pullDistance
+        self.hoverDwellDelay = s.hoverDwellDelay
+        self.topConfig = s.topConfig
+        self.topGlowStyle = s.topGlowStyle
+        self.glowTuning = s.glowTuning
     }
 }
