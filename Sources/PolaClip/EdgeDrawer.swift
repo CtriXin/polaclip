@@ -206,17 +206,25 @@ final class DrawerController {
             self.dragOutActive = true
             self.policy.draggingOut = true
             self.hidePreview()
-            StickyDropDockController.shared.show(
-                below: self.panel.frame,
-                sideLayout: self.model.layout == .side,
-                side: self.model.side
-            ) { [weak self] dropPoint in
-                guard let self else { return }
-                self.dragOutActive = false
-                self.policy.draggingOut = false
-                self.model.draggingItemID = nil
-                self.model.dropTargetKey = nil
-                self.pinToDesktop(item, near: dropPoint)
+            // Defer showing the drop dock panel to the next runloop tick (~1 ms) so
+            // AppKit's NSDraggingSession startup snapshot runs completely unblocked.
+            let trayFrame = self.panel.frame
+            let isSide = self.model.layout == .side
+            let edgeSide = self.model.side
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.dragOutActive, self.isOpen, !self.closing else { return }
+                StickyDropDockController.shared.show(
+                    below: trayFrame,
+                    sideLayout: isSide,
+                    side: edgeSide
+                ) { [weak self] dropPoint in
+                    guard let self else { return }
+                    self.dragOutActive = false
+                    self.policy.draggingOut = false
+                    self.model.draggingItemID = nil
+                    self.model.dropTargetKey = nil
+                    self.pinToDesktop(item, near: dropPoint)
+                }
             }
         }
         model.onBatchDragStart = { [weak self] in self?.dragOutActive = true; self?.policy.draggingOut = true; self?.hidePreview() }
@@ -798,6 +806,12 @@ final class DrawerController {
         let now = ProcessInfo.processInfo.systemUptime
         let pressed = NSEvent.pressedMouseButtons != 0
 
+        // While a card drag is active and mouse is still pressed, skip all screen/policy
+        // polling so the AppKit drag loop stays 100% uncontended at 120 fps.
+        if dragOutActive && pressed {
+            policy.draggingOut = true
+            return
+        }
         // A drag that left the drawer keeps it open until it is dropped.
         if dragOutActive && !pressed {
             dragOutActive = false

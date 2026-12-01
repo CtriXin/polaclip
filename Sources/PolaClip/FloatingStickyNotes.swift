@@ -572,13 +572,15 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
     }
 }
 
-/// Borderless Always-On-Top sticky panel that stays visible across apps and moves smoothly when dragged.
+/// Borderless Always-On-Top sticky panel that stays visible across apps and moves smoothly at 120fps.
+/// Uses `hasShadow = false` (shadow is drawn as a hardware vector path inside the 14pt card halo)
+/// so macOS WindowServer never recomputes dynamic transparent alpha shadows during window drag/resize.
 private final class StickyNotePanel: NSPanel {
     init(contentRect: NSRect) {
         super.init(contentRect: contentRect, styleMask: [.borderless], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        hasShadow = false
         level = .floating
         hidesOnDeactivate = false
         isMovable = true
@@ -738,8 +740,7 @@ private struct StickyWindowEdgeResizeOverlay: NSViewRepresentable {
                 newY = dragStartFrame.maxY - newH
             }
 
-            w.setFrame(NSRect(x: newX.rounded(), y: newY.rounded(), width: newW.rounded(), height: newH.rounded()), display: true)
-            w.invalidateShadow()
+            w.setFrame(NSRect(x: newX.rounded(), y: newY.rounded(), width: newW.rounded(), height: newH.rounded()), display: false)
         }
 
         override func mouseUp(with event: NSEvent) {
@@ -772,7 +773,8 @@ private struct FloatingStickyNoteView: View {
     @State private var burningLineIDs: Set<Int> = []
     @State private var burnedLineIDs: Set<Int> = []
     @State private var burning = false
-    @State private var burnProgress: CGFloat = 0
+    @State private var burnStartedAt: Date? = nil
+    @State private var stickyImage: NSImage? = nil
     @State private var localAutoBurn: Bool
     @State private var textMode: StickyTextMode
     @State private var explodeGranularity: TokenGranularity = .character
@@ -835,186 +837,239 @@ private struct FloatingStickyNoteView: View {
     }
 
     var body: some View {
-        ZStack {
-            VStack(spacing: 0) {
-                // Draggable sticky header bar
-                HStack(spacing: 6) {
-                    HStack(spacing: 6) {
-                        Image(systemName: isSecret ? "key.fill" : (item.kind == .image ? "photo.fill" : "pin.fill"))
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(isSecret ? Color(red: 0.98, green: 0.68, blue: 0.22) : Paper.vermilion)
-                        Text(headerTitle)
-                            .font(.system(size: 11.5, weight: .bold))
-                            .foregroundStyle(cardInk)
-                            .lineLimit(1)
-                    }
-                    .allowsHitTesting(false)
-                    Spacer(minLength: 4)
-                    if item.kind == .image {
-                        if let onOCR {
-                            headerChip("OCR", symbol: "text.viewfinder", action: onOCR)
-                        }
-                        headerChip(copiedAll ? "已复制 ✓" : "复制", symbol: "doc.on.doc") {
-                            let autoBurn = localAutoBurn
-                            onCopyImage(autoBurn)
-                            copiedAll = true
-                            if autoBurn {
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { triggerBurn() }
-                            } else {
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedAll = false }
-                            }
-                        }
-                    } else {
-                        headerChip(copiedAll ? "已复制 ✓" : (lines.count > 1 ? "全部" : "复制"), symbol: "doc.on.doc") {
-                            handleTextCopy(item.text ?? "", lineID: -1)
-                        }
-                    }
-                    Button { triggerBurn() } label: {
-                        HStack(spacing: 2.5) {
-                            Image(systemName: "flame.fill")
-                                .font(.system(size: 10, weight: .bold))
-                            Text("焚毁")
-                                .font(.system(size: 10, weight: .bold))
-                        }
-                        .foregroundStyle(Paper.vermilion)
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Paper.vermilion.opacity(isSecret ? 0.22 : 0.13)))
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help("阅后即焚：立即销毁这张临时便利贴（原内容保留在暗盒中）")
+        Group {
+            if burning, let start = burnStartedAt {
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+                    let raw = timeline.date.timeIntervalSince(start) / PaperBurnMath.duration
+                    let p = CGFloat(min(max(raw, 0), 1))
+                    stickyShell(burnProgress: p, elapsed: timeline.date.timeIntervalSince(start))
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
-                .background(
-                    ZStack {
-                        (isSecret ? Color.white.opacity(0.05) : Paper.vermilion.opacity(scheme == .dark ? 0.10 : 0.06))
-                        StickyWindowDragArea()
-                    }
+            } else {
+                stickyShell(burnProgress: 0, elapsed: 0)
+            }
+        }
+    }
+
+    private func stickyShell(burnProgress: CGFloat, elapsed: TimeInterval) -> some View {
+        let isBurning = burning
+        let shadowAlpha: Double = isBurning
+            ? Double(max(0, 0.24 * (1 - burnProgress)))
+            : (scheme == .dark ? 0.36 : 0.18)
+        let borderColor: Color = isBurning
+            ? Color(red: 0.96, green: 0.42, blue: 0.12).opacity(Double(max(0, 0.75 * (1 - burnProgress))))
+            : (isSecret ? Color(red: 0.98, green: 0.68, blue: 0.22).opacity(0.32) : Paper.vermilion.opacity(0.28))
+
+        return ZStack {
+            stickyCardInner
+                .background(cardFill)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: isBurning ? 1.3 : 1.0)
                 )
-
-                Divider().opacity(isSecret ? 0.18 : 0.12)
-
-                // Body content
-                if item.kind == .image {
-                    imageBody
-                        .background(StickyWindowDragArea())
-                        .overlay { StickyWindowDragArea() }
-                } else if textMode == .explode {
-                    explodeBody
-                } else if lines.count > 1 && textMode == .lines {
-                    textLinesBody
-                } else {
-                    wholeTextBody
-                }
-
-                // Clean footer: [逐行 | 整段 | 分词 switch] ... [mini auto-burn toggle]
-                HStack(spacing: 6) {
-                    if item.kind != .image {
-                        HStack(spacing: 1) {
-                            if lines.count > 1 {
-                                modeSegment("逐行", active: textMode == .lines) {
-                                    withAnimation(.easeInOut(duration: 0.14)) { textMode = .lines }
-                                }
-                            }
-                            modeSegment("整段", active: textMode == .paragraph) {
-                                withAnimation(.easeInOut(duration: 0.14)) { textMode = .paragraph }
-                            }
-                            modeSegment("分词", active: textMode == .explode) {
-                                withAnimation(.easeInOut(duration: 0.14)) { textMode = .explode }
-                            }
-                        }
-                        .padding(1.5)
-                        .background(Capsule().fill(Color.primary.opacity(0.06)))
-                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
-                        .help("切换「逐行」单行卡片、「整段」自由划选、或「分词」涂抹炸词")
-                    } else if isSecret {
-                        Text("密文")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(cardSecondary)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(cardFill)
+                        .shadow(color: .black.opacity(shadowAlpha), radius: isBurning ? 6 : 8, y: isBurning ? 2 : 4)
+                )
+                // Physical jagged paper disintegration mask: everything below the glowing flame front vanishes!
+                .mask {
+                    if isBurning {
+                        PaperBurnMaskShape(progress: burnProgress)
+                    } else {
+                        Rectangle().padding(-24)
                     }
-
-                    Spacer(minLength: 4)
-
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) { localAutoBurn.toggle() }
-                    } label: {
-                        let isLineBurn = textMode == .lines && lines.count > 1 && item.kind != .image
-                        HStack(spacing: 5) {
-                            // Tactile mini toggle track so OFF vs ON is unmistakable at a glance
-                            ZStack(alignment: localAutoBurn ? .trailing : .leading) {
-                                Capsule()
-                                    .fill(localAutoBurn ? Paper.vermilion : Color.primary.opacity(0.20))
-                                    .frame(width: 18, height: 10)
-                                Circle()
-                                    .fill(Color.white)
-                                    .frame(width: 8, height: 8)
-                                    .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
-                                    .padding(1)
-                            }
-                            Text(localAutoBurn
-                                 ? (isLineBurn ? "逐行即焚 · 剩 \(visibleLines.count) 项" : "复制即焚 · 开")
-                                 : (isLineBurn ? "逐行即焚 · 关" : "复制即焚 · 关"))
-                                .font(.system(size: 8.5, weight: localAutoBurn ? .semibold : .medium))
-                        }
-                        .foregroundStyle(localAutoBurn ? Paper.vermilion : cardSecondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(localAutoBurn ? Paper.vermilion.opacity(0.13) : Color.primary.opacity(0.05)))
-                        .overlay(Capsule().strokeBorder(localAutoBurn ? Paper.vermilion.opacity(0.45) : Color.primary.opacity(0.12), lineWidth: 0.7))
+                }
+                // Multi-layer GPU combustion overlay: scorched paper ahead of fire, charred carbon rim,
+                // incandescent flickering white-gold/orange flame line, rising sparks, and drifting ash flakes.
+                .overlay {
+                    if isBurning {
+                        RealisticPaperBurnCanvas(progress: burnProgress, elapsed: elapsed)
+                            .allowsHitTesting(false)
                     }
-                    .buttonStyle(.plain)
-                    .help("点击切换（仅对当前便利贴生效）：开启后复制即销毁，关闭则保留原文")
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-            }
-            .background(cardFill)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(
-                        burning
-                            ? Paper.vermilion.opacity(0.95)
-                            : (isSecret ? Color(red: 0.98, green: 0.68, blue: 0.22).opacity(0.32) : Paper.vermilion.opacity(0.28)),
-                        lineWidth: burning ? 1.8 : 1.0
-                    )
-            )
-            // Ember sweep glow overlay during burn-after-reading animation
-            .overlay {
-                if burning {
-                    BurnEmberOverlay(progress: burnProgress)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .allowsHitTesting(false)
+                .scaleEffect(isBurning ? (1.0 - 0.04 * burnProgress) : 1.0, anchor: .top)
+                .rotationEffect(.degrees(isBurning ? Double(-1.8 * burnProgress * burnProgress) : 0), anchor: .topLeading)
+                .offset(y: isBurning ? (-8 * burnProgress) : 0)
+                .padding(8)
+                // Outer-halo 8-direction window resize: straddles outside the rounded card border so
+                // footer pills (逐行/整段/分词 & 逐行即焚) never collide with resize hit bands or cursors.
+                .overlay {
+                    if !isBurning {
+                        StickyWindowEdgeResizeOverlay()
+                    }
                 }
-            }
-            .shadow(color: burning ? Paper.vermilion.opacity(0.35) : .clear, radius: burning ? 6 : 0, y: 0)
-            .scaleEffect(burning ? (1.0 - 0.14 * burnProgress) : 1.0)
-            .rotationEffect(.degrees(burning ? Double(-2.8 * burnProgress) : 0))
-            .offset(y: burning ? (-16 * burnProgress) : 0)
-            .blur(radius: burning ? (2.6 * burnProgress) : 0)
-            .opacity(burning ? Double(max(0, 1.0 - burnProgress * 1.15)) : 1.0)
-            .padding(8)
-            // Outer-halo 8-direction window resize: straddles outside the rounded card border so
-            // footer pills (逐行/整段/分词 & 逐行即焚) never collide with resize hit bands or cursors.
-            .overlay {
-                if !burning {
-                    StickyWindowEdgeResizeOverlay()
-                }
-            }
         }
         .padding(6)
     }
 
+    private var stickyCardInner: some View {
+        VStack(spacing: 0) {
+            stickyHeaderBar
+            Divider().opacity(isSecret ? 0.18 : 0.12)
+            stickyBodyContent
+            stickyFooterBar
+        }
+    }
+
+    private var stickyHeaderBar: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: isSecret ? "key.fill" : (item.kind == .image ? "photo.fill" : "pin.fill"))
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(isSecret ? Color(red: 0.98, green: 0.68, blue: 0.22) : Paper.vermilion)
+                Text(headerTitle)
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(cardInk)
+                    .lineLimit(1)
+            }
+            .allowsHitTesting(false)
+            Spacer(minLength: 4)
+            if item.kind == .image {
+                if let onOCR {
+                    headerChip("OCR", symbol: "text.viewfinder", action: onOCR)
+                }
+                headerChip(copiedAll ? "已复制 ✓" : "复制", symbol: "doc.on.doc") {
+                    let autoBurn = localAutoBurn
+                    onCopyImage(autoBurn)
+                    copiedAll = true
+                    if autoBurn {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { triggerBurn() }
+                    } else {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedAll = false }
+                    }
+                }
+            } else {
+                headerChip(copiedAll ? "已复制 ✓" : (lines.count > 1 ? "全部" : "复制"), symbol: "doc.on.doc") {
+                    handleTextCopy(item.text ?? "", lineID: -1)
+                }
+            }
+            Button { triggerBurn() } label: {
+                HStack(spacing: 2.5) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("焚毁")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                .foregroundStyle(Paper.vermilion)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Paper.vermilion.opacity(isSecret ? 0.22 : 0.13)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("阅后即焚：立即销毁这张临时便利贴（原内容保留在暗盒中）")
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(
+            ZStack {
+                (isSecret ? Color.white.opacity(0.05) : Paper.vermilion.opacity(scheme == .dark ? 0.10 : 0.06))
+                StickyWindowDragArea()
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var stickyBodyContent: some View {
+        if item.kind == .image {
+            imageBody
+                .background(StickyWindowDragArea())
+                .overlay { StickyWindowDragArea() }
+        } else if textMode == .explode {
+            explodeBody
+        } else if lines.count > 1 && textMode == .lines {
+            textLinesBody
+        } else {
+            wholeTextBody
+        }
+    }
+
+    private var stickyFooterBar: some View {
+        HStack(spacing: 6) {
+            if item.kind != .image {
+                HStack(spacing: 1) {
+                    if lines.count > 1 {
+                        modeSegment("逐行", active: textMode == .lines) {
+                            withAnimation(.easeInOut(duration: 0.14)) { textMode = .lines }
+                        }
+                    }
+                    modeSegment("整段", active: textMode == .paragraph) {
+                        withAnimation(.easeInOut(duration: 0.14)) { textMode = .paragraph }
+                    }
+                    modeSegment("分词", active: textMode == .explode) {
+                        withAnimation(.easeInOut(duration: 0.14)) { textMode = .explode }
+                    }
+                }
+                .padding(1.5)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+                .help("切换「逐行」单行卡片、「整段」自由划选、或「分词」涂抹炸词")
+            } else if isSecret {
+                Text("密文")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(cardSecondary)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { localAutoBurn.toggle() }
+            } label: {
+                let isLineBurn = textMode == .lines && lines.count > 1 && item.kind != .image
+                HStack(spacing: 5) {
+                    ZStack(alignment: localAutoBurn ? .trailing : .leading) {
+                        Capsule()
+                            .fill(localAutoBurn ? Paper.vermilion : Color.primary.opacity(0.20))
+                            .frame(width: 18, height: 10)
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 8, height: 8)
+                            .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
+                            .padding(1)
+                    }
+                    Text(localAutoBurn
+                         ? (isLineBurn ? "逐行即焚 · 剩 \(visibleLines.count) 项" : "复制即焚 · 开")
+                         : (isLineBurn ? "逐行即焚 · 关" : "复制即焚 · 关"))
+                        .font(.system(size: 8.5, weight: localAutoBurn ? .semibold : .medium))
+                }
+                .foregroundStyle(localAutoBurn ? Paper.vermilion : cardSecondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(localAutoBurn ? Paper.vermilion.opacity(0.13) : Color.primary.opacity(0.05)))
+                .overlay(Capsule().strokeBorder(localAutoBurn ? Paper.vermilion.opacity(0.45) : Color.primary.opacity(0.12), lineWidth: 0.7))
+            }
+            .buttonStyle(.plain)
+            .help("点击切换（仅对当前便利贴生效）：开启后复制即销毁，关闭则保留原文")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+    }
+
     private var imageBody: some View {
         Group {
-            if let url = item.imageURL, let img = Thumbnails.image(for: url, maxPixel: 1000) {
-                Image(nsImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(6)
+            if let url = item.imageURL {
+                let displayImg = Thumbnails.cachedImage(for: url, maxPixel: 1000)
+                    ?? stickyImage
+                    ?? Thumbnails.cachedImage(for: url, maxPixel: 720)
+                Group {
+                    if let img = displayImg {
+                        Image(nsImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .padding(6)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .task(id: url) {
+                    if Thumbnails.cachedImage(for: url, maxPixel: 1000) != nil { return }
+                    let decoded = await Thumbnails.loadAsync(for: url, maxPixel: 1000)
+                    if !Task.isCancelled { stickyImage = decoded }
+                }
             } else {
                 Text("图片已过期")
                     .font(.caption)
@@ -1364,60 +1419,247 @@ private struct FloatingStickyNoteView: View {
 
     private func triggerBurn() {
         guard !burning else { return }
+        burnStartedAt = Date()
         burning = true
-        withAnimation(.easeIn(duration: 0.42)) {
-            burnProgress = 1.0
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.44) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + PaperBurnMath.duration + 0.04) {
             onBurnComplete()
         }
     }
 }
 
-/// Sweeping vermilion-to-amber ember wave + rising sparks rendered during burn-after-reading.
-private struct BurnEmberOverlay: View {
-    let progress: CGFloat
+/// Pure, testable geometry & physics math for the realistic paper-burn disintegration effect.
+enum PaperBurnMath {
+    static let duration: TimeInterval = 0.82
 
-    private static let sparkSeeds: [(x: CGFloat, delay: CGFloat, size: CGFloat)] = [
-        (0.14, 0.00, 4.5), (0.28, 0.08, 3.5), (0.41, 0.04, 5.0),
-        (0.54, 0.10, 3.8), (0.67, 0.03, 4.6), (0.79, 0.09, 3.4),
-        (0.88, 0.05, 4.0), (0.35, 0.14, 3.0)
-    ]
+    /// Returns the organic jagged Y coordinate of the burning front at normalized horizontal
+    /// position `nx` (0...1) for normalized burn `progress` (0...1) inside a card of `height`.
+    /// Progress 0 starts below the bottom edge (intact paper); progress 1 sweeps cleanly past y = 0.
+    static func burnFrontY(nx: CGFloat, progress: CGFloat, height: CGFloat) -> CGFloat {
+        let clampedP = min(max(progress, 0), 1)
+        // Ease-in-out acceleration: slow ignition at the corner, rapid full-sheet consumption.
+        let eased = clampedP < 0.35
+            ? (clampedP * clampedP) / 0.35 * 0.32
+            : 0.32 + (clampedP - 0.35) / 0.65 * 0.68
+        // Slight diagonal ignition bias (bottom-right catches fire slightly earlier than bottom-left).
+        let diagonalBias = (1.0 - nx) * 0.14 * height * (1.0 - clampedP * 0.6)
+        // Multi-harmonic organic flame-tongue jaggedness (~22pt amplitude peak).
+        let amp = min(22, max(10, height * 0.095))
+        let w1 = sin(nx * 6.8 + clampedP * 3.2) * 0.52
+        let w2 = sin(nx * 15.7 - clampedP * 5.4 + 1.1) * 0.28
+        let w3 = sin(nx * 29.3 + clampedP * 7.8 + 2.4) * 0.14
+        let w4 = cos(nx * 47.0 - clampedP * 4.0) * 0.06
+        let wave = (w1 + w2 + w3 + w4) * amp
+
+        let base = height * (1.14 - eased * 1.38)
+        return base + diagonalBias + wave
+    }
+}
+
+/// Masks the sticky note card ABOVE the organic jagged burn front so burned paper physically vanishes.
+private struct PaperBurnMaskShape: Shape {
+    var progress: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let steps = 48
+        path.move(to: CGPoint(x: rect.minX - 16, y: rect.minY - 16))
+        path.addLine(to: CGPoint(x: rect.maxX + 16, y: rect.minY - 16))
+        let rightY = PaperBurnMath.burnFrontY(nx: 1.0, progress: progress, height: rect.height)
+        path.addLine(to: CGPoint(x: rect.maxX + 16, y: rightY))
+        for i in stride(from: steps, through: 0, by: -1) {
+            let nx = CGFloat(i) / CGFloat(steps)
+            let x = rect.minX + nx * rect.width
+            let y = PaperBurnMath.burnFrontY(nx: nx, progress: progress, height: rect.height)
+            path.addLine(to: CGPoint(x: x, y: y))
+        }
+        let leftY = PaperBurnMath.burnFrontY(nx: 0.0, progress: progress, height: rect.height)
+        path.addLine(to: CGPoint(x: rect.minX - 16, y: leftY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Multi-layer GPU `Canvas` rendering real paper combustion:
+/// 1) Warm sepia heat-scorch band browning paper just ahead of the flame
+/// 2) Jagged charred carbon crust right at the retreating edge
+/// 3) Three-layer incandescent flickering ember core (vermilion bloom -> molten orange -> white-gold hot-spots)
+/// 4) 28 rising glowing embers with sinusoidal thermal curl
+/// 5) 18 drifting rotating dark charcoal ash flakes detaching from the burned edge
+private struct RealisticPaperBurnCanvas: View {
+    let progress: CGFloat
+    let elapsed: TimeInterval
+
+    private struct SparkSeed {
+        let nx: CGFloat
+        let birth: CGFloat
+        let speed: CGFloat
+        let swayAmp: CGFloat
+        let swayFreq: CGFloat
+        let phase: CGFloat
+        let radius: CGFloat
+    }
+
+    private struct AshSeed {
+        let nx: CGFloat
+        let birth: CGFloat
+        let driftX: CGFloat
+        let driftY: CGFloat
+        let width: CGFloat
+        let height: CGFloat
+        let spin: CGFloat
+        let glow: Bool
+    }
+
+    private static let sparks: [SparkSeed] = (0..<28).map { i in
+        let f = CGFloat(i)
+        return SparkSeed(
+            nx: ((f * 0.371 + 0.07).truncatingRemainder(dividingBy: 0.92)) + 0.04,
+            birth: (f * 0.028).truncatingRemainder(dividingBy: 0.62),
+            speed: 38 + (f * 13.7).truncatingRemainder(dividingBy: 52),
+            swayAmp: 6 + (f * 4.3).truncatingRemainder(dividingBy: 12),
+            swayFreq: 5.0 + (f * 1.9).truncatingRemainder(dividingBy: 5.5),
+            phase: f * 1.7,
+            radius: 1.4 + (f * 0.73).truncatingRemainder(dividingBy: 2.3)
+        )
+    }
+
+    private static let ashes: [AshSeed] = (0..<18).map { i in
+        let f = CGFloat(i)
+        return AshSeed(
+            nx: ((f * 0.413 + 0.05).truncatingRemainder(dividingBy: 0.90)) + 0.05,
+            birth: (f * 0.041).truncatingRemainder(dividingBy: 0.68),
+            driftX: ((i % 2 == 0) ? 1 : -1) * (8 + (f * 5.1).truncatingRemainder(dividingBy: 18)),
+            driftY: -18 - (f * 9.3).truncatingRemainder(dividingBy: 34),
+            width: 3.5 + (f * 1.4).truncatingRemainder(dividingBy: 4.5),
+            height: 2.0 + (f * 0.9).truncatingRemainder(dividingBy: 2.8),
+            spin: ((i % 2 == 0) ? 1 : -1) * (1.8 + (f * 0.7).truncatingRemainder(dividingBy: 3.0)),
+            glow: i % 3 == 0
+        )
+    }
 
     var body: some View {
-        GeometryReader { geo in
-            let h = geo.size.height
-            let w = geo.size.width
-            let burnLineY = h * (1.0 - progress * 1.15)
-            ZStack {
-                // Charred bottom sweep with glowing vermilion-amber leading edge
-                LinearGradient(
-                    colors: [
-                        .clear,
-                        Color(red: 1.0, green: 0.62, blue: 0.15).opacity(0.65),
-                        Paper.vermilion.opacity(0.88),
-                        Color(red: 0.18, green: 0.07, blue: 0.04).opacity(0.92)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: max(36, h * 0.55))
-                .position(x: w / 2, y: burnLineY + h * 0.18)
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            guard w > 10, h > 10 else { return }
 
-                // Rising glowing embers
-                ForEach(Array(Self.sparkSeeds.enumerated()), id: \.offset) { _, s in
-                    let p = max(0, min(1, (progress - s.delay) / max(0.2, 1.0 - s.delay)))
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [.white, Color(red: 1.0, green: 0.72, blue: 0.22), Paper.vermilion],
-                                center: .center, startRadius: 0.5, endRadius: s.size
-                            )
-                        )
-                        .frame(width: s.size, height: s.size)
-                        .position(x: w * s.x, y: burnLineY - p * 36)
-                        .opacity(Double(p > 0 ? (1.0 - p) : 0))
+            let steps = 48
+            var frontPoints: [CGPoint] = []
+            frontPoints.reserveCapacity(steps + 1)
+            for i in 0...steps {
+                let nx = CGFloat(i) / CGFloat(steps)
+                let x = nx * w
+                let y = PaperBurnMath.burnFrontY(nx: nx, progress: progress, height: h)
+                frontPoints.append(CGPoint(x: x, y: y))
+            }
+
+            let flameFade = Double(min(1.0, max(0.0, (1.04 - progress) * 4.2)))
+            let flicker = 0.86 + 0.14 * sin(elapsed * 38.0)
+
+            // Build rounded-card clip for the scorch & carbon band so fire hugs the paper silhouette.
+            let cardClip = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 12, style: .continuous)
+
+            if flameFade > 0.01 {
+                ctx.drawLayer { layerCtx in
+                    layerCtx.clip(to: cardClip)
+
+                    // 1) Pre-combustion toasted sepia scorch ribbon ahead of the fire (~22pt above burn front)
+                    var scorchBand = Path()
+                    scorchBand.move(to: CGPoint(x: 0, y: frontPoints[0].y - 24))
+                    for pt in frontPoints {
+                        scorchBand.addLine(to: CGPoint(x: pt.x, y: pt.y - 22))
+                    }
+                    for pt in frontPoints.reversed() {
+                        scorchBand.addLine(to: CGPoint(x: pt.x, y: pt.y + 3))
+                    }
+                    scorchBand.closeSubpath()
+                    layerCtx.fill(
+                        scorchBand,
+                        with: .color(Color(red: 0.34, green: 0.17, blue: 0.05).opacity(0.36 * flameFade))
+                    )
+
+                    // 2) Charred black carbon crust hugging the retreating edge (~7pt thick)
+                    var charBand = Path()
+                    charBand.move(to: CGPoint(x: 0, y: frontPoints[0].y - 7))
+                    for pt in frontPoints {
+                        charBand.addLine(to: CGPoint(x: pt.x, y: pt.y - 7))
+                    }
+                    for pt in frontPoints.reversed() {
+                        charBand.addLine(to: CGPoint(x: pt.x, y: pt.y + 2))
+                    }
+                    charBand.closeSubpath()
+                    layerCtx.fill(
+                        charBand,
+                        with: .color(Color(red: 0.07, green: 0.04, blue: 0.03).opacity(0.92 * flameFade))
+                    )
+
+                    // 3) Glowing jagged ember front (3-pass bloom: vermilion -> molten orange -> white-gold hot core)
+                    var edgePath = Path()
+                    edgePath.move(to: frontPoints[0])
+                    for pt in frontPoints.dropFirst() {
+                        edgePath.addLine(to: pt)
+                    }
+                    layerCtx.stroke(
+                        edgePath,
+                        with: .color(Paper.vermilion.opacity(0.55 * flameFade * flicker)),
+                        style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round)
+                    )
+                    layerCtx.stroke(
+                        edgePath,
+                        with: .color(Color(red: 1.0, green: 0.54, blue: 0.10).opacity(0.92 * flameFade * flicker)),
+                        style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round)
+                    )
+                    layerCtx.stroke(
+                        edgePath,
+                        with: .color(Color(red: 1.0, green: 0.96, blue: 0.78).opacity(0.88 * flameFade * flicker)),
+                        style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round)
+                    )
                 }
+            }
+
+            // 4) Drifting charred ash flakes detaching below the burn front (unclipped so they float freely!)
+            for a in Self.ashes {
+                let age = (progress - a.birth) / max(0.22, 1.0 - a.birth)
+                guard age > 0, age < 1 else { continue }
+                let originY = PaperBurnMath.burnFrontY(nx: a.nx, progress: a.birth + 0.06, height: h)
+                let x = a.nx * w + a.driftX * age
+                let y = originY + a.driftY * age
+                let alpha = Double(min(1, age * 4) * (1 - age))
+                let angle = Angle(radians: Double(a.spin * age * 2.5))
+                var flake = Path(roundedRect: CGRect(x: -a.width / 2, y: -a.height / 2, width: a.width, height: a.height), cornerRadius: 1)
+                let transform = CGAffineTransform(translationX: x, y: y).rotated(by: angle.radians)
+                flake = flake.applying(transform)
+                ctx.fill(flake, with: .color(Color(red: 0.11, green: 0.08, blue: 0.07).opacity(0.85 * alpha)))
+                if a.glow && age < 0.45 {
+                    ctx.stroke(flake, with: .color(Paper.vermilion.opacity(0.8 * (1 - age / 0.45))), lineWidth: 0.8)
+                }
+            }
+
+            // 5) Rising glowing embers/sparks with sinusoidal thermal curl & cooling color ramp
+            for s in Self.sparks {
+                let age = (progress - s.birth) / max(0.24, 1.0 - s.birth)
+                guard age > 0, age < 1 else { continue }
+                let spawnY = PaperBurnMath.burnFrontY(nx: s.nx, progress: min(progress, s.birth + 0.12), height: h)
+                let x = s.nx * w + sin(age * s.swayFreq + s.phase) * s.swayAmp
+                let y = spawnY - age * s.speed
+                let lifeAlpha = Double(min(1, age * 6) * pow(1 - age, 1.3))
+                let r = s.radius * (1.0 - 0.45 * age)
+                let sparkRect = CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)
+                let haloRect = sparkRect.insetBy(dx: -r * 1.4, dy: -r * 1.4)
+
+                // Warm outer ember glow
+                ctx.fill(
+                    Path(ellipseIn: haloRect),
+                    with: .color(Paper.vermilion.opacity(0.42 * lifeAlpha))
+                )
+                // Cooling core: white-gold -> molten orange -> ember red
+                let coreColor: Color = age < 0.35
+                    ? Color(red: 1.0, green: 0.96, blue: 0.80)
+                    : (age < 0.70 ? Color(red: 1.0, green: 0.58, blue: 0.12) : Paper.vermilion)
+                ctx.fill(
+                    Path(ellipseIn: sparkRect),
+                    with: .color(coreColor.opacity(0.95 * lifeAlpha))
+                )
             }
         }
     }
