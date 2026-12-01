@@ -1068,6 +1068,8 @@ final class DrawerController {
     }
 
     func screenshotEnteredStore(_ item: ClipItem) {
+        // Remote-synced arrivals must never trigger local shutter sound or local capture flash.
+        guard !item.isRemote else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if let last = lastScreenshotFeedback,
            last.hash == item.contentHash, now - last.uptime < 0.6 {

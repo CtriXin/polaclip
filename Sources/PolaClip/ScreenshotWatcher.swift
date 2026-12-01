@@ -159,6 +159,17 @@ final class ScreenshotWatcher {
         return onlyTaggedScreenshots ? isScreenCapture(url) : true
     }
 
+    /// Returns true when a newly observed file on disk was synced down from iCloud Drive
+    /// (created on another Mac) rather than captured locally on this Mac.
+    static func isCloudSyncedFromAnotherDevice(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemIsUploadedKey]) else {
+            return false
+        }
+        // A brand-new local screenshot on this Mac cannot already be uploaded to iCloud
+        // at the moment ScreenshotWatcher first sees it (20 ms after creation).
+        return values.isUbiquitousItem == true && values.ubiquitousItemIsUploaded == true
+    }
+
     private func isScreenCapture(_ url: URL) -> Bool {
         url.withUnsafeFileSystemRepresentation { path in
             guard let path else { return false }

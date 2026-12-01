@@ -494,6 +494,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clipboard.excludedApps = { [weak self] in self?.settings.excludedApps ?? [] }
         clipboard.onCaptured = { [weak self] text, png, item in
             guard let self else { return }
+            // Never play local capture sound/flash or echo outbound for a remote-synced item.
+            if let item, item.isRemote || ClipboardWatcher.isRecentlyRemoteHash(item.contentHash) {
+                return
+            }
             if let item, png != nil {
                 self.drawer.screenshotEnteredStore(item)
                 self.announce(.localCapture, screenshotIngested: true)
@@ -526,13 +530,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         manager.onIncomingText = { [weak self] text, name, platform in
             guard let self else { return }
             let sender = ClipSender(name: "🤝 临时 · \(name)", id: nil, platform: platform)
-            _ = self.store.addText(text, sender: sender, isRemote: true)
+            let item = self.store.addText(text, sender: sender, isRemote: true)
+            let normalized = ClipStore.normalizedTextForHash(text)
+            if !normalized.isEmpty {
+                ClipboardWatcher.recordRemoteHash(ClipStore.hash(Data(normalized.utf8), kind: "text"))
+            }
+            if let item { ClipboardWatcher.recordRemoteHash(item.contentHash) }
         }
         manager.onIncomingImage = { [weak self] data, name, platform, mime in
             guard let self else { return }
             let sender = ClipSender(name: "🤝 临时 · \(name)", id: nil, platform: platform)
             let ext = mime.split(separator: "/").last.map(String.init) ?? "png"
-            _ = self.store.addImage(data: data, sender: sender, isRemote: true, ext: ext)
+            ClipboardWatcher.recordRemoteHash(ClipboardWatcher.sha256ImageHash(data))
+            let item = self.store.addImage(data: data, sender: sender, isRemote: true, ext: ext)
+            if let item { ClipboardWatcher.recordRemoteHash(item.contentHash) }
         }
     }
 
@@ -541,7 +552,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let watcher = ScreenshotWatcher(onNew: { [weak self] url in
             guard let self else { return false }
             guard self.settings.watchScreenshots else { return true }
-            guard let item = self.store.addImageFile(url, sender: me) else { return false }
+            let cloudSynced = ScreenshotWatcher.isCloudSyncedFromAnotherDevice(url)
+            guard let item = self.store.addImageFile(url, sender: me, isRemote: cloudSynced) else { return false }
+            // Synced screenshots (from PolaClip remote sync or iCloud Desktop sync) stay silent:
+            // never play local shutter sound/flash and never re-upload outbound.
+            if cloudSynced || item.isRemote || ClipboardWatcher.isRecentlyRemoteHash(item.contentHash) {
+                return true
+            }
             self.drawer.screenshotEnteredStore(item)
             self.announce(.localCapture, screenshotIngested: true)
             // Screenshots stay on this Mac unless the user opted in (A13).
@@ -561,7 +578,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sync.blockedDeviceIDs = { [weak self] in Set(self?.settings.blockedDevices ?? []) }
         sync.onRemoteText = { [weak self] text, sender in
             guard let self else { return }
+            let normalized = ClipStore.normalizedTextForHash(text)
+            if !normalized.isEmpty {
+                ClipboardWatcher.recordRemoteHash(ClipStore.hash(Data(normalized.utf8), kind: "text"))
+            }
             let item = self.store.addText(text, sender: sender, isRemote: true)
+            if let item { ClipboardWatcher.recordRemoteHash(item.contentHash) }
             if self.settings.remoteAutoWriteClipboard {
                 let secret = item?.kind == .secret || Secrets.isSecret(text)
                 Self.writeRemoteText(text, concealed: secret)
@@ -570,11 +592,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         sync.onRemoteImage = { [weak self] data, sender in
             guard let self else { return }
+            ClipboardWatcher.recordRemoteHash(ClipboardWatcher.sha256ImageHash(data))
             let item = self.store.addImage(data: data, sender: sender, isRemote: true)
+            if let item { ClipboardWatcher.recordRemoteHash(item.contentHash) }
             if self.settings.remoteAutoWriteClipboard {
                 let pb = AppIdentity.pasteboard
                 pb.clearContents()
+                pb.declareTypes([.png, ClipboardWatcher.remoteSyncMarkerType], owner: nil)
                 pb.setData(data, forType: .png)
+                pb.setString("", forType: ClipboardWatcher.remoteSyncMarkerType)
                 ClipboardWatcher.ownChangeCount = pb.changeCount
             }
             if item != nil { self.announce(.remoteArrival(device: self.displayName(sender), isImage: true)) }
@@ -600,12 +626,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static func writeRemoteText(_ text: String, concealed: Bool, pasteboard pb: NSPasteboard = AppIdentity.pasteboard) -> Int {
         pb.clearContents()
         if concealed {
-            pb.declareTypes([.string, ClipboardWatcher.concealedType, ClipboardWatcher.transientType], owner: nil)
+            pb.declareTypes([.string, ClipboardWatcher.concealedType, ClipboardWatcher.transientType, ClipboardWatcher.remoteSyncMarkerType], owner: nil)
             pb.setString(text, forType: .string)
             pb.setString("", forType: ClipboardWatcher.concealedType)
             pb.setString("", forType: ClipboardWatcher.transientType)
+            pb.setString("", forType: ClipboardWatcher.remoteSyncMarkerType)
         } else {
+            pb.declareTypes([.string, ClipboardWatcher.remoteSyncMarkerType], owner: nil)
             pb.setString(text, forType: .string)
+            pb.setString("", forType: ClipboardWatcher.remoteSyncMarkerType)
         }
         let count = pb.changeCount
         MainActor.assumeIsolated { ClipboardWatcher.ownChangeCount = count }
