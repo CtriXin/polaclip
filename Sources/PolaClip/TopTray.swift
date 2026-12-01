@@ -477,9 +477,7 @@ struct TopTrayView: View {
     }
 
     private func triggerShutter() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-            model.onCaptureScreenshot?()
-        }
+        model.onCaptureScreenshot?()
     }
 
     @MainActor
@@ -1612,9 +1610,9 @@ struct CameraControlGrip: View {
     private var shutterButton: some View {
         Button {
             shutterPressed = true
+            onShutter()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                 shutterPressed = false
-                onShutter()
             }
         } label: {
             HStack(spacing: 7) {

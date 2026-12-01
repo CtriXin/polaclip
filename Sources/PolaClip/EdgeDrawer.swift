@@ -1018,7 +1018,8 @@ final class DrawerController {
     private func launchInteractiveScreencapture(restoring pinnedFrame: CGRect?) {
         let tmpURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("polaclip-shutter-\(UUID().uuidString).png")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+        // Single short 110ms beat just for the tray close animation (down from 400ms stacked sleeps).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) { [weak self] in
             DispatchQueue.global(qos: .userInitiated).async {
                 let p = Process()
                 let errPipe = Pipe()
@@ -1037,31 +1038,41 @@ final class DrawerController {
                 let errText = String(data: errData, encoding: .utf8) ?? ""
                 let png = try? Data(contentsOf: tmpURL)
                 try? FileManager.default.removeItem(at: tmpURL)
+                // Decode the 720px card thumbnail right here off the main thread so the card
+                // renders instantaneously on frame 0 with zero gray placeholder flash.
+                let readyThumb: NSImage? = png.flatMap { Thumbnails.decodeThumbnail(from: $0, maxPixel: 720) }
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    self.restorePinnedTray(pinnedFrame)
                     if let png, !png.isEmpty {
                         let me = ClipSender(name: self.sync.deviceName, id: self.sync.deviceID, platform: "macos")
                         if let item = self.store.addImage(data: png, sender: me, isRemote: false) {
+                            if let url = item.imageURL, let thumb = readyThumb {
+                                Thumbnails.storeCached(thumb, for: url, maxPixel: 720)
+                            }
                             // Fire shutter sound + flash animation immediately on crosshair release,
-                            // before synchronous pasteboard / outbound sync IPC.
+                            // before synchronous pasteboard IPC.
                             self.screenshotEnteredStore(item)
                         }
+                        // Start outbound E2EE sync immediately (don't wait behind pasteboard XPC).
+                        if self.sync.isEnabled && self.settings.outboundSyncEnabled && self.sync.syncImages {
+                            self.sync.pushImage(png)
+                        }
+                        self.restorePinnedTray(pinnedFrame)
                         let pb = AppIdentity.pasteboard
                         pb.clearContents()
                         pb.setData(png, forType: .png)
                         if pb === AppIdentity.pasteboard {
                             ClipboardWatcher.ownChangeCount = pb.changeCount
                         }
-                        if self.sync.isEnabled && self.settings.outboundSyncEnabled && self.sync.syncImages {
-                            self.sync.pushImage(png)
-                        }
                         self.toast?("camera.aperture", "截图已收入暗盒并复制到剪贴板", nil)
-                    } else if p.terminationStatus != 0 && !errText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        _ = CGRequestScreenCaptureAccess()
-                        ScreenCaptureAccess.openSystemSettings()
-                        ScreenCapturePermissionGuideController.shared.present { [weak self] in
-                            self?.launchInteractiveScreencapture(restoring: pinnedFrame)
+                    } else {
+                        self.restorePinnedTray(pinnedFrame)
+                        if p.terminationStatus != 0 && !errText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            _ = CGRequestScreenCaptureAccess()
+                            ScreenCaptureAccess.openSystemSettings()
+                            ScreenCapturePermissionGuideController.shared.present { [weak self] in
+                                self?.launchInteractiveScreencapture(restoring: pinnedFrame)
+                            }
                         }
                     }
                 }

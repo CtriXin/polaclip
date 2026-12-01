@@ -95,6 +95,19 @@ enum Thumbnails {
         cache.object(forKey: key(for: url, maxPixel: maxPixel))
     }
 
+    static func storeCached(_ image: NSImage, for url: URL, maxPixel: Int = 720) {
+        cache.setObject(image, forKey: key(for: url, maxPixel: maxPixel))
+    }
+
+    static func decodeThumbnail(from data: Data, maxPixel: Int = 720) -> NSImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                     kCGImageSourceCreateThumbnailWithTransform: true,
+                                     kCGImageSourceThumbnailMaxPixelSize: maxPixel]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+    }
+
     static func decodeSync(for url: URL, maxPixel: Int = 720) -> NSImage? {
         let k = key(for: url, maxPixel: maxPixel)
         if let hit = cache.object(forKey: k) { return hit }

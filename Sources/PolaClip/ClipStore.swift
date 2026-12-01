@@ -256,9 +256,13 @@ final class ClipStore: ObservableObject {
             log.error("could not save image: \(error.localizedDescription, privacy: .public)")
             return nil
         }
-        let size = NSImage(data: data)?.size ?? .zero
-        let item = ClipItem(kind: .image, text: nil, imageURL: url, imageSize: size, sender: sender,
+        let size = ClipboardWatcher.imageDimensions(data: data)
+        let resolvedSize = (size.width > 0 && size.height > 0) ? size : (NSImage(data: data)?.size ?? .zero)
+        let item = ClipItem(kind: .image, text: nil, imageURL: url, imageSize: resolvedSize, sender: sender,
                             isRemote: isRemote, contentHash: hash)
+        if Thumbnails.cachedImage(for: url, maxPixel: 720) == nil {
+            Thumbnails.prewarm(urls: [url], maxPixel: 720)
+        }
         insert(item)
         return item
     }
