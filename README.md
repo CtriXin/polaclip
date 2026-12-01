@@ -46,7 +46,7 @@
 
 | 平台 | 最新版本 | 更新日期 | 包体 | GitHub Releases（推荐） | 备用下载 |
 |---|---|---|---|---|---|
-| **macOS 14+** (Apple 芯片 / Intel) | `v1.0.0.39 · c035bce` | `2026-12-01` | 9.0 MB | **[下载 PolaClip-1.0.0.dmg](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg)** | [官网备用](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-1.0.0.dmg) |
+| **macOS 14+** (Apple 芯片 / Intel) | `v1.0.0.40 · 84b6fa9` | `2026-12-01` | 9.0 MB | **[下载 PolaClip-1.0.0.dmg](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg)** | [官网备用](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-1.0.0.dmg) |
 | **Windows 10 / 11** (免管理员) | `v1.0.0 · Build 9` | `2026-11-29` | 698 KB | **[下载 PolaClip-Windows.zip](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-Windows.zip)** | [官网备用](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-Windows.zip) |
 | **Android 8+** (适配折叠屏) | `v1.0.0 · Build 18` | `2026-11-30` | 19 MB | **[下载 PolaClip.apk](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip.apk)** | [官网备用](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip.apk) |
 | **iOS 17+** (主应用 + 离线键盘) | `v1.0.0 · Build 12` | `2026-11-30` | TestFlight | **[打开 TestFlight](https://testflight.apple.com/)** | [源码工程](ios/) |
@@ -151,7 +151,7 @@ scripts/publish-github-release.sh v1.0.0 /path/to/release-artifacts
 
 | Platform | Latest Build | Updated | Size | Download (GitHub Releases) | Mirror |
 |---|---|---|---|---|---|
-| **macOS 14+** (Universal) | `v1.0.0.39 · c035bce` | `2026-12-01` | 9.0 MB | **[PolaClip-1.0.0.dmg](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg)** | [Direct](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-1.0.0.dmg) |
+| **macOS 14+** (Universal) | `v1.0.0.40 · 84b6fa9` | `2026-12-01` | 9.0 MB | **[PolaClip-1.0.0.dmg](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg)** | [Direct](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-1.0.0.dmg) |
 | **Windows 10 / 11** | `v1.0.0 · Build 9` | `2026-11-29` | 698 KB | **[PolaClip-Windows.zip](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-Windows.zip)** | [Direct](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-Windows.zip) |
 | **Android 8+** | `v1.0.0 · Build 18` | `2026-11-30` | 19 MB | **[PolaClip.apk](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip.apk)** | [Direct](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip.apk) |
 | **iOS 17+** | `v1.0.0 · Build 12` | `2026-11-30` | TestFlight | **[Open TestFlight](https://testflight.apple.com/)** | [Source](ios/) |
