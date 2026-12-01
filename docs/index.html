@@ -87,9 +87,67 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   transition:background .15s,transform .12s;
 }
 .nav-cta:hover{background:var(--accent-hover);transform:translateY(-1px)}
+.star-pill{
+  height:34px;padding:0 11px;border-radius:8px;
+  border:1px solid #F3D9A4;background:linear-gradient(180deg,#FFFDF7 0%,#FFF6E3 100%);
+  display:inline-flex;align-items:center;gap:6px;
+  font-size:13px;font-weight:650;color:#7C4A03;
+  box-shadow:var(--shadow-xs);
+  transition:border-color .15s,transform .12s,box-shadow .15s,background .15s;
+}
+.star-pill:hover{border-color:#EAB308;background:#FEF3C7;transform:translateY(-1px);box-shadow:0 4px 12px rgba(245,158,11,.18)}
+.star-ico{width:15px;height:15px;flex:none;fill:#F59E0B;stroke:#D97706;stroke-width:1.4;stroke-linejoin:round}
+.star-count{
+  padding:2px 6px;border-radius:999px;
+  background:rgba(217,119,6,.12);color:#92400E;
+  font:700 11.5px/1 var(--mono);
+}
+.btn-star{
+  height:48px;padding:0 20px;border-radius:var(--radius-btn);
+  background:linear-gradient(180deg,#FFFDF7 0%,#FFF4DB 100%);
+  color:#7C4A03;border:1px solid #F2D296;
+  display:inline-flex;align-items:center;gap:8px;
+  font-size:15px;font-weight:650;
+  box-shadow:var(--shadow-xs);
+  transition:border-color .15s,background .15s,transform .12s,box-shadow .15s;
+}
+.btn-star:hover{border-color:#EAB308;background:#FEF3C7;transform:translateY(-1px);box-shadow:0 6px 18px rgba(245,158,11,.20)}
+.btn-star .star-ico{width:17px;height:17px}
+.btn-star .star-count{font-size:12px;padding:3px 8px}
+.star-banner{
+  margin-top:24px;
+  padding:20px 24px;
+  border-radius:var(--radius-card);
+  border:1px solid #F2D296;
+  background:linear-gradient(135deg,#FFFDF7 0%,#FFF6E5 55%,#FFF0E8 100%);
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;
+  box-shadow:0 4px 16px rgba(245,158,11,.08);
+}
+.star-banner-copy{display:flex;align-items:center;gap:14px;min-width:0;flex:1}
+.star-banner-badge{
+  width:42px;height:42px;border-radius:12px;flex:none;
+  background:#FEF3C7;border:1px solid #F3D9A4;
+  display:grid;place-items:center;
+}
+.star-banner-badge .star-ico{width:22px;height:22px}
+.star-banner h3{margin:0;font-size:16.5px;font-weight:750;color:var(--ink);letter-spacing:-.015em}
+.star-banner p{margin:3px 0 0;font-size:13.6px;color:var(--muted);line-height:1.55}
+.star-banner-cta{
+  height:42px;padding:0 18px;border-radius:10px;flex:none;
+  background:#11151C;color:#fff;
+  display:inline-flex;align-items:center;gap:8px;
+  font-size:14px;font-weight:650;
+  box-shadow:0 4px 12px rgba(15,23,42,.16);
+  transition:background .15s,transform .12s;
+}
+.star-banner-cta:hover{background:#232A36;transform:translateY(-1px)}
+.star-banner-cta .star-count{background:rgba(255,255,255,.16);color:#FDE68A}
 @media(max-width:860px){
   .nav-links{display:none}
   .nav-actions{margin-left:auto}
+}
+@media(max-width:520px){
+  .star-pill .star-label{display:none}
 }
 
 /* Hero */
@@ -555,11 +613,18 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
 /* Toast */
 .toast{
   position:fixed;left:50%;bottom:24px;transform:translate(-50%,16px);
-  background:var(--ink);color:#fff;padding:10px 18px;border-radius:10px;
+  background:var(--ink);color:#fff;padding:11px 18px;border-radius:12px;
   font-size:13.5px;font-weight:550;opacity:0;pointer-events:none;
-  transition:opacity .2s,transform .2s;z-index:70;box-shadow:var(--shadow-sm);
+  display:inline-flex;align-items:center;gap:10px;max-width:calc(100vw - 32px);
+  transition:opacity .2s,transform .2s;z-index:70;box-shadow:var(--shadow-lg);
 }
-.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.toast a{
+  color:#FDE68A;font-weight:700;white-space:nowrap;
+  padding:4px 10px;border-radius:7px;background:rgba(253,230,138,.14);
+  transition:background .15s;
+}
+.toast a:hover{background:rgba(253,230,138,.24)}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.001s!important;transition-duration:.001s!important}}
 </style>
 </head>
@@ -578,9 +643,13 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
       <a href="#why" data-i="nav_why">产品优势</a>
       <a href="#download" data-i="nav_dl">下载安装</a>
       <a href="#privacy" data-i="nav_priv">隐私与同步</a>
-      <a href="https://github.com/ctrixin/polaclip" target="_blank" rel="noopener">GitHub</a>
     </nav>
     <div class="nav-actions">
+      <a class="star-pill" href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener" title="去 GitHub 给 PolaClip 点 Star">
+        <svg class="star-ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        <span class="star-label" data-i="nav_star">点 Star</span>
+        <span class="star-count" data-star-count>13</span>
+      </a>
       <button class="lang-btn" id="langBtn" aria-label="切换语言">EN</button>
       <a class="nav-cta" href="#download" data-i="nav_get">免费下载</a>
     </div>
@@ -604,9 +673,10 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
             <span id="primaryDlLabel" data-i="cta_mac">下载 macOS 版</span>
           </a>
           <a class="btn-secondary" href="#download" data-i="cta_all">查看全部 4 个平台</a>
-          <a class="btn-secondary" href="https://github.com/ctrixin/polaclip" target="_blank" rel="noopener">
-            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
-            <span data-i="cta_gh">开源源码</span>
+          <a class="btn-star" href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener">
+            <svg class="star-ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span data-i="cta_star">给项目点 Star</span>
+            <span class="star-count" data-star-count>13</span>
           </a>
         </div>
         <div class="hero-chips">
@@ -1018,6 +1088,23 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
       </div>
 
       <p class="dl-foot" data-ih="dl_foot">默认优先通过 <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener">GitHub Releases 全球 CDN</a> 高速分发（附 SHA-256 校验）；如网络受限可点卡片下方「国内备用直链」。安装后可在「设置 → 关于 PolaClip」核对版本号。</p>
+
+      <div class="star-banner">
+        <div class="star-banner-copy">
+          <div class="star-banner-badge" aria-hidden="true">
+            <svg class="star-ico" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          </div>
+          <div>
+            <h3 data-i="star_bar_h">喜欢 PolaClip？去 GitHub 点颗 ★ Star 支持开源作者</h3>
+            <p data-i="star_bar_p">完全免费开源、无广告无订阅。你的每一颗 Star 都会让更多人发现它，也鼓励四端持续迭代更新。</p>
+          </div>
+        </div>
+        <a class="star-banner-cta" href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener">
+          <svg class="star-ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          <span data-i="star_bar_btn">去 GitHub 点 Star</span>
+          <span class="star-count" data-star-count>13</span>
+        </a>
+      </div>
     </div>
   </section>
 
@@ -1118,12 +1205,17 @@ var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelect
 
 var I18N={
   zh:{
-    brand_zh:"拍立贴",nav_feat:"核心亮点",nav_show:"真机演示",nav_why:"产品优势",nav_dl:"下载安装",nav_priv:"隐私与同步",nav_get:"免费下载",
+    brand_zh:"拍立贴",nav_feat:"核心亮点",nav_show:"真机演示",nav_why:"产品优势",nav_dl:"下载安装",nav_priv:"隐私与同步",nav_star:"点 Star",nav_get:"免费下载",
     hero_eyebrow:"免费开源 · 免注册账号 · 支持 Mac / Windows / Android / iPhone",
     hero_h1:'平时隐身，抬手即得的<span class="nowrap"><span class="accent">拍立得</span>剪贴板</span>',
     hero_lede:"截完图自动静默收进屏幕顶边，不弹窗、不抢焦点。鼠标滑到顶边轻停，磨砂拍立得暗盒顺滑落下——支持多选批量拖出发图、同 Wi-Fi 自动局域网直连、离线识字与端到端加密。",
     cta_mac:"下载 macOS 版",cta_win:"下载 Windows 版",cta_and:"下载 Android APK",cta_ios:"打开 iOS TestFlight",
-    cta_all:"查看全部 4 个平台",cta_gh:"开源源码",
+    cta_all:"查看全部 4 个平台",cta_star:"给项目点 Star",
+    star_bar_h:"喜欢 PolaClip？去 GitHub 点颗 ★ Star 支持开源作者",
+    star_bar_p:"完全免费开源、无广告无订阅。你的每一颗 Star 都会让更多人发现它，也鼓励四端持续迭代更新。",
+    star_bar_btn:"去 GitHub 点 Star",
+    dl_toast_msg:"已开始下载！顺手支持一下开源作者：",
+    dl_toast_cta:"★ 点颗 Star →",
     chip_stealth:"✦ 顶边 4pt 微光静默收纳",chip_lan:"⚡ 同 Wi-Fi 自动局域网直连",chip_multi:"⌘ 多选批量拖出发图",chip_ocr:"🔍 本地离线识字 & Markdown 洗净",
     hero_cap:"真实桌面比例演示：顶边 4pt 微光提醒 → 悬停唤出暗盒 → ⌘ 多选 2 张截图一次拖进工作群 → 手机验证码局域网直达",
     hero_pause:"暂停演示",hero_play:"继续播放",
@@ -1189,12 +1281,17 @@ var I18N={
     foot_lic:"MIT 开源协议 · 基于 Tendedero 与 Clipline 演进，PolaClip © CtriXin",foot_proto:"加密协议说明",foot_relay:"自建中继文档"
   },
   en:{
-    brand_zh:"",nav_feat:"Features",nav_show:"Real UI",nav_why:"Why PolaClip",nav_dl:"Download",nav_priv:"Privacy",nav_get:"Download",
+    brand_zh:"",nav_feat:"Features",nav_show:"Real UI",nav_why:"Why PolaClip",nav_dl:"Download",nav_priv:"Privacy",nav_star:"Star",nav_get:"Download",
     hero_eyebrow:"Free & Open Source · No Account · Mac, Windows, Android & iPhone",
     hero_h1:'Invisible until needed.<br>Your <span class="accent">Polaroid</span> clipboard.',
     hero_lede:"Screenshots tuck silently into the top edge without popups or focus stealing. Hover top-center to glide down a frosted Polaroid tray — multi-select drag to chat, automatic LAN direct on the same Wi-Fi, offline OCR, and end-to-end encryption.",
     cta_mac:"Download for macOS",cta_win:"Download for Windows",cta_and:"Download Android APK",cta_ios:"Open iOS TestFlight",
-    cta_all:"All 4 platforms",cta_gh:"Source Code",
+    cta_all:"All 4 platforms",cta_star:"Star on GitHub",
+    star_bar_h:"Enjoying PolaClip? Drop a ★ Star on GitHub",
+    star_bar_p:"100% free & MIT open source with zero ads or subscriptions. Every star helps others discover PolaClip and fuels updates across all 4 platforms.",
+    star_bar_btn:"Star on GitHub",
+    dl_toast_msg:"Download started! Support the open-source project:",
+    dl_toast_cta:"★ Star on GitHub →",
     chip_stealth:"✦ Subtle 4pt top-edge glow",chip_lan:"⚡ Auto LAN direct on Wi-Fi",chip_multi:"⌘ Multi-select batch drag",chip_ocr:"🔍 Offline OCR & Markdown clean",
     hero_cap:"Real widescreen workspace demo: 4pt top glow → hover to drop tray → ⌘-select 2 prints & drag into chat → instant LAN arrival from iPhone",
     hero_pause:"Pause",hero_play:"Play",
@@ -1268,12 +1365,21 @@ var trayAlt=false;
 var settingsAlt=false;
 var extraAlt=false;
 
-function showToast(msg){
+function showToast(msg,linkText,linkHref,ms){
   var el=$("#toast");
-  el.textContent=msg;
+  el.textContent="";
+  var s=document.createElement("span");
+  s.textContent=msg;
+  el.appendChild(s);
+  if(linkText&&linkHref){
+    var a=document.createElement("a");
+    a.href=linkHref;a.target="_blank";a.rel="noopener";
+    a.textContent=linkText;
+    el.appendChild(a);
+  }
   el.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer=setTimeout(function(){el.classList.remove("show");},2200);
+  toastTimer=setTimeout(function(){el.classList.remove("show");},ms||2200);
 }
 
 function detectOS(){
@@ -1430,6 +1536,41 @@ $("#copyCmdBtn").addEventListener("click",function(){
   }
   showToast(I18N[lang].copied_cmd);
 });
+
+/* Post-download gentle Star prompt */
+$$("#primaryDl, .dl-card[data-os='mac'] .dl-go, .dl-card[data-os='win'] .dl-go, .dl-card[data-os='and'] .dl-go, .dl-card[data-os='mac'] .dl-mirror, .dl-card[data-os='win'] .dl-mirror, .dl-card[data-os='and'] .dl-mirror").forEach(function(a){
+  a.addEventListener("click",function(){
+    var t=I18N[lang];
+    showToast(t.dl_toast_msg,t.dl_toast_cta,"https://github.com/CtriXin/polaclip",6000);
+  });
+});
+
+/* Live GitHub Star count (10-min local cache, graceful fallback) */
+(function(){
+  var KEY="polaclip_gh_stars_v1";
+  function renderStars(n){
+    if(typeof n!=="number"||isNaN(n)||n<0) return;
+    var text=n>=1000?(n/1000).toFixed(1).replace(/\.0$/,"")+"k":String(n);
+    $$("[data-star-count]").forEach(function(el){el.textContent=text;});
+  }
+  try{
+    var cached=JSON.parse(localStorage.getItem(KEY)||"null");
+    if(cached&&typeof cached.n==="number"){
+      renderStars(cached.n);
+      if(Date.now()-cached.ts<600000) return;
+    }
+  }catch(e){}
+  if(window.fetch){
+    fetch("https://api.github.com/repos/CtriXin/polaclip",{headers:{"Accept":"application/vnd.github+json"}})
+      .then(function(r){return r.ok?r.json():null;})
+      .then(function(d){
+        if(d&&typeof d.stargazers_count==="number"){
+          renderStars(d.stargazers_count);
+          try{localStorage.setItem(KEY,JSON.stringify({n:d.stargazers_count,ts:Date.now()}));}catch(e){}
+        }
+      }).catch(function(){});
+  }
+})();
 
 applyLang();
 })();
