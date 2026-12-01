@@ -7,7 +7,7 @@
 <meta name="description" content="PolaClip 拍立贴：免费开源、免注册账号的跨设备拍立得剪贴板。支持 Mac、Windows、Android 与 iPhone，平时隐身不打扰、顶边 4pt 微光提醒、⌘ 多选批量拖出、同 Wi-Fi 自动局域网直连、离线 OCR 与端到端加密。">
 <meta property="og:title" content="PolaClip 拍立贴 — 平时隐身、抬手即得的拍立得剪贴板">
 <meta property="og:description" content="截完图静默收进顶边，滑上去落出拍立得暗盒。支持多选批量拖出、同 Wi-Fi 自动局域网直连、离线识别文字与端到端加密。">
-<meta property="og:image" content="https://polaclip.evilsngx.ccwu.cc/assets/media/hero-desktop-poster.jpg">
+<meta property="og:image" content="https://polaclip.evilsngx.ccwu.cc/assets/media/hero-desktop-poster.jpg?v=b38">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/brand/web/favicon-32.png">
 <link rel="apple-touch-icon" href="assets/brand/web/apple-touch-icon.png">
 <style>
@@ -175,7 +175,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   position:relative;
   border-radius:14px;
   overflow:hidden;
-  background:#DDE7F4 url("assets/media/hero-desktop-poster.jpg") center/cover no-repeat;
+  background:#DDE7F4 url("assets/media/hero-desktop-poster.jpg?v=b38") center/cover no-repeat;
   aspect-ratio:16/9;
 }
 .hero-stage video{display:block;width:100%;height:100%;object-fit:cover}
@@ -195,7 +195,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .stage-toggle:hover{background:rgba(255,255,255,.18)}
 @media(max-width:640px){
   .hero-frame{padding:7px;border-radius:18px}
-  .hero-stage{aspect-ratio:4/5;border-radius:12px;background-image:url("assets/media/hero-mobile-poster.jpg")}
+  .hero-stage{aspect-ratio:4/5;border-radius:12px;background-image:url("assets/media/hero-mobile-poster.jpg?v=b38")}
 }
 @media(prefers-reduced-motion:reduce){.hero-stage video{display:none}}
 
@@ -289,7 +289,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   display:grid;
   grid-template-columns:minmax(0,370px) minmax(0,1fr);
   gap:22px;
-  align-items:stretch;
+  align-items:start;
 }
 .scene-list{display:flex;flex-direction:column;gap:12px}
 .scene-btn{
@@ -603,10 +603,10 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
       <figure class="hero-frame" style="margin:0">
         <div class="hero-stage">
           <video id="heroVideo" autoplay loop muted playsinline preload="metadata" aria-label="PolaClip 拍立贴在真实宽屏桌面上的唤醒、多选批量拖出与跨设备到达演示">
-            <source media="(max-width:640px)" src="assets/media/hero-mobile.webm" type='video/webm; codecs="vp9"'>
-            <source media="(max-width:640px)" src="assets/media/hero-mobile.mp4" type="video/mp4">
-            <source src="assets/media/hero-desktop.webm" type='video/webm; codecs="vp9"'>
-            <source src="assets/media/hero-desktop.mp4" type="video/mp4">
+            <source media="(max-width:640px)" src="assets/media/hero-mobile.webm?v=b38" type='video/webm; codecs="vp9"'>
+            <source media="(max-width:640px)" src="assets/media/hero-mobile.mp4?v=b38" type="video/mp4">
+            <source src="assets/media/hero-desktop.webm?v=b38" type='video/webm; codecs="vp9"'>
+            <source src="assets/media/hero-desktop.mp4?v=b38" type="video/mp4">
           </video>
         </div>
         <figcaption class="stage-caption">
@@ -769,11 +769,11 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
           <!-- Scene 1: 4pt Notch Glow + Screen Share Compare -->
           <div class="scene-panel active" data-panel="stealth">
             <div class="scene-media" id="stealthMedia">
-              <video id="stealthVideo" autoplay loop muted playsinline preload="metadata" poster="assets/media/feature-stealth-wing4.jpg" aria-label="4pt 刘海飞翼克制微光呼吸与悬停唤醒效果">
-                <source src="assets/media/feature-stealth-wing4.webm" type='video/webm; codecs="vp9"'>
-                <source src="assets/media/feature-stealth-wing4.mp4" type="video/mp4">
+              <video id="stealthVideo" autoplay loop muted playsinline preload="metadata" poster="assets/media/feature-stealth-wing4.jpg?v=b38" aria-label="4pt 刘海飞翼克制微光呼吸与悬停唤醒效果">
+                <source src="assets/media/feature-stealth-wing4.webm?v=b38" type='video/webm; codecs="vp9"'>
+                <source src="assets/media/feature-stealth-wing4.mp4?v=b38" type="video/mp4">
               </video>
-              <img class="alt-layer" src="assets/media/feature-stealth-clean.jpg" alt="开会投屏时对方看到的干净桌面（PolaClip 自动隐身）" width="1600" height="1000">
+              <img class="alt-layer" src="assets/media/feature-stealth-clean.jpg?v=b38" alt="开会投屏时对方看到的干净桌面（PolaClip 自动隐身）" width="1600" height="1000">
             </div>
             <div class="scene-bar">
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -790,8 +790,8 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
           <!-- Scene 2: Real Build 38 Tray (Light / Dark toggle) -->
           <div class="scene-panel" data-panel="tray">
             <div class="scene-media" id="trayMedia">
-              <img src="assets/media/feature-tray-light.jpg" alt="PolaClip Build 38 浅色拍立得暗盒：右侧相机握柄、玻璃蚀刻镜头、朱红快门、OCR 波浪动画与 35mm 密钥底片" width="1600" height="1000">
-              <img class="alt-layer" src="assets/media/feature-tray-dark.jpg" alt="PolaClip Build 38 深色拍立得暗盒真机效果" width="1600" height="1000">
+              <img src="assets/media/feature-tray-light.jpg?v=b38" alt="PolaClip Build 38 浅色拍立得暗盒：右侧相机握柄、玻璃蚀刻镜头、朱红快门、OCR 波浪动画与 35mm 密钥底片" width="1600" height="1000">
+              <img class="alt-layer" src="assets/media/feature-tray-dark.jpg?v=b38" alt="PolaClip Build 38 深色拍立得暗盒真机效果" width="1600" height="1000">
             </div>
             <div class="scene-bar">
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -808,8 +808,8 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justif
           <!-- Scene 3: Real Build 38 Settings (Sync / Privacy toggle) -->
           <div class="scene-panel" data-panel="sync">
             <div class="scene-media" id="settingsMedia">
-              <img src="assets/media/feature-sync-settings.jpg" alt="PolaClip 跨设备同步设置页：局域网直连闪电标记与端到端加密" width="1600" height="1000">
-              <img class="alt-layer" src="assets/media/feature-privacy-settings.jpg" alt="PolaClip 隐私与安全设置页：防投屏隐身、密文显影时长与避光保护" width="1600" height="1000">
+              <img src="assets/media/feature-sync-settings.jpg?v=b38" alt="PolaClip 跨设备同步设置页：局域网直连闪电标记与端到端加密" width="1600" height="1000">
+              <img class="alt-layer" src="assets/media/feature-privacy-settings.jpg?v=b38" alt="PolaClip 隐私与安全设置页：防投屏隐身、密文显影时长与避光保护" width="1600" height="1000">
             </div>
             <div class="scene-bar">
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -1271,7 +1271,7 @@ $("#langBtn").addEventListener("click",function(){
     var cur=v.currentSrc||"";
     if(!cur||cur.indexOf(want)>=0) return;
     var webm=v.canPlayType('video/webm; codecs="vp9"');
-    v.src="assets/media/"+want+(webm?".webm":".mp4");
+    v.src="assets/media/"+want+(webm?".webm":".mp4")+"?v=b38";
     v.load();
     var p=v.play();if(p&&p.catch)p.catch(function(){});
   }
