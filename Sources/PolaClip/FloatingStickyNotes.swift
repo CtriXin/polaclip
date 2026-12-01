@@ -774,6 +774,9 @@ private struct FloatingStickyNoteView: View {
     @State private var burnedLineIDs: Set<Int> = []
     @State private var burning = false
     @State private var burnStartedAt: Date? = nil
+    @State private var burnSnapshot: CGImage? = nil
+    @State private var burnSeed: Float = 1.37
+    @State private var captureCardSnapshot: (() -> CGImage?)? = nil
     @State private var stickyImage: NSImage? = nil
     @State private var localAutoBurn: Bool
     @State private var textMode: StickyTextMode
@@ -837,8 +840,17 @@ private struct FloatingStickyNoteView: View {
     }
 
     var body: some View {
-        Group {
-            if burning, let start = burnStartedAt {
+        ZStack {
+            if burning, let snap = burnSnapshot {
+                // Keep exact layout size invisible underneath while 120fps Metal shader burns the live Retina snapshot.
+                stickyShell(burnProgress: 0, elapsed: 0)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                MetalPaperBurnOverlay(snapshot: snap, seed: burnSeed) {
+                    onBurnComplete()
+                }
+                .allowsHitTesting(false)
+            } else if burning, let start = burnStartedAt {
                 TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
                     let raw = timeline.date.timeIntervalSince(start) / PaperBurnMath.duration
                     let p = CGFloat(min(max(raw, 0), 1))
@@ -846,6 +858,12 @@ private struct FloatingStickyNoteView: View {
                 }
             } else {
                 stickyShell(burnProgress: 0, elapsed: 0)
+                    .background(
+                        StickySnapshotAnchor { capture in
+                            captureCardSnapshot = capture
+                        }
+                        .allowsHitTesting(false)
+                    )
             }
         }
     }
@@ -1420,9 +1438,20 @@ private struct FloatingStickyNoteView: View {
     private func triggerBurn() {
         guard !burning else { return }
         burnStartedAt = Date()
-        burning = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + PaperBurnMath.duration + 0.04) {
-            onBurnComplete()
+        burnSeed = Float.random(in: 0.7...23.9)
+        if MetalPaperBurnEngine.shared.isAvailable, let snap = captureCardSnapshot?() {
+            burnSnapshot = snap
+            burning = true
+            // Safety fallback timer in case window closes or Metal display drops a frame.
+            DispatchQueue.main.asyncAfter(deadline: .now() + MetalPaperBurnEngine.duration + 0.18) {
+                onBurnComplete()
+            }
+        } else {
+            burnSnapshot = nil
+            burning = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + PaperBurnMath.duration + 0.04) {
+                onBurnComplete()
+            }
         }
     }
 }

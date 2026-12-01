@@ -1186,99 +1186,6 @@ struct RecessedInset: View {
     }
 }
 
-/// A secret print that has not been developed: archival paper around a
-/// warm matte grey 「未显影」 fog window, a CONFIDENTIAL rubber stamp, and
-/// nothing of the secret itself until ⌥ reveals it.
-struct SecretBackFace: View {
-    let width: CGFloat
-    let height: CGFloat
-    /// 常驻 secrets show their readable label, never the secret.
-    var title: String? = nil
-    var tint: Color? = nil
-    var showNotSecret: Bool = false
-    var onNotSecret: (() -> Void)? = nil
-    @Environment(\.colorScheme) private var scheme
-
-    private var paper: Color { scheme == .dark ? Paper.dark : Paper.light }
-    private var fog: [Color] {
-        scheme == .dark
-            ? [Color(red: 0.31, green: 0.30, blue: 0.29), Color(red: 0.25, green: 0.245, blue: 0.24)]
-            : [Color(red: 0.84, green: 0.81, blue: 0.77), Color(red: 0.76, green: 0.73, blue: 0.69)]
-    }
-    private var ink: Color { scheme == .dark ? Paper.inkDark : Paper.inkLight }
-
-    var body: some View {
-        let border = PolaroidCardView.border
-        let chin = PolaroidCardView.chinHeight
-        let window = CGSize(width: width - 2 * border, height: max(30, height - border - chin))
-        VStack(spacing: 0) {
-            ZStack {
-                LinearGradient(colors: fog, startPoint: .top, endPoint: .bottom)
-                Canvas { ctx, size in
-                    // A faint matte grain, crisp and quiet.
-                    var x: CGFloat = -size.height
-                    while x < size.width {
-                        var p = Path()
-                        p.move(to: CGPoint(x: x, y: size.height))
-                        p.addLine(to: CGPoint(x: x + size.height, y: 0))
-                        ctx.stroke(p, with: .color(.white.opacity(scheme == .dark ? 0.03 : 0.10)), lineWidth: 1)
-                        x += 7
-                    }
-                }
-                Text("CONFIDENTIAL")
-                    .font(.system(size: width < 200 ? 12 : 16, weight: .black, design: .monospaced))
-                    .tracking(1.4)
-                    .foregroundStyle(Paper.vermilion.opacity(0.88))
-                    .padding(.horizontal, 6).padding(.vertical, 3)
-                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Paper.vermilion.opacity(0.88), lineWidth: 1.8))
-                    .rotationEffect(.degrees(-7))
-                    .minimumScaleFactor(0.6)
-            }
-            .frame(width: window.width, height: window.height)
-            .overlay(alignment: .bottomLeading) {
-                if showNotSecret, let onNotSecret {
-                    Button(action: onNotSecret) {
-                        Label("非密码", systemImage: "eye")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .padding(.horizontal, 6.5).padding(.vertical, 3)
-                            .background(Capsule().fill(Paper.accent.opacity(0.18)))
-                            .overlay(Capsule().strokeBorder(Paper.accent.opacity(0.45), lineWidth: 0.6))
-                            .foregroundStyle(Paper.accent)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(6)
-                    .help("这不是密码：永久解除隐藏并显示原文")
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                Label("复制", systemImage: "doc.on.doc")
-                    .font(.system(size: 9, weight: .semibold))
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Capsule().fill(ink.opacity(0.12)))
-                    .foregroundStyle(ink.opacity(0.75))
-                    .padding(6)
-            }
-            .overlay(alignment: .top) {
-                if let title { PinTitleHeader(title: title, tint: tint ?? Paper.vermilion, width: window.width) }
-            }
-            .overlay(RecessedInset())
-            .padding(.top, border)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title ?? "未显影").font(.system(size: 10, weight: .bold)).foregroundStyle(ink.opacity(0.7))
-                    .lineLimit(1).truncationMode(.tail)
-                Text(title == nil ? "按住 ⌥ 显影 · 点击直接复制" : "未显影 · ⌥ 显影 · 点击复制")
-                    .font(.system(size: 8, weight: .medium)).foregroundStyle(ink.opacity(0.45))
-                    .lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .frame(width: window.width, height: chin, alignment: .leading)
-        }
-        .frame(width: width, height: height, alignment: .top)
-        .background(paper)
-        .clipShape(RoundedRectangle(cornerRadius: 2.5, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 2.5, style: .continuous).strokeBorder(Color.black.opacity(scheme == .dark ? 0.35 : 0.07), lineWidth: 0.5))
-    }
-}
-
 /// The tilted vermilion rubber-ink stamp. Multiply only on light paper: on
 /// the dark card it would multiply down to near-black and go unreadable.
 struct CopiedStamp: View {
@@ -1380,34 +1287,6 @@ struct DashedHairline: View {
             ctx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: 0.9, dash: [3, 2.5]))
         }
         .allowsHitTesting(false)
-    }
-}
-
-/// Ticket silhouette with subtle semicircular punch notches on left and right edges at `notchY`.
-struct TicketNotchShape: Shape {
-    let notchY: CGFloat
-    let radius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let r = min(radius, rect.height / 8)
-        let ny = min(max(r + 4, notchY), rect.height - r - 4)
-        let cr: CGFloat = 3
-        var p = Path()
-        p.move(to: CGPoint(x: rect.minX + cr, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX - cr, y: rect.minY))
-        p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + cr), control: CGPoint(x: rect.maxX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: ny - r))
-        p.addArc(center: CGPoint(x: rect.maxX, y: ny), radius: r, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: true)
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - cr))
-        p.addQuadCurve(to: CGPoint(x: rect.maxX - cr, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
-        p.addLine(to: CGPoint(x: rect.minX + cr, y: rect.maxY))
-        p.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - cr), control: CGPoint(x: rect.minX, y: rect.maxY))
-        p.addLine(to: CGPoint(x: rect.minX, y: ny + r))
-        p.addArc(center: CGPoint(x: rect.minX, y: ny), radius: r, startAngle: .degrees(90), endAngle: .degrees(-90), clockwise: true)
-        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + cr))
-        p.addQuadCurve(to: CGPoint(x: rect.minX + cr, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
-        p.closeSubpath()
-        return p
     }
 }
 

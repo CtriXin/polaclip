@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import PolaClip
 
@@ -22,5 +23,132 @@ final class PaperBurnTests: XCTestCase {
         }
         let span = (ys.max() ?? 0) - (ys.min() ?? 0)
         XCTAssertGreaterThan(span, 12, "Burn front should have visible organic flame-tongue variation")
+    }
+
+    func testMetalPaperBurnShaderCompilesAndRendersOrganicBurnSequence() throws {
+        let engine = MetalPaperBurnEngine.shared
+        guard engine.isAvailable else {
+            throw XCTSkip("No Metal GPU device available in this environment")
+        }
+
+        // Draw a realistic cream sticky-note card with crisp text + rounded corners
+        let w = 640, h = 420
+        let src = makeSampleStickyCard(width: w, height: h)
+
+        let frame0 = try XCTUnwrap(engine.renderOffscreen(source: src, progress: 0.0, time: 0.0, seed: 2.41))
+        let frameMid = try XCTUnwrap(engine.renderOffscreen(source: src, progress: 0.45, time: 0.47, seed: 2.41))
+        let frameEnd = try XCTUnwrap(engine.renderOffscreen(source: src, progress: 1.0, time: 1.05, seed: 2.41))
+
+        let stats0 = analyzeImage(frame0)
+        let statsMid = analyzeImage(frameMid)
+        let statsEnd = analyzeImage(frameEnd)
+
+        // At t=0: card interior is intact (high opaque ratio), no glowing ember pixels
+        XCTAssertGreaterThan(stats0.opaqueRatio, 0.75, "Card should be intact at progress=0")
+        // At t=0.45: real burn holes opened (opaque ratio dropped) AND incandescent glowing ember pixels exist!
+        XCTAssertLessThan(statsMid.opaqueRatio, stats0.opaqueRatio - 0.12, "Organic burn holes should open by mid-burn")
+        XCTAssertGreaterThan(statsMid.opaqueRatio, 0.12, "Card should still be mid-combustion at progress=0.45")
+        XCTAssertGreaterThan(statsMid.emberPixels, 150, "Mid-burn frame should contain visible incandescent ember pixels")
+        // At t=1.0: card completely consumed (transparent)
+        XCTAssertLessThan(statsEnd.opaqueRatio, 0.01, "Card should be completely vanished at progress=1.0")
+
+        // Optional visual preview export when POLACLIP_EXPORT_BURN_PREVIEW is set
+        if let dir = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_BURN_PREVIEW"] {
+            let outDir = URL(fileURLWithPath: dir, isDirectory: true)
+            try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+            for (tag, p, t) in [("01_start", Float(0.22), Float(0.23)),
+                                ("02_holes", Float(0.42), Float(0.44)),
+                                ("03_merge", Float(0.64), Float(0.67)),
+                                ("04_embers", Float(0.82), Float(0.86))] {
+                if let img = engine.renderOffscreen(source: src, progress: p, time: t, seed: 2.41) {
+                    let composited = compositeOnDarkDesktop(img)
+                    let rep = NSBitmapImageRep(cgImage: composited)
+                    if let png = rep.representation(using: .png, properties: [:]) {
+                        try png.write(to: outDir.appendingPathComponent("metal_burn_\(tag).png"))
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func makeSampleStickyCard(width: Int, height: Int) -> CGImage {
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        let ctx = NSGraphicsContext(bitmapImageRep: rep)!
+        NSGraphicsContext.current = ctx
+        let cg = ctx.cgContext
+
+        cg.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        let cardRect = CGRect(x: 24, y: 24, width: width - 48, height: height - 48)
+        let path = CGPath(roundedRect: cardRect, cornerWidth: 24, cornerHeight: 24, transform: nil)
+        cg.setFillColor(NSColor(red: 1.0, green: 0.985, blue: 0.94, alpha: 1.0).cgColor)
+        cg.addPath(path)
+        cg.fillPath()
+        cg.setStrokeColor(NSColor(red: 0.90, green: 0.35, blue: 0.22, alpha: 0.35).cgColor)
+        cg.setLineWidth(2)
+        cg.addPath(path)
+        cg.strokePath()
+
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 28, weight: .bold),
+            .foregroundColor: NSColor(red: 0.14, green: 0.13, blue: 0.12, alpha: 1.0)
+        ]
+        ("临时便利贴 · PolaClip" as NSString).draw(at: CGPoint(x: 56, y: height - 96), withAttributes: titleAttrs)
+
+        let bodyAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 22, weight: .medium),
+            .foregroundColor: NSColor(red: 0.20, green: 0.19, blue: 0.17, alpha: 1.0)
+        ]
+        ("API_KEY = pk_live_9f4a2e8c...\nHOST = relay.polaclip.app:8766\n点击逐行复制 · 阅后即焚" as NSString)
+            .draw(in: CGRect(x: 56, y: 80, width: width - 112, height: height - 210), withAttributes: bodyAttrs)
+
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.cgImage!
+    }
+
+    private func compositeOnDarkDesktop(_ fg: CGImage) -> CGImage {
+        let w = fg.width, h = fg.height
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        )!
+        let ctx = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
+        ctx.setFillColor(NSColor(red: 0.11, green: 0.13, blue: 0.17, alpha: 1.0).cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.draw(fg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return rep.cgImage!
+    }
+
+    private func analyzeImage(_ img: CGImage) -> (opaqueRatio: Double, emberPixels: Int) {
+        let w = img.width, h = img.height
+        let bpr = w * 4
+        var data = Data(count: bpr * h)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        data.withUnsafeMutableBytes { ptr in
+            if let base = ptr.baseAddress,
+               let ctx = CGContext(data: base, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bpr, space: cs, bitmapInfo: info) {
+                ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+        }
+        var opaque = 0
+        var embers = 0
+        let total = w * h
+        data.withUnsafeBytes { raw in
+            let p = raw.bindMemory(to: UInt8.self)
+            for i in stride(from: 0, to: total * 4, by: 4) {
+                let b = Int(p[i]), g = Int(p[i + 1]), r = Int(p[i + 2]), a = Int(p[i + 3])
+                if a > 200 { opaque += 1 }
+                if a > 80 && r > 180 && r > b + 90 && g < 235 { embers += 1 }
+            }
+        }
+        return (Double(opaque) / Double(max(1, total)), embers)
     }
 }

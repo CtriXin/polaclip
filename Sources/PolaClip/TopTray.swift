@@ -714,13 +714,6 @@ extension TopTrayView {
     }
 }
 
-/// The strip document's frame inside the scroll view.
-struct StripFrameKey: PreferenceKey {
-    static let space = "PolaClip.trayStrip"
-    static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
-}
-
 /// Where the film strip is scrolled, in points.
 struct StripMetrics: Equatable {
     var offset: CGFloat = 0
@@ -1378,84 +1371,6 @@ struct PolaroidBodyEtch: View {
                 }
         }
         .frame(width: 38, height: 38)
-    }
-}
-
-/// Large tactile vermilion shutter button shown on the right camera body when space is open.
-struct PolaroidShutterButton: View {
-    let action: () -> Void
-    @State private var hovering = false
-    @State private var pressed = false
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Button {
-            pressed = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
-                pressed = false
-                action()
-            }
-        } label: {
-            VStack(spacing: 4) {
-                ZStack {
-                    Circle()
-                        .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.45))
-                        .overlay(
-                            Circle().strokeBorder(
-                                (scheme == .dark ? Color.white : Color.black).opacity(hovering ? 0.22 : 0.11),
-                                lineWidth: 1.1
-                            )
-                        )
-                        .frame(width: 38, height: 38)
-                        .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.10), radius: 5, y: 2)
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: PolaSettings.shared.accentTheme.shutterGradientColors.map(Color.init(nsColor:)),
-                                center: .topLeading, startRadius: 2, endRadius: 20
-                            )
-                        )
-                        .frame(width: 26, height: 26)
-                        .scaleEffect(pressed ? 0.88 : (hovering ? 1.05 : 1.0))
-                        .shadow(color: Paper.vermilion.opacity(hovering ? 0.45 : 0.28), radius: hovering ? 6 : 3, y: 1)
-                }
-                Text("截屏")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary.opacity(hovering ? 0.9 : 0.55))
-            }
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(.spring(response: 0.2, dampingFraction: 0.65), value: hovering)
-        .animation(.spring(response: 0.16, dampingFraction: 0.6), value: pressed)
-        .help("快门截图：自动收起暗盒并呼出系统十字框选截屏，松手即入盒并同步")
-    }
-}
-
-/// Compact vermilion shutter circle with crisp outer camera ring shown in the top bar once cards fill the tray.
-struct CompactShutterButton: View {
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                Circle()
-                    .strokeBorder(Color.primary.opacity(hovering ? 0.68 : 0.42), lineWidth: 1.5)
-                    .background(Circle().fill(Color.primary.opacity(hovering ? 0.08 : 0.02)))
-                    .frame(width: 19, height: 19)
-                Circle()
-                    .fill(Paper.vermilion)
-                    .frame(width: 11, height: 11)
-                    .scaleEffect(hovering ? 1.1 : 1.0)
-                    .shadow(color: Paper.vermilion.opacity(hovering ? 0.45 : 0.2), radius: 2.5)
-            }
-            .frame(width: 22, height: 22)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.14), value: hovering)
-        .help("快门截图：自动收起暗盒并呼出系统框选截屏，松手即入盒并同步")
     }
 }
 

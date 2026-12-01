@@ -2859,53 +2859,6 @@ struct SyncTab: View {
     }
 }
 
-/// A crisp role-picker card for initial Sync setup.
-struct SetupCard<Action: View>: View {
-    let symbol: String
-    let title: String
-    var badge: String? = nil
-    let detail: String
-    var highlighted: Bool = false
-    @ViewBuilder var action: () -> Action
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center) {
-                Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(highlighted ? Paper.accent : Color.secondary)
-                Spacer(minLength: 4)
-                if let badge {
-                    Text(badge)
-                        .font(.system(size: 10, weight: .bold))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(Paper.accent.opacity(0.16)))
-                        .foregroundStyle(Paper.accent)
-                }
-            }
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(2)
-            Text(detail)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 6)
-            action()
-        }
-        .padding(11)
-        .frame(maxWidth: .infinity, minHeight: 162, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(highlighted ? Paper.accent.opacity(0.08) : Color.primary.opacity(0.05))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(highlighted ? Paper.accent.opacity(0.45) : Color.primary.opacity(0.12), lineWidth: 1)
-        )
-    }
-}
-
 /// Compact capsule badge for E2EE / LAN Hub / relay host / device roles.
 private struct SyncBadge: View {
     let icon: String?

@@ -53,20 +53,17 @@
 
 ---
 
-## 4. Audited Dead-Code & Bloat Cleanup Candidates (Requires User Confirmation Before Deletion)
+## 4. Dead-Code & Bloat Cleanup Log (Completed in Build 41)
 
-Per repository safety rules (no unapproved deletion of business symbols), the following candidates were verified via full-corpus static reachability scan (`Sources/` + `Tests/`) and are listed for explicit user sign-off before removal:
+With explicit user sign-off, the following verified zero-reference legacy Swift types and stale build scratch artifacts were removed in Build 41 (~253 lines of dead UI code + 5 stale `build/` scratch leftovers, 0 behavioral changes):
 
-### A. Unreferenced Swift Types (`count == 1` across entire `Sources/` + `Tests/`)
-1. `Sources/PolaClip/CardViews.swift`: `SecretBackFace` (legacy unused flip back face)
-2. `Sources/PolaClip/CardViews.swift`: `TicketNotchShape` (legacy unused shape)
-3. `Sources/PolaClip/SettingsWindow.swift`: `SetupCard` (legacy settings card wrapper)
-4. `Sources/PolaClip/TopTray.swift`: `StripFrameKey` (leftover `PreferenceKey` after Build 39 removed per-pixel SwiftUI strip frame tracking)
-5. `Sources/PolaClip/TopTray.swift`: `PolaroidShutterButton` (superseded by current tray shutter control)
-6. `Sources/PolaClip/TopTray.swift`: `CompactShutterButton` (superseded by current compact shutter control)
+### A. Removed Unreferenced Swift Types
+1. `Sources/PolaClip/CardViews.swift`: `SecretBackFace`, `TicketNotchShape`
+2. `Sources/PolaClip/SettingsWindow.swift`: `SetupCard`
+3. `Sources/PolaClip/TopTray.swift`: `StripFrameKey`, `PolaroidShutterButton`, `CompactShutterButton`
 
-### B. Stale Build Scratch Artifacts in `build/` (Non-Source)
-- `build/.build28.h70l8d`, `build/.stapled_app_1796009222`, `build/build9-candidate.cVvDmq`, `build/notary33_remote.log`, `build/notary33_remote.rc`
+### B. Cleaned Stale Build Scratch Artifacts in `build/`
+- Removed `build/.build28.h70l8d`, `build/.stapled_app_1796009222`, `build/build9-candidate.cVvDmq`, `build/notary33_remote.log`, `build/notary33_remote.rc`
 
 ### C. Release Workflow Contract (Scheme A + GitHub Releases CDN)
 - Release tags follow **`v1.0.0.<build>`** with 7-char short commit SHA in the GitHub Release title (`PolaClip v1.0.0.<build> (<sha7>)`).
