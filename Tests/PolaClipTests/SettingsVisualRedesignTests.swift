@@ -54,6 +54,10 @@ final class SettingsVisualRedesignTests: XCTestCase {
                     PlacementVisualPicker(settings: settings, onChanged: {})
                 }
                 PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                    Text("暗盒功能栏位置").font(.system(size: 13, weight: .semibold))
+                    TrayGripSideVisualPicker(settings: settings)
+                }
+                PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                     Text("顶边提示样式").font(.system(size: 13, weight: .semibold))
                     TopGlowVisualPicker(settings: settings, onChanged: {})
                 }
@@ -63,7 +67,7 @@ final class SettingsVisualRedesignTests: XCTestCase {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(SettingsCanvasPalette.canvas(.light))
         }
-        .frame(width: 780, height: 650)
+        .frame(width: 780, height: 820)
         .environment(\.colorScheme, .light)
 
         let privacyTab = PrivacyTab(settings: settings, sync: sync)
@@ -80,7 +84,7 @@ final class SettingsVisualRedesignTests: XCTestCase {
         let cases: [(AnyView, CGSize, String)] = [
             (AnyView(homeView), CGSize(width: 780, height: 650), "settings_home.png"),
             (AnyView(skillsView), CGSize(width: 780, height: 740), "settings_skills.png"),
-            (AnyView(edgeVisualCards), CGSize(width: 780, height: 650), "settings_edge.png"),
+            (AnyView(edgeVisualCards), CGSize(width: 780, height: 820), "settings_edge.png"),
             (AnyView(privacyView), CGSize(width: 780, height: 700), "settings_privacy.png"),
         ]
 

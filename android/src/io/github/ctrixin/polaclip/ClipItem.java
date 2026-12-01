@@ -47,7 +47,7 @@ public final class ClipItem {
     public boolean isImage() { return KIND_IMAGE.equals(kind); }
     public boolean isOtp() { return KIND_OTP.equals(kind); }
     public boolean isText() { return KIND_TEXT.equals(kind); }
-    public boolean isSecret() { return isText() && SecretDetector.looksSecret(text); }
+    public boolean isSecret() { return isText() && !ClipFormat.isLink(text) && SecretDetector.looksSecret(text); }
     public boolean isLink() { return isText() && ClipFormat.isLink(text); }
 
     /** Filter key of the source device: its id, or its name when the hub gave none. */

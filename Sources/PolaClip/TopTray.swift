@@ -251,6 +251,21 @@ struct TopTrayView: View {
             topBar
             Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5).padding(.horizontal, 14)
             HStack(spacing: 0) {
+                if settings.trayGripSide == .leading {
+                    CameraControlGrip(
+                        model: model,
+                        store: store,
+                        pinboard: pinboard,
+                        itemCount: items.count,
+                        limit: store.limit,
+                        cardHeight: cardSize.height,
+                        onShutter: triggerShutter
+                    )
+                    .frame(width: Self.gripWidth)
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(width: 0.75)
+                }
                 stripView
                     .frame(width: stripWidth)
                     .overlay(alignment: .bottom) {
@@ -261,19 +276,21 @@ struct TopTrayView: View {
                         }
                     }
                     .animation(.spring(response: 0.24, dampingFraction: 0.82), value: model.multiSelectedIDs.isEmpty)
-                Rectangle()
-                    .fill(Color.primary.opacity(0.08))
-                    .frame(width: 0.75)
-                CameraControlGrip(
-                    model: model,
-                    store: store,
-                    pinboard: pinboard,
-                    itemCount: items.count,
-                    limit: store.limit,
-                    cardHeight: cardSize.height,
-                    onShutter: triggerShutter
-                )
-                .frame(width: Self.gripWidth)
+                if settings.trayGripSide == .trailing {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(width: 0.75)
+                    CameraControlGrip(
+                        model: model,
+                        store: store,
+                        pinboard: pinboard,
+                        itemCount: items.count,
+                        limit: store.limit,
+                        cardHeight: cardSize.height,
+                        onShutter: triggerShutter
+                    )
+                    .frame(width: Self.gripWidth)
+                }
             }
         }
         .frame(width: size.width, height: size.height)
@@ -1423,18 +1440,22 @@ struct CameraControlGrip: View {
                         Button { model.beginNewGroup() } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "plus")
-                                    .font(.system(size: 9.5, weight: .bold))
+                                    .font(.system(size: 9.5, weight: .semibold))
                                 Text("新建")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.system(size: 10.5, weight: .medium))
                             }
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
                             .frame(height: rowHeight)
                             .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [3, 2.5]))
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(Color.primary.opacity(scheme == .dark ? 0.05 : 0.035))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.75)
+                                    )
                             )
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .help("新建常驻分组（名称 + 颜色）")
@@ -1460,7 +1481,7 @@ struct CameraControlGrip: View {
             Rectangle()
                 .fill(Color.primary.opacity(0.08))
                 .frame(height: 0.75)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 10)
 
             shutterButton
                 .frame(maxWidth: .infinity)
@@ -1468,7 +1489,14 @@ struct CameraControlGrip: View {
                 .padding(.horizontal, 6)
                 .padding(.bottom, isCompact ? 3 : 5)
         }
-        .background(Color.primary.opacity(scheme == .dark ? 0.04 : 0.025))
+        .background(Color.primary.opacity(scheme == .dark ? 0.045 : 0.028))
+        .contextMenu {
+            Button(settings.trayGripSide == .leading ? "将功能栏移到右侧（经典）" : "将功能栏移到左侧（推荐 · 近首卡）") {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    settings.trayGripSide = settings.trayGripSide == .leading ? .trailing : .leading
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -1477,36 +1505,37 @@ struct CameraControlGrip: View {
         let targeted = shelf.groupName != nil && model.shelfDropTarget == shelf.groupName
         HStack(spacing: 5) {
             Image(systemName: symbol)
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(selected ? Color.white : color)
-                .frame(width: 11)
+                .font(.system(size: 9.5, weight: selected ? .bold : .semibold))
+                .foregroundStyle(selected ? Color.white : color.opacity(0.88))
+                .frame(width: 12)
             Text(label)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 11, weight: selected ? .semibold : .medium))
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 2)
             if let count, count > 0 {
                 Text("\(count)")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .opacity(selected ? 0.9 : 0.52)
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .opacity(selected ? 0.92 : 0.50)
             }
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity)
         .frame(height: rowHeight)
-        .foregroundStyle(selected ? Color.white : Color.primary)
+        .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.78))
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(selected ? color : Color.primary.opacity(scheme == .dark ? 0.08 : 0.055))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(selected ? color : (targeted ? color.opacity(0.14) : Color.clear))
+                .shadow(color: selected ? color.opacity(scheme == .dark ? 0.30 : 0.22) : .clear, radius: 4, y: 1.5)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(targeted ? color : .clear, lineWidth: 2)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(targeted ? color : .clear, lineWidth: 1.75)
         )
         .scaleEffect(targeted ? 1.05 : 1.0)
         .animation(.spring(response: 0.24, dampingFraction: 0.65), value: targeted)
         .animation(.easeOut(duration: 0.14), value: selected)
-        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onTapGesture { model.selectShelf(shelf, store: store) }
         .onDrop(of: DrawerView.dropTypes, isTargeted: Binding(
             get: { targeted },

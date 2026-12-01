@@ -1,6 +1,144 @@
 import AppKit
 import SwiftUI
 
+/// Which side of the top tray hosts the shelf switcher + shutter control rail.
+enum TrayGripSide: String, CaseIterable, Identifiable {
+    case leading, trailing
+    static let `default`: TrayGripSide = .leading
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .leading: return "左侧（推荐 · 近首卡）"
+        case .trailing: return "右侧（经典）"
+        }
+    }
+}
+
+/// Visual 2-card selector for the top tray's shelf + shutter rail position (左侧 vs 右侧).
+struct TrayGripSideVisualPicker: View {
+    @ObservedObject var settings: PolaSettings
+
+    var body: some View {
+        HStack(spacing: 10) {
+            PolaVisualChoiceCard(
+                title: "功能栏在左侧（推荐）",
+                subtitle: "紧贴第 1 张卡片，切分组即点即用",
+                selected: settings.trayGripSide == .leading,
+                action: {
+                    withAnimation(.easeInOut(duration: 0.16)) { settings.trayGripSide = .leading }
+                }
+            ) {
+                TrayGripMiniPreview(side: .leading)
+            }
+
+            PolaVisualChoiceCard(
+                title: "功能栏在右侧（经典）",
+                subtitle: "保留拍立得右手快门握持习惯",
+                selected: settings.trayGripSide == .trailing,
+                action: {
+                    withAnimation(.easeInOut(duration: 0.16)) { settings.trayGripSide = .trailing }
+                }
+            ) {
+                TrayGripMiniPreview(side: .trailing)
+            }
+        }
+    }
+}
+
+private struct TrayGripMiniPreview: View {
+    @Environment(\.colorScheme) private var scheme
+    let side: TrayGripSide
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if side == .leading {
+                railPreview
+                Rectangle().fill(SettingsCanvasPalette.hairline(scheme)).frame(width: 0.75)
+            }
+            cardsPreview
+            if side == .trailing {
+                Rectangle().fill(SettingsCanvasPalette.hairline(scheme)).frame(width: 0.75)
+                railPreview
+            }
+        }
+        .frame(height: 58)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(scheme == .dark ? Color.white.opacity(0.06) : Color(red: 0.945, green: 0.948, blue: 0.958))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.7)
+        )
+    }
+
+    private var railPreview: some View {
+        VStack(spacing: 3) {
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .fill(Paper.vermilion)
+                .frame(height: 8)
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .fill(Color.primary.opacity(0.10))
+                .frame(height: 6)
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .fill(Color.primary.opacity(0.10))
+                .frame(height: 6)
+            Spacer(minLength: 2)
+            Circle()
+                .fill(Paper.vermilion)
+                .frame(width: 11, height: 11)
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.85), lineWidth: 1.5))
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 6)
+        .frame(width: 44)
+        .background(Color.primary.opacity(scheme == .dark ? 0.06 : 0.035))
+    }
+
+    private var cardsPreview: some View {
+        HStack(spacing: 5) {
+            miniPolaroid(isFirst: true)
+            miniPolaroid(isFirst: false)
+            miniPolaroid(isFirst: false)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func miniPolaroid(isFirst: Bool) -> some View {
+        VStack(spacing: 3) {
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                .fill(isFirst ? Paper.vermilion.opacity(0.22) : Color.primary.opacity(0.09))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 2) {
+                RoundedRectangle(cornerRadius: 1).fill(Color.primary.opacity(0.18)).frame(width: 9, height: 2.5)
+                Spacer(minLength: 0)
+                if isFirst {
+                    Text("⌘1")
+                        .font(.system(size: 6, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Paper.vermilion)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+        }
+        .padding(3.5)
+        .frame(width: 34, height: 42)
+        .background(
+            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                .fill(scheme == .dark ? Color(red: 0.16, green: 0.16, blue: 0.18) : Color.white)
+                .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                .strokeBorder(isFirst ? Paper.vermilion.opacity(0.55) : SettingsCanvasPalette.hairline(scheme), lineWidth: 0.75)
+        )
+    }
+}
+
 // MARK: - Chatterfly-inspired Floating Island Palette (Light & Dark Adaptive)
 
 enum SettingsCanvasPalette {

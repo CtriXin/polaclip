@@ -231,7 +231,17 @@ final class ClipboardWatcher {
             }
         }
         // Plain text (skipping pure object-replacement characters `\u{FFFC}` emitted by rich-text image copies).
-        let rawString = pb.string(forType: .string)
+        // Fall back to `.URL` (`public.url`) when browsers/apps copy a link without populating `.string`.
+        let rawString: String? = {
+            if let s = pb.string(forType: .string) {
+                let cleaned = s.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty { return s }
+            }
+            if let u = pb.string(forType: .URL)?.trimmingCharacters(in: .whitespacesAndNewlines), !u.isEmpty {
+                return u
+            }
+            return nil
+        }()
         let cleanedPlain = rawString?
             .replacingOccurrences(of: "\u{FFFC}", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

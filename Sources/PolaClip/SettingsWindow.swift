@@ -1319,6 +1319,19 @@ struct EdgeTriggerTab: View {
                 if settings.placement == .top {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
+                            Text("暗盒功能栏位置")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Spacer()
+                            Text("分组切换与截屏快门所在的侧边")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        TrayGripSideVisualPicker(settings: settings)
+                    }
+                    .padding(.vertical, 4)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
                             Text("顶边提示样式")
                                 .font(.system(size: 12.5, weight: .semibold))
                             Spacer()

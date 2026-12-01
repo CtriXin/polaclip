@@ -130,6 +130,7 @@ final class PolaSettings: ObservableObject {
         static let livePreview = "settings.livePreview"
         static let trayWidthRatio = "tray.widthRatio"
         static let cardSize = "tray.cardSize"
+        static let trayGripSide = "tray.gripSide"
         static let center = "edge.verticalCenter"
         static let length = "edge.handleLength"
         static let hitWidth = "edge.hitWidth"
@@ -242,6 +243,8 @@ final class PolaSettings: ObservableObject {
     @Published var trayWidthRatio: Double { didSet { d.set(trayWidthRatio, forKey: K.trayWidthRatio) } }
     /// 卡片尺寸: 小 / 中 / 大 prints in the top tray.
     @Published var cardSize: CardSizePreset { didSet { d.set(cardSize.rawValue, forKey: K.cardSize) } }
+    /// 暗盒功能栏位置: 左侧（默认 · 贴近首卡 & 呼应设置左侧栏）或右侧（经典）。
+    @Published var trayGripSide: TrayGripSide { didSet { d.set(trayGripSide.rawValue, forKey: K.trayGripSide) } }
     @Published var side: EdgeSideSetting { didSet { d.set(side.rawValue, forKey: K.side) } }
     @Published var verticalCenter: Double { didSet { d.set(verticalCenter, forKey: K.center) } }
     @Published var handleLength: Double { didSet { d.set(handleLength, forKey: K.length) } }
@@ -501,6 +504,7 @@ final class PolaSettings: ObservableObject {
         livePreview = bool(K.livePreview, true)
         trayWidthRatio = double(K.trayWidthRatio, TrayLayout.defaultWidthRatio, TrayLayout.widthRatioRange)
         cardSize = CardSizePreset(rawValue: d.string(forKey: K.cardSize) ?? "") ?? .default
+        trayGripSide = TrayGripSide(rawValue: d.string(forKey: K.trayGripSide) ?? "") ?? .default
         verticalCenter = double(K.center, 0.5, EdgeHandleConfig.verticalCenterRange)
         handleLength = double(K.length, 0.5, EdgeHandleConfig.handleLengthRange)
         hitWidth = double(K.hitWidth, 16, EdgeHandleConfig.hitWidthRange)

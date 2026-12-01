@@ -655,8 +655,10 @@ public final class SyncEngine {
         return true;
     }
 
-    /** True when {@code text} looks like a password / key and the user has not opted into syncing secrets. */
+    /** True when {@code text} looks like a password / key and the user has not opted into syncing secrets.
+     *  Pure HTTP/HTTPS links are exempt to match macOS {@code ClipStore.classify} (never silently drop URLs). */
     public static boolean isSecretBlocked(Context ctx, String text) {
+        if (ClipFormat.isLink(text)) return false;
         return SecretDetector.looksSecret(text) && !SyncPrefs.isSyncSecrets(ctx.getApplicationContext());
     }
 
