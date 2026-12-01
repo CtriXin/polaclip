@@ -252,6 +252,9 @@ public final class V3Sync {
     private final Map<String, long[]> probeCache = new HashMap<>();       // id -> {ok, untilMs}, url in probeUrl
     private final Map<String, String> probeUrl = new HashMap<>();
     private final Map<String, List<Long>> freshnessFailures = new HashMap<>();
+    private volatile String clockSkewSenderId;
+    private volatile String catchUpBoot;
+    private volatile long catchUpSeq = -1L;
     private final Map<String, Long> lastQuotaNotice = new HashMap<>();
     private volatile String lastSentSha;
 
@@ -531,7 +534,8 @@ public final class V3Sync {
                         if (st != null) try { clock.update(Long.parseLong(st.trim()), System.currentTimeMillis(), System.currentTimeMillis()); } catch (NumberFormatException ignored) {}
                         authFailures++;
                         if (authFailures <= 1) continue;
-                        clockSkewNotice = "本机时间与同步服务器相差约 " + Math.abs(clock.offset()) / 60 + " 分钟，同步已暂停；请开启自动对时";
+                        clockSkewSenderId = null;
+                        clockSkewNotice = "本机时间与同步服务器相差约 " + Math.max(1, Math.abs(clock.offset()) / 60) + " 分钟，同步已暂停；请开启自动对时";
                     }
                     if (code == 401) {
                         authFailures++;
@@ -595,7 +599,15 @@ public final class V3Sync {
         switch (type) {
             case "ready": {
                 Long st = o == null ? null : V3Crypto.jlong(o.get("server_ts"));
-                if (st != null) { long now = System.currentTimeMillis(); clock.update(st, now, now); }
+                if (st != null) {
+                    long now = System.currentTimeMillis();
+                    clock.update(st, now, now);
+                    if (Math.abs(clock.offset()) <= 300 && clockSkewSenderId == null && clockSkewNotice != null) {
+                        clockSkewNotice = null;
+                        changed();
+                    }
+                }
+                setCatchUpCursor(o == null ? null : (o.get("latest_id") instanceof String ? (String) o.get("latest_id") : null));
                 updateDevices(g, o, viaRelay);
                 Long e = o == null ? null : V3Crypto.jlong(o.get("epoch")), rev = o == null ? null : V3Crypto.jlong(o.get("roster_rev"));
                 // §4.6-2: mailbox first, before any clip / history of this stream.
@@ -610,8 +622,10 @@ public final class V3Sync {
                 return true;
             }
             case "clip": {
-                if (o != null && o.get("id") instanceof String) lastStreamId = (String) o.get("id");
-                receiveWithCatchUp(V3Crypto.utf8(data), viaRelay ? ROUTE_RELAY : "lan_hub");
+                String clipId = (o != null && o.get("id") instanceof String) ? (String) o.get("id") : null;
+                if (clipId != null) lastStreamId = clipId;
+                boolean isCatchUp = consumeCatchUpCheck(clipId);
+                receiveWithCatchUp(V3Crypto.utf8(data), viaRelay ? ROUTE_RELAY : "lan_hub", isCatchUp);
                 return group != null;
             }
             case "devices": {
@@ -790,7 +804,42 @@ public final class V3Sync {
 
     // ------------------------------------------------------------------ receive (§4.6)
 
-    private void receiveWithCatchUp(byte[] body, String via) {
+    private void setCatchUpCursor(String latestId) {
+        if (latestId == null) { catchUpBoot = null; catchUpSeq = -1L; return; }
+        int colon = latestId.indexOf(':');
+        if (colon <= 0 || colon == latestId.length() - 1) { catchUpBoot = null; catchUpSeq = -1L; return; }
+        try {
+            long seq = Long.parseLong(latestId.substring(colon + 1));
+            if (seq >= 0) {
+                catchUpBoot = latestId.substring(0, colon);
+                catchUpSeq = seq;
+                return;
+            }
+        } catch (NumberFormatException ignored) {}
+        catchUpBoot = null;
+        catchUpSeq = -1L;
+    }
+
+    private boolean consumeCatchUpCheck(String clipId) {
+        String boot = catchUpBoot;
+        long maxSeq = catchUpSeq;
+        if (boot == null || maxSeq < 0 || clipId == null) return false;
+        int colon = clipId.indexOf(':');
+        if (colon <= 0 || colon == clipId.length() - 1) return false;
+        String b = clipId.substring(0, colon);
+        long seq;
+        try { seq = Long.parseLong(clipId.substring(colon + 1)); } catch (NumberFormatException ex) { return false; }
+        if (!boot.equals(b)) { catchUpBoot = null; catchUpSeq = -1L; return false; }
+        if (seq <= maxSeq) {
+            if (seq == maxSeq) { catchUpBoot = null; catchUpSeq = -1L; }
+            return true;
+        }
+        catchUpBoot = null;
+        catchUpSeq = -1L;
+        return false;
+    }
+
+    private void receiveWithCatchUp(byte[] body, String via, boolean isCatchUp) {
         Group g = group;
         V3Crypto.Envelope e = V3Crypto.Envelope.parse(body);
         if (g == null || e == null || !e.roomId.equals(g.roomId)) return;
@@ -801,11 +850,15 @@ public final class V3Sync {
                 fetchMailbox(null);
             }
         }
-        receive(body, via);
+        receive(body, via, isCatchUp);
     }
 
     /** §4.6 receiver rules. Returns true when the clip was delivered to the host. */
     public boolean receive(byte[] body, String via) {
+        return receive(body, via, false);
+    }
+
+    public boolean receive(byte[] body, String via, boolean isCatchUp) {
         Group g = group;
         V3Crypto.Envelope e = V3Crypto.Envelope.parse(body);
         if (g == null || e == null || !e.roomId.equals(g.roomId)) return false;
@@ -819,13 +872,25 @@ public final class V3Sync {
         } catch (V3Crypto.V3Exception ex) {
             return false;                                                         // silent drop (counted only)
         }
-        long now = clock.now();
-        if (Math.abs(e.ts - now) > 300) { noteFreshnessFailure(e.senderDeviceId, e.ts - now); return false; }
         V3Crypto.Inner in;
         try {
             in = V3Crypto.parseInner(inner, e.metaKind, e.ephemeral);
         } catch (V3Crypto.V3Exception ex) {
             return false;                                                         // silent drop (counted only)
+        }
+        long now = clock.now();
+        long skew = e.ts - now;
+        boolean isPastHistoryCatchUp = isCatchUp && !e.ephemeral && ("text".equals(in.kind) || "image".equals(in.kind));
+        if (skew > 300) { noteFreshnessFailure(e.senderDeviceId, skew); return false; }
+        if (skew < -300) {
+            if (isPastHistoryCatchUp) {
+                if (skew < -86_400L) return false;
+            } else {
+                noteFreshnessFailure(e.senderDeviceId, skew);
+                return false;
+            }
+        } else {
+            clearFreshnessFailure(e.senderDeviceId);
         }
         if (!replay.accept(e.senderDeviceId, e.instanceId, e.seq)) return false;  // §4.6-4
         if ("leave".equals(in.kind)) return receiveLeave(g, e, in.raw);
@@ -895,8 +960,18 @@ public final class V3Sync {
         if (list.size() >= 2) {
             Group g = group;
             String name = g == null ? null : g.nameOf(sender);
+            clockSkewSenderId = sender;
             clockSkewNotice = "“" + (name == null ? "设备" : name) + "”的时间与本机相差约 " + Math.max(1, Math.abs(skew) / 60)
                     + " 分钟，部分内容未同步；请开启两台设备的自动对时";
+            changed();
+        }
+    }
+
+    private void clearFreshnessFailure(String sender) {
+        synchronized (freshnessFailures) { freshnessFailures.remove(sender); }
+        if (clockSkewNotice != null && sender.equals(clockSkewSenderId)) {
+            clockSkewNotice = null;
+            clockSkewSenderId = null;
             changed();
         }
     }

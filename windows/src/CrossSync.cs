@@ -105,12 +105,15 @@ namespace PolaClip
         LocalWindowsHub hub;
         HttpWebRequest streamReq;
         string lastStreamId;
+        string catchUpBoot;
+        long catchUpSeq = -1;
         bool reconnectImmediately;
         int authFailures;
         List<LocalWindowsHub.DeviceView> relayDevices = new List<LocalWindowsHub.DeviceView>();
         List<LocalWindowsHub.DeviceView> hubDevices = new List<LocalWindowsHub.DeviceView>();
         readonly Dictionary<string, ProbeEntry> probeCache = new Dictionary<string, ProbeEntry>();
         readonly Dictionary<string, List<DateTime>> freshnessFailures = new Dictionary<string, List<DateTime>>();
+        string clockSkewSenderId;
         readonly Dictionary<string, DateTime> lastQuotaNotice = new Dictionary<string, DateTime>();
         /// Relay pair requests parked until the owner's SAS decision: session → req_id.
         readonly Dictionary<string, string> relayWaits = new Dictionary<string, string>();
@@ -718,7 +721,8 @@ namespace PolaClip
                                 clock.Update(st, DateTime.UtcNow, DateTime.UtcNow);
                                 authFailures++;
                                 if (authFailures <= 1) continue;
-                                ClockSkewNotice = "本机时间与同步服务器相差约 " + Math.Abs(clock.Offset) / 60 + " 分钟，同步已暂停；请开启自动对时";
+                                clockSkewSenderId = null;
+                                ClockSkewNotice = "本机时间与同步服务器相差约 " + Math.Max(1, Math.Abs(clock.Offset) / 60) + " 分钟，同步已暂停；请开启自动对时";
                             }
                             if (code == 401)
                             {
@@ -785,7 +789,21 @@ namespace PolaClip
                 case "ready":
                     {
                         long? ts = V3.Int(V3.Get(o, "server_ts"));
-                        if (ts != null) clock.Update(ts.Value, DateTime.UtcNow, DateTime.UtcNow);
+                        if (ts != null)
+                        {
+                            clock.Update(ts.Value, DateTime.UtcNow, DateTime.UtcNow);
+                            bool clearedServerSkew = false;
+                            lock (gate)
+                            {
+                                if (Math.Abs(clock.Offset) <= 300 && clockSkewSenderId == null && ClockSkewNotice != null)
+                                {
+                                    ClockSkewNotice = null;
+                                    clearedServerSkew = true;
+                                }
+                            }
+                            if (clearedServerSkew) Notify();
+                        }
+                        SetCatchUpCursor(V3.StrOf(o, "latest_id"));
                         pinSync.ScheduleHeartbeat();                    // §18.12 T2
                         pinSync.ScheduleDigest(2 + rng.Next(0, 4));     // §18.12 T1
                         UpdateDevices(V3.Get(o, "devices"), viaRelay);
@@ -810,10 +828,11 @@ namespace PolaClip
                     {
                         string id = V3.StrOf(o, "id");
                         if (id != null) lock (gate) lastStreamId = id;
+                        bool isCatchUp = ConsumeCatchUpCheck(id);
                         byte[] body = V3.Utf8(ev.Data);
                         var e = V3.ParseEnvelope(body);
                         if (e != null && e.KeyEpoch > g.Epoch) FetchMailbox(ep);
-                        Receive(body, viaRelay ? SyncTransportMode.CloudRelay : SyncTransportMode.LocalHost);
+                        Receive(body, viaRelay ? SyncTransportMode.CloudRelay : SyncTransportMode.LocalHost, isCatchUp);
                         break;
                     }
                 case "devices":
@@ -1033,7 +1052,55 @@ namespace PolaClip
 
         // ------------------------------------------------------------------ receive (§4.6)
 
-        public void Receive(byte[] body, SyncTransportMode via)
+        void SetCatchUpCursor(string latestId)
+        {
+            lock (gate)
+            {
+                catchUpBoot = null;
+                catchUpSeq = -1;
+                if (string.IsNullOrEmpty(latestId)) return;
+                int colon = latestId.IndexOf(':');
+                if (colon <= 0 || colon == latestId.Length - 1) return;
+                long seq;
+                if (long.TryParse(latestId.Substring(colon + 1), out seq) && seq >= 0)
+                {
+                    catchUpBoot = latestId.Substring(0, colon);
+                    catchUpSeq = seq;
+                }
+            }
+        }
+
+        bool ConsumeCatchUpCheck(string clipId)
+        {
+            if (string.IsNullOrEmpty(clipId)) return false;
+            int colon = clipId.IndexOf(':');
+            if (colon <= 0 || colon == clipId.Length - 1) return false;
+            long seq;
+            if (!long.TryParse(clipId.Substring(colon + 1), out seq) || seq < 0) return false;
+            string boot = clipId.Substring(0, colon);
+            lock (gate)
+            {
+                if (catchUpBoot == null || catchUpSeq < 0) return false;
+                if (!string.Equals(catchUpBoot, boot, StringComparison.Ordinal))
+                {
+                    catchUpBoot = null;
+                    catchUpSeq = -1;
+                    return false;
+                }
+                if (seq <= catchUpSeq)
+                {
+                    if (seq == catchUpSeq) { catchUpBoot = null; catchUpSeq = -1; }
+                    return true;
+                }
+                catchUpBoot = null;
+                catchUpSeq = -1;
+                return false;
+            }
+        }
+
+        public void Receive(byte[] body, SyncTransportMode via) { Receive(body, via, false); }
+
+        public void Receive(byte[] body, SyncTransportMode via, bool isCatchUp)
         {
             var g = Group;
             if (g == null) return;
@@ -1055,7 +1122,28 @@ namespace PolaClip
             // §4.6-5 freshness & clock-skew notice run only AFTER AES-GCM
             // authentication: an unauthenticated envelope must never record a
             // freshness failure or trigger the skew notice (Fable #7).
-            if (live && Math.Abs(e.Ts - now) > 300) { NoteFreshnessFailure(e.SenderDeviceId, e.Ts - now); return; }
+            if (live)
+            {
+                long skew = e.Ts - now;
+                bool isPastHistoryCatchUp = isCatchUp && !e.Ephemeral && (h.Kind == "text" || h.Kind == "image");
+                if (skew > 300) { NoteFreshnessFailure(e.SenderDeviceId, skew); return; }
+                if (skew < -300)
+                {
+                    if (isPastHistoryCatchUp)
+                    {
+                        if (skew < -86400L) return;
+                    }
+                    else
+                    {
+                        NoteFreshnessFailure(e.SenderDeviceId, skew);
+                        return;
+                    }
+                }
+                else
+                {
+                    ClearFreshnessFailure(e.SenderDeviceId);
+                }
+            }
             if (!replay.Accept(e.SenderDeviceId, e.InstanceId, e.Seq)) return;   // §4.6-4 (LAN + relay double delivery)
             if (BlockedDeviceIds().Contains(e.SenderDeviceId)) return;
             if (h.Kind == "leave")
@@ -1157,10 +1245,30 @@ namespace PolaClip
             {
                 var g = Group;
                 string name = (g == null ? null : g.NameOf(sender)) ?? "设备";
-                ClockSkewNotice = "“" + name + "”的时间与本机相差约 " + Math.Max(1, Math.Abs(skew) / 60) + " 分钟，部分内容未同步；请开启两台设备的自动对时";
+                lock (gate)
+                {
+                    clockSkewSenderId = sender;
+                    ClockSkewNotice = "“" + name + "”的时间与本机相差约 " + Math.Max(1, Math.Abs(skew) / 60) + " 分钟，部分内容未同步；请开启两台设备的自动对时";
+                }
                 Toast(ClockSkewNotice);
                 Notify();
             }
+        }
+
+        void ClearFreshnessFailure(string sender)
+        {
+            bool cleared = false;
+            lock (gate)
+            {
+                freshnessFailures.Remove(sender);
+                if (ClockSkewNotice != null && string.Equals(clockSkewSenderId, sender, StringComparison.Ordinal))
+                {
+                    ClockSkewNotice = null;
+                    clockSkewSenderId = null;
+                    cleared = true;
+                }
+            }
+            if (cleared) Notify();
         }
 
         // ------------------------------------------------------------------ send (§4, §4.7, §9.4)

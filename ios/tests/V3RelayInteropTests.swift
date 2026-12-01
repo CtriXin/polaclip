@@ -178,12 +178,18 @@ final class V3RelayInteropTests {
         s.check(phoneOTPs.first?.0 == "482916" && phoneOTPs.first?.1 == 60 && phoneOTPs.first?.2 == true, "OTP: ephemeral, ttl 60, inner kind otp")
         _ = try await owner.send(kind: "text", raw: Data("从主机发来".utf8))
         try await until("iOS got owner text") { phoneTexts == ["从主机发来"] }
+        s.check(phone.clockSkewNotice == nil, "fresh live clip from owner clears clockSkewNotice")
         _ = try await owner.send(kind: "text", raw: Data("从主机发来".utf8), target: phone.group!.deviceID)
         _ = try await owner.send(kind: "image", mime: "image/png", raw: png, target: phone.group!.deviceID)
         try await until("iOS got owner image") { phoneImages.count == 1 }
         try await Task.sleep(nanoseconds: 400_000_000)
         s.eq(phoneTexts.count, 1, "same content twice is ingested once (§4.4)")
         s.check(phoneImages.first == png, "image bytes round-trip (binary inner framing)")
+        let catchUp = try owner.envelope(kind: "text", raw: Data("catch-up 7m ago".utf8),
+                                         timestamp: Int64(Date().timeIntervalSince1970) - 420)
+        phone.receive(catchUp.marshal(), via: .relay, isCatchUp: true)
+        s.check(phoneTexts.contains("catch-up 7m ago") && phone.clockSkewNotice == nil,
+                "past catch-up clip (>5 min old) is delivered without tripping clockSkewNotice")
 
         // 3) CrossDesk LAN fast path: encrypted lan_hint → 250 ms hello → direct E2EE delivery
         if lanIP != nil, !owner.lanURL.isEmpty {

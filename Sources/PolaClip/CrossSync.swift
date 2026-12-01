@@ -187,11 +187,13 @@ final class CrossSync: ObservableObject {
     private var seq: UInt64 = 0
     private var lastSentSHA: String?
     private var lastStreamID: String?
+    private var catchUpCursor: (boot: String, seq: Int64)?
     private var reconnectImmediately = false
     private var relayDevices: [LocalSyncHub.DeviceView] = []
     private var hubDevices: [LocalSyncHub.DeviceView] = []
     private var probeCache: [String: (url: String, ok: Bool, until: Date)] = [:]
     private var freshnessFailures: [String: [Date]] = [:]
+    private var clockSkewSenderID: String?
     private var authFailures = 0
     /// Relay pair requests waiting for the owner's decision: session → req_id.
     private var relayWaits: [String: String] = [:]
@@ -613,7 +615,8 @@ final class CrossSync: ObservableObject {
                         clock.update(serverTs: st, sent: Date(), received: Date())
                         authFailures += 1
                         if authFailures <= 1 { continue }
-                        clockSkewNotice = "本机时间与同步服务器相差约 \(abs(clock.offset) / 60) 分钟，同步已暂停；请开启自动对时"
+                        clockSkewSenderID = nil
+                        clockSkewNotice = "本机时间与同步服务器相差约 \(max(1, abs(clock.offset) / 60)) 分钟，同步已暂停；请开启自动对时"
                     }
                     if code == 401 {
                         authFailures += 1
@@ -659,7 +662,13 @@ final class CrossSync: ObservableObject {
         let o = V3.parseObject(ev.data)
         switch ev.type {
         case "ready":
-            if let ts = V3.int(o?["server_ts"]) { clock.update(serverTs: ts, sent: Date(), received: Date()) }
+            if let ts = V3.int(o?["server_ts"]) {
+                clock.update(serverTs: ts, sent: Date(), received: Date())
+                if abs(clock.offset) <= 300 && clockSkewSenderID == nil && clockSkewNotice != nil {
+                    clockSkewNotice = nil
+                }
+            }
+            catchUpCursor = Self.parseStreamID(o?["latest_id"] as? String)
             updateDevices(o?["devices"], viaRelay: viaRelay)
             let ep2 = V3.int(o?["epoch"]) ?? Int64(g.epoch), rev = V3.int(o?["roster_rev"]) ?? Int64(g.rosterRev)
             // §4.6-2: mailbox before any clip / history. The owner also
@@ -671,8 +680,10 @@ final class CrossSync: ObservableObject {
             }
             sendPinDigest()
         case "clip":
-            if let id = o?["id"] as? String { lastStreamID = id }
-            await receiveAsync(ev.data, via: viaRelay ? .e2eeRelay : .lanHub)
+            let clipID = o?["id"] as? String
+            if let id = clipID { lastStreamID = id }
+            let isCatchUp = consumeCatchUpCheck(streamID: clipID)
+            await receiveAsync(ev.data, via: viaRelay ? .e2eeRelay : .lanHub, isCatchUp: isCatchUp)
             if g.isOwner, viaRelay, let e = V3.parseEnvelope(ev.data) { hub?.publish(envelope: e, from: e.senderDeviceID) }
         case "devices":
             updateDevices(o?["devices"], viaRelay: viaRelay)
@@ -856,15 +867,37 @@ final class CrossSync: ObservableObject {
 
     // MARK: Receive (§4.6)
 
-    private func receiveAsync(_ body: Data, via: SyncRoute) async {
+    static func parseStreamID(_ id: String?) -> (boot: String, seq: Int64)? {
+        guard let id, let colon = id.firstIndex(of: ":") else { return nil }
+        let boot = String(id[..<colon])
+        let seqStr = String(id[id.index(after: colon)...])
+        guard !boot.isEmpty, let seq = Int64(seqStr), seq >= 0 else { return nil }
+        return (boot, seq)
+    }
+
+    private func consumeCatchUpCheck(streamID: String?) -> Bool {
+        guard let cursor = catchUpCursor, let parsed = Self.parseStreamID(streamID) else { return false }
+        guard parsed.boot == cursor.boot else {
+            catchUpCursor = nil
+            return false
+        }
+        if parsed.seq <= cursor.seq {
+            if parsed.seq == cursor.seq { catchUpCursor = nil }
+            return true
+        }
+        catchUpCursor = nil
+        return false
+    }
+
+    private func receiveAsync(_ body: Data, via: SyncRoute, isCatchUp: Bool = false) async {
         guard let g = group, let e = V3.parseEnvelope(body), e.roomID == g.roomID else { return }
         if e.keyEpoch > g.epoch && !g.isOwner {
             await fetchMailbox()
         }
-        receive(body, via: via)
+        receive(body, via: via, isCatchUp: isCatchUp)
     }
 
-    func receive(_ body: Data, via: SyncRoute) {
+    func receive(_ body: Data, via: SyncRoute, isCatchUp: Bool = false) {
         guard let g = group, let keys = try? g.groupKeys(), let e = V3.parseEnvelope(body), e.roomID == g.roomID else { return }
         guard e.keyEpoch == g.epoch else { return }                                     // only the current epoch (S3)
         guard e.senderDeviceID != g.deviceID else { return }                            // §4.6-6
@@ -876,9 +909,25 @@ final class CrossSync: ObservableObject {
         // §4.6-5 freshness runs only after AES-GCM verification (audit #7):
         // an unauthenticated envelope must never trip the clock-skew notice.
         let now = clock.now()
-        if abs(e.ts - now) > 300 {
-            noteFreshnessFailure(sender: e.senderDeviceID, skew: e.ts - now)
+        let (diff, overflow) = e.ts.subtractingReportingOverflow(now)
+        let skew: Int64 = overflow ? (e.ts > now ? Int64.max : Int64.min) : diff
+        let isPastHistoryCatchUp = isCatchUp && !e.ephemeral && (h.kind == "text" || h.kind == "image")
+        if skew > 300 {
+            noteFreshnessFailure(sender: e.senderDeviceID, skew: skew)
             return
+        }
+        if skew < -300 {
+            if isPastHistoryCatchUp {
+                // Offline SSE catch-up replays past history (>5 min old when asleep/offline).
+                // Accept up to 24h old (still guarded by AES-GCM + replay seq + dedup) and
+                // silently skip older history without falsely blaming sender clock skew.
+                if skew < -86_400 { return }
+            } else {
+                noteFreshnessFailure(sender: e.senderDeviceID, skew: skew)
+                return
+            }
+        } else {
+            clearFreshnessFailure(for: e.senderDeviceID)
         }
         guard replay.accept(sender: e.senderDeviceID, instance: e.instanceID, seq: e.seq) else { return }  // §4.6-4
         if h.kind == "leave" {
@@ -925,7 +974,16 @@ final class CrossSync: ObservableObject {
         logDiag("freshness failure from \(sender.prefix(6)) skew=\(skew)s")
         if list.count >= 2 {
             let name = group?.name(of: sender) ?? "设备"
-            clockSkewNotice = "“\(name)”的时间与本机相差约 \(max(1, abs(skew) / 60)) 分钟，部分内容未同步；请开启两台设备的自动对时"
+            clockSkewSenderID = sender
+            clockSkewNotice = "“\(name)”的时间与本机相差约 \(max(1, skew.magnitude / 60)) 分钟，部分内容未同步；请开启两台设备的自动对时"
+        }
+    }
+
+    private func clearFreshnessFailure(for sender: String) {
+        freshnessFailures.removeValue(forKey: sender)
+        if clockSkewNotice != nil && clockSkewSenderID == sender {
+            clockSkewNotice = nil
+            clockSkewSenderID = nil
         }
     }
 
