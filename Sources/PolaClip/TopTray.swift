@@ -1523,18 +1523,27 @@ struct CameraControlGrip: View {
         .frame(maxWidth: .infinity)
         .frame(height: rowHeight)
         .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.78))
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(selected ? color : (targeted ? color.opacity(0.14) : Color.clear))
-                .shadow(color: selected ? color.opacity(scheme == .dark ? 0.30 : 0.22) : .clear, radius: 4, y: 1.5)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(targeted ? color : .clear, lineWidth: 1.75)
-        )
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(color)
+                    .shadow(color: color.opacity(scheme == .dark ? 0.30 : 0.22), radius: 4, y: 1.5)
+            } else if targeted {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(color.opacity(0.14))
+            }
+        }
+        .overlay {
+            if targeted {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(color, lineWidth: 1.75)
+            }
+        }
         .scaleEffect(targeted ? 1.05 : 1.0)
         .animation(.spring(response: 0.24, dampingFraction: 0.65), value: targeted)
-        .animation(.easeOut(duration: 0.14), value: selected)
+        .transaction { tx in
+            if !targeted { tx.animation = nil }
+        }
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onTapGesture { model.selectShelf(shelf, store: store) }
         .onDrop(of: DrawerView.dropTypes, isTargeted: Binding(

@@ -413,7 +413,7 @@ struct PolaVisualChoiceCard<Preview: View>: View {
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(selected ? SettingsCanvasPalette.island(scheme) : SettingsCanvasPalette.subtleSurface(scheme))
-                    .shadow(color: selected ? SettingsCanvasPalette.cardShadow(scheme) : .clear, radius: 8, y: 2)
+                    .shadow(color: SettingsCanvasPalette.cardShadow(scheme).opacity(selected ? 1 : 0), radius: 8, y: 2)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)

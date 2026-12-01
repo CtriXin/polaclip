@@ -394,7 +394,7 @@ struct SettingsView: View {
         let hasNew = settings.hasUnreadUpdateBadges(for: tab)
         return Button {
             searchQuery = ""
-            withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = tab }
+            tabState.selected = tab
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: tab.symbol)
@@ -414,14 +414,17 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(active ? SettingsCanvasPalette.island(scheme) : Color.clear)
-                    .shadow(color: active ? SettingsCanvasPalette.cardShadow(scheme) : .clear, radius: 3, y: 1)
-            )
+            .background {
+                if active {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(SettingsCanvasPalette.island(scheme))
+                        .shadow(color: SettingsCanvasPalette.cardShadow(scheme), radius: 3, y: 1)
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
+        .transaction { $0.animation = nil }
     }
 
     private func modeFooterPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -430,15 +433,18 @@ struct SettingsView: View {
                 .font(.system(size: 11, weight: active ? .semibold : .medium))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(active ? SettingsCanvasPalette.island(scheme) : Color.clear)
-                        .shadow(color: active ? Color.black.opacity(0.07) : .clear, radius: 1.5, y: 0.5)
-                )
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(SettingsCanvasPalette.island(scheme))
+                            .shadow(color: Color.black.opacity(0.07), radius: 1.5, y: 0.5)
+                    }
+                }
                 .foregroundStyle(active ? SettingsCanvasPalette.ink(scheme) : SettingsCanvasPalette.muted(scheme))
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
+        .transaction { $0.animation = nil }
     }
 
     private var contentPane: some View {
@@ -455,7 +461,7 @@ struct SettingsView: View {
                             settings.advancedSettingsMode = true
                         }
                         searchQuery = ""
-                        withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = tab }
+                        tabState.selected = tab
                     }
                 )
             } else {
@@ -465,7 +471,7 @@ struct SettingsView: View {
                         settings: settings,
                         sync: sync,
                         onJumpToTab: { tab in
-                            withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = tab }
+                            tabState.selected = tab
                         },
                         onTestShutter: onTestShutter
                     )
