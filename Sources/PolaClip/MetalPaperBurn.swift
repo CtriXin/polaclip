@@ -315,9 +315,10 @@ final class MetalPaperBurnEngine: @unchecked Sendable {
         return v;
     }
 
-    // Computes organic 2D paper burn potential in ~[0.0, 1.0].
-    // Lower values burn first: multi-point organic holes punch through the paper,
-    // spread along fibrous domain-warped FBM contours, and merge until consumed.
+    // Computes organic 2D paper burn potential in [0.0, 1.0].
+    // Procedurally derives 5 distinct ignition topologies from `seed` so every burn
+    // feels organic and unpredictable (center blast, 3-hole scatter, random corner
+    // diagonal sweep, edges-inward frame burn, and vertical flame sheet).
     static inline float burnPotential(float2 uv, float aspect, float seed) {
         float2 p = float2(uv.x * aspect, uv.y);
         float2 seedOff = float2(seed * 3.71, seed * 2.13);
@@ -330,31 +331,47 @@ final class MetalPaperBurnEngine: @unchecked Sendable {
         float macroNoise = fbm6(p * 2.9 + warp * 0.72 + seedOff);
         float microFiber = fbm4(p * 11.5 + warp * 1.4 - seedOff);
 
-        // Multi-center organic ignition:
-        // Hole 1: lower-left / lower-center primary burn-through
-        float2 c1 = float2((0.30 + 0.16 * fract(seed * 1.7)) * aspect, 0.76);
-        float d1 = length(p - c1) / max(0.75, length(float2(aspect, 1.0)) * 0.62);
+        float diag = max(0.75, length(float2(aspect, 1.0)));
+        int style = int(floor(fract(seed * 0.6180339) * 5.0));
+        float shape = 0.5;
 
-        // Hole 2: upper-right secondary ignition that punches a real glowing hole mid-burn
-        float2 c2 = float2((0.72 - 0.14 * fract(seed * 2.9)) * aspect, 0.30);
-        float d2 = length(p - c2) / max(0.75, length(float2(aspect, 1.0)) * 0.68) + 0.14;
+        if (style == 0) {
+            // 0. Center-Out Radial Blast (punches a glowing hole right from the middle outward)
+            float2 c = float2((0.36 + 0.28 * fract(seed * 1.93)) * aspect, 0.34 + 0.32 * fract(seed * 2.71));
+            shape = clamp(length(p - c) / (diag * 0.60), 0.0, 1.0);
+        } else if (style == 1) {
+            // 1. 3-Point Random Scatter (independent organic holes merging across the card)
+            float2 c1 = float2((0.18 + 0.64 * fract(seed * 1.37)) * aspect, 0.18 + 0.64 * fract(seed * 2.19));
+            float2 c2 = float2((0.18 + 0.64 * fract(seed * 3.11)) * aspect, 0.18 + 0.64 * fract(seed * 4.07));
+            float2 c3 = float2((0.18 + 0.64 * fract(seed * 5.23)) * aspect, 0.18 + 0.64 * fract(seed * 6.41));
+            float d1 = length(p - c1) / (diag * 0.58);
+            float d2 = length(p - c2) / (diag * 0.62) + 0.08;
+            float d3 = length(p - c3) / (diag * 0.64) + 0.16;
+            float k = 0.22;
+            float h12 = clamp(0.5 + 0.5 * (d2 - d1) / k, 0.0, 1.0);
+            float r = mix(d2, d1, h12) - k * h12 * (1.0 - h12);
+            float h123 = clamp(0.5 + 0.5 * (d3 - r) / k, 0.0, 1.0);
+            shape = clamp(mix(d3, r, h123) - k * h123 * (1.0 - h123), 0.0, 1.0);
+        } else if (style == 2) {
+            // 2. Random Corner Diagonal Sweep (one of TL/TR/BL/BR ignites and sweeps diagonally)
+            int corner = int(floor(fract(seed * 3.73) * 4.0));
+            float cx = (corner == 1 || corner == 3) ? 1.0 : 0.0;
+            float cy = (corner >= 2) ? 1.0 : 0.0;
+            float2 c = float2(cx * aspect, cy);
+            shape = clamp(length(p - c) / (diag * 0.96), 0.0, 1.0);
+        } else if (style == 3) {
+            // 3. Edges-Inward Frame Burn (all 4 paper edges catch fire toward a smoldering center)
+            float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+            shape = clamp(edgeDist * 2.1, 0.0, 1.0);
+        } else {
+            // 4. Organic Vertical Flame Sheet (climbs bottom-up or sweeps top-down)
+            bool bottomUp = fract(seed * 4.19) < 0.72;
+            shape = bottomUp ? (1.0 - uv.y) : uv.y;
+        }
 
-        // Hole 3: subtle bottom-right edge ember creep
-        float2 c3 = float2((0.86) * aspect, 0.88);
-        float d3 = length(p - c3) / max(0.75, length(float2(aspect, 1.0)) * 0.72) + 0.20;
-
-        // Smooth-min combines holes organically so they coalesce cleanly
-        float k = 0.24;
-        float h12 = clamp(0.5 + 0.5 * (d2 - d1) / k, 0.0, 1.0);
-        float radial = mix(d2, d1, h12) - k * h12 * (1.0 - h12);
-        float h123 = clamp(0.5 + 0.5 * (d3 - radial) / k, 0.0, 1.0);
-        radial = mix(d3, radial, h123) - k * h123 * (1.0 - h123);
-
-        // Blend radial multi-hole ignition with rich 2D FBM fiber structure, then
-        // map the observed [0.16, 0.60] field range onto [0.0, 1.0] so the full
-        // 1.05s burn progresses evenly from ignition (p~0.12) to final corner (p~0.95).
-        float raw = radial * 0.54 + macroNoise * 0.46 + (microFiber - 0.5) * 0.10;
-        return clamp((raw - 0.16) / 0.44, 0.0, 1.0);
+        // Normalize combined topology + domain-warped 2D FBM cleanly onto [0.0, 1.0]
+        float raw = shape * 0.56 + macroNoise * 0.44 + (microFiber - 0.5) * 0.10;
+        return clamp((raw - 0.14) / 0.68, 0.0, 1.0);
     }
 
     // Physically inspired incandescent blackbody fire ramp

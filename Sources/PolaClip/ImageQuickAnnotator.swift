@@ -425,8 +425,8 @@ final class ImageQuickAnnotatorWindow {
         let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
         let vis = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
 
-        let toolbarH: CGFloat = 54
-        let chromePad: CGFloat = 24
+        let toolbarH: CGFloat = 48
+        let chromePad: CGFloat = 20
         let maxCanvasW = min(vis.width * 0.78, 1080) - chromePad * 2
         let maxCanvasH = min(vis.height * 0.78, 760) - toolbarH - chromePad * 2
         let imgW = CGFloat(cgImage.width)
@@ -535,7 +535,7 @@ final class ImageQuickAnnotatorWindow {
 
 // MARK: - SwiftUI Darkroom Annotator View
 
-private struct QuickAnnotatorView: View {
+struct QuickAnnotatorView: View {
     @ObservedObject var model: QuickAnnotatorModel
     let canvasSize: CGSize
     let onCancel: () -> Void
@@ -545,17 +545,19 @@ private struct QuickAnnotatorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Compact Darkroom Toolbar
+            // Single-row fixed-height Leica darkroom studio toolbar (~450pt natural width)
             toolbar
-                .padding(.horizontal, 14)
-                .frame(height: 54)
-                .background(Color(red: 0.12, green: 0.12, blue: 0.13))
+                .padding(.horizontal, 12)
+                .frame(height: 48)
+                .background(Color(red: 0.115, green: 0.115, blue: 0.125))
 
-            Divider().overlay(Color.white.opacity(0.08))
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 1)
 
             // Interactive Canvas Stage
             ZStack {
-                Color(red: 0.08, green: 0.08, blue: 0.09)
+                Color(red: 0.075, green: 0.075, blue: 0.085)
                 canvasStage
                     .frame(width: canvasSize.width, height: canvasSize.height)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -567,7 +569,7 @@ private struct QuickAnnotatorView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Color(red: 0.10, green: 0.10, blue: 0.11))
+        .background(Color(red: 0.095, green: 0.095, blue: 0.105))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -575,44 +577,73 @@ private struct QuickAnnotatorView: View {
         )
     }
 
+    @ViewBuilder
+    private func toolGlyph(for tool: AnnotationTool) -> some View {
+        switch tool {
+        case .rect:
+            RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                .stroke(lineWidth: 1.7)
+                .frame(width: 13, height: 10)
+        case .arrow:
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 13, weight: .semibold))
+        case .pen:
+            Image(systemName: "scribble.variable")
+                .font(.system(size: 13, weight: .semibold))
+        case .mosaic:
+            Image(systemName: "square.grid.3x3.fill")
+                .font(.system(size: 12, weight: .medium))
+        case .text:
+            Text("T")
+                .font(.system(size: 14, weight: .bold, design: .serif))
+        }
+    }
+
     private var toolbar: some View {
-        HStack(spacing: 10) {
-            // 5 atomic tools
-            HStack(spacing: 3) {
+        HStack(spacing: 8) {
+            // 5 crisp 30x30 icon-only tools inside a recessed darkroom capsule
+            HStack(spacing: 2) {
                 ForEach(AnnotationTool.allCases) { t in
                     let active = model.tool == t
                     Button {
                         if model.pendingTextOrigin != nil { model.commitPendingText() }
                         model.tool = t
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: t.symbol)
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(t.title)
-                                .font(.system(size: 11, weight: active ? .bold : .medium))
-                        }
-                        .foregroundStyle(active ? Color.white : Color.white.opacity(0.72))
-                        .padding(.horizontal, 8.5)
-                        .padding(.vertical, 5.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(active ? Paper.vermilion : Color.white.opacity(0.06))
-                        )
+                        toolGlyph(for: t)
+                            .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
+                            .frame(width: 30, height: 30)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(active ? Paper.vermilion : Color.clear)
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help("\(t.title)（快捷键 \(t.shortcutHint)）")
                 }
             }
+            .padding(2)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.white.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75)
+                    )
+            )
+            .fixedSize()
 
-            Divider().frame(height: 18).overlay(Color.white.opacity(0.12))
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(width: 1, height: 18)
 
-            // 4 high-contrast colors (hidden only when mosaic is active)
+            // 4 high-contrast colors + 3 stroke weights (compact & strictly single-row)
             if model.tool != .mosaic {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     ForEach(AnnotationColor.presets) { c in
                         let selected = model.color == c
                         Button { model.color = c } label: {
-                            ZStack {
+                            ZStack(alignment: .center) {
                                 Circle()
                                     .fill(c.swiftUIColor)
                                     .frame(width: 14, height: 14)
@@ -623,83 +654,100 @@ private struct QuickAnnotatorView: View {
                                 }
                             }
                             .frame(width: 20, height: 20)
+                            .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .help(c.name)
                     }
                 }
+                .fixedSize()
 
-                // 3 stroke weights
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     ForEach(AnnotationStrokeWidth.allCases) { w in
                         let selected = model.strokeWidth == w
                         Button { model.strokeWidth = w } label: {
                             Circle()
-                                .fill(selected ? Color.white : Color.white.opacity(0.40))
+                                .fill(selected ? Color.white : Color.white.opacity(0.42))
                                 .frame(width: w.dotDiameter, height: w.dotDiameter)
-                                .frame(width: 18, height: 18)
+                                .frame(width: 20, height: 20)
                                 .background(
                                     Circle().fill(selected ? Color.white.opacity(0.16) : Color.clear)
                                 )
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
+                .fixedSize()
             } else {
-                Text("拖选区域实时打码")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.58))
+                Text("拖选打码")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .lineLimit(1)
+                    .fixedSize()
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
 
-            // Undo & Clear
-            Button { model.undo() } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(model.canUndo ? Color.white.opacity(0.85) : Color.white.opacity(0.28))
-                    .frame(width: 26, height: 26)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06)))
-            }
-            .buttonStyle(.plain)
-            .disabled(!model.canUndo)
-            .help("撤销（⌘Z）")
-
-            if model.canUndo {
-                Button { model.clearAll() } label: {
-                    Text("清空")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.65))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06)))
+            // Action icons: Undo, Clear, Cancel, and crisp Done capsule
+            HStack(spacing: 5) {
+                Button { model.undo() } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(model.canUndo ? Color.white.opacity(0.86) : Color.white.opacity(0.28))
+                        .frame(width: 28, height: 28)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.06)))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-            }
+                .disabled(!model.canUndo)
+                .help("撤销（⌘Z）")
 
-            Button("取消", action: onCancel)
+                if model.canUndo {
+                    Button { model.clearAll() } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.72))
+                            .frame(width: 28, height: 28)
+                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.06)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("清空全部标注")
+                }
+
+                Button(action: onCancel) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.72))
+                        .frame(width: 28, height: 28)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.06)))
+                        .contentShape(Rectangle())
+                }
                 .buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.68))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
                 .help("取消（Esc）")
 
-            Button(action: onDone) {
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 10.5, weight: .bold))
-                    Text("完成并复制")
-                        .font(.system(size: 11.5, weight: .bold))
+                Button(action: onDone) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10.5, weight: .bold))
+                        Text("完成")
+                            .font(.system(size: 12, weight: .bold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Paper.vermilion))
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Paper.vermilion))
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("原分辨率导出并复制到剪贴板、保留原图同步到暗盒（Enter）")
             }
-            .buttonStyle(.plain)
-            .help("导出原图分辨率并复制到剪贴板、同步到暗盒（Enter）")
+            .fixedSize()
         }
+        .frame(maxWidth: .infinity)
     }
 
     private var canvasStage: some View {

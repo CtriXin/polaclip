@@ -51,6 +51,16 @@ final class PaperBurnTests: XCTestCase {
         XCTAssertGreaterThan(statsMid.emberPixels, 150, "Mid-burn frame should contain visible incandescent ember pixels")
         // At t=1.0: card completely consumed (transparent)
         XCTAssertLessThan(statsEnd.opaqueRatio, 0.01, "Card should be completely vanished at progress=1.0")
+
+        // Verify ALL 5 procedural burn topologies produce intact t=0, glowing mid-burn, and vanished t=1
+        for seed in [Float(0.1), Float(0.4), Float(0.75), Float(1.1), Float(1.45)] {
+            let mid = try XCTUnwrap(engine.renderOffscreen(source: src, progress: 0.50, time: 0.52, seed: seed))
+            let end = try XCTUnwrap(engine.renderOffscreen(source: src, progress: 1.0, time: 1.05, seed: seed))
+            let mStats = analyzeImage(mid)
+            let eStats = analyzeImage(end)
+            XCTAssertGreaterThan(mStats.emberPixels, 120, "Topology seed=\(seed) must render glowing embers mid-burn")
+            XCTAssertLessThan(eStats.opaqueRatio, 0.02, "Topology seed=\(seed) must completely vanish at t=1.0")
+        }
     }
 
     @MainActor

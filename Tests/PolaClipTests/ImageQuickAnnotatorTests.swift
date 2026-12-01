@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import PolaClip
 
@@ -66,6 +67,26 @@ final class ImageQuickAnnotatorTests: XCTestCase {
         model.undo()
         XCTAssertTrue(model.items.isEmpty)
         XCTAssertFalse(model.canUndo)
+
+        // Optional visual preview export at narrow 560x380 to verify zero toolbar overflow/wrapping
+        if let dir = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_ANNOTATOR_UI"] {
+            let outDir = URL(fileURLWithPath: dir, isDirectory: true)
+            try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+            model.items = [
+                .rect(id: UUID(), start: CGPoint(x: 0.15, y: 0.20), end: CGPoint(x: 0.65, y: 0.70), color: .vermilion, width: .medium)
+            ]
+            for (name, tool) in [("rect", AnnotationTool.rect), ("mosaic", AnnotationTool.mosaic)] {
+                model.tool = tool
+                let v = QuickAnnotatorView(model: model, canvasSize: CGSize(width: 500, height: 290), onCancel: {}, onDone: {})
+                    .frame(width: 560, height: 380)
+                let r = ImageRenderer(content: v)
+                r.scale = 2.0
+                if let cg = r.cgImage,
+                   let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+                    try? png.write(to: outDir.appendingPathComponent("annotator_ui_\(name).png"))
+                }
+            }
+        }
     }
 
     // MARK: - Helpers
