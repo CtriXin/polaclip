@@ -109,6 +109,20 @@ enum AnnotationItem: Equatable, Identifiable {
 
 enum ImageAnnotationRenderer {
 
+    /// Computes the display canvas size inside `maxCanvasSize` while strictly preserving
+    /// the original image aspect ratio. Tiny images (e.g. 74×45) are uniformly zoomed up
+    /// to 2.5× for comfortable annotation; thin banners (800×45) stay crisp 1:1 with zero stretch.
+    static func fittedCanvasSize(imageSize: CGSize, maxCanvasSize: CGSize) -> CGSize {
+        let imgW = max(1, imageSize.width)
+        let imgH = max(1, imageSize.height)
+        let maxW = max(1, maxCanvasSize.width)
+        let maxH = max(1, maxCanvasSize.height)
+        let fitScale = min(maxW / imgW, maxH / imgH)
+        let comfortableUpScale = min(320 / imgW, 220 / imgH)
+        let scale = min(fitScale, max(1.0, min(2.5, comfortableUpScale)))
+        return CGSize(width: max(1, (imgW * scale).rounded()), height: max(1, (imgH * scale).rounded()))
+    }
+
     /// Normalizes a view-space point into clamped `[0, 1] × [0, 1]` image coordinates.
     static func normalize(_ pt: CGPoint, in size: CGSize) -> CGPoint {
         guard size.width > 0, size.height > 0 else { return .zero }
@@ -431,9 +445,12 @@ final class ImageQuickAnnotatorWindow {
         let maxCanvasH = min(vis.height * 0.78, 760) - toolbarH - chromePad * 2
         let imgW = CGFloat(cgImage.width)
         let imgH = CGFloat(cgImage.height)
-        let scale = min(1.0, min(maxCanvasW / max(1, imgW), maxCanvasH / max(1, imgH)))
-        let displayW = max(320, (imgW * scale).rounded())
-        let displayH = max(200, (imgH * scale).rounded())
+        let fitted = ImageAnnotationRenderer.fittedCanvasSize(
+            imageSize: CGSize(width: imgW, height: imgH),
+            maxCanvasSize: CGSize(width: maxCanvasW, height: maxCanvasH)
+        )
+        let displayW = fitted.width
+        let displayH = fitted.height
 
         let winW = max(560, displayW + chromePad * 2)
         let winH = max(320, displayH + toolbarH + chromePad * 2)

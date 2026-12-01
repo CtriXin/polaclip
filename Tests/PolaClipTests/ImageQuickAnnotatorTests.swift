@@ -20,6 +20,25 @@ final class ImageQuickAnnotatorTests: XCTestCase {
             XCTAssertEqual(rect.width, sz.width * 0.50, accuracy: 0.01)
             XCTAssertEqual(rect.height, sz.height * 0.60, accuracy: 0.01)
         }
+
+        // Strict aspect-ratio invariant across tiny (74x45), thin banners (800x45), tall strips (45x600), and 4K
+        let maxBox = CGSize(width: 1000, height: 680)
+        for img in [CGSize(width: 74, height: 45), CGSize(width: 800, height: 45), CGSize(width: 45, height: 600), CGSize(width: 2560, height: 1440)] {
+            let out = ImageAnnotationRenderer.fittedCanvasSize(imageSize: img, maxCanvasSize: maxBox)
+            XCTAssertLessThanOrEqual(out.width, maxBox.width)
+            XCTAssertLessThanOrEqual(out.height, maxBox.height)
+            let origAspect = img.width / img.height
+            let outAspect = out.width / out.height
+            XCTAssertEqual(outAspect, origAspect, accuracy: max(0.03, origAspect * 0.03), "Aspect ratio distorted for \(img) -> \(out)")
+        }
+        // Tiny 74x45 gets gently zoomed (~2.5x) without distorting ratio
+        let tiny = ImageAnnotationRenderer.fittedCanvasSize(imageSize: CGSize(width: 74, height: 45), maxCanvasSize: maxBox)
+        XCTAssertEqual(tiny.width, 185)
+        XCTAssertEqual(tiny.height, 113)
+        // Thin horizontal 800x45 stays 1:1 (zero vertical stretch!)
+        let thin = ImageAnnotationRenderer.fittedCanvasSize(imageSize: CGSize(width: 800, height: 45), maxCanvasSize: maxBox)
+        XCTAssertEqual(thin.width, 800)
+        XCTAssertEqual(thin.height, 45)
     }
 
     func testFullResolutionExportPreservesDimensionsDrawsRedRectAndPixelatesMosaic() throws {

@@ -242,19 +242,31 @@ final class AppUpdater: ObservableObject {
     // MARK: Check
 
     func checkForUpdates(userInitiated: Bool) async {
-        // Don't interrupt an active download / ready installer on background checks.
+        // Don't interrupt an active download / verification / install on background checks.
+        // Note: `.available` and `.readyToInstall` ARE allowed to refresh so a newer build
+        // (e.g. Build 44 superseding Build 43) can immediately replace a stale pending update.
         if !userInitiated {
             switch state {
-            case .downloading, .verifying, .readyToInstall, .installing:
+            case .checking, .downloading, .verifying, .installing:
                 return
             default:
                 break
             }
         }
         let previousInfo = currentInfo
+        let previousReady: (info: UpdateInfo, dmg: URL)? = {
+            if case .readyToInstall(let oldInfo, let dmg) = state { return (oldInfo, dmg) }
+            return nil
+        }()
         if userInitiated { state = .checking }
 
-        var req = URLRequest(url: Self.manifestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        var comps = URLComponents(url: Self.manifestURL, resolvingAgainstBaseURL: false)
+        var q = comps?.queryItems ?? []
+        q.append(URLQueryItem(name: "_t", value: String(Int(Date().timeIntervalSince1970))))
+        comps?.queryItems = q
+        let requestURL = comps?.url ?? Self.manifestURL
+
+        var req = URLRequest(url: requestURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         req.setValue("PolaClip/\(AppIdentity.version) (macOS; Build \(AppIdentity.build))", forHTTPHeaderField: "User-Agent")
 
         do {
@@ -278,12 +290,16 @@ final class AppUpdater: ObservableObject {
                             currentVersion: curVer, currentBuild: curBuild) {
                 let notes = Self.releasesSince(currentBuild: curBuild, in: manifest.releases)
                 let info = UpdateInfo(artifact: mac, releases: notes, currentVersion: curVer, currentBuild: curBuild)
-                // Preserve ready DMG if we already downloaded this exact artifact.
-                if case .readyToInstall(let oldInfo, let dmg) = state,
-                   oldInfo.artifact.sha256 == mac.sha256,
-                   FileManager.default.fileExists(atPath: dmg.path) {
-                    state = .readyToInstall(info, dmgURL: dmg)
+                // Preserve ready DMG ONLY if it matches the exact latest artifact SHA-256;
+                // otherwise supersede the stale DMG so the user jumps straight to the newest build.
+                if let ready = previousReady,
+                   ready.info.artifact.sha256 == mac.sha256,
+                   FileManager.default.fileExists(atPath: ready.dmg.path) {
+                    state = .readyToInstall(info, dmgURL: ready.dmg)
                 } else {
+                    if let stale = previousReady?.dmg {
+                        try? FileManager.default.removeItem(at: stale)
+                    }
                     state = .available(info)
                 }
             } else {
@@ -671,6 +687,16 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
             Task { @MainActor in
                 await AppUpdater.shared.checkForUpdates(userInitiated: true)
             }
+        } else {
+            // Silently refresh manifest on open so a newer build (e.g. 44 over 43) supersedes immediately.
+            switch AppUpdater.shared.state {
+            case .available, .readyToInstall, .idle, .upToDate:
+                Task { @MainActor in
+                    await AppUpdater.shared.checkForUpdates(userInitiated: false)
+                }
+            default:
+                break
+            }
         }
         present(title: "PolaClip 软件更新", size: NSSize(width: 500, height: 430)) {
             AppUpdateSheetView(updater: AppUpdater.shared) { [weak self] in
@@ -956,6 +982,12 @@ private struct AppUpdateSheetView: View {
             HStack(spacing: 8) {
                 switch updater.state {
                 case .available(let info):
+                    Button {
+                        Task { await updater.checkForUpdates(userInitiated: true) }
+                    } label: {
+                        Label("重新检查", systemImage: "arrow.clockwise")
+                    }
+                    .help("重新拉取最新版本清单，若有更新可直接跳过旧版安装")
                     Spacer()
                     Button("稍后", action: onClose)
                     Button("下载更新（\(Self.formatMB(info.artifact.sizeBytes))）") {
@@ -970,9 +1002,15 @@ private struct AppUpdateSheetView: View {
                     Spacer()
                     Button("请稍候…") {}.disabled(true)
                 case .readyToInstall:
-                    Label("校验通过，随时可安装", systemImage: "checkmark.shield.fill")
+                    Label("校验通过", systemImage: "checkmark.shield.fill")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.green)
+                    Button {
+                        Task { await updater.checkForUpdates(userInitiated: true) }
+                    } label: {
+                        Label("重新检查", systemImage: "arrow.clockwise")
+                    }
+                    .help("检查是否有比当前已下载版本更新的发布")
                     Spacer()
                     Button("稍后", action: onClose)
                     Button("立即更新并重启") {
