@@ -70,6 +70,7 @@ final class DrawerModel: ObservableObject {
     var onDropProviders: (([NSItemProvider], CrossSync.RemoteDevice?) -> Void)?
     var onPinChanged: ((Bool) -> Void)?
     var onOpenSettings: (() -> Void)?
+    var onOpenSyncSettings: (() -> Void)?
     var onOpenUpdater: ((Bool) -> Void)?
     var onCaptureScreenshot: (() -> Void)?
     var onPinToDesktop: ((ClipItem, CGPoint?) -> Void)?
@@ -1136,9 +1137,37 @@ struct DevicePortsBar: View {
                         .help("\(dev.name)（\(warnText ?? routeText)）· 点击筛选，拖卡片到这里定向发送")
                 }
                 if sync.otherDevices.isEmpty {
-                    Text(sync.isEnabled ? "暂无其它在线设备" : "未开启跨设备同步")
-                        .font(.system(size: 10.5)).foregroundStyle(.tertiary)
-                        .padding(.leading, 4)
+                    Button {
+                        if let openSync = model.onOpenSyncSettings {
+                            openSync()
+                        } else {
+                            model.onOpenSettings?()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: sync.isEnabled ? "qrcode" : "lock.shield")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(sync.isEnabled ? "添加设备" : "开启 E2EE 同步")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .foregroundStyle(sync.isEnabled ? Color.secondary : Paper.accent)
+                        .background(
+                            Capsule().fill(sync.isEnabled ? Color.primary.opacity(0.05) : Paper.accent.opacity(0.11))
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                sync.isEnabled ? Color.primary.opacity(0.10) : Paper.accent.opacity(0.32),
+                                lineWidth: 0.75
+                            )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(sync.isEnabled
+                          ? "当前暂无其它在线设备 · 点按打开「跨设备同步」添加手机或电脑"
+                          : "内置局域网与 E2EE 跨网同步 · 点按 30 秒配对手机或其他电脑")
+                    .padding(.leading, 2)
                 }
             }
             .padding(.vertical, 2)

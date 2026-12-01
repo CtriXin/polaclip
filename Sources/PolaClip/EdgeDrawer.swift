@@ -131,6 +131,7 @@ final class DrawerController {
     /// its final frame and layout, so Settings can step out of the way.
     var onSettingsPreviewLayout: ((NSRect, DrawerLayout, EdgeSide) -> Void)?
     var onOpenSettings: (() -> Void)?
+    var onOpenSyncSettings: (() -> Void)?
     var toast: ((String, String, String?) -> Void)?
 
     static let width: CGFloat = 320
@@ -247,6 +248,7 @@ final class DrawerController {
         model.onDropProviders = { [weak self] providers, dev in self?.ingest(providers, target: dev) }
         model.onPinChanged = { [weak self] pinned in self?.policy.pinned = pinned }
         model.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
+        model.onOpenSyncSettings = { [weak self] in self?.onOpenSyncSettings?() }
         model.onOpenUpdater = { [weak self] checkNow in
             self?.close()
             UpdateWindowController.shared.showUpdate(checkNow: checkNow)

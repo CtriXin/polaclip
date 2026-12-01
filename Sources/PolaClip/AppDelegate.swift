@@ -70,6 +70,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.drawer.close()
             self?.settingsWindow.show(screen: screen)
         }
+        drawer.onOpenSyncSettings = { [weak self] in
+            let screen = self?.drawer.screen
+            self?.drawer.close()
+            self?.settingsWindow.show(tab: .sync, screen: screen)
+        }
         drawer.onClosed = { [weak self] in self?.edge.resetGesture() }
         drawer.onOpened = { [weak self] in self?.edge.breathing = false; self?.updateStatusIcon() }
 

@@ -1465,9 +1465,10 @@ struct SyncTab: View {
     @State private var confirmLeave = false
     @State private var advancedRelayOpen: Bool
     @State private var setupScenario: SetupScenario = .lan
-    @State private var showPublicRelayTerms = false
+    @State private var showPublicRelayTerms = true
     @State private var selfHostRelayInput = ""
     @State private var copiedSelfHostCmd = false
+    @State private var copiedAIPromptKind: SyncAISetupPromptKind? = nil
     @State private var tempTTL = 1800
     @State private var tempJoinInput = ""
     @State private var tempCopiedNote: String?
@@ -1816,25 +1817,127 @@ struct SyncTab: View {
                         }
                     }
                 } else {
-                    // Step 2 (Cross-Network): Guide Tailscale -> Self-Host -> Collapsed Official Public Relay + Terms
+                    // Step 2 (Cross-Network): Built-in Official E2EE Relay upfront + AI-assisted Tailscale & Self-Hosted VPS
                     VStack(alignment: .leading, spacing: 10) {
                         StepLabel(number: "2", title: "选择你的跨网络连接方式")
+
+                        // Option 1 (Most accessible): Built-in Official E2EE Relay (zero config, scan & go)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "bolt.shield.fill").foregroundStyle(Paper.accent)
+                                Text("方式 1 · 官方内置 E2EE 体验中继（免配置 · 扫码即用）")
+                                    .font(.caption.weight(.semibold))
+                                Text("最省心")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(Capsule().fill(Paper.accent.opacity(0.16)))
+                                    .foregroundStyle(Paper.accent)
+                                Spacer()
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.16)) { showPublicRelayTerms.toggle() }
+                                } label: {
+                                    Image(systemName: showPublicRelayTerms ? "chevron.down" : "chevron.right")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            Text("已内置好端到端加密中继，无需买服务器或配置任何东西；建组后手机扫码、电脑输 8 位短码即可跨网同步。")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            if showPublicRelayTerms {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    Text("1. 真·端到端加密：仅转发本机加密后的密文，服务器无法解密你的文字与图片；剪贴内容仅在内存中暂存最多 10 分钟、不写入硬盘。\n2. 免费体验配额：当前体验节点（\(relayHostLabel(sync.effectiveRelay))）单图 ≤ 5 MB、单组 ≤ 6 台、每日流量上限 200 MB；同 Wi-Fi 下仍会自动走局域网直连。\n3. 非永久免费承诺：官方公共中继为公益体验服务，不提供永久免费或高可用 SLA 承诺，未来用户增多时可能限流或转为自建。")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Toggle(isOn: $settings.acceptedPublicRelayTerms) {
+                                        Text("我已阅读并同意服务条款，了解官方体验中继的免费边界")
+                                            .font(.caption.weight(.medium))
+                                    }
+                                    .toggleStyle(.checkbox)
+
+                                    HStack(spacing: 8) {
+                                        Button {
+                                            create(relay: sync.effectiveRelay, mode: .cloudE2EE)
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                if creatingMode == .cloudE2EE { ProgressView().controlSize(.small) }
+                                                Text(creatingMode == .cloudE2EE ? "创建中…" : "同意条款并使用官方体验中继建组")
+                                            }
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .disabled(creatingMode != nil || !settings.acceptedPublicRelayTerms || sync.effectiveRelay.isEmpty)
+                                        Spacer()
+                                    }
+                                }
+                                .padding(9)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.orange.opacity(0.06)))
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.orange.opacity(0.24), lineWidth: 0.8))
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Paper.accent.opacity(0.05)))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Paper.accent.opacity(0.25), lineWidth: 0.9))
+
+                        // AI One-Click Prompt Banner (English-first for Claude / Codex / Cursor / OpenClaw)
+                        HStack(spacing: 8) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Paper.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("想用自己的 VPS 或 Tailscale，但不想手动敲命令？")
+                                    .font(.caption.weight(.semibold))
+                                Text("一键复制英文配置 Prompt，粘贴给你的 AI 助手（Claude / Codex / Cursor 等）即可自动部署并生成填入地址。")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 4)
+                            Button {
+                                copyAIPrompt(.autoChoose)
+                            } label: {
+                                Text(copiedAIPromptKind == .autoChoose ? "已复制 Prompt ✓" : "复制通用 Prompt (EN)")
+                                    .font(.caption.weight(.medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.035)))
 
                         // Option A: Tailscale / ZeroTier virtual LAN
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
                                 Image(systemName: "network").foregroundStyle(.green)
-                                Text("方式 A · 已有 Tailscale / ZeroTier 虚拟内网（推荐 · 零流量限制）")
+                                Text("方式 2 · Tailscale / ZeroTier 虚拟内网（零服务器 · 无限流量）")
                                     .font(.caption.weight(.semibold))
                             }
                             Text("开启纯局域网主机即可：在另一台已连入同一 Tailscale 网的设备上直接填本机 Tailscale 地址，全程端到端直连，不经任何第三方服务器。")
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Button("开启主机（用于 Tailscale / 内网直连）") {
-                                create(relay: "", mode: .lanOnly)
+                            HStack(spacing: 8) {
+                                Button("开启主机（用于 Tailscale / 内网直连）") {
+                                    create(relay: "", mode: .lanOnly)
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(creatingMode != nil)
+
+                                Button {
+                                    copyAIPrompt(.tailscaleDirect)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: copiedAIPromptKind == .tailscaleDirect ? "checkmark" : "sparkles")
+                                            .font(.system(size: 10.5))
+                                        Text(copiedAIPromptKind == .tailscaleDirect ? "已复制英文 Prompt ✓" : "复制给 AI 配 Tailscale (EN)")
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .help("复制英文配置提示词，粘贴给你的 AI 助手自动检查/配置 Tailscale 与 8766 端口直连")
                             }
-                            .buttonStyle(.bordered)
-                            .disabled(creatingMode != nil)
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1844,10 +1947,24 @@ struct SyncTab: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
                                 Image(systemName: "server.rack").foregroundStyle(Paper.accent)
-                                Text("方式 B · 使用自己的云服务器自建中继（长期稳定 · 无公共配额限制）")
+                                Text("方式 3 · 使用自己的云服务器自建私有中继（长期稳定 · 无公共配额限制）")
                                     .font(.caption.weight(.semibold))
+                                Spacer()
+                                Button {
+                                    copyAIPrompt(.vpsRelay)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: copiedAIPromptKind == .vpsRelay ? "checkmark" : "sparkles")
+                                            .font(.system(size: 10.5))
+                                        Text(copiedAIPromptKind == .vpsRelay ? "已复制英文 Prompt ✓" : "复制给 AI 部署 VPS (EN)")
+                                    }
+                                    .font(.caption.weight(.medium))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help("复制完整英文部署 Prompt，粘贴给你的 AI 助手自动编译 polaclip-relay、配置 systemd 与 HTTPS/SSE 反代")
                             }
-                            Text("单二进制零依赖，服务器仅转发密文无法解密。在你的 VPS 上运行一条命令即可部署：")
+                            Text("单二进制零依赖，服务器仅转发密文无法解密。在你的 VPS 上运行一条命令即可部署（或点右上角复制英文 Prompt 交给 AI 自动完成）：")
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 6) {
@@ -1860,6 +1977,8 @@ struct SyncTab: View {
                                 Button(copiedSelfHostCmd ? "已复制 ✓" : "复制命令") {
                                     AppIdentity.pasteboard.clearContents()
                                     AppIdentity.pasteboard.setString("polaclip-relay -profile private -admin-token-file ./admin.token -state-file ./state.json", forType: .string)
+                                    ClipboardWatcher.ownChangeCount = AppIdentity.pasteboard.changeCount
+                                    SoundEngine.shared.playCopyText()
                                     copiedSelfHostCmd = true
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedSelfHostCmd = false }
                                 }
@@ -1888,66 +2007,29 @@ struct SyncTab: View {
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.03)))
-
-                        // Option C: Collapsed fallback — Built-in Official Demo Public Relay + Explicit Terms Consent
-                        VStack(alignment: .leading, spacing: 8) {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.16)) { showPublicRelayTerms.toggle() }
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: showPublicRelayTerms ? "chevron.down" : "chevron.right")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                    Text("我没有服务器也懒得折腾，先用官方预设体验中继")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-
-                            if showPublicRelayTerms {
-                                VStack(alignment: .leading, spacing: 7) {
-                                    Text("官方体验中继服务条款与免费边界")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                    Text("1. 真·端到端加密：仅转发本机加密后的密文，服务器无法解密你的文字与图片；剪贴内容仅在内存中暂存最多 10 分钟、不写入硬盘。\n2. 免费体验配额：当前体验节点（\(relayHostLabel(sync.effectiveRelay))）单图 ≤ 5 MB、单组 ≤ 6 台、每日流量上限 200 MB；同 Wi-Fi 下仍会自动走局域网直连。\n3. 非永久免费承诺：官方公共中继为公益体验服务，不提供永久免费或高可用 SLA 承诺，未来用户增多时可能限流、下调免费配额或转为付费/自建。")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    Toggle(isOn: $settings.acceptedPublicRelayTerms) {
-                                        Text("我已阅读并同意上述服务条款，了解官方体验中继的免费边界")
-                                            .font(.caption.weight(.medium))
-                                    }
-                                    .toggleStyle(.checkbox)
-
-                                    HStack(spacing: 8) {
-                                        Button {
-                                            create(relay: sync.effectiveRelay, mode: .cloudE2EE)
-                                        } label: {
-                                            HStack(spacing: 6) {
-                                                if creatingMode == .cloudE2EE { ProgressView().controlSize(.small) }
-                                                Text(creatingMode == .cloudE2EE ? "创建中…" : "同意条款并使用官方体验中继建组")
-                                            }
-                                        }
-                                        .buttonStyle(.borderedProminent)
-                                        .disabled(creatingMode != nil || !settings.acceptedPublicRelayTerms || sync.effectiveRelay.isEmpty)
-                                        Spacer()
-                                    }
-                                }
-                                .padding(10)
-                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.orange.opacity(0.07)))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.orange.opacity(0.28), lineWidth: 0.8))
-                            }
-                        }
-                        .padding(.top, 2)
                     }
                 }
             }
             .padding(.vertical, 4)
         } header: {
             Text("开启跨设备同步（三步引导）")
+        }
+    }
+
+    private func copyAIPrompt(_ kind: SyncAISetupPromptKind) {
+        let prompt = SyncAISetupPrompts.prompt(
+            for: kind,
+            deviceName: sync.deviceName,
+            tailscaleIP: CrossSync.detectTailscaleIP()
+        )
+        let pb = AppIdentity.pasteboard
+        pb.clearContents()
+        pb.setString(prompt, forType: .string)
+        ClipboardWatcher.ownChangeCount = pb.changeCount
+        SoundEngine.shared.playCopyText()
+        copiedAIPromptKind = kind
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            if copiedAIPromptKind == kind { copiedAIPromptKind = nil }
         }
     }
 
@@ -2707,6 +2789,35 @@ struct SyncTab: View {
                                         .controlSize(.regular)
                                 }
                             }
+                            HStack(spacing: 8) {
+                                Button {
+                                    copyAIPrompt(.vpsRelay)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: copiedAIPromptKind == .vpsRelay ? "checkmark" : "sparkles")
+                                            .font(.system(size: 10.5))
+                                        Text(copiedAIPromptKind == .vpsRelay ? "已复制 VPS Prompt ✓" : "复制给 AI 部署 VPS (EN)")
+                                    }
+                                    .font(.caption.weight(.medium))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+
+                                Button {
+                                    copyAIPrompt(.tailscaleDirect)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: copiedAIPromptKind == .tailscaleDirect ? "checkmark" : "network")
+                                            .font(.system(size: 10.5))
+                                        Text(copiedAIPromptKind == .tailscaleDirect ? "已复制 Tailscale Prompt ✓" : "复制给 AI 配 Tailscale (EN)")
+                                    }
+                                    .font(.caption.weight(.medium))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                Spacer()
+                            }
+                            .padding(.top, 2)
                         }
 
                         if !sync.isPaired {
