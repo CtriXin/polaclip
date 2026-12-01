@@ -816,12 +816,19 @@ final class DrawerController {
         // A drag that left the drawer keeps it open until it is dropped.
         if dragOutActive && !pressed {
             dragOutActive = false
-            StickyDropDockController.shared.hide()
+            let releasePoint = NSEvent.mouseLocation
+            // First let the sticky drop dock claim the drop if released inside (or within its
+            // 20pt magnetic halo), otherwise defer hiding briefly so AppKit's performDragOperation
+            // never loses a race to this poll tick.
+            let claimedBySticky = StickyDropDockController.shared.completeDropIfInside(point: releasePoint)
+            if !claimedBySticky {
+                StickyDropDockController.shared.scheduleHideAfterDragEnd(delay: 0.14)
+            }
             model.draggingItemID = nil
             model.dropTargetKey = nil
             // Dropped into another app: fold away cleanly.
-            if model.layout == .top, !model.pinned, !settingsPreviewMode,
-               !panel.frame.insetBy(dx: -policy.exitBuffer, dy: -policy.exitBuffer).contains(NSEvent.mouseLocation) {
+            if !claimedBySticky, model.layout == .top, !model.pinned, !settingsPreviewMode,
+               !panel.frame.insetBy(dx: -policy.exitBuffer, dy: -policy.exitBuffer).contains(releasePoint) {
                 close()
                 return
             }

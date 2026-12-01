@@ -495,10 +495,13 @@ final class ShiftMultiSelectTests: XCTestCase {
         XCTAssertTrue(PolaSettings(defaults: suite).stickyAutoBurnOnCopy)
         XCTAssertTrue(SettingsCatalog.search("阅后即焚").contains { $0.toggleKey == .stickyAutoBurnOnCopy })
 
-        // Enlarged drop dock size + per-line burn-after-copy progression.
+        // Enlarged forgiving drop dock size + per-line burn-after-copy progression.
         let dockSz = StickyDropDockController.preferredDockSize(sideLayout: false, trayWidth: 1000, screenWidth: 1440)
-        XCTAssertGreaterThanOrEqual(dockSz.width, 500)
-        XCTAssertGreaterThanOrEqual(dockSz.height, 92)
+        XCTAssertGreaterThanOrEqual(dockSz.width, 800)
+        XCTAssertGreaterThanOrEqual(dockSz.height, 140)
+        let sideDockSz = StickyDropDockController.preferredDockSize(sideLayout: true, trayWidth: 320, screenWidth: 1440)
+        XCTAssertGreaterThanOrEqual(sideDockSz.width, 320)
+        XCTAssertGreaterThanOrEqual(sideDockSz.height, 160)
         XCTAssertEqual(FloatingStickyNoteManager.copyBurnOutcome(remainingVisibleLines: 3, copiedAll: false, autoBurn: false), .keep)
         XCTAssertEqual(FloatingStickyNoteManager.copyBurnOutcome(remainingVisibleLines: 3, copiedAll: false, autoBurn: true), .burnLineOnly)
         XCTAssertEqual(FloatingStickyNoteManager.copyBurnOutcome(remainingVisibleLines: 1, copiedAll: false, autoBurn: true), .burnWholeCard)

@@ -12,15 +12,18 @@ final class StickyDropDockController {
 
     static func preferredDockSize(sideLayout: Bool, trayWidth: CGFloat, screenWidth: CGFloat) -> NSSize {
         if sideLayout {
-            return NSSize(width: min(350, max(280, screenWidth * 0.28)).rounded(), height: 96)
+            return NSSize(width: min(420, max(320, screenWidth * 0.34)).rounded(), height: 176)
         }
-        let targetW = min(540, max(440, (trayWidth * 0.56).rounded()))
-        return NSSize(width: min(targetW, max(320, screenWidth - 40)).rounded(), height: 96)
+        // Span 88% of the open top tray (minimum 640pt) with generous 148pt height so pulling
+        // straight down from any card — left, middle, or right — lands effortlessly in the zone.
+        let targetW = max(640, (trayWidth * 0.88).rounded())
+        return NSSize(width: min(targetW, max(360, screenWidth - 32)).rounded(), height: 148)
     }
 
     private var panel: NSPanel?
     private var dropView: StickyDropDockNSView?
     private var onDropHandler: ((NSPoint) -> Void)?
+    private var pendingHideWork: DispatchWorkItem?
 
     var isVisible: Bool { panel?.isVisible == true }
     var panelFrame: NSRect { panel?.isVisible == true ? (panel?.frame ?? .zero) : .zero }
@@ -32,7 +35,33 @@ final class StickyDropDockController {
     /// Pre-allocates the borderless NSPanel and its GPU layers while the drawer opens,
     /// eliminating first-drag window creation hitch when the user starts dragging a card.
     func prewarm() {
-        ensurePanel(initialSize: NSSize(width: 480, height: 96))
+        ensurePanel(initialSize: NSSize(width: 680, height: 148))
+    }
+
+    /// Magnetic release fallback: if the mouse button goes up while over the dock (or within
+    /// `magnetMargin` pt of its edges) before AppKit's `performDragOperation` fires, consume the
+    /// drop once cleanly so `EdgeDrawer.poll()` can never kill an in-flight drop mid-release.
+    @discardableResult
+    func completeDropIfInside(point: NSPoint, magnetMargin: CGFloat = 20) -> Bool {
+        guard isVisible, let handler = onDropHandler else { return false }
+        let hit = (dropView?.isTargeted == true) || panelFrame.insetBy(dx: -magnetMargin, dy: -magnetMargin).contains(point)
+        guard hit else { return false }
+        onDropHandler = nil
+        hide()
+        DispatchQueue.main.async {
+            handler(point)
+        }
+        return true
+    }
+
+    /// Defers hiding briefly after mouse-up so AppKit's `performDragOperation` always wins the race.
+    func scheduleHideAfterDragEnd(delay: TimeInterval = 0.14) {
+        pendingHideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.hide()
+        }
+        pendingHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func ensurePanel(initialSize: NSSize) {
@@ -56,13 +85,13 @@ final class StickyDropDockController {
         let v = StickyDropDockNSView(frame: NSRect(origin: .zero, size: initialSize))
         v.autoresizingMask = [.width, .height]
         v.onDropAccepted = { [weak self] dropPoint in
-            guard let self else { return }
-            let handler = self.onDropHandler
+            guard let self, let handler = self.onDropHandler else { return }
+            self.onDropHandler = nil
             self.hide()
             // Return from performDragOperation immediately so AppKit ends the drag session
             // at 0 ms, then create the sticky note & close the drawer on the next runloop tick.
             DispatchQueue.main.async {
-                handler?(dropPoint)
+                handler(dropPoint)
             }
         }
         p.contentView = v
@@ -74,6 +103,8 @@ final class StickyDropDockController {
     /// Positions the window ONCE at `targetFrame` (never animating `setFrame` during an active
     /// `NSDraggingSession`) and runs a pure GPU `CALayer` fade + slide entrance at 120 fps.
     func show(below trayFrame: NSRect, sideLayout: Bool, side: EdgeSide, onDrop: @escaping (NSPoint) -> Void) {
+        pendingHideWork?.cancel()
+        pendingHideWork = nil
         self.onDropHandler = onDrop
         let screen = NSScreen.screens.first { NSIntersectsRect($0.frame, trayFrame) }
             ?? NSScreen.main ?? NSScreen.screens[0]
@@ -85,14 +116,17 @@ final class StickyDropDockController {
 
         let targetFrame: NSRect
         if sideLayout {
+            // Flush against side drawer edge (0 dead gap; visible dashed card is inset 14pt inside).
             let x = side == .left
-                ? min(vis.maxX - dockSize.width - 12, trayFrame.maxX + 12)
-                : max(vis.minX + 12, trayFrame.minX - 12 - dockSize.width)
-            let y = min(max(vis.minY + 18, trayFrame.midY - dockSize.height / 2), vis.maxY - dockSize.height - 18)
+                ? min(vis.maxX - dockSize.width - 8, trayFrame.maxX - 4)
+                : max(vis.minX + 8, trayFrame.minX + 4 - dockSize.width)
+            let y = min(max(vis.minY + 12, trayFrame.midY - dockSize.height / 2), vis.maxY - dockSize.height - 12)
             targetFrame = NSRect(x: x.rounded(), y: y.rounded(), width: dockSize.width, height: dockSize.height)
         } else {
-            let x = min(max(vis.minX + 12, trayFrame.midX - dockSize.width / 2), vis.maxX - dockSize.width - 12)
-            let y = max(vis.minY + 12, trayFrame.minY - 10 - dockSize.height)
+            // Flush against bottom edge of top tray (zero dead gap between tray & dock;
+            // the visible dashed card sits 14pt inside the panel for crisp visual breathing room).
+            let x = min(max(vis.minX + 8, trayFrame.midX - dockSize.width / 2), vis.maxX - dockSize.width - 8)
+            let y = max(vis.minY + 8, trayFrame.minY + 4 - dockSize.height)
             targetFrame = NSRect(x: x.rounded(), y: y.rounded(), width: dockSize.width, height: dockSize.height)
         }
 
@@ -106,6 +140,8 @@ final class StickyDropDockController {
     }
 
     func hide() {
+        pendingHideWork?.cancel()
+        pendingHideWork = nil
         onDropHandler = nil
         dropView?.resetVisualState()
         panel?.orderOut(nil)
@@ -137,7 +173,14 @@ private final class StickyDropDockNSView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
-        registerForDraggedTypes([.fileURL, .string, .tiff, .png])
+        registerForDraggedTypes([
+            .fileURL, .URL, .string, .rtf, .html, .png, .tiff,
+            NSPasteboard.PasteboardType("public.utf8-plain-text"),
+            NSPasteboard.PasteboardType("public.image"),
+            NSPasteboard.PasteboardType("public.jpeg"),
+            NSPasteboard.PasteboardType("public.item"),
+            NSPasteboard.PasteboardType("public.content"),
+        ])
         setupLayers()
         layoutLayers(size: frameRect.size, scale: NSScreen.main?.backingScaleFactor ?? 2.0)
         updateAppearance(animated: false)
@@ -226,8 +269,9 @@ private final class StickyDropDockNSView: NSView {
         lastLayoutSize = size
         lastScale = max(1.0, scale)
 
-        let insetRect = NSRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8)
-        let radius: CGFloat = 15
+        // 14pt invisible magnetic catch margin around the visible dashed box (flush up to tray edge)
+        let insetRect = NSRect(origin: .zero, size: size).insetBy(dx: 14, dy: 14)
+        let radius: CGFloat = 16
         let bgPath = CGPath(roundedRect: insetRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         let borderRect = insetRect.insetBy(dx: 1, dy: 1)
         let borderPath = CGPath(roundedRect: borderRect, cornerWidth: radius - 1, cornerHeight: radius - 1, transform: nil)
