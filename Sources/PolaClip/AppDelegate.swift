@@ -513,7 +513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             if let item, png != nil {
-                self.drawer.screenshotEnteredStore(item)
+                self.drawer.screenshotEnteredStore(item, playSound: !self.settings.mutePolaShutterOnSystemScreenshot)
                 self.announce(.localCapture, screenshotIngested: true)
             } else if text != nil {
                 self.announce(.localTextCapture)
@@ -573,7 +573,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if cloudSynced || item.isRemote || ClipboardWatcher.isRecentlyRemoteHash(item.contentHash) {
                 return true
             }
-            self.drawer.screenshotEnteredStore(item)
+            self.drawer.screenshotEnteredStore(item, playSound: !self.settings.mutePolaShutterOnSystemScreenshot)
             self.announce(.localCapture, screenshotIngested: true)
             // Screenshots stay on this Mac unless the user opted in (A13).
             // Read and PNG-encode off the main actor so full-resolution 5K captures never stall UI.

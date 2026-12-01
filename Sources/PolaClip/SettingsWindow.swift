@@ -18,9 +18,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// (C2). 防投屏隐身 off (remote desktop use) makes it `.readOnly`.
     static func makeWindow(hide: Bool = ScreenCaptureProtection.storedHide()) -> NSWindow {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 650),
-                         styleMask: [.titled, .closable, .miniaturizable],
+                         styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                          backing: .buffered, defer: false)
         w.title = "PolaClip"
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent = true
+        w.isMovableByWindowBackground = true
         w.sharingType = ScreenCaptureProtection.sharingType(hide: hide)
         return w
     }
@@ -155,12 +158,28 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             w.delegate = self
             window = w
         }
-        if let w = window { WindowPlacement.present(w, on: screen, isNew: isNew) }
+        if let w = window {
+            WindowPlacement.present(w, on: screen, isNew: isNew)
+            nudgeClearOfOpenDrawer()
+        }
         AppDelegate.applyAppIcon()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
-        DispatchQueue.main.async { [weak self] in self?.syncLivePreview() }
+        DispatchQueue.main.async { [weak self] in
+            self?.syncLivePreview()
+            self?.nudgeClearOfOpenDrawer()
+        }
+    }
+
+    /// Ensures the Settings window titlebar (traffic lights & drag area) is never covered
+    /// underneath a pinned or open TopTray / side drawer.
+    func nudgeClearOfOpenDrawer() {
+        guard let w = window, let info = drawer?.visibleFrameInfo,
+              let vf = (w.screen ?? NSScreen.screens.first { $0.frame.intersects(info.frame) })?.visibleFrame,
+              let origin = Self.nudgedOrigin(window: w.frame, tray: info.frame, layout: info.layout, side: info.side, visibleFrame: vf)
+        else { return }
+        w.setFrame(NSRect(origin: origin, size: w.frame.size), display: true, animate: false)
     }
 
     func windowDidMiniaturize(_ notification: Notification) { syncLivePreview() }
@@ -264,7 +283,7 @@ struct SettingsView: View {
                 Spacer()
             }
             .padding(.horizontal, 14)
-            .padding(.top, 16)
+            .padding(.top, 38)
             .padding(.bottom, 12)
 
             // Compact inline search field
@@ -1204,6 +1223,13 @@ struct GeneralTab: View {
                     PolaMinimalSwitch(isOn: $settings.sound)
                 }
                 PolaSettingsDivider()
+                PolaSettingsRow(
+                    title: "系统 ⌘⇧4 截屏时不重复播放快门声",
+                    subtitle: "PolaClip 自带截屏会自动静音系统声只播徕卡/哈苏音；用系统自带截屏时开启此项可避免双响"
+                ) {
+                    PolaMinimalSwitch(isOn: $settings.mutePolaShutterOnSystemScreenshot)
+                }
+                PolaSettingsDivider()
                 PolaSettingsRow(title: "截图快门声") {
                     HStack(spacing: 8) {
                         PolaSelectMenu(selection: $settings.shutterSoundStyle,
@@ -1356,10 +1382,27 @@ struct EdgeTriggerTab: View {
                     // The monitor's action row: balanced, never beside a toggle.
                     HStack(spacing: 10) {
                         Button {
+                            withAnimation(.easeInOut(duration: 0.14)) {
+                                settings.livePreview.toggle()
+                            }
+                            if !settings.livePreview {
+                                edge.setAdjusting(true, source: "tryEdge")
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) {
+                                    edge.setAdjusting(false, source: "tryEdge")
+                                }
+                            }
+                        } label: {
+                            Label(
+                                settings.livePreview ? "暂停常驻预览 · 亲自滑边试唤出" : "正在试唤出（点此恢复常驻预览）",
+                                systemImage: settings.livePreview ? "hand.draw" : "checkmark.circle.fill"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        Button {
                             settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
                             onTestShutter()
                         } label: {
-                            Label("试演一次：收纸入刘海", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                            Label("试演收纸入刘海", systemImage: "rectangle.portrait.on.rectangle.portrait")
                                 .frame(maxWidth: .infinity)
                         }
                         Button {
@@ -1367,7 +1410,6 @@ struct EdgeTriggerTab: View {
                             onChanged()
                         } label: {
                             Label("恢复默认", systemImage: "arrow.counterclockwise")
-                                .frame(maxWidth: .infinity)
                         }
                     }
                     .controlSize(.regular)
@@ -3249,7 +3291,7 @@ struct PrivacyTab: View {
             // Island 1: Core Privacy & Secret Shield
             PolaSettingsSectionLabel(title: "密码与防窥保护")
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                SecretShieldMiniPreview()
+                SecretShieldMiniPreview(settings: settings)
 
                 PolaSettingsRow(title: "自动遮挡密码与密钥", subtitle: "自动识别密码、API Key 与私钥，默认打码显示") {
                     PolaMinimalSwitch(isOn: $settings.maskSecrets)
@@ -3609,12 +3651,10 @@ struct FeedbackModePicker: View {
     @ObservedObject var settings: PolaSettings
 
     var body: some View {
-        LabeledContent("新内容到达提示") {
-            PolaSelectMenu(selection: $settings.syncFeedbackMode,
-                           options: SyncFeedbackMode.allCases,
-                           label: "新内容到达提示",
-                           title: \.label,
-                           minWidth: 238)
+        VStack(alignment: .leading, spacing: 8) {
+            Text("新内容到达提示")
+                .font(.system(size: 13, weight: .medium))
+            FeedbackModeVisualPicker(settings: settings)
         }
     }
 }

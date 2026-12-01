@@ -878,47 +878,205 @@ struct DarkroomAnnotatorMiniPreview: View {
     }
 }
 
-/// Miniature secret shield card preview.
+/// Live interactive secret shield preview: reacts in real time to `settings.maskSecrets`
+/// and `settings.hideFromScreenCapture`, and lets users click to test temporary reveal.
 struct SecretShieldMiniPreview: View {
     @Environment(\.colorScheme) private var scheme
+    @ObservedObject var settings: PolaSettings = .shared
+    @State private var previewRevealed = false
+
+    private var showingPlaintext: Bool {
+        !settings.maskSecrets || previewRevealed
+    }
 
     var body: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(red: 0.98, green: 0.68, blue: 0.22).opacity(0.16))
-                    .frame(width: 34, height: 34)
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.88, green: 0.54, blue: 0.08))
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Text("sk-proj-••••••••••••••")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                    Text("已防窥")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.82, green: 0.48, blue: 0.06))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color(red: 0.98, green: 0.68, blue: 0.22).opacity(0.16)))
-                }
-                Text("共享屏幕 / 录屏自动隐身 · 点击临时显影")
-                    .font(.system(size: 10))
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("实时效果预览")
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                Spacer()
+                if settings.maskSecrets {
+                    Text(previewRevealed ? "已显影 · 再点隐藏" : "点按卡片试看显影")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Paper.vermilion)
+                }
             }
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(SettingsCanvasPalette.subtleSurface(scheme))
-                .overlay(
+
+            Button {
+                guard settings.maskSecrets else { return }
+                withAnimation(.easeInOut(duration: 0.14)) { previewRevealed.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(settings.maskSecrets
+                                  ? Color(red: 0.98, green: 0.68, blue: 0.22).opacity(0.16)
+                                  : Color.primary.opacity(0.06))
+                            .frame(width: 34, height: 34)
+                        Image(systemName: settings.maskSecrets ? "lock.shield.fill" : "lock.open.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(settings.maskSecrets
+                                             ? Color(red: 0.88, green: 0.54, blue: 0.08)
+                                             : SettingsCanvasPalette.muted(scheme))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            Text(showingPlaintext ? "sk-proj-9a8f2c4e1b7d" : "sk-proj-••••••••••••")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                            Text(settings.maskSecrets ? (previewRevealed ? "临时显影" : "已打码") : "明文直显")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(settings.maskSecrets
+                                                 ? Color(red: 0.82, green: 0.48, blue: 0.06)
+                                                 : SettingsCanvasPalette.muted(scheme))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule().fill(settings.maskSecrets
+                                                   ? Color(red: 0.98, green: 0.68, blue: 0.22).opacity(0.16)
+                                                   : SettingsCanvasPalette.tagFill(scheme))
+                                )
+                            Text(settings.hideFromScreenCapture ? "录屏隐身" : "录屏可见")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(settings.hideFromScreenCapture ? Color.green : SettingsCanvasPalette.muted(scheme))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule().fill(settings.hideFromScreenCapture
+                                                   ? Color.green.opacity(0.13)
+                                                   : SettingsCanvasPalette.tagFill(scheme))
+                                )
+                        }
+                        Text(settings.maskSecrets
+                             ? "下方拨动开关或点按此卡片，立刻查看密码遮挡与防投屏效果"
+                             : "自动遮挡已关闭：暗盒中将直接显示明文密码与 API Key")
+                            .font(.system(size: 10))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.6)
+                        .fill(SettingsCanvasPalette.subtleSurface(scheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.6)
+                        )
                 )
+                .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+/// Visual 3-card selector for `SyncFeedbackMode` (顶边微光呼吸 / 顶部提示胶囊 / 静默无打扰).
+struct FeedbackModeVisualPicker: View {
+    @ObservedObject var settings: PolaSettings
+
+    private struct Option {
+        let mode: SyncFeedbackMode
+        let title: String
+        let subtitle: String
+    }
+
+    private let options: [Option] = [
+        Option(mode: .breathOnly, title: "顶边微光呼吸", subtitle: "克制暖光一闪，零弹窗打扰"),
+        Option(mode: .capsule, title: "顶部提示胶囊", subtitle: "弹出精简胶囊显示来源与摘要"),
+        Option(mode: .silent, title: "完全静默", subtitle: "只悄悄入盒，不显示任何提示"),
+    ]
+
+    var body: some View {
+        HStack(spacing: 9) {
+            ForEach(options, id: \.mode) { opt in
+                PolaVisualChoiceCard(
+                    title: opt.title,
+                    subtitle: opt.subtitle,
+                    selected: settings.syncFeedbackMode == opt.mode,
+                    action: {
+                        settings.syncFeedbackMode = opt.mode
+                    }
+                ) {
+                    FeedbackModeMiniDesk(mode: opt.mode)
+                }
+            }
+        }
+    }
+}
+
+private struct FeedbackModeMiniDesk: View {
+    @Environment(\.colorScheme) private var scheme
+    let mode: SyncFeedbackMode
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: scheme == .dark
+                            ? [Color(red: 0.16, green: 0.17, blue: 0.21), Color(red: 0.13, green: 0.13, blue: 0.15)]
+                            : [Color(red: 0.92, green: 0.93, blue: 0.96), Color(red: 0.96, green: 0.93, blue: 0.91)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    )
+                )
+
+            VStack(spacing: 0) {
+                HStack(spacing: 2.5) {
+                    Circle().fill(Color.primary.opacity(0.20)).frame(width: 2.5, height: 2.5)
+                    Circle().fill(Color.primary.opacity(0.20)).frame(width: 2.5, height: 2.5)
+                    Spacer()
+                }
+                .padding(.horizontal, 5)
+                .frame(height: 9)
+                .background(scheme == .dark ? Color.black.opacity(0.32) : Color.white.opacity(0.72))
+                Spacer()
+            }
+
+            switch mode {
+            case .breathOnly:
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [Paper.vermilion.opacity(0.10), Paper.vermilion, Paper.vermilion.opacity(0.10)],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                    )
+                    .frame(width: 72, height: 3.5)
+                    .shadow(color: Paper.vermilion.opacity(0.75), radius: 5, y: 1)
+                    .padding(.top, 9)
+
+            case .capsule:
+                HStack(spacing: 4) {
+                    Circle().fill(Paper.vermilion).frame(width: 5, height: 5)
+                    Text("已复制 · 本机")
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.14))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(
+                    Capsule()
+                        .fill(Color.white.opacity(0.95))
+                        .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+                )
+                .padding(.top, 14)
+
+            case .silent:
+                Image(systemName: "bell.slash")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.primary.opacity(0.28))
+                    .padding(.top, 20)
+            }
+        }
+        .frame(height: 52)
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.6)
         )
     }
 }

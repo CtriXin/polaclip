@@ -85,8 +85,62 @@ final class SettingsVisualRedesignTests: XCTestCase {
             (AnyView(homeView), CGSize(width: 780, height: 650), "settings_home.png"),
             (AnyView(skillsView), CGSize(width: 780, height: 740), "settings_skills.png"),
             (AnyView(edgeVisualCards), CGSize(width: 780, height: 820), "settings_edge.png"),
-            (AnyView(privacyView), CGSize(width: 780, height: 700), "settings_privacy.png"),
+            (AnyView(privacyView), CGSize(width: 780, height: 760), "settings_privacy.png"),
         ]
+
+        // Also export a 2x Retina preview of our upgraded authentic Polaroid photo print cards
+        if let exportDir {
+            let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmpDir) }
+            let darkURL = tmpDir.appendingPathComponent("dark_shot.png")
+            let darkRep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 360,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            )!
+            NSGraphicsContext.saveGraphicsState()
+            let ctx = NSGraphicsContext(bitmapImageRep: darkRep)!
+            NSGraphicsContext.current = ctx
+            let cg = ctx.cgContext
+            cg.setFillColor(NSColor(red: 0.12, green: 0.12, blue: 0.14, alpha: 1).cgColor)
+            cg.fill(CGRect(x: 0, y: 0, width: 400, height: 360))
+            cg.setFillColor(NSColor(red: 0.95, green: 0.42, blue: 0.28, alpha: 1).cgColor)
+            cg.fill(CGRect(x: 24, y: 210, width: 352, height: 38))
+            ("PolaClip Dark Code Preview" as NSString).draw(at: CGPoint(x: 34, y: 120), withAttributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 20, weight: .semibold),
+                .foregroundColor: NSColor.white
+            ])
+            NSGraphicsContext.restoreGraphicsState()
+            if let png = darkRep.representation(using: .png, properties: [:]) {
+                try png.write(to: darkURL)
+                _ = Thumbnails.decodeSync(for: darkURL, maxPixel: 720)
+            }
+            let sampleItem = ClipItem(
+                kind: .image,
+                text: nil,
+                imageURL: darkURL,
+                imageSize: CGSize(width: 1082, height: 1068),
+                sender: ClipSender(name: "Xin MacBook Pro", id: "dev-1", platform: "macos"),
+                isRemote: false,
+                contentHash: "polaroid-photo-verify"
+            )
+            let dm = DrawerModel()
+            let polaroidStage = HStack(spacing: 18) {
+                PolaroidCardView(item: sampleItem, model: dm, index: 0, width: 164, fixedHeight: 198)
+                PolaroidCardView(item: sampleItem, model: dm, index: 1, width: 164, fixedHeight: 198)
+            }
+            .padding(24)
+            .background(Color(red: 0.90, green: 0.90, blue: 0.92))
+            .environment(\.colorScheme, .light)
+
+            let pr = ImageRenderer(content: polaroidStage)
+            pr.scale = 2.0
+            if let pcg = pr.cgImage,
+               let ppng = NSBitmapImageRep(cgImage: pcg).representation(using: .png, properties: [:]) {
+                try ppng.write(to: URL(fileURLWithPath: exportDir, isDirectory: true).appendingPathComponent("polaroid_cards_v2.png"))
+            }
+        }
 
         for (view, size, filename) in cases {
             let renderer = ImageRenderer(content: view)

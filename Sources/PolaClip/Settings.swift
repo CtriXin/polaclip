@@ -168,6 +168,7 @@ final class PolaSettings: ObservableObject {
         static let blockedDevices = "groups.blockedDevices"
         static let deviceAliases = "groups.deviceAliases"
         static let sound = "feedback.sound"
+        static let mutePolaShutterOnSystemScreenshot = "feedback.mutePolaShutterOnSystemScreenshot"
         static let shutterSoundStyle = "feedback.shutterSoundStyle"
         static let copySoundStyle = "feedback.copySoundStyle"
         static let screenshotAnimationStyle = "appearance.screenshotAnimationStyle"
@@ -407,6 +408,9 @@ final class PolaSettings: ObservableObject {
         }
     }
     @Published var shutterSoundStyle: ShutterSoundStyle { didSet { d.set(shutterSoundStyle.rawValue, forKey: K.shutterSoundStyle) } }
+    /// Avoid double shutter sounds when the user takes a macOS system ⌘⇧4 / ⌘⇧3 screenshot
+    /// (macOS already plays its system shutter sound; PolaClip's own shutter uses `screencapture -x` so it still plays Leica/Hasselblad).
+    @Published var mutePolaShutterOnSystemScreenshot: Bool { didSet { d.set(mutePolaShutterOnSystemScreenshot, forKey: K.mutePolaShutterOnSystemScreenshot) } }
     @Published var copySoundStyle: CopySoundStyle { didSet { d.set(copySoundStyle.rawValue, forKey: K.copySoundStyle) } }
     @Published var screenshotAnimationStyle: ScreenshotAnimationStyle {
         didSet {
@@ -547,6 +551,7 @@ final class PolaSettings: ObservableObject {
         blockedDevices = d.stringArray(forKey: K.blockedDevices) ?? []
         deviceAliases = (d.dictionary(forKey: K.deviceAliases) as? [String: String]) ?? [:]
         sound = bool(K.sound, true)
+        mutePolaShutterOnSystemScreenshot = bool(K.mutePolaShutterOnSystemScreenshot, true)
         shutterSoundStyle = d.string(forKey: K.shutterSoundStyle).flatMap(ShutterSoundStyle.init(rawValue:)) ?? .leica
         copySoundStyle = d.string(forKey: K.copySoundStyle).flatMap(CopySoundStyle.init(rawValue:)) ?? .systemChime
         let savedAnimationRaw = d.string(forKey: K.screenshotAnimationStyle)

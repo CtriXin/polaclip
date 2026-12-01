@@ -97,6 +97,12 @@ final class DrawerController {
     private var policy = DrawerDismissPolicy()
 
     private(set) var isOpen = false
+    /// Current screen frame and layout when the drawer/tray is visible (including pinned),
+    /// used by Settings to open cleanly below the pinned top tray instead of being covered.
+    var visibleFrameInfo: (frame: NSRect, layout: DrawerLayout, side: EdgeSide)? {
+        guard isOpen, panel.isVisible else { return nil }
+        return (panel.frame, model.layout, model.side)
+    }
     private var closing = false
     private var animGeneration = 0
     private var finalFrame: NSRect = .zero
@@ -154,7 +160,7 @@ final class DrawerController {
         container.layer?.masksToBounds = false
         container.layer?.backgroundColor = NSColor.clear.cgColor
 
-        effect.material = .hudWindow
+        effect.material = .popover
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.wantsLayer = true
@@ -1109,7 +1115,7 @@ final class DrawerController {
         lensEjectGhost.play(cue, style: style, on: screen, trayFrame: openTrayFrame)
     }
 
-    func screenshotEnteredStore(_ item: ClipItem) {
+    func screenshotEnteredStore(_ item: ClipItem, playSound: Bool = true) {
         // Remote-synced arrivals must never trigger local shutter sound or local capture flash.
         guard !item.isRemote else { return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -1118,7 +1124,9 @@ final class DrawerController {
             return
         }
         lastScreenshotFeedback = (item.contentHash, now)
-        SoundEngine.shared.playShutter()
+        if playSound {
+            SoundEngine.shared.playShutter()
+        }
         let resolved = settings.resolveScreenshotAnimationForCapture()
         let style = resolved.style
         guard style != .off else {

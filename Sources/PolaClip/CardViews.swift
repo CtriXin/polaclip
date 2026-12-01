@@ -473,7 +473,9 @@ struct PolaroidCardView: View {
         }
     }
 
-    /// 1. IMAGE: Authentic Leica / Polaroid matte cotton gallery photo print (zero boxy black frames).
+    /// 1. IMAGE: Authentic Polaroid i-Type / Leica cotton-matte gallery print
+    /// (warm tactile cardstock, crisp 2.5pt die-cut corners, deeply recessed pure photo aperture
+    /// with zero milky glare smear, and restrained non-truncating archival chin).
     private var photoCardFront: some View {
         ZStack(alignment: .topLeading) {
             photoPaperBackground
@@ -487,88 +489,92 @@ struct PolaroidCardView: View {
             }
         }
         .frame(width: width, height: frontHeight, alignment: .topLeading)
-        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 2.5, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .strokeBorder(Color.black.opacity(scheme == .dark ? 0.36 : 0.08), lineWidth: 0.7)
+            // Subtle sunlit 0.75pt paper-thickness bevel along top/left + crisp archival edge
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(scheme == .dark ? 0.28 : 0.92),
+                            Color.black.opacity(scheme == .dark ? 0.34 : 0.11)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.75
+                )
         )
     }
 
     private var photoPaperBackground: some View {
-        // Real archival white cotton photo paper stays warm white even on a dark desk
-        let base = scheme == .dark
-            ? Color(red: 0xF4 / 255, green: 0xF1 / 255, blue: 0xEA / 255)
-            : Color(red: 0xFD / 255, green: 0xFC / 255, blue: 0xFA / 255)
-        return ZStack {
-            base
-            LinearGradient(
-                colors: [.white.opacity(0.42), .clear, .black.opacity(0.03)],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
-        }
+        // Real Polaroid i-Type archival cardstock: warm ivory matte tone (never harsh digital #FFFFFF)
+        let topPaper = scheme == .dark
+            ? Color(red: 0.961, green: 0.945, blue: 0.918) // #F5F1EA
+            : Color(red: 0.984, green: 0.976, blue: 0.957) // #FBF9F4
+        let bottomPaper = scheme == .dark
+            ? Color(red: 0.925, green: 0.906, blue: 0.875) // #ECE7DF
+            : Color(red: 0.953, green: 0.941, blue: 0.918) // #F3F0EA
+        return LinearGradient(
+            colors: [topPaper, bottomPaper],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
 
-    /// Minimalist Xiaomi Leica / Hasselblad watermark on the wide white Polaroid chin.
+    /// Clean Polaroid / Leica archival chin: full non-truncated timestamp, refined micro vermilion dot,
+    /// and crisp tabular dimensions without visual crowding.
     private var photoWatermarkChin: some View {
-        let darkInk = Color(red: 0.10, green: 0.10, blue: 0.09)
-        let mutedInk = Color(red: 0.54, green: 0.52, blue: 0.49)
+        let darkInk = Color(red: 0.11, green: 0.105, blue: 0.10)
+        let mutedInk = Color(red: 0.48, green: 0.46, blue: 0.43)
         let extLabel = (item.imageURL?.pathExtension.uppercased()).flatMap { $0.isEmpty ? nil : $0 } ?? "IMG"
 
-        return HStack(alignment: .center, spacing: 5) {
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(item.title ?? "PolaClip")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .tracking(0.2)
-                    .foregroundStyle(darkInk)
-                    .lineLimit(1).truncationMode(.tail)
-                HStack(spacing: 3.5) {
-                    PlatformDot(color: item.sender.sourcePlatform.sprocketColor, syncing: item.syncing)
-                    Text("\(photoSourceLabel) · \(Self.time(item.date))")
-                        .font(.system(size: 7.2, weight: .medium, design: .monospaced))
-                        .foregroundStyle(mutedInk)
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if let customTitle = item.title, !customTitle.isEmpty {
+                    Text(customTitle)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(darkInk)
                         .lineLimit(1).truncationMode(.tail)
-                }
-            }
-            Spacer(minLength: 2)
-            HStack(alignment: .center, spacing: 4.5) {
-                // Iconic crimson red seal
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [Color(red: 0.94, green: 0.27, blue: 0.16), Color(red: 0.79, green: 0.15, blue: 0.09)],
-                            center: .init(x: 0.35, y: 0.3), startRadius: 1, endRadius: 8
-                        )
-                    )
-                    .frame(width: 12.5, height: 12.5)
-                    .overlay(
-                        Text("P")
-                            .font(.system(size: 6.2, weight: .heavy, design: .serif))
-                            .italic()
-                            .foregroundStyle(.white)
-                    )
-                Rectangle()
-                    .fill(darkInk.opacity(0.16))
-                    .frame(width: 0.7, height: 15)
-                VStack(alignment: .leading, spacing: 1) {
-                    if item.imageSize.width > 0 && item.imageSize.height > 0 {
-                        Text("\(Int(item.imageSize.width))×\(Int(item.imageSize.height))")
-                            .font(.system(size: 7.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(darkInk.opacity(0.84))
-                            .fixedSize()
-                    } else {
-                        Text("PHOTO")
-                            .font(.system(size: 7.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(darkInk.opacity(0.84))
+                } else {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Paper.vermilion)
+                            .frame(width: 5, height: 5)
+                        Text("PolaClip")
+                            .font(.system(size: 9.2, weight: .bold))
+                            .tracking(0.3)
+                            .foregroundStyle(darkInk.opacity(0.90))
+                            .lineLimit(1)
                     }
-                    Text(index < 9 ? "\(extLabel) · ⌘\(index + 1)" : extLabel)
-                        .font(.system(size: 6.8, weight: .medium, design: .monospaced))
-                        .foregroundStyle(mutedInk)
+                }
+                Spacer(minLength: 4)
+                if item.imageSize.width > 0 && item.imageSize.height > 0 {
+                    Text("\(Int(item.imageSize.width))×\(Int(item.imageSize.height))")
+                        .font(.system(size: 7.8, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(darkInk.opacity(0.68))
+                        .lineLimit(1)
                         .fixedSize()
                 }
             }
-            .padding(.trailing, Self.peelRest + 2)
+
+            HStack(alignment: .center, spacing: 4) {
+                PlatformDot(color: item.sender.sourcePlatform.sprocketColor, syncing: item.syncing)
+                Text("\(photoSourceLabel) · \(Self.time(item.date))")
+                    .font(.system(size: 7.8, weight: .medium, design: .monospaced))
+                    .foregroundStyle(mutedInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 3)
+                Text(index < 9 ? "\(extLabel) · ⌘\(index + 1)" : extLabel)
+                    .font(.system(size: 7.4, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(mutedInk.opacity(0.88))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
         }
-        .padding(.horizontal, 1)
+        .padding(.leading, 1)
+        .padding(.trailing, Self.peelRest + 3)
     }
 
     private var photoSourceLabel: String {
@@ -848,22 +854,47 @@ struct PolaroidCardView: View {
         }
     }
 
-    /// The photo window: whisper-clean 1 pt graphite hairline + delicate emulsion recess
-    /// so white-background screenshots have a crisp boundary without feeling boxy,
-    /// plus diagonal specular sheen and developing effect.
+    /// Authentic Polaroid recessed photo aperture: keeps the image 100% crisp and un-fogged
+    /// (zero milky glare smear across dark screenshots), framed by a subtle physical top/side
+    /// paper-mat recess shadow and whisper-fine bottom paper lip catchlight.
     private var photoWindow: some View {
         content
             .frame(width: innerWidth, height: contentHeight)
             .clipped()
             .developing(since: item.arrivedAt)
             .overlay(alignment: .top) { titleHeader }
-            .overlay(PhotoSheen().allowsHitTesting(false))
             .overlay(
-                Rectangle()
-                    .strokeBorder(Color(red: 0.10, green: 0.09, blue: 0.08).opacity(0.16), lineWidth: 1)
-                    .allowsHitTesting(false)
+                // Real recessed paper-aperture depth: subtle dark shadow cast under top & left mat edge
+                ZStack {
+                    VStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.22), Color.black.opacity(0.05), .clear],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .frame(height: 3.5)
+                        Spacer()
+                        Rectangle()
+                            .fill(Color.white.opacity(0.45))
+                            .frame(height: 0.5)
+                    }
+                    HStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.14), .clear],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                        .frame(width: 2.5)
+                        Spacer()
+                        LinearGradient(
+                            colors: [.clear, Color.black.opacity(0.08)],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                        .frame(width: 2.0)
+                    }
+                    Rectangle()
+                        .strokeBorder(Color(red: 0.14, green: 0.12, blue: 0.10).opacity(0.18), lineWidth: 0.75)
+                }
+                .allowsHitTesting(false)
             )
-            .overlay(RecessedInset().allowsHitTesting(false))
     }
 
     private var contentHeight: CGFloat {

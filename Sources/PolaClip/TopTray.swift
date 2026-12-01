@@ -563,7 +563,8 @@ struct TopTrayView: View {
                     if let group = model.shelf.groupName {
                         AddPinnedCard(width: card.width, height: card.height) { model.beginManualAdd(group: group) }
                         if items.isEmpty {
-                            Text("右键「最近」里的卡片 › 收入常驻分组，\n或直接把卡片拖到右侧的分组标签上")
+                            let sideWord = settings.trayGripSide == .leading ? "左侧" : "右侧"
+                            Text("右键「最近」里的卡片 › 收入常驻分组，\n或直接把卡片拖到\(sideWord)的分组标签上")
                                 .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                                 .frame(height: card.height)
                         }
@@ -627,7 +628,8 @@ struct TopTrayView: View {
             }
             .overlay(alignment: .bottom) {
                 if model.multiSelectedIDs.isEmpty && !items.isEmpty {
-                    Text("⌘ 点击多选 · ⇧ 连选 · 拖出可贴桌面便利贴 · 拖到右侧分组可收藏")
+                    let sideWord = settings.trayGripSide == .leading ? "左侧" : "右侧"
+                    Text("⌘ 点击多选 · ⇧ 连选 · 拖出可贴桌面便利贴 · 拖到\(sideWord)分组可收藏")
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(.tertiary)
                         .padding(.bottom, 3.5)
@@ -1427,7 +1429,7 @@ struct CameraControlGrip: View {
             ZStack(alignment: .bottom) {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: rowSpacing) {
-                        shelfRow(.recent, label: "最近", symbol: "clock", color: Paper.accent, count: nil)
+                        shelfRow(.recent, label: "最近", symbol: "clock", color: Paper.vermilion, count: nil)
                         ForEach(pinboard.groups) { g in
                             shelfRow(
                                 .group(g.name),

@@ -1117,6 +1117,7 @@ struct SyncDot: View {
 /// `全部` plus every other online device. Click to filter; drop a card on
 /// a device to send it to that device only.
 struct DevicePortsBar: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var model: DrawerModel
     @ObservedObject var sync: CrossSync
     @ObservedObject var store: ClipStore
@@ -1193,6 +1194,8 @@ struct DevicePortsBar: View {
     private func pill(key: String?, label: String, symbol: String, color: Color, device: CrossSync.RemoteDevice?) -> some View {
         let selected = model.filterKey == key
         let targeted = device != nil && model.dropTargetKey == device?.id
+        let activeFill = scheme == .dark ? Color.white.opacity(0.92) : Color(red: 0.125, green: 0.125, blue: 0.140)
+        let activeFg = scheme == .dark ? Color(red: 0.10, green: 0.10, blue: 0.12) : Color.white
         HStack(spacing: 4) {
             if let device {
                 let did = device.deviceID ?? ""
@@ -1203,9 +1206,9 @@ struct DevicePortsBar: View {
                 } else if device.isLanDirect {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(selected ? Color.white : Color.green)
+                        .foregroundStyle(selected ? Color.green : Color.green)
                 } else {
-                    Circle().fill(selected ? Color.white : Color.green).frame(width: 5.5, height: 5.5)
+                    Circle().fill(Color.green).frame(width: 5.5, height: 5.5)
                 }
             }
             Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
@@ -1213,9 +1216,9 @@ struct DevicePortsBar: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .foregroundStyle(selected ? Color.white : Color.primary)
+        .foregroundStyle(selected ? activeFg : Color.primary)
         .background(
-            Capsule().fill(selected ? Paper.accent : Color.primary.opacity(0.07))
+            Capsule().fill(selected ? activeFill : Color.primary.opacity(0.07))
         )
         .overlay(Capsule().strokeBorder(targeted ? Paper.accent : (device != nil && !selected ? Color.primary.opacity(0.14) : .clear),
                                         lineWidth: targeted ? 2 : 0.9))
