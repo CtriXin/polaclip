@@ -1,0 +1,1092 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Chatterfly-inspired Floating Island Palette (Light & Dark Adaptive)
+
+enum SettingsCanvasPalette {
+    static func canvas(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.085, green: 0.086, blue: 0.094)
+            : Color(red: 0.961, green: 0.961, blue: 0.969) // #F5F5F7
+    }
+
+    static func sidebar(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.105, green: 0.106, blue: 0.115)
+            : Color(red: 0.945, green: 0.946, blue: 0.957) // #F1F1F4
+    }
+
+    static func island(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.138, green: 0.140, blue: 0.152)
+            : Color.white
+    }
+
+    static func subtleSurface(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.05)
+            : Color(red: 0.973, green: 0.973, blue: 0.980)
+    }
+
+    static func hairline(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.08)
+            : Color.black.opacity(0.055)
+    }
+
+    static func ink(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.96, green: 0.96, blue: 0.97)
+            : Color(red: 0.094, green: 0.094, blue: 0.106) // #18181B
+    }
+
+    static func muted(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.62, green: 0.62, blue: 0.66)
+            : Color(red: 0.443, green: 0.443, blue: 0.478) // #71717A
+    }
+
+    static func tagFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.08)
+            : Color(red: 0.953, green: 0.953, blue: 0.961) // #F3F3F5
+    }
+
+    static func cardShadow(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.black.opacity(0.28) : Color.black.opacity(0.036)
+    }
+}
+
+// MARK: - Shared Floating Island Building Blocks
+
+struct PolaSettingsIsland<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    var padding: CGFloat = 18
+    var cornerRadius: CGFloat = 18
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            content()
+        }
+        .padding(padding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(SettingsCanvasPalette.island(scheme))
+                .shadow(color: SettingsCanvasPalette.cardShadow(scheme), radius: 10, x: 0, y: 2)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.75)
+        )
+    }
+}
+
+struct PolaSettingsPageHeader: View {
+    @Environment(\.colorScheme) private var scheme
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+            Text(subtitle)
+                .font(.system(size: 12))
+                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 2)
+        .padding(.bottom, 2)
+    }
+}
+
+struct PolaSettingsSceneTag: View {
+    @Environment(\.colorScheme) private var scheme
+    let text: String
+    var accented: Bool = false
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(accented ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(accented ? Paper.vermilion.opacity(0.11) : SettingsCanvasPalette.tagFill(scheme))
+            )
+            .fixedSize()
+    }
+}
+
+struct PolaSettingsKbdPill: View {
+    @Environment(\.colorScheme) private var scheme
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(SettingsCanvasPalette.ink(scheme).opacity(0.88))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(SettingsCanvasPalette.tagFill(scheme))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.6)
+            )
+            .fixedSize()
+    }
+}
+
+/// Matte charcoal/white switch matching the calm Chatterfly aesthetic.
+struct PolaMinimalSwitch: View {
+    @Environment(\.colorScheme) private var scheme
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                isOn.toggle()
+            }
+        } label: {
+            ZStack(alignment: isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(trackColor)
+                    .frame(width: 38, height: 22)
+                Circle()
+                    .fill(thumbColor)
+                    .frame(width: 18, height: 18)
+                    .shadow(color: Color.black.opacity(0.18), radius: 2, y: 1)
+                    .padding(2)
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var trackColor: Color {
+        if isOn {
+            return scheme == .dark ? Paper.vermilion : Color(red: 0.094, green: 0.094, blue: 0.106)
+        }
+        return scheme == .dark ? Color.white.opacity(0.16) : Color(red: 0.89, green: 0.89, blue: 0.91)
+    }
+
+    private var thumbColor: Color {
+        Color.white
+    }
+}
+
+/// Click-to-select visual card with a crisp top-right checkmark badge.
+struct PolaVisualChoiceCard<Preview: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    let title: String
+    let subtitle: String
+    let selected: Bool
+    let action: () -> Void
+    @ViewBuilder let preview: () -> Preview
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .topTrailing) {
+                    preview()
+                    if selected {
+                        ZStack {
+                            Circle()
+                                .fill(scheme == .dark ? Paper.vermilion : Color(red: 0.094, green: 0.094, blue: 0.106))
+                                .frame(width: 18, height: 18)
+                                .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                        .padding(6)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 2)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(selected ? SettingsCanvasPalette.island(scheme) : SettingsCanvasPalette.subtleSurface(scheme))
+                    .shadow(color: selected ? SettingsCanvasPalette.cardShadow(scheme) : .clear, radius: 8, y: 2)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        selected
+                            ? (scheme == .dark ? Paper.vermilion : Color(red: 0.094, green: 0.094, blue: 0.106))
+                            : SettingsCanvasPalette.hairline(scheme),
+                        lineWidth: selected ? 1.5 : 0.75
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Miniature Vector Visual Previews (100% Retina Sharp, Zero Asset Bloat)
+
+/// Visual 4-option selector for `TopGlowStyle` (灵动岛 / 经典刘海 / 顶部光条 / 自动).
+struct TopGlowVisualPicker: View {
+    @ObservedObject var settings: PolaSettings
+    var onChanged: () -> Void
+
+    private struct Option {
+        let style: TopGlowStyle
+        let title: String
+        let subtitle: String
+    }
+
+    private let options: [Option] = [
+        Option(style: .island, title: "灵动岛", subtitle: "顶边弹出黑色胶囊，轻扫展开"),
+        Option(style: .notch, title: "经典刘海", subtitle: "贴合屏幕刘海边缘柔和亮起"),
+        Option(style: .bar, title: "极简光条", subtitle: "屏幕顶边一道暖光，零打扰"),
+        Option(style: .auto, title: "智能自动", subtitle: "刘海屏走刘海，外接屏走光条"),
+    ]
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            ForEach(options, id: \.style) { opt in
+                PolaVisualChoiceCard(
+                    title: opt.title,
+                    subtitle: opt.subtitle,
+                    selected: settings.topGlowStyle == opt.style,
+                    action: {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            settings.topGlowStyle = opt.style
+                        }
+                        onChanged()
+                    }
+                ) {
+                    TopGlowMiniDesk(style: opt.style)
+                }
+            }
+        }
+    }
+}
+
+private struct TopGlowMiniDesk: View {
+    @Environment(\.colorScheme) private var scheme
+    let style: TopGlowStyle
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: scheme == .dark
+                            ? [Color(red: 0.16, green: 0.17, blue: 0.21), Color(red: 0.13, green: 0.12, blue: 0.15)]
+                            : [Color(red: 0.91, green: 0.93, blue: 0.96), Color(red: 0.96, green: 0.92, blue: 0.90)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    )
+                )
+
+            // Mini macOS menu bar
+            VStack(spacing: 0) {
+                HStack(spacing: 3) {
+                    Circle().fill(Color.primary.opacity(0.22)).frame(width: 3, height: 3)
+                    Circle().fill(Color.primary.opacity(0.22)).frame(width: 3, height: 3)
+                    Spacer()
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 11)
+                .background(scheme == .dark ? Color.black.opacity(0.35) : Color.white.opacity(0.72))
+
+                Spacer()
+
+                // Mini app window skeleton at bottom
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.78))
+                    .overlay(
+                        HStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 2.5).fill(Color.primary.opacity(0.14)).frame(width: 62, height: 5)
+                            RoundedRectangle(cornerRadius: 2.5).fill(Color.primary.opacity(0.08)).frame(width: 34, height: 5)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 8)
+                    )
+                    .frame(height: 28)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 7)
+            }
+
+            // Style-specific top glow / island indicator
+            switch style {
+            case .island:
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(Paper.vermilion)
+                        .frame(width: 5.5, height: 5.5)
+                        .shadow(color: Paper.vermilion.opacity(0.85), radius: 3)
+                    Text("已定格 · 截图")
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.94))
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 16)
+                .background(Capsule().fill(Color(red: 0.08, green: 0.08, blue: 0.09)))
+                .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+                .padding(.top, 3)
+
+            case .notch:
+                ZStack(alignment: .bottom) {
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0, bottomLeadingRadius: 7,
+                        bottomTrailingRadius: 7, topTrailingRadius: 0,
+                        style: .continuous
+                    )
+                    .fill(Color(red: 0.09, green: 0.09, blue: 0.10))
+                    .frame(width: 48, height: 14)
+                    .overlay(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 0, bottomLeadingRadius: 7,
+                            bottomTrailingRadius: 7, topTrailingRadius: 0,
+                            style: .continuous
+                        )
+                        .stroke(Paper.vermilion, lineWidth: 1.5)
+                        .shadow(color: Paper.vermilion.opacity(0.7), radius: 4)
+                    )
+                }
+
+            case .bar:
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [Paper.vermilion.opacity(0.15), Paper.vermilion, Paper.vermilion.opacity(0.15)],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                    )
+                    .frame(width: 88, height: 3)
+                    .shadow(color: Paper.vermilion.opacity(0.65), radius: 4, y: 1)
+                    .padding(.top, 10)
+
+            case .auto:
+                HStack(spacing: 6) {
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0, bottomLeadingRadius: 5,
+                        bottomTrailingRadius: 5, topTrailingRadius: 0,
+                        style: .continuous
+                    )
+                    .fill(Color(red: 0.10, green: 0.10, blue: 0.11))
+                    .frame(width: 26, height: 11)
+                    .overlay(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 0, bottomLeadingRadius: 5,
+                            bottomTrailingRadius: 5, topTrailingRadius: 0,
+                            style: .continuous
+                        )
+                        .stroke(Paper.vermilion.opacity(0.85), lineWidth: 1.1)
+                    )
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Paper.vermilion)
+                    Capsule()
+                        .fill(Paper.vermilion)
+                        .frame(width: 34, height: 2.5)
+                }
+                .padding(.top, 2)
+            }
+        }
+        .frame(height: 64)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.6)
+        )
+    }
+}
+
+/// Visual 4-option selector for `PlacementChoice` (顶部正中 / 左侧 / 右侧 / 双侧).
+struct PlacementVisualPicker: View {
+    @ObservedObject var settings: PolaSettings
+    var onChanged: () -> Void
+
+    private struct Option {
+        let choice: PlacementChoice
+        let title: String
+        let subtitle: String
+    }
+
+    private let options: [Option] = [
+        Option(choice: .top, title: "顶部正中", subtitle: "推荐 · 顺手滑入"),
+        Option(choice: .left, title: "屏幕左侧", subtitle: "适合宽屏多窗口"),
+        Option(choice: .right, title: "屏幕右侧", subtitle: "避开左侧导航栏"),
+        Option(choice: .both, title: "左右双侧", subtitle: "双边均可随手拉出"),
+    ]
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+            ForEach(options, id: \.choice) { opt in
+                PolaVisualChoiceCard(
+                    title: opt.title,
+                    subtitle: opt.subtitle,
+                    selected: settings.placementChoice == opt.choice,
+                    action: {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            settings.placementChoice = opt.choice
+                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
+                        }
+                        onChanged()
+                    }
+                ) {
+                    PlacementMiniScreen(choice: opt.choice)
+                }
+            }
+        }
+    }
+}
+
+private struct PlacementMiniScreen: View {
+    @Environment(\.colorScheme) private var scheme
+    let choice: PlacementChoice
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: scheme == .dark
+                            ? [Color(red: 0.16, green: 0.17, blue: 0.20), Color(red: 0.13, green: 0.13, blue: 0.15)]
+                            : [Color(red: 0.925, green: 0.933, blue: 0.950), Color(red: 0.968, green: 0.949, blue: 0.937)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    )
+                )
+
+            switch choice {
+            case .top:
+                VStack {
+                    dockStrip(horizontal: true)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 5)
+                    Spacer()
+                }
+            case .left:
+                HStack {
+                    dockStrip(horizontal: false)
+                        .padding(.vertical, 6)
+                        .padding(.leading, 5)
+                    Spacer()
+                }
+            case .right:
+                HStack {
+                    Spacer()
+                    dockStrip(horizontal: false)
+                        .padding(.vertical, 6)
+                        .padding(.trailing, 5)
+                }
+            case .both:
+                HStack {
+                    dockStrip(horizontal: false)
+                        .padding(.vertical, 6)
+                        .padding(.leading, 5)
+                    Spacer()
+                    dockStrip(horizontal: false)
+                        .padding(.vertical, 6)
+                        .padding(.trailing, 5)
+                }
+            }
+        }
+        .frame(height: 48)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.6)
+        )
+    }
+
+    private func dockStrip(horizontal: Bool) -> some View {
+        Group {
+            if horizontal {
+                HStack(spacing: 3) {
+                    miniTile(hot: true)
+                    miniTile(hot: false)
+                    miniTile(hot: false)
+                }
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+            } else {
+                VStack(spacing: 2.5) {
+                    miniTile(hot: true)
+                    miniTile(hot: false)
+                    miniTile(hot: false)
+                }
+                .padding(.horizontal, 3)
+                .padding(.vertical, 4)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(scheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.94))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(Paper.vermilion.opacity(0.55), lineWidth: 0.85)
+                )
+        )
+    }
+
+    private func miniTile(hot: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 2, style: .continuous)
+            .fill(hot ? Paper.vermilion.opacity(0.20) : Color.primary.opacity(0.08))
+            .overlay(
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .strokeBorder(hot ? Paper.vermilion.opacity(0.7) : Color.clear, lineWidth: 0.6)
+            )
+            .frame(width: 8, height: 8)
+    }
+}
+
+/// Miniature warm sticky note preview (used in Home scenario card & Skills capability card).
+struct StickyBurnMiniPreview: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(Paper.vermilion)
+                Text("临时便利贴")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Color(red: 0.11, green: 0.11, blue: 0.12))
+                Spacer()
+                HStack(spacing: 2) {
+                    Image(systemName: "flame.fill").font(.system(size: 7.5, weight: .bold))
+                    Text("焚毁").font(.system(size: 8, weight: .bold))
+                }
+                .foregroundStyle(Paper.vermilion)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Paper.vermilion.opacity(0.15)))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Paper.vermilion.opacity(0.08))
+
+            VStack(spacing: 4) {
+                miniLine("HOST relay.polaclip")
+                miniLine("KEY  pk_984a•••")
+            }
+            .padding(7)
+        }
+        .background(Color(red: 1.0, green: 0.992, blue: 0.968))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Paper.vermilion.opacity(0.28), lineWidth: 0.85)
+        )
+        .shadow(color: .black.opacity(scheme == .dark ? 0.25 : 0.06), radius: 6, y: 2)
+    }
+
+    private func miniLine(_ text: String) -> some View {
+        HStack {
+            Text(text)
+                .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(Color(red: 0.24, green: 0.24, blue: 0.27))
+                .lineLimit(1)
+            Spacer()
+            Text("复制")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(Paper.vermilion)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.black.opacity(0.045)))
+    }
+}
+
+/// Miniature darkroom red-box & checkerboard mosaic preview.
+struct DarkroomAnnotatorMiniPreview: View {
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 4) {
+                HStack(spacing: 3) {
+                    toolDot(symbol: "rectangle", active: true)
+                    toolDot(symbol: "arrow.up.right", active: false)
+                    miniMosaicBadge
+                    Text("T")
+                        .font(.system(size: 8.5, weight: .bold, design: .serif))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .frame(width: 15, height: 15)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.08)))
+                }
+                Spacer()
+                Text("✓ 完成")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Paper.vermilion))
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(red: 0.13, green: 0.13, blue: 0.15)))
+
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .strokeBorder(Paper.vermilion, lineWidth: 1.8)
+                    .frame(width: 56, height: 24)
+                Spacer()
+                Canvas { ctx, size in
+                    let cell: CGFloat = 5
+                    let cols = Int(size.width / cell)
+                    let rows = Int(size.height / cell)
+                    for r in 0..<rows {
+                        for c in 0..<cols {
+                            let rect = CGRect(x: CGFloat(c) * cell, y: CGFloat(r) * cell, width: cell, height: cell)
+                            ctx.fill(Path(rect), with: .color((r + c) % 2 == 0 ? Color.black.opacity(0.24) : Color.black.opacity(0.06)))
+                        }
+                    }
+                }
+                .frame(width: 45, height: 20)
+                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 38)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white))
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(red: 0.08, green: 0.08, blue: 0.09)))
+        .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
+    }
+
+    private func toolDot(symbol: String, active: Bool) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 7.5, weight: .semibold))
+            .foregroundStyle(active ? .white : .white.opacity(0.75))
+            .frame(width: 15, height: 15)
+            .background(RoundedRectangle(cornerRadius: 4).fill(active ? Paper.vermilion : Color.white.opacity(0.08)))
+    }
+
+    private var miniMosaicBadge: some View {
+        Canvas { ctx, size in
+            let cell = size.width / 4
+            for r in 0..<4 {
+                for c in 0..<4 where (r + c) % 2 == 0 {
+                    ctx.fill(Path(CGRect(x: CGFloat(c) * cell, y: CGFloat(r) * cell, width: cell, height: cell)), with: .color(.white.opacity(0.85)))
+                }
+            }
+        }
+        .frame(width: 8, height: 8)
+        .padding(3.5)
+        .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.08)))
+    }
+}
+
+/// Miniature secret shield card preview.
+struct SecretShieldMiniPreview: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(red: 0.98, green: 0.68, blue: 0.22).opacity(0.16))
+                    .frame(width: 34, height: 34)
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.88, green: 0.54, blue: 0.08))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text("sk-proj-••••••••••••••")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                    Text("已防窥")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.82, green: 0.48, blue: 0.06))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color(red: 0.98, green: 0.68, blue: 0.22).opacity(0.16)))
+                }
+                Text("共享屏幕 / 录屏自动隐身 · 点击临时显影")
+                    .font(.system(size: 10))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(SettingsCanvasPalette.subtleSurface(scheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.6)
+                )
+        )
+    }
+}
+
+// MARK: - 1. Flagship Home Tab (首页)
+
+struct SettingsHomeTab: View {
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject var settings: PolaSettings
+    @ObservedObject var sync: CrossSync
+    @ObservedObject private var store = ClipStore.shared
+    @ObservedObject private var pinboard = Pinboard.shared
+    var onJumpToTab: (SettingsTab) -> Void
+    var onTestShutter: () -> Void
+
+    private var imageCount: Int {
+        store.items.filter { $0.kind == .image }.count
+    }
+
+    private var placementShortLabel: String {
+        switch settings.placementChoice {
+        case .top: return "顶边滑入"
+        case .left: return "左侧滑入"
+        case .right: return "右侧滑入"
+        case .both: return "双侧滑入"
+        }
+    }
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            pageContent
+        }
+        .background(homeAmbientBackground)
+    }
+
+    var homeAmbientBackground: some View {
+        ZStack(alignment: .top) {
+            SettingsCanvasPalette.canvas(scheme)
+            RadialGradient(
+                colors: [
+                    Paper.vermilion.opacity(scheme == .dark ? 0.14 : 0.11),
+                    Paper.vermilion.opacity(scheme == .dark ? 0.04 : 0.04),
+                    Color.clear
+                ],
+                center: .top,
+                startRadius: 10,
+                endRadius: 320
+            )
+            .frame(height: 240)
+            .allowsHitTesting(false)
+        }
+    }
+
+    var pageContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Hero title + warm Polaroid paper ambiance
+                VStack(spacing: 4) {
+                    Text("PolaClip")
+                        .font(.system(size: 26, weight: .bold))
+                        .tracking(-0.5)
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                    Text("像拍立得一样，随手定格每一条灵感与截图")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 6)
+                .padding(.bottom, 2)
+
+                // Live 4-column summary stats
+                HStack(spacing: 8) {
+                    statColumn(title: "暗盒记录", value: "\(store.items.count) 条")
+                    statColumn(title: "截图定格", value: "\(imageCount) 张")
+                    statColumn(title: "常驻钉板", value: "\(pinboard.items.count) 项")
+                    statColumn(title: "在线设备", value: sync.isEnabled ? "\(sync.otherDevices.count + 1) 台" : "仅本机")
+                }
+                .padding(.vertical, 2)
+
+                // 3 core "how to use" floating cards
+                HStack(spacing: 10) {
+                    quickActionCard(
+                        title: "唤出暗盒",
+                        subtitle: "滑向边缘或按快捷键",
+                        pills: [placementShortLabel, settings.shortcut.display]
+                    ) {
+                        onJumpToTab(.edge)
+                    }
+                    quickActionCard(
+                        title: "桌面便利贴",
+                        subtitle: "把卡片拖出暗盒即置顶",
+                        pills: ["拖出松手", settings.stickyAutoBurnOnCopy ? "复制即焚" : "手动焚毁"]
+                    ) {
+                        onJumpToTab(.skills)
+                    }
+                    quickActionCard(
+                        title: "截图与轻标注",
+                        subtitle: "截完秒入，悬停可标注",
+                        pills: [settings.watchScreenshots ? "自动收集" : "已暂停", "OCR"]
+                    ) {
+                        onJumpToTab(.skills)
+                    }
+                }
+
+                // Single clean master recording switch island
+                PolaSettingsIsland(padding: 15, cornerRadius: 16) {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("自动记录剪贴板与新截图")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                            Text("在任意应用中复制文字、链接或系统截屏，自动安静收入暗盒")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        }
+                        Spacer(minLength: 8)
+                        PolaMinimalSwitch(
+                            isOn: Binding(
+                                get: { settings.watchClipboard },
+                                set: { enabled in
+                                    settings.watchClipboard = enabled
+                                    settings.watchScreenshots = enabled
+                                }
+                            )
+                        )
+                    }
+                }
+
+                // Visual usage scenarios (natural feature discovery, zero manual fatigue)
+                HStack {
+                    Text("常用玩法")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    Spacer()
+                    Button {
+                        onTestShutter()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "play.circle.fill")
+                                .font(.system(size: 11))
+                            Text("试演一次收纸效果")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(Paper.vermilion)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 2)
+                .padding(.top, 2)
+
+                HStack(spacing: 12) {
+                    scenarioCard(
+                        title: "拖成桌面便利贴",
+                        subtitle: "核对截图或账号密码时拖到桌面置顶，用完一键焚毁。"
+                    ) {
+                        StickyBurnMiniPreview()
+                    }
+                    scenarioCard(
+                        title: "发图前顺手标两笔",
+                        subtitle: "不打断默认截图流，悬停卡片点红笔即可圈选打码。"
+                    ) {
+                        DarkroomAnnotatorMiniPreview()
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+    }
+
+    private func statColumn(title: String, value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(title)
+                .font(.system(size: 10.5))
+                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+            Text(value)
+                .font(.system(size: 15.5, weight: .bold))
+                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func quickActionCard(title: String, subtitle: String, pills: [String], action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 11) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        .lineLimit(1)
+                }
+                HStack(spacing: 5) {
+                    ForEach(pills, id: \.self) { p in
+                        PolaSettingsKbdPill(text: p)
+                    }
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(SettingsCanvasPalette.island(scheme))
+                    .shadow(color: SettingsCanvasPalette.cardShadow(scheme), radius: 9, y: 2)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.75)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func scenarioCard<Art: View>(title: String, subtitle: String, @ViewBuilder art: () -> Art) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            art()
+                .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(SettingsCanvasPalette.island(scheme))
+                .shadow(color: SettingsCanvasPalette.cardShadow(scheme), radius: 9, y: 2)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.75)
+        )
+    }
+}
+
+// MARK: - 2. Flagship Skills / Capabilities Tab (能力图鉴)
+
+struct SettingsSkillsTab: View {
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject var settings: PolaSettings
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            pageContent
+        }
+        .background(SettingsCanvasPalette.canvas(scheme))
+    }
+
+    var pageContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PolaSettingsPageHeader(
+                title: "能力",
+                subtitle: "按需开启每一项顺手的小能力，用场景标签与实景图示代替繁琐参数"
+            )
+
+            // Skill 1: Sticky Note & Auto-Burn
+            skillCard(
+                title: "桌面便利贴 · 复制后自动阅后即焚",
+                description: "把卡片拖出暗盒变成置顶便利贴，支持多行逐行复制与分词炸词；开启后复制完自动触发火焰焚毁。",
+                tags: ["逐行复制", "分词炸词", "火焰焚毁"],
+                isOn: $settings.stickyAutoBurnOnCopy
+            ) {
+                StickyBurnMiniPreview()
+                    .frame(maxWidth: 260)
+                    .frame(maxWidth: .infinity)
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(SettingsCanvasPalette.subtleSurface(scheme))
+                    )
+            }
+
+            // Skill 2: Screenshot Ingest + OCR & Darkroom Annotator
+            skillCard(
+                title: "自动收集新截图 · OCR 与暗房轻标注",
+                description: "监控系统截图文件夹并秒入暗盒，悬停即可一键识字或呼出红框、箭头与棋盘格马赛克。",
+                tags: ["自动收集", "一键识字", "红框圈选", "棋盘打码"],
+                isOn: $settings.watchScreenshots
+            ) {
+                DarkroomAnnotatorMiniPreview()
+                    .frame(maxWidth: 260)
+                    .frame(maxWidth: .infinity)
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(SettingsCanvasPalette.subtleSurface(scheme))
+                    )
+            }
+
+            // Skill 3: Password & Secret Shield
+            skillCard(
+                title: "密码与密钥防窥盾",
+                description: "自动识别密码、Token 与 API Key 并遮挡显示，防止他人在身旁或录屏时瞥见明文。",
+                tags: ["自动遮挡", "限时显影", "录屏隐身"],
+                isOn: $settings.maskSecrets
+            ) {
+                SecretShieldMiniPreview()
+            }
+
+            // Skill 4: Markdown Strip
+            skillCard(
+                title: "Markdown 自动去格式",
+                description: "从 AI 对话或笔记软件复制带星号、井号与代码围栏的文本时，默认剥离标记再粘贴。",
+                tags: ["纯文本粘贴", "聊天无乱码"],
+                isOn: $settings.stripMarkdownOnDefaultCopy
+            ) {
+                EmptyView()
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 20)
+    }
+
+    private func skillCard<Preview: View>(
+        title: String,
+        description: String,
+        tags: [String],
+        isOn: Binding<Bool>,
+        @ViewBuilder preview: () -> Preview
+    ) -> some View {
+        let previewView = preview()
+        return PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                    Text(description)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        ForEach(tags, id: \.self) { tag in
+                            PolaSettingsSceneTag(text: tag)
+                        }
+                    }
+                    .padding(.top, 3)
+                }
+                Spacer(minLength: 4)
+                PolaMinimalSwitch(isOn: isOn)
+                    .padding(.top, 2)
+            }
+            if Preview.self != EmptyView.self {
+                previewView
+            }
+        }
+    }
+}

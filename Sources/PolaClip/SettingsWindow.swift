@@ -17,16 +17,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// secrets, so by default it is invisible to screen sharing and recording
     /// (C2). 防投屏隐身 off (remote desktop use) makes it `.readOnly`.
     static func makeWindow(hide: Bool = ScreenCaptureProtection.storedHide()) -> NSWindow {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 660),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 650),
                          styleMask: [.titled, .closable, .miniaturizable],
                          backing: .buffered, defer: false)
-        w.title = "PolaClip 设置"
+        w.title = "PolaClip"
         w.sharingType = ScreenCaptureProtection.sharingType(hide: hide)
         return w
     }
 
     private var window: NSWindow?
-    private let tabState = SettingsTabState(.general)
+    private let tabState = SettingsTabState(.home)
     private let edge: EdgeTriggerController
     private let settings: PolaSettings
     /// The real tray / drawer, shown live beside 触发区域 (实时联调预览).
@@ -140,7 +140,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let tab {
             tabState.selected = tab
         } else if isNew {
-            tabState.selected = .general
+            tabState.selected = .home
         }
         if window == nil {
             let root = SettingsView(settings: .shared, sync: .shared, tabState: tabState, edge: edge,
@@ -178,29 +178,37 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 }
 
 enum SettingsTab: String, CaseIterable, Hashable, Identifiable {
-    case general, edge, sync, pinboard, privacy
+    case home, skills, edge, sync, pinboard, privacy, general
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .general: return "通用"
-        case .edge: return "触发区域"
-        case .sync: return "跨设备同步"
-        case .pinboard: return "收藏分组"
-        case .privacy: return "隐私与提示"
+        case .home: return "首页"
+        case .skills: return "能力"
+        case .edge: return "唤出与外观"
+        case .sync: return "多设备"
+        case .pinboard: return "钉板"
+        case .privacy: return "隐私与安全"
+        case .general: return "设置"
         }
     }
     var symbol: String {
         switch self {
-        case .general: return "gearshape"
+        case .home: return "house"
+        case .skills: return "square.grid.2x2"
         case .edge: return "rectangle.tophalf.inset.filled"
-        case .sync: return "arrow.triangle.2.circlepath"
+        case .sync: return "wifi"
         case .pinboard: return "pin"
         case .privacy: return "lock.shield"
+        case .general: return "gearshape"
         }
     }
+
+    static let primarySidebarTabs: [SettingsTab] = [.home, .skills, .edge, .sync]
+    static let systemSidebarTabs: [SettingsTab] = [.pinboard, .privacy, .general]
 }
 
 struct SettingsView: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var settings: PolaSettings
     @ObservedObject var sync: CrossSync
     @ObservedObject var tabState: SettingsTabState
@@ -222,121 +230,96 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        HStack(spacing: 0) {
+            sidebarPane
+                .frame(width: 184)
+            Rectangle()
+                .fill(SettingsCanvasPalette.hairline(scheme))
+                .frame(width: 1)
+            contentPane
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(SettingsCanvasPalette.canvas(scheme))
+        .frame(width: 780, height: 650)
+    }
+
+    private var sidebarPane: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Brand header
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                        .fill(Color(red: 0.094, green: 0.094, blue: 0.106))
+                        .frame(width: 24, height: 24)
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 13, height: 13)
+                    Circle()
+                        .fill(Paper.vermilion)
+                        .frame(width: 9, height: 9)
+                }
+                Text("PolaClip")
+                    .font(.system(size: 14.5, weight: .bold))
+                    .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+
+            // Compact inline search field
             HStack(spacing: 6) {
-                ForEach(SettingsTab.allCases) { tab in
-                    let active = tabState.selected == tab && !isSearching
-                    let hasNew = settings.hasUnreadUpdateBadges(for: tab)
-                    Button {
-                        searchQuery = ""
-                        withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = tab }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: tab.symbol)
-                                .font(.system(size: 12, weight: active ? .semibold : .regular))
-                            Text(tab.title)
-                                .font(.system(size: 12.5, weight: active ? .semibold : .medium))
-                            if hasNew {
-                                Circle()
-                                    .fill(Color(nsColor: .systemBlue))
-                                    .frame(width: 6, height: 6)
-                                    .help("此页有新改动")
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(active ? Paper.accent.opacity(0.14) : Color.clear)
-                        )
-                        .foregroundStyle(active ? Paper.accent : Color.secondary)
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                TextField("搜索设置…", text: $searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                if !searchQuery.isEmpty {
+                    Button { searchQuery = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .help("清空搜索")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
-            .frame(maxWidth: .infinity)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045))
+            )
+            .padding(.horizontal, 10)
+            .padding(.bottom, 12)
 
-            // Quick search bar + Basic/Advanced tier toggle + Tesla-style unread update pill
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                    TextField("搜索设置项（可直达高级项或一键开关…）", text: $searchQuery)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.2))
-                    if !searchQuery.isEmpty {
-                        Button { searchQuery = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .help("清空搜索")
-                    }
+            // Primary navigation group
+            VStack(spacing: 3) {
+                ForEach(SettingsTab.primarySidebarTabs) { tab in
+                    sidebarRow(tab)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
-                        )
-                )
+            }
+            .padding(.horizontal, 10)
 
-                // Basic vs Advanced 1-click toggle pill
-                HStack(spacing: 2) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) { settings.advancedSettingsMode = false }
-                    } label: {
-                        Text("常规")
-                            .font(.system(size: 11.2, weight: !settings.advancedSettingsMode ? .semibold : .medium))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(!settings.advancedSettingsMode ? Paper.accent.opacity(0.16) : Color.clear)
-                            )
-                            .foregroundStyle(!settings.advancedSettingsMode ? Paper.accent : Color.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) { settings.advancedSettingsMode = true }
-                    } label: {
-                        Text("高级")
-                            .font(.system(size: 11.2, weight: settings.advancedSettingsMode ? .semibold : .medium))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(settings.advancedSettingsMode ? Paper.accent.opacity(0.16) : Color.clear)
-                            )
-                            .foregroundStyle(settings.advancedSettingsMode ? Paper.accent : Color.secondary)
-                    }
-                    .buttonStyle(.plain)
+            Rectangle()
+                .fill(SettingsCanvasPalette.hairline(scheme))
+                .frame(height: 1)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+
+            // System / management group
+            VStack(spacing: 3) {
+                ForEach(SettingsTab.systemSidebarTabs) { tab in
+                    sidebarRow(tab)
                 }
-                .padding(2)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
-                        )
-                )
-                .help(settings.advancedSettingsMode ? "当前：高级设置（已展开全部精细参数）" : "当前：常规设置（仅显示常用项；点击「高级」一键展开全部）")
+            }
+            .padding(.horizontal, 10)
 
-                UpdateHeaderPill(updater: updater) {
-                    UpdateWindowController.shared.showUpdate(checkNow: false)
-                }
+            Spacer(minLength: 10)
 
+            // Compact footer: update pill, unread badge jump, advanced mode toggle, status
+            VStack(alignment: .leading, spacing: 8) {
                 if settings.unreadUpdateBadgeCount > 0 && !isSearching {
                     Button {
                         if let first = SettingsCatalog.unreadEntries(seen: settings.seenUpdateBadges).first {
@@ -347,61 +330,161 @@ struct SettingsView: View {
                             Circle()
                                 .fill(Color(nsColor: .systemBlue))
                                 .frame(width: 6, height: 6)
-                            Text("\(settings.unreadUpdateBadgeCount) 项待看")
-                                .font(.system(size: 11.2, weight: .semibold))
+                            Text("\(settings.unreadUpdateBadgeCount) 项必看待看")
+                                .font(.system(size: 11, weight: .semibold))
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
                         .foregroundStyle(Color(nsColor: .systemBlue))
                         .background(
-                            Capsule().fill(Color(nsColor: .systemBlue).opacity(0.12))
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color(nsColor: .systemBlue).opacity(0.11))
                         )
                     }
                     .buttonStyle(.plain)
                     .help("点击查看尚未确认的必看/新增设置项")
                 }
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
-            .background(Color(nsColor: .windowBackgroundColor))
 
-            Divider()
+                UpdateHeaderPill(updater: updater) {
+                    UpdateWindowController.shared.showUpdate(checkNow: false)
+                }
 
-            Group {
-                if isSearching {
-                    SettingsSearchResultsView(
-                        query: searchQuery,
-                        results: searchResults,
-                        settings: settings,
-                        sync: sync,
-                        onEdgeChanged: onEdgeChanged,
-                        onJumpToTab: { tab, needsAdvanced in
-                            if needsAdvanced && !settings.advancedSettingsMode {
-                                settings.advancedSettingsMode = true
-                            }
-                            searchQuery = ""
-                            withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = tab }
-                        }
-                    )
-                } else {
-                    switch tabState.selected {
-                    case .general:
-                        GeneralTab(settings: settings, onRerunOnboarding: onRerunOnboarding, onShowWhatsNew: onShowWhatsNew, onShortcutChanged: onShortcutChanged)
-                    case .edge:
-                        EdgeTriggerTab(settings: settings, edge: edge, onChanged: onEdgeChanged, onTestShutter: onTestShutter)
-                    case .sync:
-                        SyncTab(sync: sync, settings: settings)
-                    case .pinboard:
-                        PinboardTab(settings: settings, sync: sync)
-                    case .privacy:
-                        PrivacyTab(settings: settings, sync: sync)
+                // Subtle Basic / Advanced toggle tucked cleanly in footer
+                HStack(spacing: 2) {
+                    modeFooterPill("常规", active: !settings.advancedSettingsMode) {
+                        withAnimation(.easeInOut(duration: 0.16)) { settings.advancedSettingsMode = false }
+                    }
+                    modeFooterPill("高级", active: settings.advancedSettingsMode) {
+                        withAnimation(.easeInOut(duration: 0.16)) { settings.advancedSettingsMode = true }
                     }
                 }
+                .padding(2)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045))
+                )
+                .help(settings.advancedSettingsMode ? "当前：高级设置（已展开全部精细参数）" : "当前：常规设置（仅显示常用项；点击「高级」展开全部参数）")
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 6.5, height: 6.5)
+                    Text(sync.isEnabled && !sync.otherDevices.isEmpty
+                         ? "已连 \(sync.otherDevices.count) 台设备"
+                         : "本机运行中")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.top, 2)
+                .padding(.horizontal, 4)
             }
-            .controlSize(.regular)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 14)
         }
-        .frame(width: 640, height: 660)
+        .background(SettingsCanvasPalette.sidebar(scheme))
+    }
+
+    private func sidebarRow(_ tab: SettingsTab) -> some View {
+        let active = tabState.selected == tab && !isSearching
+        let hasNew = settings.hasUnreadUpdateBadges(for: tab)
+        return Button {
+            searchQuery = ""
+            withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = tab }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: tab.symbol)
+                    .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+                    .frame(width: 16)
+                    .foregroundStyle(active ? SettingsCanvasPalette.ink(scheme) : SettingsCanvasPalette.muted(scheme))
+                Text(tab.title)
+                    .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                    .foregroundStyle(active ? SettingsCanvasPalette.ink(scheme) : SettingsCanvasPalette.muted(scheme))
+                Spacer()
+                if hasNew {
+                    Circle()
+                        .fill(Color(nsColor: .systemBlue))
+                        .frame(width: 6, height: 6)
+                        .help("此页有新改动")
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(active ? SettingsCanvasPalette.island(scheme) : Color.clear)
+                    .shadow(color: active ? SettingsCanvasPalette.cardShadow(scheme) : .clear, radius: 3, y: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func modeFooterPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: active ? .semibold : .medium))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(active ? SettingsCanvasPalette.island(scheme) : Color.clear)
+                        .shadow(color: active ? Color.black.opacity(0.07) : .clear, radius: 1.5, y: 0.5)
+                )
+                .foregroundStyle(active ? SettingsCanvasPalette.ink(scheme) : SettingsCanvasPalette.muted(scheme))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var contentPane: some View {
+        Group {
+            if isSearching {
+                SettingsSearchResultsView(
+                    query: searchQuery,
+                    results: searchResults,
+                    settings: settings,
+                    sync: sync,
+                    onEdgeChanged: onEdgeChanged,
+                    onJumpToTab: { tab, needsAdvanced in
+                        if needsAdvanced && !settings.advancedSettingsMode {
+                            settings.advancedSettingsMode = true
+                        }
+                        searchQuery = ""
+                        withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = tab }
+                    }
+                )
+            } else {
+                switch tabState.selected {
+                case .home:
+                    SettingsHomeTab(
+                        settings: settings,
+                        sync: sync,
+                        onJumpToTab: { tab in
+                            withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = tab }
+                        },
+                        onTestShutter: onTestShutter
+                    )
+                case .skills:
+                    SettingsSkillsTab(settings: settings)
+                case .general:
+                    GeneralTab(settings: settings, onRerunOnboarding: onRerunOnboarding, onShowWhatsNew: onShowWhatsNew, onShortcutChanged: onShortcutChanged)
+                case .edge:
+                    EdgeTriggerTab(settings: settings, edge: edge, onChanged: onEdgeChanged, onTestShutter: onTestShutter)
+                case .sync:
+                    SyncTab(sync: sync, settings: settings)
+                case .pinboard:
+                    PinboardTab(settings: settings, sync: sync)
+                case .privacy:
+                    PrivacyTab(settings: settings, sync: sync)
+                }
+            }
+        }
+        .controlSize(.regular)
     }
 }
 
@@ -1160,6 +1243,28 @@ struct EdgeTriggerTab: View {
         Form {
             SettingsUpdateBanner(tab: .edge, settings: settings)
             Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("暗盒停靠边缘")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    PlacementVisualPicker(settings: settings, onChanged: onChanged)
+                }
+                .padding(.vertical, 4)
+
+                if settings.placement == .top {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("顶边提示样式")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Spacer()
+                            Text("截图或复制入盒时的反馈形态")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        TopGlowVisualPicker(settings: settings, onChanged: onChanged)
+                    }
+                    .padding(.vertical, 4)
+                }
+
                 VStack(alignment: .leading, spacing: 10) {
                     MiniMonitorView(settings: settings, edge: edge, onChanged: onChanged)
                         .padding(.top, 4)

@@ -172,6 +172,34 @@ enum ImageAnnotationRenderer {
         return fullCtx.makeImage()
     }
 
+    /// Photoshop-style Shift straight-line endpoint calculation in normalized coordinates:
+    /// computes the pixel-space vector so aspect ratios never distort angles, gently snapping
+    /// within ±7° of horizontal/vertical and ±5° of 45° diagonals while allowing any straight angle.
+    static func straightLineEndpoint(from start: CGPoint, to end: CGPoint, in canvasSize: CGSize) -> CGPoint {
+        guard canvasSize.width > 1, canvasSize.height > 1 else { return end }
+        let p1 = CGPoint(x: start.x * canvasSize.width, y: start.y * canvasSize.height)
+        let p2 = CGPoint(x: end.x * canvasSize.width, y: end.y * canvasSize.height)
+        let dx = p2.x - p1.x
+        let dy = p2.y - p1.y
+        let dist = hypot(dx, dy)
+        guard dist >= 1 else { return end }
+
+        let deg = atan2(dy, dx) * 180.0 / .pi // -180...180
+        let absDeg = abs(deg)
+        var snapped = p2
+        if absDeg <= 7.0 || abs(absDeg - 180.0) <= 7.0 {
+            snapped = CGPoint(x: p2.x, y: p1.y)
+        } else if abs(absDeg - 90.0) <= 7.0 {
+            snapped = CGPoint(x: p1.x, y: p2.y)
+        } else if abs(absDeg - 45.0) <= 5.0 || abs(absDeg - 135.0) <= 5.0 {
+            let signX: CGFloat = dx >= 0 ? 1 : -1
+            let signY: CGFloat = dy >= 0 ? 1 : -1
+            let proj = (abs(dx) + abs(dy)) * 0.5
+            snapped = CGPoint(x: p1.x + signX * proj, y: p1.y + signY * proj)
+        }
+        return normalize(snapped, in: canvasSize)
+    }
+
     /// Renders all vector annotations + mosaic blocks onto a full-resolution PNG matching `source` 1:1.
     static func renderAnnotatedPNG(source: CGImage, items: [AnnotationItem], pixelated: CGImage? = nil) -> Data? {
         guard let cg = renderAnnotatedCGImage(source: source, items: items, pixelated: pixelated) else { return nil }
@@ -348,11 +376,19 @@ enum ImageAnnotationRenderer {
 
 @MainActor
 final class QuickAnnotatorModel: ObservableObject {
-    @Published var tool: AnnotationTool = .rect
+    @Published var tool: AnnotationTool = .rect {
+        didSet {
+            if tool != .pen { lastPenEndpoint = nil }
+        }
+    }
     @Published var color: AnnotationColor = .vermilion
     @Published var strokeWidth: AnnotationStrokeWidth = .medium
     @Published var items: [AnnotationItem] = []
     @Published var draftItem: AnnotationItem? = nil
+    @Published var isShiftPressed: Bool = false
+
+    /// Last pen stroke endpoint (normalized) for Photoshop-style Shift+Click straight-line chaining.
+    var lastPenEndpoint: CGPoint? = nil
 
     // Inline text placement state
     @Published var pendingTextOrigin: CGPoint? = nil
@@ -377,11 +413,17 @@ final class QuickAnnotatorModel: ObservableObject {
     func undo() {
         guard !items.isEmpty else { return }
         items.removeLast()
+        if case .pen(_, let pts, _, _) = items.last {
+            lastPenEndpoint = pts.last
+        } else {
+            lastPenEndpoint = nil
+        }
     }
 
     func clearAll() {
         items.removeAll()
         draftItem = nil
+        lastPenEndpoint = nil
         pendingTextOrigin = nil
         pendingTextDraft = ""
     }
@@ -452,7 +494,7 @@ final class ImageQuickAnnotatorWindow {
         let displayW = fitted.width
         let displayH = fitted.height
 
-        let winW = max(560, displayW + chromePad * 2)
+        let winW = max(610, displayW + chromePad * 2)
         let winH = max(320, displayH + toolbarH + chromePad * 2)
         let origin = CGPoint(
             x: (vis.midX - winW / 2).rounded(),
@@ -496,9 +538,14 @@ final class ImageQuickAnnotatorWindow {
         NSApp.activate(ignoringOtherApps: true)
         panel = p
 
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak model] event in
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self, weak model] event in
             guard let self, let model, self.panel?.isKeyWindow == true else { return event }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let shiftDown = mods.contains(.shift)
+            if model.isShiftPressed != shiftDown {
+                model.isShiftPressed = shiftDown
+            }
+            if event.type == .flagsChanged { return event }
 
             // When typing inline text, only intercept Escape and Cmd+Enter
             if model.pendingTextOrigin != nil {
@@ -665,7 +712,7 @@ struct QuickAnnotatorView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("\(t.title)（快捷键 \(t.shortcutHint)）")
+                    .help(t == .pen ? "画笔（快捷键 3 · 按住 ⇧ 画直线 / Shift+点击连线）" : "\(t.title)（快捷键 \(t.shortcutHint)）")
                 }
             }
             .padding(2)
@@ -725,6 +772,29 @@ struct QuickAnnotatorView: View {
                     }
                 }
                 .fixedSize()
+
+                if model.tool == .pen {
+                    HStack(spacing: 3) {
+                        Text("⇧")
+                            .font(.system(size: 10.5, weight: .bold))
+                        Text("直线")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(model.isShiftPressed ? Color.white : Color.white.opacity(0.70))
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(model.isShiftPressed ? Paper.vermilion : Color.white.opacity(0.08))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(model.isShiftPressed ? Color.clear : Color.white.opacity(0.12), lineWidth: 0.7)
+                            )
+                    )
+                    .fixedSize()
+                    .help("参考 Photoshop：按住 ⇧ Shift 拖拽画直线（支持水平/垂直/45° 磁吸），或按住 ⇧ 点击连接上一笔终点")
+                }
             } else {
                 Text("拖选打码")
                     .font(.system(size: 11, weight: .medium))
@@ -885,7 +955,20 @@ struct QuickAnnotatorView: View {
         case .mosaic:
             model.draftItem = .mosaic(id: UUID(), start: start, end: cur)
         case .pen:
-            if case .pen(let id, var pts, let c, let w) = model.draftItem {
+            let shiftDown = model.isShiftPressed || NSEvent.modifierFlags.contains(.shift)
+            if shiftDown {
+                let anchor: CGPoint
+                let draftID: UUID
+                if case .pen(let id, let pts, _, _) = model.draftItem, let first = pts.first {
+                    anchor = first
+                    draftID = id
+                } else {
+                    anchor = start
+                    draftID = UUID()
+                }
+                let snappedEnd = ImageAnnotationRenderer.straightLineEndpoint(from: anchor, to: cur, in: canvasSize)
+                model.draftItem = .pen(id: draftID, points: [anchor, snappedEnd], color: model.color, width: model.strokeWidth)
+            } else if case .pen(let id, var pts, let c, let w) = model.draftItem {
                 if let last = pts.last, hypot(cur.x - last.x, cur.y - last.y) > 0.002 {
                     pts.append(cur)
                 }
@@ -906,6 +989,22 @@ struct QuickAnnotatorView: View {
             textFocused = true
             return
         }
+        let shiftDown = model.isShiftPressed || NSEvent.modifierFlags.contains(.shift)
+        let cur = ImageAnnotationRenderer.normalize(value.location, in: canvasSize)
+        let travelPx = hypot(value.translation.width, value.translation.height)
+
+        // Photoshop-style Shift+Click with Pen: connects a straight line from the previous stroke's endpoint.
+        if model.tool == .pen, shiftDown, travelPx < 4, let prevEnd = model.lastPenEndpoint {
+            model.draftItem = nil
+            let snappedEnd = ImageAnnotationRenderer.straightLineEndpoint(from: prevEnd, to: cur, in: canvasSize)
+            let segDist = hypot((snappedEnd.x - prevEnd.x) * canvasSize.width, (snappedEnd.y - prevEnd.y) * canvasSize.height)
+            if segDist >= 4 {
+                model.items.append(.pen(id: UUID(), points: [prevEnd, snappedEnd], color: model.color, width: model.strokeWidth))
+                model.lastPenEndpoint = snappedEnd
+            }
+            return
+        }
+
         guard let draft = model.draftItem else { return }
         model.draftItem = nil
 
@@ -917,7 +1016,10 @@ struct QuickAnnotatorView: View {
             let dist = hypot((e.x - s.x) * canvasSize.width, (e.y - s.y) * canvasSize.height)
             if dist >= 6 { model.items.append(draft) }
         case .pen(_, let pts, _, _):
-            if pts.count >= 2 { model.items.append(draft) }
+            if pts.count >= 2 {
+                model.items.append(draft)
+                model.lastPenEndpoint = pts.last
+            }
         case .text:
             break
         }

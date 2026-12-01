@@ -167,4 +167,54 @@ final class ImageQuickAnnotatorTests: XCTestCase {
         }
         return (vermilion, mosaicDiffSum / Double(max(1, mosaicSamples)))
     }
+
+    @MainActor
+    func testShiftStraightLineSnappingAndPenToolbarBadge() throws {
+        let canvas = CGSize(width: 400, height: 200)
+        // Near-horizontal (~3°) snaps to exact horizontal
+        let hSnap = ImageAnnotationRenderer.straightLineEndpoint(
+            from: CGPoint(x: 0.1, y: 0.5),
+            to: CGPoint(x: 0.9, y: 0.53),
+            in: canvas
+        )
+        XCTAssertEqual(hSnap.y, 0.5, accuracy: 0.001, "Near-horizontal Shift drag must snap flat")
+        XCTAssertEqual(hSnap.x, 0.9, accuracy: 0.001)
+
+        // Near-vertical (~2°) snaps to exact vertical
+        let vSnap = ImageAnnotationRenderer.straightLineEndpoint(
+            from: CGPoint(x: 0.4, y: 0.1),
+            to: CGPoint(x: 0.41, y: 0.9),
+            in: canvas
+        )
+        XCTAssertEqual(vSnap.x, 0.4, accuracy: 0.001, "Near-vertical Shift drag must snap vertical")
+
+        // Arbitrary 25° angle stays straight without over-snapping
+        let freeAngle = ImageAnnotationRenderer.straightLineEndpoint(
+            from: CGPoint(x: 0.1, y: 0.1),
+            to: CGPoint(x: 0.5, y: 0.45),
+            in: canvas
+        )
+        XCTAssertEqual(freeAngle.x, 0.5, accuracy: 0.001)
+        XCTAssertEqual(freeAngle.y, 0.45, accuracy: 0.001)
+
+        if let dir = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_ANNOTATOR_UI"] {
+            let outDir = URL(fileURLWithPath: dir, isDirectory: true)
+            try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+            let model = QuickAnnotatorModel(cgImage: makeCheckerboard(width: 400, height: 240, cell: 16))
+            model.tool = .pen
+            model.isShiftPressed = true
+            model.items = [
+                .pen(id: UUID(), points: [CGPoint(x: 0.15, y: 0.50), CGPoint(x: 0.85, y: 0.50)], color: .vermilion, width: .medium)
+            ]
+            let view = QuickAnnotatorView(model: model, canvasSize: CGSize(width: 500, height: 300), onCancel: {}, onDone: {})
+                .frame(width: 610, height: 380)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2.0
+            renderer.proposedSize = ProposedViewSize(width: 610, height: 380)
+            if let cg = renderer.cgImage,
+               let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+                try png.write(to: outDir.appendingPathComponent("annotator_ui_pen_shift.png"))
+            }
+        }
+    }
 }
