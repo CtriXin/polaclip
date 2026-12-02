@@ -1345,20 +1345,20 @@ final class TopHandlePanel: NSPanel {
 struct PolaroidOptics {
     let stripSize: CGSize
     var h: CGFloat { max(140, stripSize.height) }
-    var lensDiam: CGFloat { (h * 0.74).rounded() }
-    var trailingPad: CGFloat { max(42, (h * 0.24).rounded()) }
+    var lensDiam: CGFloat { (h * 0.67).rounded() }
+    var trailingPad: CGFloat { max(56, (h * 0.29).rounded()) }
     var lensCenter: CGPoint {
         CGPoint(
             x: stripSize.width - trailingPad - lensDiam / 2,
-            y: (h * 0.455).rounded()
+            y: (h * 0.425).rounded()
         )
     }
     var flashSize: CGSize {
-        CGSize(width: max(46, (lensDiam * 0.46).rounded()), height: max(20, (lensDiam * 0.21).rounded()))
+        CGSize(width: max(46, (lensDiam * 0.48).rounded()), height: max(20, (lensDiam * 0.215).rounded()))
     }
     var flashCenter: CGPoint {
         CGPoint(
-            x: lensCenter.x - (lensDiam * 0.84).rounded(),
+            x: lensCenter.x - (lensDiam * 0.98).rounded(),
             y: lensCenter.y - (lensDiam * 0.14).rounded()
         )
     }
@@ -1366,23 +1366,23 @@ struct PolaroidOptics {
         flashCenter.x - flashSize.width / 2
     }
     var viewfinderSize: CGFloat {
-        max(16, (lensDiam * 0.155).rounded())
+        max(16, (lensDiam * 0.165).rounded())
     }
     var viewfinderCenter: CGPoint {
         CGPoint(
             x: flashCenter.x - flashSize.width * 0.10,
-            y: lensCenter.y + (lensDiam * 0.16).rounded()
+            y: lensCenter.y + (lensDiam * 0.19).rounded()
         )
     }
-    /// Bottom film ejection slot shifted slightly lower & left relative to the lens center
-    /// so it clears the bottom-right PolaClip version stamp cleanly.
+    /// Bottom film ejection slot shifted cleanly lower & left so there is generous breathing room
+    /// below the lens barrel and 30pt+ clear air before the bottom-right PolaClip version stamp.
     var slotWidth: CGFloat {
-        max(110, (lensDiam * 1.12).rounded())
+        max(104, (lensDiam * 0.96).rounded())
     }
     var slotCenter: CGPoint {
         CGPoint(
-            x: lensCenter.x - (lensDiam * 0.34).rounded(),
-            y: h - 18
+            x: lensCenter.x - (lensDiam * 0.58).rounded(),
+            y: h - 14
         )
     }
 }
@@ -1498,9 +1498,9 @@ struct PolaroidBodyEtch: View {
     }
 
     private func cameraShoulderSilhouette(optics: PolaroidOptics, canvasSize: CGSize) -> some View {
-        let topY = max(8, optics.lensCenter.y - optics.lensDiam * 0.54)
-        let leftX = max(20, optics.flashLeftX - optics.lensDiam * 0.24)
-        let cornerR = min(56, optics.lensDiam * 0.34)
+        let topY = max(8, optics.lensCenter.y - optics.lensDiam * 0.56)
+        let leftX = max(20, optics.flashLeftX - optics.lensDiam * 0.36)
+        let cornerR = min(56, optics.lensDiam * 0.38)
         return Path { p in
             p.move(to: CGPoint(x: leftX, y: canvasSize.height - 6))
             p.addLine(to: CGPoint(x: leftX, y: topY + cornerR))
@@ -1819,23 +1819,23 @@ private struct PolaroidLensBarrelView: View, Animatable {
                         )
                     }
 
-                    // Soft inner optical pupil glass disc when iris is open
+                    // Soft recessed optical glass pupil when iris is open (subtle depth, never a solid opaque ball)
                     if open > 0.06 {
                         let pupilRect = CGRect(x: c.x - pupilR, y: c.y - pupilR, width: pupilR * 2, height: pupilR * 2)
                         ctx.fill(
                             Path(ellipseIn: pupilRect),
                             with: .radialGradient(
                                 Gradient(colors: scheme == .dark
-                                    ? [Color.white.opacity(0.18 * open), Color.black.opacity(0.45 * open)]
-                                    : [Color.white.opacity(0.55 * open), Color.black.opacity(0.10 * open)]),
-                                center: CGPoint(x: c.x - pupilR * 0.28, y: c.y - pupilR * 0.28),
+                                    ? [Color.black.opacity(0.42 * open), Color.white.opacity(0.08 * open)]
+                                    : [Color.black.opacity(0.06 * open), Color.black.opacity(0.14 * open)]),
+                                center: CGPoint(x: c.x + pupilR * 0.18, y: c.y + pupilR * 0.18),
                                 startRadius: 1,
-                                endRadius: max(4, pupilR * 1.2)
+                                endRadius: max(4, pupilR * 1.15)
                             )
                         )
                         ctx.stroke(
                             Path(ellipseIn: pupilRect),
-                            with: .color(ink.opacity(0.14 * open)),
+                            with: .color(ink.opacity(0.16 * open)),
                             lineWidth: 0.75
                         )
                     }
