@@ -233,4 +233,73 @@ final class ImageQuickAnnotatorTests: XCTestCase {
             }
         }
     }
+
+    @MainActor
+    func testPointerSelectMoveResizeAndBorderlessTextMode() throws {
+        let src = makeCheckerboard(width: 480, height: 300, cell: 24)
+        let model = QuickAnnotatorModel(cgImage: src)
+
+        // Default text mode is borderless (hasBackground == false)
+        XCTAssertFalse(model.textHasBackground)
+        model.tool = .text
+        model.pendingTextOrigin = CGPoint(x: 0.25, y: 0.35)
+        model.pendingTextDraft = "仅文字标注"
+        model.commitPendingText()
+        XCTAssertEqual(model.items.count, 1)
+        let textID = try XCTUnwrap(model.selectedItemID)
+
+        // Hit-test finds the newly placed text item
+        let canvas = CGSize(width: 480, height: 300)
+        let bounds = try XCTUnwrap(ImageAnnotationRenderer.itemBounds(model.items[0], in: canvas, scale: 1.0))
+        let hit = ImageAnnotationRenderer.hitTestItem(at: CGPoint(x: bounds.midX, y: bounds.midY), items: model.items, in: canvas, scale: 1.0)
+        XCTAssertEqual(hit, textID)
+
+        // Select tool moves the text item and undo restores original coordinates
+        model.tool = .select
+        model.selectItem(textID)
+        let snap = model.items[0]
+        model.pushUndoSnapshot()
+        model.moveItem(id: textID, fromSnapshot: snap, dx: 0.15, dy: 0.10)
+        if case .text(_, let movedOrigin, _, _, _, _, let bg) = model.items[0] {
+            XCTAssertEqual(movedOrigin.x, 0.40, accuracy: 0.001)
+            XCTAssertEqual(movedOrigin.y, 0.45, accuracy: 0.001)
+            XCTAssertFalse(bg)
+        } else {
+            XCTFail("Expected text item")
+        }
+
+        // Scale up via A+ and toggle background pill live
+        let beforePt = model.activeTextDisplayPointSize
+        model.scaleSelectedText(by: 1.25)
+        XCTAssertGreaterThan(model.activeTextDisplayPointSize, beforePt)
+        model.toggleTextBackground()
+        XCTAssertEqual(model.selectedTextItem?.hasBackground, true)
+
+        // Undo reverts background toggle
+        model.undo()
+        XCTAssertEqual(model.selectedTextItem?.hasBackground, false)
+
+        // Delete removes selected item and undo brings it back
+        model.deleteSelectedItem()
+        XCTAssertTrue(model.items.isEmpty)
+        model.undo()
+        XCTAssertEqual(model.items.count, 1)
+
+        // Optional visual preview snapshot for QA
+        if let dir = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_ANNOTATOR_UI"] {
+            let outDir = URL(fileURLWithPath: dir, isDirectory: true)
+            try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+            model.tool = .select
+            model.selectItem(textID)
+            let view = QuickAnnotatorView(model: model, canvasSize: CGSize(width: 560, height: 300), onCancel: {}, onDone: {})
+                .frame(width: 670, height: 380)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2.0
+            renderer.proposedSize = ProposedViewSize(width: 670, height: 380)
+            if let cg = renderer.cgImage,
+               let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+                try png.write(to: outDir.appendingPathComponent("annotator_ui_text_pointer.png"))
+            }
+        }
+    }
 }

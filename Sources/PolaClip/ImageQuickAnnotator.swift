@@ -4,6 +4,7 @@ import SwiftUI
 // MARK: - Data Model (Normalized [0, 1] Coordinates — Resolution-Independent)
 
 enum AnnotationTool: String, CaseIterable, Identifiable {
+    case select
     case rect
     case arrow
     case pen
@@ -14,6 +15,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .select: return "选择"
         case .rect: return "红框"
         case .arrow: return "箭头"
         case .pen: return "画笔"
@@ -24,6 +26,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .select: return "cursorarrow"
         case .rect: return "rectangle"
         case .arrow: return "arrow.up.right"
         case .pen: return "scribble.variable"
@@ -34,6 +37,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
 
     var shortcutHint: String {
         switch self {
+        case .select: return "V"
         case .rect: return "1"
         case .arrow: return "2"
         case .pen: return "3"
@@ -91,7 +95,7 @@ enum AnnotationItem: Equatable, Identifiable {
     case arrow(id: UUID, start: CGPoint, end: CGPoint, color: AnnotationColor, width: AnnotationStrokeWidth)
     case pen(id: UUID, points: [CGPoint], color: AnnotationColor, width: AnnotationStrokeWidth)
     case mosaic(id: UUID, start: CGPoint, end: CGPoint)
-    case text(id: UUID, origin: CGPoint, content: String, color: AnnotationColor, width: AnnotationStrokeWidth)
+    case text(id: UUID, origin: CGPoint, content: String, color: AnnotationColor, width: AnnotationStrokeWidth, fontScale: CGFloat = 1.0, hasBackground: Bool = false)
 
     var id: UUID {
         switch self {
@@ -99,7 +103,7 @@ enum AnnotationItem: Equatable, Identifiable {
              .arrow(let id, _, _, _, _),
              .pen(let id, _, _, _),
              .mosaic(let id, _, _),
-             .text(let id, _, _, _, _):
+             .text(let id, _, _, _, _, _, _):
             return id
         }
     }
@@ -217,6 +221,117 @@ enum ImageAnnotationRenderer {
             y: p1.y + sin(snappedAngle) * dist
         )
         return normalize(snapped, in: canvasSize)
+    }
+
+    /// Unified font-size computation shared by preview, hit-testing, resize handles, and full-res export.
+    static func textFontSize(width: AnnotationStrokeWidth, fontScale: CGFloat, scale: CGFloat) -> CGFloat {
+        let clampedScale = min(max(fontScale, 0.55), 3.2)
+        let base = 15.5 + (width.referenceWidth - 2.4) * 2.1
+        return max(10 * scale, base * clampedScale * scale)
+    }
+
+    /// Unified bounding-box calculation for a text annotation in either preview or full-res space.
+    static func textMetrics(
+        origin: CGPoint,
+        content: String,
+        width: AnnotationStrokeWidth,
+        fontScale: CGFloat,
+        hasBackground: Bool,
+        in canvasSize: CGSize,
+        scale: CGFloat
+    ) -> (textOrigin: CGPoint, boxRect: CGRect, fontSize: CGFloat)? {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let fontSize = textFontSize(width: width, fontScale: fontScale, scale: scale)
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
+        let nsText = trimmed as NSString
+        let textSize = nsText.size(withAttributes: [.font: font])
+        let padX = (hasBackground ? 7.0 : 4.0) * scale
+        let padY = (hasBackground ? 4.0 : 2.0) * scale
+        let px = min(max(origin.x * canvasSize.width, padX), max(padX, canvasSize.width - textSize.width - padX))
+        let py = min(max(origin.y * canvasSize.height, padY), max(padY, canvasSize.height - textSize.height - padY))
+        let box = CGRect(x: px - padX, y: py - padY, width: textSize.width + padX * 2, height: textSize.height + padY * 2)
+        return (CGPoint(x: px, y: py), box, fontSize)
+    }
+
+    /// Bounding rectangle for any annotation item in `canvasSize` coordinates (used for selection UI & handles).
+    static func itemBounds(_ item: AnnotationItem, in canvasSize: CGSize, scale: CGFloat) -> CGRect? {
+        switch item {
+        case .rect(_, let s, let e, _, _), .mosaic(_, let s, let e):
+            return denormalizedRect(start: s, end: e, in: canvasSize)
+        case .arrow(_, let s, let e, _, _):
+            return denormalizedRect(start: s, end: e, in: canvasSize)
+        case .pen(_, let pts, _, _):
+            guard let first = pts.first else { return nil }
+            var minX = first.x * canvasSize.width
+            var maxX = minX
+            var minY = first.y * canvasSize.height
+            var maxY = minY
+            for p in pts.dropFirst() {
+                let x = p.x * canvasSize.width
+                let y = p.y * canvasSize.height
+                minX = min(minX, x); maxX = max(maxX, x)
+                minY = min(minY, y); maxY = max(maxY, y)
+            }
+            return CGRect(x: minX, y: minY, width: max(4, maxX - minX), height: max(4, maxY - minY))
+        case .text(_, let origin, let content, _, let width, let fontScale, let hasBg):
+            return textMetrics(
+                origin: origin, content: content, width: width,
+                fontScale: fontScale, hasBackground: hasBg, in: canvasSize, scale: scale
+            )?.boxRect
+        }
+    }
+
+    /// Distance from point `p` to line segment `a`-`b`.
+    static func distanceToSegment(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let lenSq = dx * dx + dy * dy
+        guard lenSq > 0.0001 else { return hypot(p.x - a.x, p.y - a.y) }
+        let t = min(max(((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq, 0), 1)
+        let proj = CGPoint(x: a.x + t * dx, y: a.y + t * dy)
+        return hypot(p.x - proj.x, p.y - proj.y)
+    }
+
+    /// Topmost annotation hit-test in `canvasSize` coordinates.
+    static func hitTestItem(at point: CGPoint, items: [AnnotationItem], in canvasSize: CGSize, scale: CGFloat) -> UUID? {
+        for item in items.reversed() {
+            switch item {
+            case .text:
+                if let box = itemBounds(item, in: canvasSize, scale: scale),
+                   box.insetBy(dx: -8, dy: -8).contains(point) {
+                    return item.id
+                }
+            case .rect(_, let s, let e, _, _):
+                let r = denormalizedRect(start: s, end: e, in: canvasSize)
+                let outer = r.insetBy(dx: -9, dy: -9)
+                let inner = r.insetBy(dx: 10, dy: 10)
+                if outer.contains(point) && (inner.isNull || inner.width <= 0 || inner.height <= 0 || !inner.contains(point)) {
+                    return item.id
+                }
+            case .mosaic(_, let s, let e):
+                let r = denormalizedRect(start: s, end: e, in: canvasSize)
+                if r.insetBy(dx: -6, dy: -6).contains(point) {
+                    return item.id
+                }
+            case .arrow(_, let s, let e, _, _):
+                let p1 = CGPoint(x: s.x * canvasSize.width, y: s.y * canvasSize.height)
+                let p2 = CGPoint(x: e.x * canvasSize.width, y: e.y * canvasSize.height)
+                if distanceToSegment(point, p1, p2) <= 13 {
+                    return item.id
+                }
+            case .pen(_, let pts, _, _):
+                guard pts.count >= 2 else { continue }
+                for i in 1..<pts.count {
+                    let a = CGPoint(x: pts[i - 1].x * canvasSize.width, y: pts[i - 1].y * canvasSize.height)
+                    let b = CGPoint(x: pts[i].x * canvasSize.width, y: pts[i].y * canvasSize.height)
+                    if distanceToSegment(point, a, b) <= 12 {
+                        return item.id
+                    }
+                }
+            }
+        }
+        return nil
     }
 
     /// Renders all vector annotations + mosaic blocks onto a full-resolution PNG matching `source` 1:1.
@@ -352,35 +467,41 @@ enum ImageAnnotationRenderer {
                 cg.strokePath()
                 cg.restoreGState()
 
-            case .text(_, let origin, let content, let color, let width):
+            case .text(_, let origin, let content, let color, let width, let fontScale, let hasBackground):
                 let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { continue }
-                let fontSize = (15.5 + (width.referenceWidth - 2.4) * 2.1) * scale
-                let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
-                let attrs: [NSAttributedString.Key: Any] = [
+                guard !trimmed.isEmpty,
+                      let metrics = textMetrics(
+                        origin: origin, content: trimmed, width: width,
+                        fontScale: fontScale, hasBackground: hasBackground,
+                        in: canvasSize, scale: scale
+                      ) else { continue }
+                let font = NSFont.systemFont(ofSize: metrics.fontSize, weight: .bold)
+                var attrs: [NSAttributedString.Key: Any] = [
                     .font: font,
                     .foregroundColor: NSColor(red: color.r, green: color.g, blue: color.b, alpha: 1.0),
                 ]
                 let nsText = trimmed as NSString
-                let textSize = nsText.size(withAttributes: attrs)
-                let padX = 7 * scale
-                let padY = 4 * scale
-                let px = min(max(origin.x * canvasSize.width, padX), max(padX, canvasSize.width - textSize.width - padX))
-                let py = min(max(origin.y * canvasSize.height, padY), max(padY, canvasSize.height - textSize.height - padY))
-                let pillRect = CGRect(x: px - padX, y: py - padY, width: textSize.width + padX * 2, height: textSize.height + padY * 2)
 
-                cg.saveGState()
-                let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 6 * scale, cornerHeight: 6 * scale, transform: nil)
-                cg.setFillColor(NSColor(red: 0.08, green: 0.08, blue: 0.09, alpha: 0.76).cgColor)
-                cg.addPath(pillPath)
-                cg.fillPath()
-                cg.restoreGState()
+                if hasBackground {
+                    cg.saveGState()
+                    let pillPath = CGPath(roundedRect: metrics.boxRect, cornerWidth: 6 * scale, cornerHeight: 6 * scale, transform: nil)
+                    cg.setFillColor(NSColor(red: 0.08, green: 0.08, blue: 0.09, alpha: 0.76).cgColor)
+                    cg.addPath(pillPath)
+                    cg.fillPath()
+                    cg.restoreGState()
+                } else {
+                    let shadow = NSShadow()
+                    shadow.shadowOffset = NSSize(width: 0, height: -1 * scale)
+                    shadow.shadowBlurRadius = (color == .white ? 3.5 : 2.2) * scale
+                    shadow.shadowColor = NSColor.black.withAlphaComponent(color == .white ? 0.65 : 0.34)
+                    attrs[.shadow] = shadow
+                }
 
                 // Draw text right-side-up in flipped NSGraphicsContext coordinates
                 let flippedNS = NSGraphicsContext(cgContext: cg, flipped: true)
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current = flippedNS
-                nsText.draw(at: CGPoint(x: px, y: py), withAttributes: attrs)
+                nsText.draw(at: metrics.textOrigin, withAttributes: attrs)
                 NSGraphicsContext.restoreGraphicsState()
             }
         }
@@ -398,24 +519,33 @@ final class QuickAnnotatorModel: ObservableObject {
     @Published var tool: AnnotationTool = .rect {
         didSet {
             if tool != .pen { lastPenEndpoint = nil }
+            if tool != .select && tool != .text { selectedItemID = nil }
         }
     }
     @Published var color: AnnotationColor = .vermilion
     @Published var strokeWidth: AnnotationStrokeWidth = .medium
+    /// Text style: default false (clean borderless text with subtle drop shadow); toggleable to dark pill.
+    @Published var textHasBackground: Bool = false
+    /// Default font scale for newly placed text (and synchronized when selecting an existing text item).
+    @Published var textFontScale: CGFloat = 1.0
     @Published var items: [AnnotationItem] = []
     @Published var draftItem: AnnotationItem? = nil
+    @Published var selectedItemID: UUID? = nil
     @Published var isShiftPressed: Bool = false
     /// Clickable straight-line / angle-snap lock (alternates cleanly with holding physical Shift).
     @Published var straightLineLocked: Bool = false
+
+    private var undoStack: [[AnnotationItem]] = []
 
     var isStraightModeActive: Bool { isShiftPressed || straightLineLocked }
 
     /// Last pen stroke endpoint (normalized) for Photoshop-style Shift+Click straight-line chaining.
     var lastPenEndpoint: CGPoint? = nil
 
-    // Inline text placement state
+    // Inline text placement / re-editing state
     @Published var pendingTextOrigin: CGPoint? = nil
     @Published var pendingTextDraft: String = ""
+    @Published var editingTextItemID: UUID? = nil
 
     let sourceCGImage: CGImage
     let sourceNSImage: NSImage
@@ -431,11 +561,40 @@ final class QuickAnnotatorModel: ObservableObject {
         self.pixelatedNSImage = pix.map { NSImage(cgImage: $0, size: sz) }
     }
 
-    var canUndo: Bool { !items.isEmpty }
+    var selectedItem: AnnotationItem? {
+        guard let id = selectedItemID else { return nil }
+        return items.first(where: { $0.id == id })
+    }
+
+    var selectedTextItem: (id: UUID, fontScale: CGFloat, hasBackground: Bool, color: AnnotationColor, width: AnnotationStrokeWidth)? {
+        guard case .text(let id, _, _, let c, let w, let fs, let bg) = selectedItem else { return nil }
+        return (id, fs, bg, c, w)
+    }
+
+    var canUndo: Bool { !undoStack.isEmpty || !items.isEmpty }
+
+    func pushUndoSnapshot() {
+        undoStack.append(items)
+        if undoStack.count > 60 { undoStack.removeFirst() }
+    }
+
+    func appendItem(_ item: AnnotationItem) {
+        pushUndoSnapshot()
+        items.append(item)
+    }
 
     func undo() {
-        guard !items.isEmpty else { return }
-        items.removeLast()
+        if let prev = undoStack.popLast() {
+            items = prev
+            if let sel = selectedItemID, !items.contains(where: { $0.id == sel }) {
+                selectedItemID = nil
+            }
+        } else if !items.isEmpty {
+            items.removeLast()
+            if let sel = selectedItemID, !items.contains(where: { $0.id == sel }) {
+                selectedItemID = nil
+            }
+        }
         if case .pen(_, let pts, _, _) = items.last {
             lastPenEndpoint = pts.last
         } else {
@@ -444,26 +603,199 @@ final class QuickAnnotatorModel: ObservableObject {
     }
 
     func clearAll() {
+        if !items.isEmpty { pushUndoSnapshot() }
         items.removeAll()
         draftItem = nil
+        selectedItemID = nil
         lastPenEndpoint = nil
         pendingTextOrigin = nil
         pendingTextDraft = ""
+        editingTextItemID = nil
+    }
+
+    func deleteSelectedItem() {
+        guard let id = selectedItemID, let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        pushUndoSnapshot()
+        items.remove(at: idx)
+        selectedItemID = nil
+    }
+
+    func selectItem(_ id: UUID?) {
+        selectedItemID = id
+        guard let item = selectedItem else { return }
+        switch item {
+        case .rect(_, _, _, let c, let w),
+             .arrow(_, _, _, let c, let w),
+             .pen(_, _, let c, let w):
+            color = c
+            strokeWidth = w
+        case .text(_, _, _, let c, let w, let fs, let bg):
+            color = c
+            strokeWidth = w
+            textFontScale = fs
+            textHasBackground = bg
+        case .mosaic:
+            break
+        }
+    }
+
+    func applyColor(_ newColor: AnnotationColor) {
+        color = newColor
+        guard let id = selectedItemID, let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        switch items[idx] {
+        case .rect(let i, let s, let e, _, let w):
+            pushUndoSnapshot()
+            items[idx] = .rect(id: i, start: s, end: e, color: newColor, width: w)
+        case .arrow(let i, let s, let e, _, let w):
+            pushUndoSnapshot()
+            items[idx] = .arrow(id: i, start: s, end: e, color: newColor, width: w)
+        case .pen(let i, let pts, _, let w):
+            pushUndoSnapshot()
+            items[idx] = .pen(id: i, points: pts, color: newColor, width: w)
+        case .text(let i, let o, let t, _, let w, let fs, let bg):
+            pushUndoSnapshot()
+            items[idx] = .text(id: i, origin: o, content: t, color: newColor, width: w, fontScale: fs, hasBackground: bg)
+        case .mosaic:
+            break
+        }
+    }
+
+    func applyStrokeWidth(_ newWidth: AnnotationStrokeWidth) {
+        strokeWidth = newWidth
+        guard let id = selectedItemID, let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        switch items[idx] {
+        case .rect(let i, let s, let e, let c, _):
+            pushUndoSnapshot()
+            items[idx] = .rect(id: i, start: s, end: e, color: c, width: newWidth)
+        case .arrow(let i, let s, let e, let c, _):
+            pushUndoSnapshot()
+            items[idx] = .arrow(id: i, start: s, end: e, color: c, width: newWidth)
+        case .pen(let i, let pts, let c, _):
+            pushUndoSnapshot()
+            items[idx] = .pen(id: i, points: pts, color: c, width: newWidth)
+        case .text(let i, let o, let t, let c, _, let fs, let bg):
+            pushUndoSnapshot()
+            items[idx] = .text(id: i, origin: o, content: t, color: c, width: newWidth, fontScale: fs, hasBackground: bg)
+        case .mosaic:
+            break
+        }
+    }
+
+    func toggleTextBackground() {
+        textHasBackground.toggle()
+        guard let id = selectedItemID,
+              let idx = items.firstIndex(where: { $0.id == id }),
+              case .text(let i, let o, let t, let c, let w, let fs, _) = items[idx] else { return }
+        pushUndoSnapshot()
+        items[idx] = .text(id: i, origin: o, content: t, color: c, width: w, fontScale: fs, hasBackground: textHasBackground)
+    }
+
+    var activeTextDisplayPointSize: Int {
+        let fs = selectedTextItem?.fontScale ?? textFontScale
+        let w = selectedTextItem?.width ?? strokeWidth
+        return Int(ImageAnnotationRenderer.textFontSize(width: w, fontScale: fs, scale: 1.0).rounded())
+    }
+
+    func scaleSelectedText(by factor: CGFloat) {
+        if let id = selectedItemID,
+           let idx = items.firstIndex(where: { $0.id == id }),
+           case .text(let i, let o, let t, let c, let w, let fs, let bg) = items[idx] {
+            let next = min(max(fs * factor, 0.55), 3.2)
+            guard abs(next - fs) > 0.005 else { return }
+            pushUndoSnapshot()
+            textFontScale = next
+            items[idx] = .text(id: i, origin: o, content: t, color: c, width: w, fontScale: next, hasBackground: bg)
+        } else {
+            textFontScale = min(max(textFontScale * factor, 0.55), 3.2)
+        }
+    }
+
+    func beginEditingTextItem(_ id: UUID) {
+        guard let idx = items.firstIndex(where: { $0.id == id }),
+              case .text(_, let origin, let content, let c, let w, let fs, let bg) = items[idx] else { return }
+        color = c
+        strokeWidth = w
+        textFontScale = fs
+        textHasBackground = bg
+        editingTextItemID = id
+        pendingTextOrigin = origin
+        pendingTextDraft = content
+        selectedItemID = id
+    }
+
+    func moveItem(id: UUID, fromSnapshot snapshot: AnnotationItem, dx: CGFloat, dy: CGFloat) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        func clampPt(_ p: CGPoint) -> CGPoint {
+            CGPoint(x: min(max(p.x + dx, 0), 1), y: min(max(p.y + dy, 0), 1))
+        }
+        switch snapshot {
+        case .rect(let i, let s, let e, let c, let w):
+            items[idx] = .rect(id: i, start: clampPt(s), end: clampPt(e), color: c, width: w)
+        case .arrow(let i, let s, let e, let c, let w):
+            items[idx] = .arrow(id: i, start: clampPt(s), end: clampPt(e), color: c, width: w)
+        case .mosaic(let i, let s, let e):
+            items[idx] = .mosaic(id: i, start: clampPt(s), end: clampPt(e))
+        case .pen(let i, let pts, let c, let w):
+            items[idx] = .pen(id: i, points: pts.map(clampPt), color: c, width: w)
+        case .text(let i, let o, let t, let c, let w, let fs, let bg):
+            items[idx] = .text(id: i, origin: clampPt(o), content: t, color: c, width: w, fontScale: fs, hasBackground: bg)
+        }
+    }
+
+    func resizeItem(id: UUID, fromSnapshot snapshot: AnnotationItem, toNormalized cur: CGPoint, handle: SelectionDragMode, origBounds: CGRect, canvasSize: CGSize) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        switch (snapshot, handle) {
+        case (.text(let i, let o, let t, let c, let w, let origScale, let bg), .resizeBottomRight):
+            let curPx = CGPoint(x: cur.x * canvasSize.width, y: cur.y * canvasSize.height)
+            let origDiag = max(24, hypot(origBounds.width, origBounds.height))
+            let newDx = max(14, curPx.x - origBounds.minX)
+            let newDy = max(10, curPx.y - origBounds.minY)
+            let ratio = hypot(newDx, newDy) / origDiag
+            let nextScale = min(max(origScale * ratio, 0.55), 3.2)
+            textFontScale = nextScale
+            items[idx] = .text(id: i, origin: o, content: t, color: c, width: w, fontScale: nextScale, hasBackground: bg)
+        case (.rect(let i, let s, let e, let c, let w), .resizeBottomRight):
+            let topLeft = CGPoint(x: min(s.x, e.x), y: min(s.y, e.y))
+            items[idx] = .rect(id: i, start: topLeft, end: cur, color: c, width: w)
+        case (.mosaic(let i, let s, let e), .resizeBottomRight):
+            let topLeft = CGPoint(x: min(s.x, e.x), y: min(s.y, e.y))
+            items[idx] = .mosaic(id: i, start: topLeft, end: cur)
+        case (.arrow(let i, _, let e, let c, let w), .arrowStart):
+            items[idx] = .arrow(id: i, start: cur, end: e, color: c, width: w)
+        case (.arrow(let i, let s, _, let c, let w), .arrowEnd):
+            items[idx] = .arrow(id: i, start: s, end: cur, color: c, width: w)
+        default:
+            break
+        }
     }
 
     func commitPendingText() {
         guard let origin = pendingTextOrigin else { return }
         let trimmed = pendingTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            items.append(.text(id: UUID(), origin: origin, content: trimmed, color: color, width: strokeWidth))
+        if let editID = editingTextItemID, let idx = items.firstIndex(where: { $0.id == editID }) {
+            if trimmed.isEmpty {
+                pushUndoSnapshot()
+                items.remove(at: idx)
+                selectedItemID = nil
+            } else if case .text(_, let origO, _, _, _, let fs, _) = items[idx] {
+                pushUndoSnapshot()
+                items[idx] = .text(id: editID, origin: origO, content: trimmed, color: color, width: strokeWidth, fontScale: fs, hasBackground: textHasBackground)
+                selectedItemID = editID
+            }
+        } else if !trimmed.isEmpty {
+            let newID = UUID()
+            appendItem(.text(id: newID, origin: origin, content: trimmed, color: color, width: strokeWidth, fontScale: textFontScale, hasBackground: textHasBackground))
+            selectedItemID = newID
         }
         pendingTextOrigin = nil
         pendingTextDraft = ""
+        editingTextItemID = nil
     }
 
     func cancelPendingText() {
         pendingTextOrigin = nil
         pendingTextDraft = ""
+        editingTextItemID = nil
     }
 
     func exportPNG() -> Data? {
@@ -474,6 +806,13 @@ final class QuickAnnotatorModel: ObservableObject {
             pixelated: pixelatedCGImage
         )
     }
+}
+
+enum SelectionDragMode: Equatable {
+    case move
+    case resizeBottomRight
+    case arrowStart
+    case arrowEnd
 }
 
 // MARK: - Floating Darkroom Annotator Window Controller (Lazy, Zero Idle RAM)
@@ -517,7 +856,7 @@ final class ImageQuickAnnotatorWindow {
         let displayW = fitted.width
         let displayH = fitted.height
 
-        let winW = max(610, displayW + chromePad * 2)
+        let winW = max(670, displayW + chromePad * 2)
         let winH = max(320, displayH + toolbarH + chromePad * 2)
         let origin = CGPoint(
             x: (vis.midX - winW / 2).rounded(),
@@ -584,7 +923,15 @@ final class ImageQuickAnnotatorWindow {
             }
 
             if event.keyCode == 53 { // Esc
+                if model.selectedItemID != nil {
+                    model.selectedItemID = nil
+                    return nil
+                }
                 self.close()
+                return nil
+            }
+            if (event.keyCode == 51 || event.keyCode == 117), model.selectedItemID != nil { // Backspace / Forward Delete
+                model.deleteSelectedItem()
                 return nil
             }
             if event.keyCode == 36 || event.keyCode == 76 { // Return / Enter
@@ -595,8 +942,9 @@ final class ImageQuickAnnotatorWindow {
                 model.undo()
                 return nil
             }
-            if mods.isEmpty, let ch = event.charactersIgnoringModifiers {
+            if mods.isEmpty, let ch = event.charactersIgnoringModifiers?.lowercased() {
                 switch ch {
+                case "v", "0": model.tool = .select; return nil
                 case "1": model.tool = .rect; return nil
                 case "2": model.tool = .arrow; return nil
                 case "3": model.tool = .pen; return nil
@@ -629,6 +977,8 @@ struct QuickAnnotatorView: View {
     let onDone: () -> Void
 
     @FocusState private var textFocused: Bool
+    @State private var activeSelectionDrag: (id: UUID, mode: SelectionDragMode, snapshot: AnnotationItem, origBounds: CGRect, startNorm: CGPoint, pushedUndo: Bool)? = nil
+    @State private var lastTextTapInfo: (id: UUID, at: Date)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -668,6 +1018,9 @@ struct QuickAnnotatorView: View {
     private func toolGlyph(for tool: AnnotationTool) -> some View {
         let straightActive = model.isStraightModeActive && model.tool == tool
         switch tool {
+        case .select:
+            Image(systemName: "cursorarrow")
+                .font(.system(size: 13, weight: .semibold))
         case .rect:
             RoundedRectangle(cornerRadius: 2.2, style: .continuous)
                 .stroke(lineWidth: 1.7)
@@ -734,6 +1087,8 @@ struct QuickAnnotatorView: View {
         let hasShiftMode = (t == .pen || t == .arrow)
         let helpCopy: String
         switch t {
+        case .select:
+            helpCopy = "选择指针（快捷键 V · 点选标注拖拽移动、拖角点缩放、双击文字重编辑、⌫ 删除）"
         case .pen:
             helpCopy = "画笔（快捷键 3 · 点击右侧「Shift 直线」或按住 Shift 键画直线 / 连线）"
         case .arrow:
@@ -789,12 +1144,26 @@ struct QuickAnnotatorView: View {
                 .fill(Color.white.opacity(0.12))
                 .frame(width: 1, height: 18)
 
-            // 4 high-contrast colors + 3 stroke weights (compact & strictly single-row)
-            if model.tool != .mosaic {
+            // 4 high-contrast colors + 3 stroke weights + tool-specific style toggles
+            let isMosaicContext: Bool = {
+                if model.tool == .mosaic { return true }
+                if model.tool == .select, case .mosaic = model.selectedItem { return true }
+                return false
+            }()
+            let isSelectEmpty = (model.tool == .select && model.selectedItem == nil)
+            let isTextContext = (model.tool == .text || model.selectedTextItem != nil)
+
+            if isSelectEmpty {
+                Text("点选可移动 / 拖角点缩放 / ⌫ 删除")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .lineLimit(1)
+                    .fixedSize()
+            } else if !isMosaicContext {
                 HStack(spacing: 5) {
                     ForEach(AnnotationColor.presets) { c in
                         let selected = model.color == c
-                        Button { model.color = c } label: {
+                        Button { model.applyColor(c) } label: {
                             ZStack(alignment: .center) {
                                 Circle()
                                     .fill(c.swiftUIColor)
@@ -814,58 +1183,128 @@ struct QuickAnnotatorView: View {
                 }
                 .fixedSize()
 
-                HStack(spacing: 3) {
-                    ForEach(AnnotationStrokeWidth.allCases) { w in
-                        let selected = model.strokeWidth == w
-                        Button { model.strokeWidth = w } label: {
-                            Circle()
-                                .fill(selected ? Color.white : Color.white.opacity(0.42))
-                                .frame(width: w.dotDiameter, height: w.dotDiameter)
-                                .frame(width: 20, height: 20)
-                                .background(
-                                    Circle().fill(selected ? Color.white.opacity(0.16) : Color.clear)
-                                )
-                                .contentShape(Circle())
+                if isTextContext {
+                    // Explicit font-size stepper (replaces cryptic stroke-weight dots in text mode)
+                    HStack(spacing: 2) {
+                        Button { model.scaleSelectedText(by: 0.88) } label: {
+                            Text("A-")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(Color.white.opacity(0.84))
+                                .frame(width: 24, height: 22)
+                                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.08)))
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                    }
-                }
-                .fixedSize()
+                        .help("减小字号")
 
-                if model.tool == .pen || model.tool == .arrow {
-                    let isArrow = model.tool == .arrow
-                    let active = model.isStraightModeActive
+                        Text("\(model.activeTextDisplayPointSize)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color.white.opacity(0.90))
+                            .frame(minWidth: 22)
+                            .help("当前字号（选中文字后也可直接拖拽右下角圆点无级缩放）")
+
+                        Button { model.scaleSelectedText(by: 1.14) } label: {
+                            Text("A+")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(Color.white.opacity(0.84))
+                                .frame(width: 24, height: 22)
+                                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.08)))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("增大字号")
+                    }
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.white.opacity(0.05))
+                    )
+                    .fixedSize()
+
+                    let hasBg = model.selectedTextItem?.hasBackground ?? model.textHasBackground
                     Button {
-                        model.straightLineLocked.toggle()
+                        model.toggleTextBackground()
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: isArrow ? "arrow.right" : "line.diagonal")
-                                .font(.system(size: 9.5, weight: .bold))
-                            Text(isArrow ? "Shift 对齐" : "Shift 直线")
+                        HStack(spacing: 3.5) {
+                            Image(systemName: hasBg ? "rectangle.fill" : "rectangle.dashed")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(hasBg ? "胶囊底" : "仅文字")
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
-                        .padding(.horizontal, 7.5)
+                        .foregroundStyle(hasBg ? Color.white : Color.white.opacity(0.84))
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(active ? Paper.vermilion : Color.white.opacity(0.09))
+                                .fill(hasBg ? Paper.vermilion : Color.white.opacity(0.09))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .strokeBorder(active ? Color.clear : Color.white.opacity(0.16), lineWidth: 0.7)
+                                        .strokeBorder(hasBg ? Color.clear : Color.white.opacity(0.16), lineWidth: 0.7)
                                 )
                         )
                         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .fixedSize()
-                    .help(isArrow
-                          ? "点击锁定角度对齐，或拖拽时按住键盘 Shift 键自动吸附 0° / 45° / 90°"
-                          : "点击锁定直线模式，或画线时按住键盘 Shift 键临时变直线（支持 Shift+点击连线）")
+                    .help(hasBg ? "当前带深色底块，点击切换为「仅文字无底」" : "当前为仅文字无底，点击切换为「深色胶囊底」")
+                } else {
+                    HStack(spacing: 3) {
+                        ForEach(AnnotationStrokeWidth.allCases) { w in
+                            let selected = model.strokeWidth == w
+                            let tip = w == .thin ? "细线" : (w == .medium ? "中粗" : "粗线")
+                            Button { model.applyStrokeWidth(w) } label: {
+                                Circle()
+                                    .fill(selected ? Color.white : Color.white.opacity(0.42))
+                                    .frame(width: w.dotDiameter, height: w.dotDiameter)
+                                    .frame(width: 20, height: 20)
+                                    .background(
+                                        Circle().fill(selected ? Color.white.opacity(0.16) : Color.clear)
+                                    )
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(tip)
+                        }
+                    }
+                    .fixedSize()
+
+                    if model.tool == .pen || model.tool == .arrow {
+                        let isArrow = model.tool == .arrow
+                        let active = model.isStraightModeActive
+                        Button {
+                            model.straightLineLocked.toggle()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: isArrow ? "arrow.right" : "line.diagonal")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                Text(isArrow ? "Shift 对齐" : "Shift 直线")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(active ? Paper.vermilion : Color.white.opacity(0.09))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(active ? Color.clear : Color.white.opacity(0.16), lineWidth: 0.7)
+                                    )
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .help(isArrow
+                              ? "点击锁定角度对齐，或拖拽时按住键盘 Shift 键自动吸附 0° / 45° / 90°"
+                              : "点击锁定直线模式，或画线时按住键盘 Shift 键临时变直线（支持 Shift+点击连线）")
+                    }
                 }
             } else {
-                Text("拖选打码")
+                Text(model.tool == .select ? "已选马赛克（可拖拽移动或拖角点缩放）" : "拖选打码")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.62))
                     .lineLimit(1)
@@ -965,7 +1404,11 @@ struct QuickAnnotatorView: View {
             // Crisp vector annotations layer (rects, arrows, freehand pen, committed text)
             Canvas { ctx, size in
                 for item in allItems {
+                    if let editID = model.editingTextItemID, item.id == editID { continue }
                     drawPreview(item: item, ctx: &ctx, size: size, scale: previewScale)
+                }
+                if let sel = model.selectedItem, model.editingTextItemID != sel.id {
+                    drawSelectionOverlay(item: sel, ctx: &ctx, size: size, scale: previewScale)
                 }
             }
             .allowsHitTesting(false)
@@ -976,42 +1419,126 @@ struct QuickAnnotatorView: View {
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
-                            handleDragChanged(value)
+                            handleDragChanged(value, previewScale: previewScale)
                         }
                         .onEnded { value in
-                            handleDragEnded(value)
+                            handleDragEnded(value, previewScale: previewScale)
                         }
                 )
 
             // Inline text input popover right where user clicked
             if let origin = model.pendingTextOrigin {
-                let px = min(max(origin.x * canvasSize.width, 8), max(8, canvasSize.width - 176))
+                let px = min(max(origin.x * canvasSize.width, 8), max(8, canvasSize.width - 186))
                 let py = min(max(origin.y * canvasSize.height, 8), max(8, canvasSize.height - 34))
+                let fontSize = ImageAnnotationRenderer.textFontSize(width: model.strokeWidth, fontScale: model.textFontScale, scale: previewScale)
                 TextField("输入标注文字，回车确认", text: $model.pendingTextDraft)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13.5, weight: .bold))
+                    .font(.system(size: min(max(fontSize, 13), 26), weight: .bold))
                     .foregroundStyle(model.color.swiftUIColor)
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .frame(width: 170)
+                    .padding(.vertical, 4)
+                    .frame(width: 180)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color(red: 0.08, green: 0.08, blue: 0.09).opacity(0.88))
+                            .fill(model.textHasBackground ? Color(red: 0.08, green: 0.08, blue: 0.09).opacity(0.84) : Color.black.opacity(0.18))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(model.color.swiftUIColor.opacity(0.85), lineWidth: 1.2)
+                                    .strokeBorder(model.color.swiftUIColor.opacity(0.85), style: StrokeStyle(lineWidth: 1.2, dash: model.textHasBackground ? [] : [4, 2]))
                             )
                     )
                     .focused($textFocused)
                     .onSubmit { model.commitPendingText() }
                     .onAppear { textFocused = true }
-                    .position(x: px + 85, y: py + 15)
+                    .position(x: px + 90, y: py + 15)
             }
         }
     }
 
-    private func handleDragChanged(_ value: DragGesture.Value) {
-        if model.tool == .text { return }
+    private func detectSelectionDragStart(at point: CGPoint, previewScale: CGFloat) -> (id: UUID, mode: SelectionDragMode, snapshot: AnnotationItem, origBounds: CGRect)? {
+        // 1. Check resize / endpoint handles of currently selected item first
+        if let sel = model.selectedItem {
+            switch sel {
+            case .arrow(_, let s, let e, _, _):
+                let p1 = CGPoint(x: s.x * canvasSize.width, y: s.y * canvasSize.height)
+                let p2 = CGPoint(x: e.x * canvasSize.width, y: e.y * canvasSize.height)
+                if hypot(point.x - p2.x, point.y - p2.y) <= 14 {
+                    return (sel.id, .arrowEnd, sel, ImageAnnotationRenderer.denormalizedRect(start: s, end: e, in: canvasSize))
+                }
+                if hypot(point.x - p1.x, point.y - p1.y) <= 14 {
+                    return (sel.id, .arrowStart, sel, ImageAnnotationRenderer.denormalizedRect(start: s, end: e, in: canvasSize))
+                }
+            case .text, .rect, .mosaic:
+                if let bounds = ImageAnnotationRenderer.itemBounds(sel, in: canvasSize, scale: previewScale) {
+                    let handlePt = CGPoint(x: bounds.maxX, y: bounds.maxY)
+                    if hypot(point.x - handlePt.x, point.y - handlePt.y) <= 14 {
+                        return (sel.id, .resizeBottomRight, sel, bounds)
+                    }
+                }
+            case .pen:
+                break
+            }
+        }
+        // 2. Otherwise hit-test topmost item body to select + move
+        if let hitID = ImageAnnotationRenderer.hitTestItem(at: point, items: model.items, in: canvasSize, scale: previewScale),
+           let item = model.items.first(where: { $0.id == hitID }),
+           let bounds = ImageAnnotationRenderer.itemBounds(item, in: canvasSize, scale: previewScale) {
+            return (hitID, .move, item, bounds)
+        }
+        return nil
+    }
+
+    private func handleDragChanged(_ value: DragGesture.Value, previewScale: CGFloat) {
+        if model.tool == .select || model.tool == .text {
+            if model.pendingTextOrigin != nil {
+                // Only commit when user actually clicks outside the active text field
+                model.commitPendingText()
+            }
+            if activeSelectionDrag == nil {
+                if let hit = detectSelectionDragStart(at: value.startLocation, previewScale: previewScale) {
+                    // In Text tool, allow direct grab/resize of existing text items so users don't even have to switch tools!
+                    let allowInTextTool: Bool = {
+                        if case .text = hit.snapshot { return true }
+                        return false
+                    }()
+                    if model.tool == .select || allowInTextTool {
+                        model.selectItem(hit.id)
+                        let startNorm = ImageAnnotationRenderer.normalize(value.startLocation, in: canvasSize)
+                        activeSelectionDrag = (hit.id, hit.mode, hit.snapshot, hit.origBounds, startNorm, false)
+                    }
+                } else if model.tool == .select {
+                    model.selectItem(nil)
+                }
+            }
+
+            if var drag = activeSelectionDrag {
+                let travelPx = hypot(value.translation.width, value.translation.height)
+                if travelPx >= 2.5 {
+                    if !drag.pushedUndo {
+                        model.pushUndoSnapshot()
+                        drag.pushedUndo = true
+                        activeSelectionDrag = drag
+                    }
+                    let curNorm = ImageAnnotationRenderer.normalize(value.location, in: canvasSize)
+                    switch drag.mode {
+                    case .move:
+                        let dx = curNorm.x - drag.startNorm.x
+                        let dy = curNorm.y - drag.startNorm.y
+                        model.moveItem(id: drag.id, fromSnapshot: drag.snapshot, dx: dx, dy: dy)
+                    case .resizeBottomRight, .arrowStart, .arrowEnd:
+                        model.resizeItem(
+                            id: drag.id,
+                            fromSnapshot: drag.snapshot,
+                            toNormalized: curNorm,
+                            handle: drag.mode,
+                            origBounds: drag.origBounds,
+                            canvasSize: canvasSize
+                        )
+                    }
+                }
+            }
+            return
+        }
+
         if model.pendingTextOrigin != nil { model.commitPendingText() }
         let start = ImageAnnotationRenderer.normalize(value.startLocation, in: canvasSize)
         let cur = ImageAnnotationRenderer.normalize(value.location, in: canvasSize)
@@ -1047,22 +1574,49 @@ struct QuickAnnotatorView: View {
             } else {
                 model.draftItem = .pen(id: UUID(), points: [start, cur], color: model.color, width: model.strokeWidth)
             }
-        case .text:
+        case .select, .text:
             break
         }
     }
 
-    private func handleDragEnded(_ value: DragGesture.Value) {
+    private func handleDragEnded(_ value: DragGesture.Value, previewScale: CGFloat) {
+        let travelPx = hypot(value.translation.width, value.translation.height)
+        if let drag = activeSelectionDrag {
+            activeSelectionDrag = nil
+            // Double-click on an existing text annotation opens inline editor in place
+            if travelPx < 4, case .text = drag.snapshot {
+                let now = Date()
+                if let prev = lastTextTapInfo, prev.id == drag.id, now.timeIntervalSince(prev.at) < 0.42 {
+                    lastTextTapInfo = nil
+                    model.beginEditingTextItem(drag.id)
+                    textFocused = true
+                } else {
+                    lastTextTapInfo = (drag.id, now)
+                }
+            }
+            return
+        }
+
+        if model.tool == .select {
+            if travelPx < 4 {
+                let hit = ImageAnnotationRenderer.hitTestItem(at: value.location, items: model.items, in: canvasSize, scale: previewScale)
+                model.selectItem(hit)
+            }
+            return
+        }
+
         if model.tool == .text {
             if model.pendingTextOrigin != nil { model.commitPendingText() }
+            model.selectItem(nil)
+            model.editingTextItemID = nil
             model.pendingTextOrigin = ImageAnnotationRenderer.normalize(value.location, in: canvasSize)
             model.pendingTextDraft = ""
             textFocused = true
             return
         }
+
         let shiftDown = model.isStraightModeActive || NSEvent.modifierFlags.contains(.shift)
         let cur = ImageAnnotationRenderer.normalize(value.location, in: canvasSize)
-        let travelPx = hypot(value.translation.width, value.translation.height)
 
         // Photoshop-style Shift+Click with Pen: connects a straight line from the previous stroke's endpoint.
         if model.tool == .pen, shiftDown, travelPx < 4, let prevEnd = model.lastPenEndpoint {
@@ -1070,7 +1624,7 @@ struct QuickAnnotatorView: View {
             let snappedEnd = ImageAnnotationRenderer.straightLineEndpoint(from: prevEnd, to: cur, in: canvasSize)
             let segDist = hypot((snappedEnd.x - prevEnd.x) * canvasSize.width, (snappedEnd.y - prevEnd.y) * canvasSize.height)
             if segDist >= 4 {
-                model.items.append(.pen(id: UUID(), points: [prevEnd, snappedEnd], color: model.color, width: model.strokeWidth))
+                model.appendItem(.pen(id: UUID(), points: [prevEnd, snappedEnd], color: model.color, width: model.strokeWidth))
                 model.lastPenEndpoint = snappedEnd
             }
             return
@@ -1082,17 +1636,48 @@ struct QuickAnnotatorView: View {
         switch draft {
         case .rect(_, let s, let e, _, _), .mosaic(_, let s, let e):
             let r = ImageAnnotationRenderer.denormalizedRect(start: s, end: e, in: canvasSize)
-            if r.width >= 4 && r.height >= 4 { model.items.append(draft) }
+            if r.width >= 4 && r.height >= 4 { model.appendItem(draft) }
         case .arrow(_, let s, let e, _, _):
             let dist = hypot((e.x - s.x) * canvasSize.width, (e.y - s.y) * canvasSize.height)
-            if dist >= 6 { model.items.append(draft) }
+            if dist >= 6 { model.appendItem(draft) }
         case .pen(_, let pts, _, _):
             if pts.count >= 2 {
-                model.items.append(draft)
+                model.appendItem(draft)
                 model.lastPenEndpoint = pts.last
             }
         case .text:
             break
+        }
+    }
+
+    private func drawSelectionOverlay(item: AnnotationItem, ctx: inout GraphicsContext, size: CGSize, scale: CGFloat) {
+        let handleRadius: CGFloat = 5.5
+        func drawHandle(at pt: CGPoint) {
+            let circle = Path(ellipseIn: CGRect(x: pt.x - handleRadius, y: pt.y - handleRadius, width: handleRadius * 2, height: handleRadius * 2))
+            ctx.fill(circle, with: .color(.white))
+            ctx.stroke(circle, with: .color(Paper.vermilion), style: StrokeStyle(lineWidth: 2))
+        }
+
+        switch item {
+        case .arrow(_, let s, let e, _, _):
+            let p1 = CGPoint(x: s.x * size.width, y: s.y * size.height)
+            let p2 = CGPoint(x: e.x * size.width, y: e.y * size.height)
+            var guide = Path()
+            guide.move(to: p1); guide.addLine(to: p2)
+            ctx.stroke(guide, with: .color(.white.opacity(0.55)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            drawHandle(at: p1)
+            drawHandle(at: p2)
+        case .text, .rect, .mosaic:
+            guard let bounds = ImageAnnotationRenderer.itemBounds(item, in: size, scale: scale) else { return }
+            let outline = bounds.insetBy(dx: -3, dy: -3)
+            let rectPath = Path(roundedRect: outline, cornerRadius: 5)
+            ctx.stroke(rectPath, with: .color(Color.white.opacity(0.92)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            ctx.stroke(rectPath, with: .color(Paper.vermilion.opacity(0.95)), style: StrokeStyle(lineWidth: 1.1, dash: [4, 3], dashPhase: 4))
+            drawHandle(at: CGPoint(x: bounds.maxX, y: bounds.maxY))
+        case .pen:
+            guard let bounds = ImageAnnotationRenderer.itemBounds(item, in: size, scale: scale) else { return }
+            let outline = bounds.insetBy(dx: -4, dy: -4)
+            ctx.stroke(Path(roundedRect: outline, cornerRadius: 5), with: .color(Paper.vermilion.opacity(0.9)), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
         }
     }
 
@@ -1170,26 +1755,37 @@ struct QuickAnnotatorView: View {
             }
             ctx.stroke(path, with: .color(color.swiftUIColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
 
-        case .text(_, let origin, let content, let color, let width):
+        case .text(_, let origin, let content, let color, let width, let fontScale, let hasBackground):
             let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            let fontSize = (15.5 + (width.referenceWidth - 2.4) * 2.1) * scale
+            guard !trimmed.isEmpty,
+                  let metrics = ImageAnnotationRenderer.textMetrics(
+                    origin: origin, content: trimmed, width: width,
+                    fontScale: fontScale, hasBackground: hasBackground,
+                    in: size, scale: scale
+                  ) else { return }
             let resolved = ctx.resolve(
                 Text(trimmed)
-                    .font(.system(size: fontSize, weight: .bold))
+                    .font(.system(size: metrics.fontSize, weight: .bold))
                     .foregroundStyle(color.swiftUIColor)
             )
-            let textSize = resolved.measure(in: CGSize(width: size.width, height: size.height))
-            let padX = 7 * scale
-            let padY = 4 * scale
-            let px = min(max(origin.x * size.width, padX), max(padX, size.width - textSize.width - padX))
-            let py = min(max(origin.y * size.height, padY), max(padY, size.height - textSize.height - padY))
-            let pill = CGRect(x: px - padX, y: py - padY, width: textSize.width + padX * 2, height: textSize.height + padY * 2)
-            ctx.fill(
-                Path(roundedRect: pill, cornerRadius: 6 * scale),
-                with: .color(Color(red: 0.08, green: 0.08, blue: 0.09).opacity(0.76))
-            )
-            ctx.draw(resolved, at: CGPoint(x: px, y: py), anchor: .topLeading)
+            if hasBackground {
+                ctx.fill(
+                    Path(roundedRect: metrics.boxRect, cornerRadius: 6 * scale),
+                    with: .color(Color(red: 0.08, green: 0.08, blue: 0.09).opacity(0.76))
+                )
+                ctx.draw(resolved, at: metrics.textOrigin, anchor: .topLeading)
+            } else {
+                var shadowed = ctx
+                shadowed.addFilter(
+                    .shadow(
+                        color: Color.black.opacity(color == .white ? 0.65 : 0.32),
+                        radius: (color == .white ? 3.2 : 1.8) * scale,
+                        x: 0,
+                        y: 1 * scale
+                    )
+                )
+                shadowed.draw(resolved, at: metrics.textOrigin, anchor: .topLeading)
+            }
         }
     }
 }
