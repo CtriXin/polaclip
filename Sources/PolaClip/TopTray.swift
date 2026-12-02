@@ -1521,11 +1521,11 @@ struct PolaroidBodyEtch: View {
 
             let widths: [CGFloat] = pts.enumerated().map { idx, _ in
                 let u = Double(idx) / Double(max(1, pts.count - 1))
-                let fadeIn = min(1.0, u / 0.28)
-                let fadeOut = min(1.0, (1.0 - u) / 0.42)
-                let elbowSwell = 0.65 + 0.35 * exp(-pow((u - 0.36) / 0.18, 2))
-                let breath = 0.90 + 0.10 * sin(u * 11.0 + 0.6)
-                return CGFloat(1.35 * pow(fadeIn * fadeOut, 0.72) * elbowSwell * breath)
+                let fadeIn = min(1.0, u / 0.22)
+                let fadeOut = min(1.0, (1.0 - u) / 0.26)
+                let elbowSwell = 0.72 + 0.28 * exp(-pow((u - 0.36) / 0.20, 2))
+                let breath = 0.92 + 0.08 * sin(u * 11.0 + 0.6)
+                return CGFloat(1.55 * pow(fadeIn * fadeOut, 0.68) * elbowSwell * breath)
             }
 
             // Soft raised matte porcelain highlight right inside the curved shoulder
@@ -1538,8 +1538,8 @@ struct PolaroidBodyEtch: View {
                 shading: .linearGradient(
                     Gradient(colors: [
                         Color.white.opacity(0),
-                        Color.white.opacity(dark ? 0.08 : 0.68),
-                        Color.white.opacity(dark ? 0.04 : 0.32),
+                        Color.white.opacity(dark ? 0.09 : 0.72),
+                        Color.white.opacity(dark ? 0.05 : 0.42),
                         Color.white.opacity(0)
                     ]),
                     startPoint: CGPoint(x: leftX, y: bottomY),
@@ -1547,7 +1547,7 @@ struct PolaroidBodyEtch: View {
                 )
             )
 
-            // Main continuous calligraphic shoulder contour
+            // Main continuous calligraphic shoulder contour (clearly readable soft celadon-graphite relief)
             PolaroidBrush.fillRibbon(
                 in: &ctx,
                 points: pts,
@@ -1555,9 +1555,9 @@ struct PolaroidBodyEtch: View {
                 shading: .linearGradient(
                     Gradient(colors: [
                         strokeTint.opacity(0),
-                        strokeTint.opacity(dark ? 0.19 : 0.15),
-                        strokeTint.opacity(dark ? 0.13 : 0.10),
-                        strokeTint.opacity(0)
+                        strokeTint.opacity(dark ? 0.28 : 0.34),
+                        strokeTint.opacity(dark ? 0.22 : 0.26),
+                        strokeTint.opacity(dark ? 0.04 : 0.06)
                     ]),
                     startPoint: CGPoint(x: leftX, y: bottomY),
                     endPoint: CGPoint(x: endX, y: topY)

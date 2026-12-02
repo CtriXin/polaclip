@@ -463,9 +463,10 @@ private struct LensEjectStage: View {
                     x: bodyOriginX + optics.slotCenter.x,
                     y: TrayLayout.topBarHeight + optics.slotCenter.y
                 )
-                // Short intimate landing right beside the camera's left shoulder (doesn't fly across the entire display)
+                // Short intimate landing cleanly clear of the camera's outer left shoulder (24pt breathing gap, never overlapping!)
                 let minLeftX = bodyOriginX + 22 + cardSize.width / 2
-                let besideCameraX = bodyOriginX + optics.flashLeftX - cardSize.width * 0.56 - 26
+                let shoulderLeftX = max(18, optics.flashLeftX - optics.lensDiam * 0.42)
+                let besideCameraX = bodyOriginX + shoulderLeftX - cardSize.width / 2 - 24
                 let slotTargetX = max(minLeftX, besideCameraX)
                 let slotTargetY = TrayLayout.topBarHeight + TrayLayout.stripTopPadding + cardSize.height / 2
 
