@@ -125,8 +125,12 @@ final class LensEjectGhostController {
         let isIsland = style == .dynamicIsland
         let extraBottomPad: CGFloat = isIsland ? 0 : 64
         let frame: CGRect
+        let trayRectInPanel: CGRect
+        let islandRectInPanel: CGRect
         if isIsland {
             frame = islandLayout.frame
+            trayRectInPanel = CGRect(origin: .zero, size: frame.size)
+            islandRectInPanel = CGRect(origin: .zero, size: frame.size)
         } else {
             let span = settings.topConfig.span
             let anchorX = screen.frame.minX + screen.frame.width * CGFloat((span.left + span.right) / 2)
@@ -137,17 +141,41 @@ final class LensEjectGhostController {
                 widthRatio: settings.trayWidthRatio,
                 cardSize: settings.cardSize
             )
-            // Extend ghost panel slightly downward so 3D film emerging out of the bottom ejection slot is never clipped
-            frame = CGRect(x: base.minX, y: base.minY - extraBottomPad, width: base.width, height: base.height + extraBottomPad)
+            // Span from below the bottom ejection slot all the way up to the MacBook notch / top bar
+            // so the Polaroid print can smoothly shrink and arc right into the notch at the finale!
+            let minX = min(base.minX, islandLayout.frame.minX)
+            let maxX = max(base.maxX, islandLayout.frame.maxX)
+            let minY = base.minY - extraBottomPad
+            let maxY = max(base.maxY, islandLayout.frame.maxY)
+            frame = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+            trayRectInPanel = CGRect(
+                x: base.minX - frame.minX,
+                y: frame.maxY - base.maxY,
+                width: base.width,
+                height: base.height
+            )
+            islandRectInPanel = CGRect(
+                x: islandLayout.frame.minX - frame.minX,
+                y: frame.maxY - islandLayout.frame.maxY,
+                width: islandLayout.frame.width,
+                height: islandLayout.frame.height
+            )
         }
 
-        let content = LensEjectStage(cue: cue, island: isIsland, islandLayout: islandLayout,
-                                     size: frame.size, extraBottomPad: extraBottomPad, cardSize: settings.cardSize.size)
+        let content = LensEjectStage(
+            cue: cue,
+            island: isIsland,
+            islandLayout: islandLayout,
+            size: frame.size,
+            trayRectInPanel: trayRectInPanel,
+            islandRectInPanel: islandRectInPanel,
+            cardSize: settings.cardSize.size
+        )
         panel.contentView = NSHostingView(rootView: content)
         panel.setFrame(frame, display: true)
         panel.orderFrontRegardless()
         dismissTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(isIsland ? 920 : 880)) }
+            do { try await Task.sleep(for: .milliseconds(isIsland ? 920 : 1220)) }
             catch { return }
             self?.cancel()
         }
@@ -311,7 +339,8 @@ private struct LensEjectStage: View {
     let island: Bool
     let islandLayout: IslandEjectLayout
     let size: CGSize
-    var extraBottomPad: CGFloat = 0
+    var trayRectInPanel: CGRect = .zero
+    var islandRectInPanel: CGRect = .zero
     let cardSize: CGSize
     @ObservedObject private var settings = PolaSettings.shared
     @State private var startedAt = Date()
@@ -326,7 +355,7 @@ private struct LensEjectStage: View {
         .accessibilityHidden(true)
         .task(id: cue.id) {
             startedAt = Date()
-            try? await Task.sleep(for: .milliseconds(island ? 920 : 880))
+            try? await Task.sleep(for: .milliseconds(island ? 920 : 1220))
         }
     }
 
@@ -444,83 +473,139 @@ private struct LensEjectStage: View {
             .shadow(color: settings.accentTheme.color(for: .dark).opacity(0.28 + 0.52 * glow), radius: 1.5 + 3.5 * glow)
     }
 
-    /// 4-beat 60fps Apple-grade 3D film-ejection choreography (`快门拍照动效`):
+    /// 5-beat 60fps signature Polaroid-to-Notch relay choreography (`快门拍照动效`):
     /// 1. 0.00s..0.14s: Camera fades smoothly IN to high clarity (~0.86) and triggers the Fresnel flash + iris wink.
-    /// 2. 0.14s..0.34s: Right after flash, camera recedes softly to low opacity (~0.28) as the Polaroid print emerges
+    /// 2. 0.11s..0.33s: Right after flash, camera recedes softly to low opacity (~0.28) as the Polaroid print emerges
     ///                  from the bottom horizontal slit in 3D perspective at peak hero opacity (~0.96).
-    /// 3. 0.32s..0.56s: Photo stands upright face-forward (76° -> 0°) and hops cleanly beside the camera shoulder,
+    /// 3. 0.30s..0.54s: Print stands upright face-forward (76° -> 0°) and lands cleanly beside the camera shoulder,
     ///                  while the ghost camera & flash glow smoothly dissolve all the way to 0.0.
-    /// 4. 0.58s..0.84s: Hero photo linearly dissolves all the way to 0.0 (with compositingGroup + early shadow fade, zero dark smudge).
+    /// 4. 0.58s..0.88s: Print shrinks smoothly into a crisp mini Polaroid and arcs gracefully up to dock beside the
+    ///                  MacBook Notch / Dynamic Island (which blooms smoothly open to welcome it!).
+    /// 5. 0.90s..1.16s: Tiny print tucks cleanly inside the notch as the island retracts and fades linearly to 0.0.
     private var trayStage: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
-            let t = min(0.88, max(0, context.date.timeIntervalSince(startedAt)))
+            let t = min(1.20, max(0, context.date.timeIntervalSince(startedAt)))
             GeometryReader { geometry in
-                let trayHeight = max(1, geometry.size.height - extraBottomPad)
-                let bodyWidth = max(1, geometry.size.width - TopTrayView.gripWidth - 0.75)
-                let bodyHeight = max(1, trayHeight - TrayLayout.topBarHeight)
-                let bodyOriginX: CGFloat = settings.trayGripSide == .leading ? (TopTrayView.gripWidth + 0.75) : 0
+                let trayRect = trayRectInPanel.width > 1 ? trayRectInPanel : CGRect(origin: .zero, size: geometry.size)
+                let islandRect = islandRectInPanel.width > 1 ? islandRectInPanel : CGRect(x: geometry.size.width / 2 - 60, y: 0, width: 120, height: 32)
+                let bodyWidth = max(1, trayRect.width - TopTrayView.gripWidth - 0.75)
+                let bodyHeight = max(1, trayRect.height - TrayLayout.topBarHeight)
+                let bodyOriginX: CGFloat = trayRect.minX + (settings.trayGripSide == .leading ? (TopTrayView.gripWidth + 0.75) : 0)
+                let bodyOriginY: CGFloat = trayRect.minY + TrayLayout.topBarHeight
                 let bodySize = CGSize(width: bodyWidth, height: bodyHeight)
                 let optics = PolaroidOptics(stripSize: bodySize)
 
                 let slotPt = CGPoint(
                     x: bodyOriginX + optics.slotCenter.x,
-                    y: TrayLayout.topBarHeight + optics.slotCenter.y
+                    y: bodyOriginY + optics.slotCenter.y
                 )
-                // Short intimate landing cleanly clear of the camera's outer left shoulder (24pt breathing gap, never overlapping!)
+                // Short intimate landing cleanly clear of the camera's outer left shoulder (24pt breathing gap)
                 let minLeftX = bodyOriginX + 22 + cardSize.width / 2
                 let shoulderLeftX = max(18, optics.flashLeftX - optics.lensDiam * 0.42)
                 let besideCameraX = bodyOriginX + shoulderLeftX - cardSize.width / 2 - 24
-                let slotTargetX = max(minLeftX, besideCameraX)
-                let slotTargetY = TrayLayout.topBarHeight + TrayLayout.stripTopPadding + cardSize.height / 2
+                let restX = max(minLeftX, besideCameraX)
+                let restY = bodyOriginY + TrayLayout.stripTopPadding + cardSize.height / 2
 
-                // Beat 1 (0.00..0.14s): Linear fade-in to clear high-opacity camera -> Fresnel flash fires
+                // Notch / Dynamic Island docking coordinates right beside the MacBook notch (or compact top bar)
+                let isFloatingIsland: Bool = {
+                    switch islandLayout.mode {
+                    case .splitAroundCutout(_, let floating): return floating
+                    case .compactBar: return false
+                    }
+                }()
+                let dockX: CGFloat = {
+                    switch islandLayout.mode {
+                    case .splitAroundCutout(let cutoutWidth, _):
+                        return islandRect.midX - cutoutWidth / 2 - 26
+                    case .compactBar:
+                        return islandRect.midX - 24
+                    }
+                }()
+                let dockY: CGFloat = islandRect.midY
+                let tuckEndX: CGFloat = islandRect.midX - 8
+
+                // Beat 1 (0.00..0.14s): Clear high-opacity camera entry + Fresnel flash
                 let cameraIn = min(1.0, max(0.0, t / 0.08))
                 let isFlashing = t >= 0.03 && t <= 0.14
 
-                // Beat 2 (0.14..0.34s): Camera steps back from high (0.86) -> low (0.28) as photo emerges from bottom slit
+                // Beat 2 (0.14..0.34s) & Beat 3 (0.34..0.54s): Camera recedes (0.86 -> 0.28 -> 0.0)
                 let cameraStepBack = min(1.0, max(0.0, (t - 0.14) / 0.16))
-                // Beat 3 (0.34..0.54s): Camera finishes fading cleanly all the way down from 0.28 -> 0.0
                 let cameraRetire = min(1.0, max(0.0, (t - 0.34) / 0.20))
                 let cameraLevel: Double = (0.86 - 0.58 * cameraStepBack) * (1.0 - cameraRetire)
                 let ghostCameraOpacity = cameraIn * cameraLevel
 
-                // 3D film emergence & upright flip
-                let feed = easeOutCubic((t - 0.11) / 0.22)
-                let standUp = easeInOutCubic((t - 0.31) / 0.22)
-                let glide = easeOutCubic((t - 0.33) / 0.22)
+                // 3D emergence -> upright flip beside camera
+                let feed = easeOutCubic((t - 0.11) / 0.21)
+                let standUp = easeInOutCubic((t - 0.30) / 0.21)
+                let glide = easeOutCubic((t - 0.32) / 0.21)
 
-                // Soft slit lip glow during emergence, retiring alongside the camera
-                let slotGlow = smoothStep((t - 0.10) / 0.06) * (1 - smoothStep((t - 0.30) / 0.12)) * CGFloat(1.0 - cameraRetire)
+                // Beat 4 (0.58..0.88s): Shrink smoothly and arc up to the MacBook notch / Dynamic Island!
+                let fly = easeInOutCubic((t - 0.58) / 0.30)
+                // Beat 5 (0.94..1.14s): Tuck gently inward into the notch + linear dissolve to exact 0.0
+                let tuck = easeInOutCubic((t - 0.94) / 0.18)
+                let notchOpen = easeOutCubic((t - 0.56) / 0.18)
+                let notchClose = easeInOutCubic((t - 0.94) / 0.20)
+                let notchExpand = max(0, min(1, notchOpen * (1 - notchClose)))
+                let notchMaskW = islandLayout.collapsedWidth + (islandRect.width - islandLayout.collapsedWidth) * notchExpand
+                let notchFade: Double = islandLayout.mode == .compactBar
+                    ? Double(min(1, easeOutCubic((t - 0.56) / 0.10)) * (1 - min(1, max(0, CGFloat((t - 0.98) / 0.16)))))
+                    : Double(min(1, max(0, (t - 0.54) / 0.08)) * (1 - min(1, max(0, (t - 1.02) / 0.13))))
+                let dockConfirmGlow = smoothStep((t - 0.84) / 0.06) * (1 - smoothStep((t - 0.92) / 0.10))
 
-                // 3D X-axis pitch: emerges flat at 76° -> 56° -> stands upright 0° face-forward
+                // Soft slit glow during emergence
+                let slotGlow = smoothStep((t - 0.10) / 0.06) * (1 - smoothStep((t - 0.29) / 0.12)) * CGFloat(1.0 - cameraRetire)
+
+                // 3D X-axis pitch & flight bank
                 let pitchX: Double = (76.0 - 20.0 * Double(feed)) * Double(1 - standUp)
                 let bankY: Double = -7.5 * sin(.pi * Double(glide))
+                let flyTilt: Double = -8.0 * sin(.pi * Double(fly))
 
+                // Position: slot -> upright rest beside camera -> smooth quadratic arc to notch flank -> gentle tuck inside notch
                 let emergeY = slotPt.y + 4 + 24 * feed
-                let posX = slotPt.x + (slotTargetX - slotPt.x) * glide
-                let posY = emergeY + (slotTargetY - emergeY) * standUp
+                let baseX = slotPt.x + (restX - slotPt.x) * glide
+                let baseY = emergeY + (restY - emergeY) * standUp
 
+                let arcCtrlX = (restX + dockX) * 0.52 - 18
+                let arcCtrlY = min(restY, dockY) + 12
+                let mt = 1 - fly
+                let flyX = mt * mt * baseX + 2 * mt * fly * arcCtrlX + fly * fly * dockX
+                let flyY = mt * mt * baseY + 2 * mt * fly * arcCtrlY + fly * fly * dockY
+
+                let posX = fly > 0.001 ? (flyX + (tuckEndX - flyX) * tuck) : baseX
+                let posY = fly > 0.001 ? flyY : baseY
+
+                // Scale: slit fit -> full 1.0 hero card -> sleek mini Polaroid matching notch height (~26x21pt)
                 let slitFitScale = min(0.76, max(0.50, (optics.slotWidth * 0.84) / max(1, cardSize.width)))
-                let scale = slitFitScale + (1.0 - slitFitScale) * (0.34 * feed + 0.66 * standUp)
+                let heroScale = slitFitScale + (1.0 - slitFitScale) * (0.34 * feed + 0.66 * standUp)
+                let notchThumbScale = min(26.0 / max(1, cardSize.width), 21.0 / max(1, cardSize.height))
+                let scale = (heroScale + (notchThumbScale - heroScale) * fly) * (1.0 - 0.22 * tuck)
 
                 let developHaze = max(0.0, 0.38 * (1 - Double(feed) * 0.45) * (1 - Double(standUp) * 0.96))
 
-                // Beat 4 (0.58..0.84s): Hero photo shines at peak 0.96 opacity, then linearly dissolves cleanly to exact 0.0!
+                // Print opacity: linear fade-in at emergence -> peak 0.96 hero -> crisp dock at notch -> linear fade to exact 0.0 as it tucks in!
                 let printLinearIn = min(1.0, max(0.0, (t - 0.11) / 0.07))
-                let printLinearOut = 1.0 - min(1.0, max(0.0, (t - 0.58) / 0.26))
+                let printLinearOut = 1.0 - min(1.0, max(0.0, (t - 0.94) / 0.18))
                 let cameraEntryDrop = CGFloat((1.0 - cameraIn) * -4.0)
                 let ghostPrintOpacity = printLinearIn * printLinearOut * 0.96
-                // Drop shadow evaporates ahead of the paper so closing NEVER leaves any dark smudge ("黑影")
-                let shadowFade = pow(printLinearOut, 2.6) * printLinearIn
+                // Drop shadow vanishes smoothly as the print takes off toward the notch (zero dark smudge!)
+                let shadowFade = Double(printLinearIn) * Double(pow(max(0, 1 - fly), 1.8))
                 let slitMaskTop = max(0, (slotPt.y - 1) * max(0, 1 - standUp * 6.0))
 
-                // Normalized horizontal stops across `bodySize.width` for atmospheric right-to-left ghost camera fade
+                // Normalized horizontal stops across `bodySize.width` for right-to-left ghost camera fade
                 let bw = max(1, bodySize.width)
                 let flashStop = min(0.82, max(0.10, Double(optics.flashCenter.x / bw)))
                 let lensCenterStop = min(0.95, max(flashStop + 0.06, Double(optics.lensCenter.x / bw)))
                 let lensRightStop = min(1.0, max(lensCenterStop + 0.03, Double((optics.lensCenter.x + optics.lensDiam * 0.48) / bw)))
 
+                let islandShape = UnevenRoundedRectangle(
+                    topLeadingRadius: isFloatingIsland ? islandRect.height / 2 : 0,
+                    bottomLeadingRadius: isFloatingIsland ? islandRect.height / 2 : 12,
+                    bottomTrailingRadius: isFloatingIsland ? islandRect.height / 2 : 12,
+                    topTrailingRadius: isFloatingIsland ? islandRect.height / 2 : 0
+                )
+
                 ZStack {
+                    // 1. Ghost Polaroid Camera (high clarity on flash -> steps back on eject -> cleanly retires to 0)
                     if ghostCameraOpacity > 0.001 {
                         PolaroidBodyEtch(itemCount: 0, limit: 0, flashPulse: isFlashing, showSpec: false)
                             .frame(width: bodySize.width, height: bodySize.height)
@@ -539,11 +624,11 @@ private struct LensEjectStage: View {
                                 )
                             )
                             .position(x: bodyOriginX + bodySize.width / 2,
-                                      y: TrayLayout.topBarHeight + bodySize.height / 2 + cameraEntryDrop)
+                                      y: bodyOriginY + bodySize.height / 2 + cameraEntryDrop)
                             .opacity(ghostCameraOpacity)
                     }
 
-                    // Whisper-subtle slit lip glow while photo emerges
+                    // 2. Whisper-subtle slit lip glow while photo emerges
                     if slotGlow > 0.005 {
                         Capsule()
                             .fill(Paper.accent.opacity(0.28 * Double(slotGlow)))
@@ -552,6 +637,40 @@ private struct LensEjectStage: View {
                             .position(slotPt)
                     }
 
+                    // 3. Top Notch / Dynamic Island receiver pill (blooms smoothly right as the photo shrinks and arcs up to dock!)
+                    if t >= 0.54 && notchFade > 0.005 {
+                        ZStack {
+                            islandShape.fill(.black)
+                            // Whisper-soft confirmation rim glint right as the mini print arrives at the notch flank
+                            islandShape
+                                .strokeBorder(Color.white.opacity(0.22 * Double(dockConfirmGlow)), lineWidth: 0.9)
+
+                            // Subtle mini camera lens indicator on the right flank of the notch / bar
+                            if case .splitAroundCutout(let cutoutWidth, _) = islandLayout.mode {
+                                HStack(spacing: 4) {
+                                    shutterButton(diameter: 6.0, press: 0, glow: dockConfirmGlow)
+                                    lens(diameter: 18, opacity: 0.82, ringGlow: dockConfirmGlow)
+                                }
+                                .position(x: islandRect.width / 2 + cutoutWidth / 2 + 28, y: islandRect.height / 2)
+                                .opacity(Double(notchExpand))
+                            } else {
+                                HStack(spacing: 4) {
+                                    shutterButton(diameter: 6.0, press: 0, glow: dockConfirmGlow)
+                                    lens(diameter: 18, opacity: 0.84, ringGlow: dockConfirmGlow)
+                                }
+                                .position(x: islandRect.width - 28, y: islandRect.height / 2)
+                                .opacity(Double(notchExpand))
+                            }
+                        }
+                        .frame(width: islandRect.width, height: islandRect.height)
+                        .mask {
+                            islandShape.frame(width: max(18, notchMaskW), height: islandRect.height)
+                        }
+                        .opacity(notchFade)
+                        .position(x: islandRect.midX, y: islandRect.midY)
+                    }
+
+                    // 4. Hero Polaroid Print: 3D slit feed -> upright beside camera -> shrink & arc up to notch flank -> tuck inside!
                     if t >= 0.105 && ghostPrintOpacity > 0.001 {
                         LensEjectPrint(imageURL: cue.imageURL, size: cardSize, rounded: true, border: 7)
                             .overlay(
@@ -562,6 +681,7 @@ private struct LensEjectStage: View {
                             .compositingGroup()
                             .rotation3DEffect(.degrees(pitchX), axis: (x: 1, y: 0, z: 0), anchor: .top, perspective: 0.58)
                             .rotation3DEffect(.degrees(bankY), axis: (x: 0, y: 1, z: 0), anchor: .center, perspective: 0.58)
+                            .rotationEffect(.degrees(flyTilt))
                             .scaleEffect(scale)
                             .shadow(
                                 color: .black.opacity(0.14 * shadowFade),
