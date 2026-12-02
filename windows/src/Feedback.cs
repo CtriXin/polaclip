@@ -4,6 +4,7 @@ using System.Text;
 namespace PolaClip
 {
     enum AccentTheme { LeicaOrange, CobaltBlue, ForestFilm, AmberGold, BurgundyRed, GraphiteInk }
+    enum PhotoPaperStyle { LeicaWhite, DarkroomFilm, VintagePolaroid, PastelDream }
     enum ShutterSoundStyle { Leica, Polaroid, Classic, None }
     enum CopySoundStyle { Pen, Stamp, Classic, None }
     enum ScreenshotAnimationStyle { DynamicIsland, GhostLens, Off }
@@ -85,6 +86,50 @@ namespace PolaClip
             if (value == AccentTheme.AmberGold) return true;
             if (value == AccentTheme.GraphiteInk && dark) return true;
             return false;
+        }
+
+        public static PhotoPaperStyle ParsePhotoPaperStyle(string raw)
+        {
+            switch ((raw ?? "").Trim().ToLowerInvariant())
+            {
+                case "darkroomfilm": return PhotoPaperStyle.DarkroomFilm;
+                case "vintagepolaroid": return PhotoPaperStyle.VintagePolaroid;
+                case "pasteldream": return PhotoPaperStyle.PastelDream;
+                default: return PhotoPaperStyle.LeicaWhite;
+            }
+        }
+
+        public static string PhotoPaperStyleKey(PhotoPaperStyle value)
+        {
+            switch (value)
+            {
+                case PhotoPaperStyle.DarkroomFilm: return "darkroomFilm";
+                case PhotoPaperStyle.VintagePolaroid: return "vintagePolaroid";
+                case PhotoPaperStyle.PastelDream: return "pastelDream";
+                default: return "leicaWhite";
+            }
+        }
+
+        public static string PhotoPaperStyleTitle(PhotoPaperStyle value)
+        {
+            switch (value)
+            {
+                case PhotoPaperStyle.DarkroomFilm: return "暗房胶片黑";
+                case PhotoPaperStyle.VintagePolaroid: return "复古拍立得";
+                case PhotoPaperStyle.PastelDream: return "柔彩相纸";
+                default: return "徕卡画廊白";
+            }
+        }
+
+        public static string PhotoPaperStyleSubtitle(PhotoPaperStyle value)
+        {
+            switch (value)
+            {
+                case PhotoPaperStyle.DarkroomFilm: return "哑光炭黑 · 胶片微孔";
+                case PhotoPaperStyle.VintagePolaroid: return "暖象牙纸 · 经典留白";
+                case PhotoPaperStyle.PastelDream: return "轻透淡虹 · 彩边相纸";
+                default: return "纯白装裱 · 红标竖线";
+            }
         }
 
         public static ShutterSoundStyle ParseShutterSound(string raw)

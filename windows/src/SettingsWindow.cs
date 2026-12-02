@@ -411,11 +411,19 @@ namespace PolaClip
             var brand = new StackPanel();
             brand.Children.Add(new TextBlock
             {
-                Text = "PolaClip 设置",
+                Text = "PolaClip",
                 FontFamily = ModernTheme.UiFont,
-                FontSize = 15,
+                FontSize = 15.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ModernTheme.B(mt.TextPrimary)
+            });
+            brand.Children.Add(new TextBlock
+            {
+                Text = "拍立得剪贴板",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 10.5,
+                Foreground = ModernTheme.B(mt.TextMuted),
+                Margin = new Thickness(0, 1, 0, 0)
             });
             var stripe = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 9, 0, 13) };
             Color[] stripeColors = { Color.FromRgb(0xFF, 0x5A, 0x36), Color.FromRgb(0xF2, 0xB1, 0x34), Color.FromRgb(0x2B, 0xB6, 0x73), Color.FromRgb(0x3D, 0x8F, 0xFF), Color.FromRgb(0x8B, 0x5C, 0xF6) };
@@ -667,7 +675,7 @@ namespace PolaClip
             var left = new StackPanel { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
             left.Children.Add(new TextBlock
             {
-                Text = "当前为精简「常规」视图",
+                Text = "高级微调项已默认收起",
                 FontSize = 12.2,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ModernTheme.B(mt.TextPrimary)
@@ -682,7 +690,7 @@ namespace PolaClip
             });
             grid.Children.Add(left);
 
-            var btn = mt.SecondaryButton("展开高级设置", () =>
+            var btn = mt.SecondaryButton("展开高级微调", () =>
             {
                 Privacy.AdvancedSettingsMode = true;
                 RefreshModeToggle();
@@ -1192,8 +1200,38 @@ namespace PolaClip
             sizeSeg.Margin = new Thickness(0, 0, 0, 12);
             c1.Children.Add(sizeSeg);
 
+            var paperHeader = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
+            var paperHint = new TextBlock
+            {
+                Text = "图片卡装裱相纸与文字卡档案袋同步联动",
+                FontSize = 11,
+                Foreground = ModernTheme.B(mt.TextMuted),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(paperHint, Dock.Right);
+            paperHeader.Children.Add(paperHint);
+            paperHeader.Children.Add(new TextBlock
+            {
+                Text = "画廊相纸画框",
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
+                Foreground = ModernTheme.B(mt.TextSecondary),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            c1.Children.Add(paperHeader);
+            var paperHost = new ContentControl { Margin = new Thickness(0, 0, 0, 12) };
+            paperHost.Content = BuildPhotoPaperStylePicker(paperHost);
+            c1.Children.Add(paperHost);
+
             CheckBox tMd, tNonClob, tOtp, tSound;
-            c1.Children.Add(mt.ToggleRow("点击卡片默认去 Markdown 标记复制", "", Privacy.StripMarkdownByDefault, v => Privacy.StripMarkdownByDefault = v, out tMd));
+            var mdPreviewHost = new ContentControl { Margin = new Thickness(0, 2, 0, 8) };
+            mdPreviewHost.Content = BuildMarkdownStripPreview(Privacy.StripMarkdownByDefault);
+            c1.Children.Add(mt.ToggleRow("点击卡片默认去 Markdown 标记复制", "从 AI 对话或笔记复制带星号、井号与代码标记的文本时自动清理", Privacy.StripMarkdownByDefault, v =>
+            {
+                Privacy.StripMarkdownByDefault = v;
+                mdPreviewHost.Content = BuildMarkdownStripPreview(v);
+            }, out tMd));
+            c1.Children.Add(mdPreviewHost);
             if (Privacy.AdvancedSettingsMode)
             {
                 c1.Children.Add(mt.Hairline());
@@ -1204,7 +1242,15 @@ namespace PolaClip
             c1.Children.Add(mt.Hairline());
             CheckBox stickyBurn;
             var settings = new AppSettingsStore();
-            c1.Children.Add(mt.ToggleRow("便利贴复制后即焚", "多项便利贴逐行焚毁，最后一项复制后关闭（每张便利贴底部可单独切换）。", StickySettings.GetAutoBurn(settings), v => StickySettings.SetAutoBurn(settings, v), out stickyBurn));
+            bool curStickyBurn = StickySettings.GetAutoBurn(settings);
+            var stickyPreviewHost = new ContentControl { Margin = new Thickness(0, 2, 0, 10) };
+            stickyPreviewHost.Content = BuildStickyBurnPreview(curStickyBurn);
+            c1.Children.Add(mt.ToggleRow("便利贴复制后即焚", "多项便利贴逐行焚毁，最后一项复制后自动收起（每张便利贴底部可单独切换）", curStickyBurn, v =>
+            {
+                StickySettings.SetAutoBurn(settings, v);
+                stickyPreviewHost.Content = BuildStickyBurnPreview(v);
+            }, out stickyBurn));
+            c1.Children.Add(stickyPreviewHost);
             c1.Children.Add(mt.DangerButton("清空最近…", () => ConfirmClearRecent(this, ctl.ClearRecentHistory), 30));
             root.Children.Add(mt.CardBox(c1));
             root.Children.Add(BuildCacheHealthCard());
@@ -1353,6 +1399,370 @@ namespace PolaClip
             c3.Children.Add(guideButtons);
             root.Children.Add(mt.CardBox(c3));
             return root;
+        }
+
+        UIElement BuildPhotoPaperStylePicker(ContentControl host)
+        {
+            PhotoPaperStyle active = Settings.PhotoPaperStyle;
+            var allStyles = new[]
+            {
+                PhotoPaperStyle.LeicaWhite,
+                PhotoPaperStyle.DarkroomFilm,
+                PhotoPaperStyle.VintagePolaroid,
+                PhotoPaperStyle.PastelDream
+            };
+            var grid = new Grid();
+            for (int i = 0; i < allStyles.Length; i++)
+            {
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                PhotoPaperStyle choice = allStyles[i];
+                bool selected = choice == active;
+
+                var cardStack = new StackPanel();
+                cardStack.Children.Add(BuildPhotoPaperMiniPrint(choice));
+
+                var titleRow = new DockPanel { Margin = new Thickness(0, 6, 0, 1) };
+                if (selected)
+                {
+                    var badge = new TextBlock
+                    {
+                        Text = "✓",
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = ModernTheme.B(mt.Brand),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    DockPanel.SetDock(badge, Dock.Right);
+                    titleRow.Children.Add(badge);
+                }
+                titleRow.Children.Add(new TextBlock
+                {
+                    Text = Feedback.PhotoPaperStyleTitle(choice),
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 11.2,
+                    FontWeight = selected ? FontWeights.SemiBold : FontWeights.Medium,
+                    Foreground = ModernTheme.B(selected ? mt.Brand : mt.TextPrimary),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                cardStack.Children.Add(titleRow);
+                cardStack.Children.Add(new TextBlock
+                {
+                    Text = Feedback.PhotoPaperStyleSubtitle(choice),
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 9.8,
+                    Foreground = ModernTheme.B(mt.TextMuted),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+
+                var tile = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(7, 7, 7, 7),
+                    Margin = new Thickness(i == 0 ? 0 : 4, 0, i == allStyles.Length - 1 ? 0 : 4, 0),
+                    Background = ModernTheme.B(selected
+                        ? Color.FromArgb(mt.Dark ? (byte)0x22 : (byte)0x12, mt.Brand.R, mt.Brand.G, mt.Brand.B)
+                        : mt.CardSubtle),
+                    BorderBrush = ModernTheme.B(selected ? mt.Brand : mt.Border),
+                    BorderThickness = new Thickness(selected ? 1.5 : 1),
+                    Cursor = Cursors.Hand,
+                    Child = cardStack
+                };
+                tile.MouseLeftButtonUp += delegate
+                {
+                    if (Settings.PhotoPaperStyle == choice) return;
+                    Settings.PhotoPaperStyle = choice;
+                    ctl.RefreshAppearance();
+                    if (host != null) host.Content = BuildPhotoPaperStylePicker(host);
+                };
+                Grid.SetColumn(tile, i);
+                grid.Children.Add(tile);
+            }
+            return grid;
+        }
+
+        UIElement BuildPhotoPaperMiniPrint(PhotoPaperStyle style)
+        {
+            bool isDarkPaper = style == PhotoPaperStyle.DarkroomFilm;
+            var mat = new Border
+            {
+                Height = 64,
+                CornerRadius = new CornerRadius(7),
+                Background = ModernTheme.B(mt.Dark ? Color.FromRgb(0x23, 0x25, 0x2B) : Color.FromRgb(0xEA, 0xEC, 0xF1)),
+                SnapsToDevicePixels = true
+            };
+
+            var printRoot = new Grid();
+            if (isDarkPaper)
+            {
+                var sprockets = CardFactory.CreateFilmSprocketRow(8, 3.2, 1.7);
+                sprockets.VerticalAlignment = VerticalAlignment.Top;
+                sprockets.Margin = new Thickness(3, 1.8, 3, 0);
+                printRoot.Children.Add(sprockets);
+            }
+
+            var vstack = new StackPanel
+            {
+                Margin = new Thickness(3.5, isDarkPaper ? 5.0 : 3.5, 3.5, 2.5)
+            };
+
+            // Miniature seascape aperture
+            var seaBg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+            seaBg.GradientStops.Add(new GradientStop(Color.FromRgb(0xB8, 0xCA, 0xDE), 0.0));
+            seaBg.GradientStops.Add(new GradientStop(Color.FromRgb(0x73, 0x99, 0xB5), 0.55));
+            seaBg.GradientStops.Add(new GradientStop(Color.FromRgb(0x2B, 0x4F, 0x69), 1.0));
+            var scene = new Grid { Height = 32, Background = seaBg, ClipToBounds = true };
+            var cliff = new Polygon
+            {
+                Points = new PointCollection(new[] { new Point(0, 32), new Point(0, 23), new Point(18, 19), new Point(32, 23), new Point(32, 32) }),
+                Fill = ModernTheme.B(Color.FromArgb(0xA6, 0x38, 0x47, 0x57)),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            scene.Children.Add(cliff);
+            scene.Children.Add(new Border
+            {
+                Height = 1.2,
+                Background = ModernTheme.B(Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+            vstack.Children.Add(new Border
+            {
+                BorderBrush = ModernTheme.B(isDarkPaper ? Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00)),
+                BorderThickness = new Thickness(0.5),
+                Child = scene
+            });
+
+            // Miniature gallery red-dot + divider chin
+            var chin = new Grid { Height = 12, Margin = new Thickness(1, 2.5, 1, 0) };
+            chin.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            chin.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var leftBars = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            leftBars.Children.Add(new Border
+            {
+                Width = 16, Height = 1.8, CornerRadius = new CornerRadius(0.6),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Background = ModernTheme.B(isDarkPaper ? Color.FromArgb(0xDA, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xB8, 0x00, 0x00, 0x00))
+            });
+            leftBars.Children.Add(new Border
+            {
+                Width = 11, Height = 1.2, CornerRadius = new CornerRadius(0.5),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 1.6, 0, 0),
+                Background = ModernTheme.B(isDarkPaper ? Color.FromArgb(0x5C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x4A, 0x00, 0x00, 0x00))
+            });
+            chin.Children.Add(leftBars);
+
+            var rightMini = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            rightMini.Children.Add(new Ellipse { Width = 4.6, Height = 4.6, Fill = ModernTheme.B(Color.FromRgb(0xFF, 0x5A, 0x36)), VerticalAlignment = VerticalAlignment.Center });
+            rightMini.Children.Add(new Border
+            {
+                Width = 0.6, Height = 6, Margin = new Thickness(2.2, 0, 2.2, 0),
+                Background = ModernTheme.B(isDarkPaper ? Color.FromArgb(0x3A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x2E, 0x00, 0x00, 0x00))
+            });
+            var specMini = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            specMini.Children.Add(new Border
+            {
+                Width = 11, Height = 1.5, CornerRadius = new CornerRadius(0.5),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Background = ModernTheme.B(isDarkPaper ? Color.FromRgb(0xDE, 0xB8, 0x6B) : Color.FromArgb(0x9E, 0x00, 0x00, 0x00))
+            });
+            specMini.Children.Add(new Border
+            {
+                Width = 8, Height = 1.1, CornerRadius = new CornerRadius(0.5),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 1.4, 0, 0),
+                Background = ModernTheme.B(isDarkPaper ? Color.FromArgb(0x4E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x42, 0x00, 0x00, 0x00))
+            });
+            rightMini.Children.Add(specMini);
+            Grid.SetColumn(rightMini, 1);
+            chin.Children.Add(rightMini);
+
+            vstack.Children.Add(chin);
+            printRoot.Children.Add(vstack);
+
+            var frame = new Border
+            {
+                Width = 58,
+                Height = 53,
+                CornerRadius = new CornerRadius(style == PhotoPaperStyle.LeicaWhite ? 1.5 : 2.2),
+                Background = CardFactory.CreatePhotoPaperBrush(style),
+                BorderBrush = CardFactory.CreatePhotoPaperOutline(style, mt.Dark),
+                BorderThickness = new Thickness(0.7),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = printRoot
+            };
+            mat.Child = frame;
+            return mat;
+        }
+
+        UIElement BuildMarkdownStripPreview(bool stripOn)
+        {
+            const string sampleRaw = "## **周报摘要** · 已对齐 `API` 与 [文档](https://example.com)";
+            string sampleClean = MarkdownStripper.Strip(sampleRaw);
+
+            var wrap = new StackPanel();
+            var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var pill = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(7, 1.5, 7, 1.5),
+                Background = ModernTheme.B(stripOn
+                    ? Color.FromArgb(0x26, mt.Brand.R, mt.Brand.G, mt.Brand.B)
+                    : (mt.Dark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x14, 0x00, 0x00, 0x00))),
+                Child = new TextBlock
+                {
+                    Text = stripOn ? "已开启 · 复制即纯文本" : "已关闭 · 保留 Markdown 原文",
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ModernTheme.B(stripOn ? mt.Brand : mt.TextSecondary)
+                }
+            };
+            DockPanel.SetDock(pill, Dock.Right);
+            head.Children.Add(pill);
+            head.Children.Add(new TextBlock
+            {
+                Text = "实时效果对比",
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextMuted),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            wrap.Children.Add(head);
+
+            var compare = new Grid();
+            compare.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            compare.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            compare.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var beforeStack = new StackPanel();
+            beforeStack.Children.Add(new TextBlock { Text = "原始 Markdown", FontSize = 9.5, Foreground = ModernTheme.B(mt.TextMuted), Margin = new Thickness(0, 0, 0, 2) });
+            beforeStack.Children.Add(new TextBlock { Text = sampleRaw, FontFamily = ModernTheme.MonoFont, FontSize = 10.5, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap });
+            var beforeBox = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(8, 6, 8, 6),
+                Background = ModernTheme.B(mt.Card),
+                BorderBrush = ModernTheme.B(mt.Border),
+                BorderThickness = new Thickness(0.8),
+                Child = beforeStack
+            };
+            Grid.SetColumn(beforeBox, 0);
+            compare.Children.Add(beforeBox);
+
+            var arrow = new TextBlock
+            {
+                Text = "→",
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.B(stripOn ? mt.Brand : mt.TextMuted),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(7, 0, 7, 0)
+            };
+            Grid.SetColumn(arrow, 1);
+            compare.Children.Add(arrow);
+
+            var afterStack = new StackPanel();
+            afterStack.Children.Add(new TextBlock
+            {
+                Text = stripOn ? "粘贴结果（已去标记）" : "粘贴结果（原样保留）",
+                FontSize = 9.5,
+                FontWeight = stripOn ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = ModernTheme.B(stripOn ? mt.Brand : mt.TextMuted),
+                Margin = new Thickness(0, 0, 0, 2)
+            });
+            afterStack.Children.Add(new TextBlock
+            {
+                Text = stripOn ? sampleClean : sampleRaw,
+                FontFamily = stripOn ? ModernTheme.UiFont : ModernTheme.MonoFont,
+                FontSize = 10.5,
+                FontWeight = stripOn ? FontWeights.Medium : FontWeights.Normal,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                TextWrapping = TextWrapping.Wrap
+            });
+            var afterBox = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(8, 6, 8, 6),
+                Background = ModernTheme.B(stripOn
+                    ? Color.FromArgb(mt.Dark ? (byte)0x20 : (byte)0x10, mt.Brand.R, mt.Brand.G, mt.Brand.B)
+                    : mt.Card),
+                BorderBrush = ModernTheme.B(stripOn ? Color.FromArgb(0x70, mt.Brand.R, mt.Brand.G, mt.Brand.B) : mt.Border),
+                BorderThickness = new Thickness(0.9),
+                Child = afterStack
+            };
+            Grid.SetColumn(afterBox, 2);
+            compare.Children.Add(afterBox);
+            wrap.Children.Add(compare);
+
+            return new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(10, 8, 10, 8),
+                Background = ModernTheme.B(mt.CardSubtle),
+                BorderBrush = ModernTheme.B(mt.Border),
+                BorderThickness = new Thickness(0.8),
+                Child = wrap
+            };
+        }
+
+        UIElement BuildStickyBurnPreview(bool burnOn)
+        {
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var line1 = new TextBlock
+            {
+                Text = burnOn ? "① 会议室密码：8842（已复制 · 自动划除）" : "① 会议室密码：8842（复制后保留）",
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 10.5,
+                Foreground = ModernTheme.B(burnOn ? mt.TextMuted : mt.TextPrimary),
+                TextDecorations = burnOn ? TextDecorations.Strikethrough : null
+            };
+            var line2 = new TextBlock
+            {
+                Text = "② Wi-Fi：Studio-5G",
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 10.5,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            lines.Children.Add(line1);
+            lines.Children.Add(line2);
+            row.Children.Add(lines);
+
+            var status = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 3, 8, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = ModernTheme.B(burnOn
+                    ? Color.FromArgb(0x26, mt.Brand.R, mt.Brand.G, mt.Brand.B)
+                    : (mt.Dark ? Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x12, 0x00, 0x00, 0x00))),
+                Child = new TextBlock
+                {
+                    Text = burnOn ? "逐行即焚" : "常驻保留",
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ModernTheme.B(burnOn ? mt.Brand : mt.TextSecondary)
+                }
+            };
+            Grid.SetColumn(status, 1);
+            row.Children.Add(status);
+
+            return new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(10, 7, 10, 7),
+                Background = ModernTheme.B(mt.CardSubtle),
+                BorderBrush = ModernTheme.B(mt.Border),
+                BorderThickness = new Thickness(0.8),
+                Child = row
+            };
         }
 
         UIElement BuildCacheHealthCard()
@@ -2124,10 +2534,10 @@ namespace PolaClip
                 {
                     Header = new TextBlock
                     {
-                        Text = "高级设置 · 中继服务器与自建私有中继（当前：" + (string.IsNullOrEmpty(activeRelay) ? "纯局域网" : activeHost) + "）",
+                        Text = "高级微调 · 中继地址与本机设备信息（当前：" + (string.IsNullOrEmpty(activeRelay) ? "纯局域网" : activeHost) + "）",
                         FontSize = 12.2, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextPrimary)
                     },
-                    IsExpanded = !string.IsNullOrEmpty(sync.RelayUrl),
+                    IsExpanded = false,
                     Content = adv
                 };
                 syncRoot.Children.Add(mt.CardBox(advExpander));
@@ -2564,7 +2974,7 @@ namespace PolaClip
             var devHead = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
             if (Privacy.IsUpdateBadgeUnread(SettingsCatalog.BadgeLanLightningStatus))
                 devHead.Children.Add(MakeNewBadge("新", "同局域网设备现以绿色闪电 ⚡ 标识，版本过低或连接异常以黄点提示。", SettingsCatalog.BadgeLanLightningStatus));
-            devHead.Children.Add(Caption("组内设备" + (g == null ? "" : "（epoch " + g.Epoch + " · " + g.Roster.Count + " 台）")));
+            devHead.Children.Add(Caption("组内设备" + (g == null ? "" : "（第 " + g.Epoch + " 代密钥 · " + g.Roster.Count + " 台）")));
             c1.Children.Add(WrapAcknowledgeArea(devHead, SettingsCatalog.BadgeLanLightningStatus));
             devicesPanel = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
             c1.Children.Add(WrapAcknowledgeArea(devicesPanel, SettingsCatalog.BadgeLanLightningStatus));
@@ -2738,7 +3148,7 @@ namespace PolaClip
         void ConfirmKick(RemoteDevice dev)
         {
             if (!ModernTheme.ShowConfirm(this, "断开设备", "确定断开「" + dev.Name + "」？",
-                "该设备的凭据会被永久撤销，组密钥会立即轮换（新 epoch）；它之后无法解密任何新内容，需要重新配对才能再次加入。", "断开设备", true))
+                "该设备的凭据会被永久撤销，组密钥会立即轮换；它之后无法解密任何新内容，需要重新配对才能再次加入。", "断开设备", true))
                 return;
             RemoveDevice(dev);
         }
@@ -2939,12 +3349,17 @@ namespace PolaClip
             c1.Children.Add(mt.SubText("暗盒默认不自动弹出。需要会议共享屏幕或录屏时，可在下方或托盘菜单一键开启「防投屏隐藏窗口」（默认关闭以兼容 UU 远程等远控软件）。"));
 
             int fbIdx = Privacy.Mode == SyncFeedbackMode.BreathOnly ? 0 : (Privacy.Mode == SyncFeedbackMode.Capsule ? 1 : 2);
+            var fbPreviewHost = new ContentControl { Margin = new Thickness(0, 0, 0, 10) };
+            fbPreviewHost.Content = BuildFeedbackModeLivePreview(Privacy.Mode);
             var fbSeg = mt.SegmentedControl(new[] { "顶边微光呼吸（默认）", "微光 + 脱敏胶囊", "完全静音" }, fbIdx, idx =>
             {
-                Privacy.Mode = idx == 0 ? SyncFeedbackMode.BreathOnly : (idx == 1 ? SyncFeedbackMode.Capsule : SyncFeedbackMode.Silent);
+                var nextMode = idx == 0 ? SyncFeedbackMode.BreathOnly : (idx == 1 ? SyncFeedbackMode.Capsule : SyncFeedbackMode.Silent);
+                Privacy.Mode = nextMode;
+                fbPreviewHost.Content = BuildFeedbackModeLivePreview(nextMode);
             });
-            fbSeg.Margin = new Thickness(0, 2, 0, 10);
+            fbSeg.Margin = new Thickness(0, 2, 0, 8);
             c1.Children.Add(fbSeg);
+            c1.Children.Add(fbPreviewHost);
 
             if (Privacy.AdvancedSettingsMode)
             {
@@ -2978,16 +3393,31 @@ namespace PolaClip
             c1.Children.Add(previewGlow);
             root.Children.Add(mt.CardBox(c1));
 
-            // Card 2: Security & Privacy Guards (Falbe audit defaults)
+            // Card 2: Security & Privacy Guards
             var c2 = new StackPanel();
             c2.Children.Add(mt.SectionHeader("隐私与同步边界"));
+            var shieldPreviewHost = new ContentControl { Margin = new Thickness(0, 2, 0, 10) };
+            bool shieldRevealed = false;
+            Action refreshShield = null;
+            refreshShield = delegate
+            {
+                shieldPreviewHost.Content = BuildSecretShieldLivePreview(shieldRevealed, delegate
+                {
+                    shieldRevealed = !shieldRevealed;
+                    if (refreshShield != null) refreshShield();
+                });
+            };
+            refreshShield();
+            c2.Children.Add(shieldPreviewHost);
+
             CheckBox tCapture, tSec, tShot, tOtpPlain;
             string capLabel = Privacy.IsUpdateBadgeUnread(SettingsCatalog.BadgeOnboardCaptureGuard)
                 ? "防投屏 / 防录屏隐藏窗口  ● 必看" : "防投屏 / 防录屏隐藏窗口";
-            c2.Children.Add(WrapAcknowledgeArea(mt.ToggleRow(capLabel, "开启后会议投屏与录屏不会捕获暗盒与设置页（注意：使用 UU 远程 / ToDesk 等远控时会同步隐藏窗口，远控请保持关闭）", Privacy.ExcludeFromCapture, v =>
+            c2.Children.Add(WrapAcknowledgeArea(mt.ToggleRow(capLabel, "开启后会议投屏与录屏不会捕获暗盒与设置页（远控软件使用时请保持关闭）", Privacy.ExcludeFromCapture, v =>
             {
                 Privacy.ExcludeFromCapture = v;
                 ctl.RefreshCaptureProtection();
+                refreshShield();
                 AcknowledgeBadge(SettingsCatalog.BadgeOnboardCaptureGuard, true);
             }, out tCapture), SettingsCatalog.BadgeOnboardCaptureGuard));
             c2.Children.Add(mt.Hairline());
@@ -2996,6 +3426,7 @@ namespace PolaClip
             c2.Children.Add(WrapAcknowledgeArea(mt.ToggleRow(secLabel, "默认关闭：识别为密码/API Key 的条目仅留在本机暗盒并固定全遮罩", Privacy.SyncSecrets, v =>
             {
                 Privacy.SyncSecrets = v;
+                refreshShield();
                 AcknowledgeBadge(SettingsCatalog.BadgeOnboardSyncSecrets, true);
             }, out tSec), SettingsCatalog.BadgeOnboardSyncSecrets));
             c2.Children.Add(mt.Hairline());
@@ -3027,9 +3458,206 @@ namespace PolaClip
 
             if (!Privacy.AdvancedSettingsMode)
             {
-                root.Children.Add(BuildExpandAdvancedCard("高级视图包含：微光触发细项、多屏呼吸位置与明文验证码开关。"));
+                root.Children.Add(BuildExpandAdvancedCard("高级微调包含：微光触发细项、多屏呼吸位置与明文验证码开关。"));
             }
             return root;
+        }
+
+        UIElement BuildFeedbackModeLivePreview(SyncFeedbackMode mode)
+        {
+            var bg = new LinearGradientBrush(
+                mt.Dark ? Color.FromRgb(0x28, 0x2B, 0x35) : Color.FromRgb(0xEA, 0xED, 0xF5),
+                mt.Dark ? Color.FromRgb(0x1F, 0x20, 0x26) : Color.FromRgb(0xF5, 0xEE, 0xE8),
+                35);
+            var desk = new Grid { Height = 54, Background = bg };
+            desk.Children.Add(new Border
+            {
+                Height = 8,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x55, 0x00, 0x00, 0x00) : Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF))
+            });
+
+            if (mode == SyncFeedbackMode.BreathOnly)
+            {
+                var glow = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+                glow.GradientStops.Add(new GradientStop(Color.FromArgb(0x18, mt.Brand.R, mt.Brand.G, mt.Brand.B), 0.0));
+                glow.GradientStops.Add(new GradientStop(mt.Brand, 0.5));
+                glow.GradientStops.Add(new GradientStop(Color.FromArgb(0x18, mt.Brand.R, mt.Brand.G, mt.Brand.B), 1.0));
+                desk.Children.Add(new Border
+                {
+                    Width = 110,
+                    Height = 4,
+                    CornerRadius = new CornerRadius(2),
+                    Background = glow,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 9, 0, 0)
+                });
+                desk.Children.Add(new TextBlock
+                {
+                    Text = "顶边柔光一闪即逝，不弹窗、不抢焦点",
+                    FontSize = 10.5,
+                    Foreground = ModernTheme.B(mt.TextSecondary),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(0, 0, 0, 8)
+                });
+            }
+            else if (mode == SyncFeedbackMode.Capsule)
+            {
+                var pillRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                pillRow.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = ModernTheme.B(mt.Brand), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
+                pillRow.Children.Add(new TextBlock
+                {
+                    Text = "来自 Mac · 收到 1 项新内容（不泄露摘要）",
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ModernTheme.B(Color.FromRgb(0x1F, 0x20, 0x24))
+                });
+                desk.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(12),
+                    Background = ModernTheme.B(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF)),
+                    BorderBrush = ModernTheme.B(Color.FromArgb(0x28, 0x00, 0x00, 0x00)),
+                    BorderThickness = new Thickness(0.8),
+                    Padding = new Thickness(10, 4, 10, 4),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 6, 0, 0),
+                    Child = pillRow
+                });
+            }
+            else
+            {
+                desk.Children.Add(new TextBlock
+                {
+                    Text = "🔕 完全静默 · 内容静静入盒，零打扰",
+                    FontSize = 11,
+                    Foreground = ModernTheme.B(mt.TextMuted),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 5, 0, 0)
+                });
+            }
+
+            return new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                BorderBrush = ModernTheme.B(mt.Border),
+                BorderThickness = new Thickness(0.8),
+                ClipToBounds = true,
+                Child = desk
+            };
+        }
+
+        UIElement BuildSecretShieldLivePreview(bool revealed, Action onToggleReveal)
+        {
+            bool hideCapture = Privacy.ExcludeFromCapture;
+            bool syncSecrets = Privacy.SyncSecrets;
+
+            var wrap = new StackPanel();
+            var topRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var hint = new TextBlock
+            {
+                Text = revealed ? "已显影 · 再点隐藏" : "点按卡片试看显影",
+                FontSize = 10,
+                FontWeight = FontWeights.Medium,
+                Foreground = ModernTheme.B(mt.Brand),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(hint, Dock.Right);
+            topRow.Children.Add(hint);
+            topRow.Children.Add(new TextBlock
+            {
+                Text = "实时防窥预览",
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextMuted),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            wrap.Children.Add(topRow);
+
+            var cardRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            cardRow.Children.Add(new Border
+            {
+                Width = 32,
+                Height = 32,
+                CornerRadius = new CornerRadius(8),
+                Background = ModernTheme.B(Color.FromArgb(0x28, 0xF5, 0x9E, 0x0B)),
+                Margin = new Thickness(0, 0, 10, 0),
+                Child = new TextBlock
+                {
+                    Text = revealed ? "🔓" : "🛡",
+                    FontSize = 14,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            });
+
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var badgeLine = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            badgeLine.Children.Add(new TextBlock
+            {
+                Text = revealed ? "sk-proj-9a8f2c4e1b7d" : "sk-proj-••••••••••••",
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 11.2,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
+            badgeLine.Children.Add(MakePreviewChip(revealed ? "临时显影" : "已打码", Color.FromRgb(0xD9, 0x77, 0x06), Color.FromArgb(0x24, 0xF5, 0x9E, 0x0B)));
+            badgeLine.Children.Add(MakePreviewChip(hideCapture ? "录屏隐身" : "录屏可见",
+                hideCapture ? mt.Success : mt.TextMuted,
+                hideCapture ? Color.FromArgb(0x22, 0x22, 0xA0, 0x62) : (mt.Dark ? Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x12, 0x00, 0x00, 0x00))));
+            badgeLine.Children.Add(MakePreviewChip(syncSecrets ? "允许加密跨端" : "仅留本机",
+                syncSecrets ? mt.Brand : mt.TextSecondary,
+                syncSecrets ? Color.FromArgb(0x22, mt.Brand.R, mt.Brand.G, mt.Brand.B) : (mt.Dark ? Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x12, 0x00, 0x00, 0x00))));
+            info.Children.Add(badgeLine);
+            info.Children.Add(new TextBlock
+            {
+                Text = hideCapture
+                    ? "会议共享屏幕或录屏时自动隐藏暗盒；密钥条目默认固定长度遮罩"
+                    : "当前录屏可见（适合远程协助）；开启下方防投屏开关可随时会议隐身",
+                FontSize = 10.2,
+                Foreground = ModernTheme.B(mt.TextMuted),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 3, 0, 0)
+            });
+            cardRow.Children.Add(info);
+
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 8, 10, 8),
+                Background = ModernTheme.B(mt.CardSubtle),
+                BorderBrush = ModernTheme.B(mt.Border),
+                BorderThickness = new Thickness(0.8),
+                Cursor = Cursors.Hand,
+                Child = cardRow
+            };
+            card.MouseLeftButtonUp += delegate { if (onToggleReveal != null) onToggleReveal(); };
+            wrap.Children.Add(card);
+            return wrap;
+        }
+
+        Border MakePreviewChip(string text, Color fg, Color bg)
+        {
+            return new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = ModernTheme.B(bg),
+                Padding = new Thickness(6, 1.5, 6, 1.5),
+                Margin = new Thickness(0, 0, 5, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = text,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ModernTheme.B(fg)
+                }
+            };
         }
 
         // ------------------------------------------------------------------ Tab 3: 收藏分组（常驻库）

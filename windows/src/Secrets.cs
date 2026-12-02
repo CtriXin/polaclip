@@ -94,12 +94,30 @@ namespace PolaClip
             @"(password|passwd|pwd|secret|token|api[_-]?key|密码|口令|密钥)\s*[:=：]\s*\S{4,})",
             RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant);
 
+        /// Pure single HTTP/HTTPS URLs are classified as links rather than secrets,
+        /// matching macOS ClipStore.classify so URLs with query tokens are not blocked from sync.
+        public static bool IsHttpUrl(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            string s = text.Trim();
+            if (s.Length == 0) return false;
+            for (int i = 0; i < s.Length; i++)
+                if (char.IsWhiteSpace(s[i])) return false;
+            Uri u;
+            if (!Uri.TryCreate(s, UriKind.Absolute, out u)) return false;
+            if (!string.Equals(u.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(u.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                return false;
+            return !string.IsNullOrEmpty(u.Host);
+        }
+
         public static bool LooksSecret(string text)
         {
             if (string.IsNullOrEmpty(text)) return false;
             string s = text.Trim();
             if (s.Length == 0) return false;
             if (s.Length > 4096) return false;
+            if (IsHttpUrl(s)) return false;
             if (Known.IsMatch(s)) return true;
             if (s != text || Regex.IsMatch(s, @"\s|[/\\]|^[a-zA-Z]:|\.[a-zA-Z]{1,5}$")) return false;
             if (s.Length >= 8 && s.Length <= 32 && s == text &&

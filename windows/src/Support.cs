@@ -128,6 +128,12 @@ namespace PolaClip
             set { SetString("appearance.accentTheme", Feedback.AccentKey(value)); }
         }
 
+        public static PhotoPaperStyle PhotoPaperStyle
+        {
+            get { return Feedback.ParsePhotoPaperStyle(GetString("tray.photoPaperStyle")); }
+            set { SetString("tray.photoPaperStyle", Feedback.PhotoPaperStyleKey(value)); }
+        }
+
         /// "system" (default) | "light" | "dark"
         public static string AppearanceMode
         {
