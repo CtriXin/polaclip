@@ -534,10 +534,44 @@ final class QuickAnnotatorModel: ObservableObject {
     @Published var isShiftPressed: Bool = false
     /// Clickable straight-line / angle-snap lock (alternates cleanly with holding physical Shift).
     @Published var straightLineLocked: Bool = false
+    /// Floating style-options popover right below the toolbar (auto-collapses on canvas drag).
+    @Published var showToolOptionsPopover: Bool = false
 
     private var undoStack: [[AnnotationItem]] = []
 
     var isStraightModeActive: Bool { isShiftPressed || straightLineLocked }
+
+    var hasStyleOptionsForCurrentContext: Bool {
+        switch tool {
+        case .rect, .arrow, .pen, .text:
+            return true
+        case .mosaic:
+            return false
+        case .select:
+            guard let sel = selectedItem else { return false }
+            if case .mosaic = sel { return false }
+            return true
+        }
+    }
+
+    var isTextStyleContext: Bool {
+        tool == .text || selectedTextItem != nil
+    }
+
+    func selectToolFromToolbar(_ t: AnnotationTool) {
+        if pendingTextOrigin != nil { commitPendingText() }
+        let supportsPopover = (t == .rect || t == .arrow || t == .pen || t == .text)
+        if tool == t {
+            if supportsPopover {
+                showToolOptionsPopover.toggle()
+            } else {
+                showToolOptionsPopover = false
+            }
+        } else {
+            tool = t
+            showToolOptionsPopover = supportsPopover
+        }
+    }
 
     /// Last pen stroke endpoint (normalized) for Photoshop-style Shift+Click straight-line chaining.
     var lastPenEndpoint: CGPoint? = nil
@@ -992,7 +1026,7 @@ struct QuickAnnotatorView: View {
                 .fill(Color.white.opacity(0.08))
                 .frame(height: 1)
 
-            // Interactive Canvas Stage
+            // Interactive Canvas Stage + floating auto-collapsing tool-options popover
             ZStack {
                 Color(red: 0.075, green: 0.075, blue: 0.085)
                 canvasStage
@@ -1005,6 +1039,15 @@ struct QuickAnnotatorView: View {
                     .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topLeading) {
+                if model.showToolOptionsPopover && model.hasStyleOptionsForCurrentContext {
+                    toolOptionsPopover
+                        .padding(.top, 10)
+                        .padding(.leading, 14)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: model.showToolOptionsPopover)
         }
         .background(Color(red: 0.095, green: 0.095, blue: 0.105))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -1097,8 +1140,7 @@ struct QuickAnnotatorView: View {
             helpCopy = "\(t.title)（快捷键 \(t.shortcutHint)）"
         }
         return Button {
-            if model.pendingTextOrigin != nil { model.commitPendingText() }
-            model.tool = t
+            model.selectToolFromToolbar(t)
         } label: {
             ZStack {
                 toolGlyph(for: t)
@@ -1144,174 +1186,92 @@ struct QuickAnnotatorView: View {
                 .fill(Color.white.opacity(0.12))
                 .frame(width: 1, height: 18)
 
-            // 4 high-contrast colors + 3 stroke weights + tool-specific style toggles
-            let isMosaicContext: Bool = {
-                if model.tool == .mosaic { return true }
-                if model.tool == .select, case .mosaic = model.selectedItem { return true }
-                return false
-            }()
-            let isSelectEmpty = (model.tool == .select && model.selectedItem == nil)
-            let isTextContext = (model.tool == .text || model.selectedTextItem != nil)
-
-            if isSelectEmpty {
-                Text("点选可移动 / 拖角点缩放 / ⌫ 删除")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.62))
-                    .lineLimit(1)
-                    .fixedSize()
-            } else if !isMosaicContext {
-                HStack(spacing: 5) {
-                    ForEach(AnnotationColor.presets) { c in
-                        let selected = model.color == c
-                        Button { model.applyColor(c) } label: {
-                            ZStack(alignment: .center) {
-                                Circle()
-                                    .fill(c.swiftUIColor)
-                                    .frame(width: 14, height: 14)
-                                if selected {
-                                    Circle()
-                                        .strokeBorder(Color.white, lineWidth: 2)
-                                        .frame(width: 20, height: 20)
-                                }
-                            }
-                            .frame(width: 20, height: 20)
-                            .contentShape(Circle())
+            // Spacious single-row context strip: compact style trigger pill + Shift guide (only when Pen/Arrow)
+            if model.hasStyleOptionsForCurrentContext {
+                Button {
+                    model.showToolOptionsPopover.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(model.color.swiftUIColor)
+                            .frame(width: 11, height: 11)
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.8))
+                        if model.isTextStyleContext {
+                            Text("\(model.activeTextDisplayPointSize)")
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color.white.opacity(0.86))
+                        } else {
+                            Circle()
+                                .fill(Color.white.opacity(0.85))
+                                .frame(width: model.strokeWidth.dotDiameter * 0.72, height: model.strokeWidth.dotDiameter * 0.72)
                         }
-                        .buttonStyle(.plain)
-                        .help(c.name)
+                        Image(systemName: model.showToolOptionsPopover ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.62))
                     }
-                }
-                .fixedSize()
-
-                if isTextContext {
-                    // Explicit font-size stepper (replaces cryptic stroke-weight dots in text mode)
-                    HStack(spacing: 2) {
-                        Button { model.scaleSelectedText(by: 0.88) } label: {
-                            Text("A-")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundStyle(Color.white.opacity(0.84))
-                                .frame(width: 24, height: 22)
-                                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.08)))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("减小字号")
-
-                        Text("\(model.activeTextDisplayPointSize)")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(0.90))
-                            .frame(minWidth: 22)
-                            .help("当前字号（选中文字后也可直接拖拽右下角圆点无级缩放）")
-
-                        Button { model.scaleSelectedText(by: 1.14) } label: {
-                            Text("A+")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundStyle(Color.white.opacity(0.84))
-                                .frame(width: 24, height: 22)
-                                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.08)))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("增大字号")
-                    }
-                    .padding(.horizontal, 3)
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color.white.opacity(0.05))
-                    )
-                    .fixedSize()
-
-                    let hasBg = model.selectedTextItem?.hasBackground ?? model.textHasBackground
-                    Button {
-                        model.toggleTextBackground()
-                    } label: {
-                        HStack(spacing: 3.5) {
-                            Image(systemName: hasBg ? "rectangle.fill" : "rectangle.dashed")
-                                .font(.system(size: 10, weight: .semibold))
-                            Text(hasBg ? "胶囊底" : "仅文字")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(hasBg ? Color.white : Color.white.opacity(0.84))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(hasBg ? Paper.vermilion : Color.white.opacity(0.09))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .strokeBorder(hasBg ? Color.clear : Color.white.opacity(0.16), lineWidth: 0.7)
-                                )
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .help(hasBg ? "当前带深色底块，点击切换为「仅文字无底」" : "当前为仅文字无底，点击切换为「深色胶囊底」")
-                } else {
-                    HStack(spacing: 3) {
-                        ForEach(AnnotationStrokeWidth.allCases) { w in
-                            let selected = model.strokeWidth == w
-                            let tip = w == .thin ? "细线" : (w == .medium ? "中粗" : "粗线")
-                            Button { model.applyStrokeWidth(w) } label: {
-                                Circle()
-                                    .fill(selected ? Color.white : Color.white.opacity(0.42))
-                                    .frame(width: w.dotDiameter, height: w.dotDiameter)
-                                    .frame(width: 20, height: 20)
-                                    .background(
-                                        Circle().fill(selected ? Color.white.opacity(0.16) : Color.clear)
-                                    )
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .help(tip)
-                        }
-                    }
-                    .fixedSize()
-
-                    if model.tool == .pen || model.tool == .arrow {
-                        let isArrow = model.tool == .arrow
-                        let active = model.isStraightModeActive
-                        Button {
-                            model.straightLineLocked.toggle()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: isArrow ? "arrow.right" : "line.diagonal")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                Text(isArrow ? "Shift 对齐" : "Shift 直线")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
-                            .padding(.horizontal, 7.5)
-                            .padding(.vertical, 4)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(active ? Paper.vermilion : Color.white.opacity(0.09))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .strokeBorder(active ? Color.clear : Color.white.opacity(0.16), lineWidth: 0.7)
-                                    )
+                            .fill(model.showToolOptionsPopover ? Color.white.opacity(0.14) : Color.white.opacity(0.06))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(model.showToolOptionsPopover ? Paper.vermilion.opacity(0.7) : Color.white.opacity(0.10), lineWidth: 0.8)
                             )
-                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .fixedSize()
-                        .help(isArrow
-                              ? "点击锁定角度对齐，或拖拽时按住键盘 Shift 键自动吸附 0° / 45° / 90°"
-                              : "点击锁定直线模式，或画线时按住键盘 Shift 键临时变直线（支持 Shift+点击连线）")
-                    }
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
-            } else {
-                Text(model.tool == .select ? "已选马赛克（可拖拽移动或拖角点缩放）" : "拖选打码")
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(model.isTextStyleContext ? "展开/收起文字颜色、字号与底色设置" : "展开/收起颜色与线宽设置")
+            }
+
+            if model.tool == .pen || model.tool == .arrow {
+                let isArrow = model.tool == .arrow
+                let active = model.isStraightModeActive
+                Button {
+                    model.straightLineLocked.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isArrow ? "arrow.right" : "line.diagonal")
+                            .font(.system(size: 9.5, weight: .bold))
+                        Text(isArrow ? "Shift 对齐" : "Shift 直线")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(active ? Color.white : Color.white.opacity(0.78))
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(active ? Paper.vermilion : Color.white.opacity(0.08))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(active ? Color.clear : Color.white.opacity(0.15), lineWidth: 0.7)
+                            )
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(isArrow
+                      ? "点击锁定角度对齐，或拖拽时按住键盘 Shift 键自动吸附 0° / 45° / 90°"
+                      : "点击锁定直线模式，或画线时按住键盘 Shift 键临时变直线（支持 Shift+点击连线）")
+            } else if model.tool == .mosaic {
+                Text("拖选打码")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.62))
+                    .foregroundStyle(Color.white.opacity(0.58))
+                    .lineLimit(1)
+                    .fixedSize()
+            } else if model.tool == .select && model.selectedItem == nil {
+                Text("点选可移动 · 拖角点缩放 · ⌫ 删除")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.58))
                     .lineLimit(1)
                     .fixedSize()
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 12)
 
             // Action icons: Undo, Clear, Cancel, and crisp Done capsule
             HStack(spacing: 5) {
@@ -1372,6 +1332,156 @@ struct QuickAnnotatorView: View {
             .fixedSize()
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// Floating tool-options sub-bar hovered cleanly below the toolbar (auto-collapses on canvas drag).
+    private var toolOptionsPopover: some View {
+        HStack(spacing: 10) {
+            // 4 high-contrast color swatches
+            HStack(spacing: 6) {
+                ForEach(AnnotationColor.presets) { c in
+                    let selected = model.color == c
+                    Button { model.applyColor(c) } label: {
+                        ZStack {
+                            Circle()
+                                .fill(c.swiftUIColor)
+                                .frame(width: 15, height: 15)
+                            if selected {
+                                Circle()
+                                    .strokeBorder(Color.white, lineWidth: 2)
+                                    .frame(width: 21, height: 21)
+                            }
+                        }
+                        .frame(width: 22, height: 22)
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(c.name)
+                }
+            }
+
+            Rectangle()
+                .fill(Color.white.opacity(0.14))
+                .frame(width: 1, height: 18)
+
+            if model.isTextStyleContext {
+                // Font-size stepper (A- [20] A+)
+                HStack(spacing: 3) {
+                    Button { model.scaleSelectedText(by: 0.88) } label: {
+                        Text("A-")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.88))
+                            .frame(width: 26, height: 24)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.08)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("减小字号")
+
+                    Text("\(model.activeTextDisplayPointSize)")
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.94))
+                        .frame(minWidth: 24)
+
+                    Button { model.scaleSelectedText(by: 1.14) } label: {
+                        Text("A+")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.88))
+                            .frame(width: 26, height: 24)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.08)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("增大字号")
+                }
+
+                Rectangle()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(width: 1, height: 18)
+
+                let hasBg = model.selectedTextItem?.hasBackground ?? model.textHasBackground
+                Button {
+                    model.toggleTextBackground()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: hasBg ? "rectangle.fill" : "rectangle.dashed")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(hasBg ? "胶囊底" : "仅文字")
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(hasBg ? Color.white : Color.white.opacity(0.88))
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(hasBg ? Paper.vermilion : Color.white.opacity(0.09))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(hasBg ? Color.clear : Color.white.opacity(0.16), lineWidth: 0.7)
+                            )
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help(hasBg ? "当前带深色底块，点击切换为「仅文字无底」" : "当前为仅文字无底，点击切换为「深色胶囊底」")
+            } else {
+                // Labeled stroke weights (细 / 中 / 粗)
+                HStack(spacing: 4) {
+                    ForEach(AnnotationStrokeWidth.allCases) { w in
+                        let selected = model.strokeWidth == w
+                        let label = w == .thin ? "细" : (w == .medium ? "中" : "粗")
+                        Button { model.applyStrokeWidth(w) } label: {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(selected ? Color.white : Color.white.opacity(0.5))
+                                    .frame(width: w.dotDiameter * 0.85, height: w.dotDiameter * 0.85)
+                                Text(label)
+                                    .font(.system(size: 10.5, weight: selected ? .bold : .medium))
+                                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.72))
+                            }
+                            .padding(.horizontal, 7)
+                            .frame(height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(selected ? Color.white.opacity(0.18) : Color.white.opacity(0.05))
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(width: 1, height: 16)
+
+            Button {
+                model.showToolOptionsPopover = false
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.68))
+                    .frame(width: 22, height: 22)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("收起样式条（在画布上开始绘制时也会自动收起）")
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Color(red: 0.135, green: 0.135, blue: 0.15).opacity(0.96))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.9)
+                )
+        )
+        .shadow(color: .black.opacity(0.42), radius: 14, y: 6)
+        .fixedSize()
     }
 
     private var canvasStage: some View {
@@ -1507,12 +1617,16 @@ struct QuickAnnotatorView: View {
                     }
                 } else if model.tool == .select {
                     model.selectItem(nil)
+                    model.showToolOptionsPopover = false
                 }
             }
 
             if var drag = activeSelectionDrag {
                 let travelPx = hypot(value.translation.width, value.translation.height)
                 if travelPx >= 2.5 {
+                    if model.showToolOptionsPopover {
+                        model.showToolOptionsPopover = false
+                    }
                     if !drag.pushedUndo {
                         model.pushUndoSnapshot()
                         drag.pushedUndo = true
@@ -1539,6 +1653,9 @@ struct QuickAnnotatorView: View {
             return
         }
 
+        if model.showToolOptionsPopover {
+            model.showToolOptionsPopover = false
+        }
         if model.pendingTextOrigin != nil { model.commitPendingText() }
         let start = ImageAnnotationRenderer.normalize(value.startLocation, in: canvasSize)
         let cur = ImageAnnotationRenderer.normalize(value.location, in: canvasSize)
@@ -1583,15 +1700,22 @@ struct QuickAnnotatorView: View {
         let travelPx = hypot(value.translation.width, value.translation.height)
         if let drag = activeSelectionDrag {
             activeSelectionDrag = nil
-            // Double-click on an existing text annotation opens inline editor in place
-            if travelPx < 4, case .text = drag.snapshot {
-                let now = Date()
-                if let prev = lastTextTapInfo, prev.id == drag.id, now.timeIntervalSince(prev.at) < 0.42 {
-                    lastTextTapInfo = nil
-                    model.beginEditingTextItem(drag.id)
-                    textFocused = true
-                } else {
-                    lastTextTapInfo = (drag.id, now)
+            // Click (no drag) on an item opens its floating style options; double-click on text edits inline
+            if travelPx < 4 {
+                if case .text = drag.snapshot {
+                    let now = Date()
+                    if let prev = lastTextTapInfo, prev.id == drag.id, now.timeIntervalSince(prev.at) < 0.42 {
+                        lastTextTapInfo = nil
+                        model.showToolOptionsPopover = false
+                        model.beginEditingTextItem(drag.id)
+                        textFocused = true
+                        return
+                    } else {
+                        lastTextTapInfo = (drag.id, now)
+                    }
+                }
+                if model.hasStyleOptionsForCurrentContext {
+                    model.showToolOptionsPopover = true
                 }
             }
             return
@@ -1601,6 +1725,7 @@ struct QuickAnnotatorView: View {
             if travelPx < 4 {
                 let hit = ImageAnnotationRenderer.hitTestItem(at: value.location, items: model.items, in: canvasSize, scale: previewScale)
                 model.selectItem(hit)
+                model.showToolOptionsPopover = (hit != nil && model.hasStyleOptionsForCurrentContext)
             }
             return
         }
@@ -1609,6 +1734,7 @@ struct QuickAnnotatorView: View {
             if model.pendingTextOrigin != nil { model.commitPendingText() }
             model.selectItem(nil)
             model.editingTextItemID = nil
+            model.showToolOptionsPopover = false
             model.pendingTextOrigin = ImageAnnotationRenderer.normalize(value.location, in: canvasSize)
             model.pendingTextDraft = ""
             textFocused = true

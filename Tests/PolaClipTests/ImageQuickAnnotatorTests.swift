@@ -285,20 +285,34 @@ final class ImageQuickAnnotatorTests: XCTestCase {
         model.undo()
         XCTAssertEqual(model.items.count, 1)
 
-        // Optional visual preview snapshot for QA
+        // Optional visual preview snapshot for QA (both collapsed clean toolbar & expanded floating popover)
         if let dir = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_ANNOTATOR_UI"] {
             let outDir = URL(fileURLWithPath: dir, isDirectory: true)
             try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
             model.tool = .select
             model.selectItem(textID)
-            let view = QuickAnnotatorView(model: model, canvasSize: CGSize(width: 560, height: 300), onCancel: {}, onDone: {})
+            model.showToolOptionsPopover = true
+            let viewOpen = QuickAnnotatorView(model: model, canvasSize: CGSize(width: 560, height: 300), onCancel: {}, onDone: {})
                 .frame(width: 670, height: 380)
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 2.0
-            renderer.proposedSize = ProposedViewSize(width: 670, height: 380)
-            if let cg = renderer.cgImage,
+            let r1 = ImageRenderer(content: viewOpen)
+            r1.scale = 2.0
+            r1.proposedSize = ProposedViewSize(width: 670, height: 380)
+            if let cg = r1.cgImage,
                let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
-                try png.write(to: outDir.appendingPathComponent("annotator_ui_text_pointer.png"))
+                try png.write(to: outDir.appendingPathComponent("annotator_ui_text_popover_open.png"))
+            }
+
+            model.tool = .pen
+            model.showToolOptionsPopover = false
+            model.isShiftPressed = false
+            let viewPen = QuickAnnotatorView(model: model, canvasSize: CGSize(width: 560, height: 300), onCancel: {}, onDone: {})
+                .frame(width: 670, height: 380)
+            let r2 = ImageRenderer(content: viewPen)
+            r2.scale = 2.0
+            r2.proposedSize = ProposedViewSize(width: 670, height: 380)
+            if let cg = r2.cgImage,
+               let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+                try png.write(to: outDir.appendingPathComponent("annotator_ui_pen_spacious.png"))
             }
         }
     }
