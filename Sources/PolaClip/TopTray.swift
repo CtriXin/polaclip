@@ -246,7 +246,6 @@ struct TopTrayView: View {
     @State private var ejectPhase: FilmEjectPhase = .idle
     @State private var filmVisible = false
     @State private var showTempSession = false
-    @State private var hoveringRightPeek = false
     @State private var lastLeadingItemID: UUID?
     @State private var unseenWhileScrolled = 0
 
@@ -694,21 +693,6 @@ struct TopTrayView: View {
                 }
             }
             .overlay {
-                let isSecretVault = (model.shelf == .group(Pinboard.secretGroupName))
-                    || (model.shelf == .recent && model.kindFilter == .secret)
-                let cardsCoverLens = slotCount > 0 && expectedWidth > (visibleW - 220)
-                RightEdgeLensPeekOverlay(
-                    edgeState: stripEdgeState,
-                    cardsCoverLens: cardsCoverLens,
-                    hoveringRightEdge: hoveringRightPeek,
-                    itemCount: items.count,
-                    limit: store.limit,
-                    flashPulse: shutterFlashing,
-                    lensCapClosed: isSecretVault,
-                    explicitScheme: colorScheme
-                )
-            }
-            .overlay {
                 StripEdgeArrowsOverlay(
                     edgeState: stripEdgeState,
                     prominent: mouseControls,
@@ -719,19 +703,6 @@ struct TopTrayView: View {
                         model.stripScroller.scroll(to: 0, duration: 0.28)
                     }
                 )
-            }
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let pt):
-                    let inRightZone = pt.x >= max(0, visibleW - 195)
-                    if hoveringRightPeek != inRightZone {
-                        hoveringRightPeek = inRightZone
-                    }
-                case .ended:
-                    if hoveringRightPeek {
-                        hoveringRightPeek = false
-                    }
-                }
             }
             .overlay(alignment: .bottom) {
                 if model.multiSelectedIDs.isEmpty && !items.isEmpty {
@@ -812,101 +783,6 @@ final class StripEdgeButtonsState: ObservableObject {
         if canPageBack != back { canPageBack = back }
         if canPageForward != fwd { canPageForward = fwd }
         if isDeepScrolled != deep { isDeepScrolled = deep }
-    }
-}
-
-/// Scroll-responsive right-edge frosted lens peek:
-/// - When cards fill past the camera area AND the user is at rest at the front of the strip (`!canPageBack`)
-///   AND not hovering the right edge, softly feathers the trailing card under a frosted mist so the signature
-///   Polaroid lens & ejection slot remain gracefully visible (no brutal half-card hard chop!).
-/// - The instant the user scrolls right (`canPageBack`) OR moves the cursor onto the rightmost card,
-///   the frosted veil & lens peek dissolve cleanly to `0`, releasing 100% full-width crisp viewing space.
-private struct RightEdgeLensPeekOverlay: View {
-    @ObservedObject var edgeState: StripEdgeButtonsState
-    let cardsCoverLens: Bool
-    let hoveringRightEdge: Bool
-    let itemCount: Int
-    let limit: Int
-    let flashPulse: Bool
-    let lensCapClosed: Bool
-    let explicitScheme: ColorScheme
-
-    private var shouldShow: Bool {
-        cardsCoverLens && !edgeState.canPageBack && !hoveringRightEdge
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            let optics = PolaroidOptics(stripSize: geo.size)
-            let veilWidth = min(w * 0.42, optics.lensDiam + 92)
-            let veilTint: Color = explicitScheme == .dark
-                ? Color(red: 0.11, green: 0.115, blue: 0.125)
-                : Color(red: 0.96, green: 0.965, blue: 0.97)
-            let lensStartFrac = max(0.35, min(0.84, Double((w - veilWidth) / max(1, w))))
-            let lensSolidFrac = min(0.96, lensStartFrac + 0.12)
-
-            ZStack(alignment: .trailing) {
-                // 1. Soft frosted glass mist melting smoothly from transparent left -> frosted right
-                ZStack {
-                    Rectangle().fill(.ultraThinMaterial)
-                    LinearGradient(
-                        colors: [
-                            veilTint.opacity(0.0),
-                            veilTint.opacity(explicitScheme == .dark ? 0.56 : 0.62),
-                            veilTint.opacity(explicitScheme == .dark ? 0.84 : 0.88)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                }
-                .frame(width: veilWidth, height: h)
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .white.opacity(0.42), location: 0.28),
-                            .init(color: .white.opacity(0.88), location: 0.62),
-                            .init(color: .white, location: 1.0)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-
-                // 2. Signature sculpted Polaroid lens floating softly above the frosted mist (GPU-cached)
-                PolaroidBodyEtch(
-                    itemCount: itemCount,
-                    limit: limit,
-                    flashPulse: flashPulse,
-                    lensCapClosed: lensCapClosed,
-                    cardsOccupiedWidth: 0,
-                    showSpec: true,
-                    explicitScheme: explicitScheme
-                )
-                .equatable()
-                .drawingGroup()
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .clear, location: lensStartFrac),
-                            .init(color: .white.opacity(0.85), location: lensSolidFrac),
-                            .init(color: .white, location: 1.0)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .opacity(0.86)
-            }
-            .frame(width: w, height: h)
-            .opacity(shouldShow ? 1 : 0)
-            .animation(.easeOut(duration: shouldShow ? 0.26 : 0.18), value: shouldShow)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
