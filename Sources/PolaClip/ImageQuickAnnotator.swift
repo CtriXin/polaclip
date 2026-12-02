@@ -405,6 +405,10 @@ final class QuickAnnotatorModel: ObservableObject {
     @Published var items: [AnnotationItem] = []
     @Published var draftItem: AnnotationItem? = nil
     @Published var isShiftPressed: Bool = false
+    /// Clickable straight-line / angle-snap lock (alternates cleanly with holding physical Shift).
+    @Published var straightLineLocked: Bool = false
+
+    var isStraightModeActive: Bool { isShiftPressed || straightLineLocked }
 
     /// Last pen stroke endpoint (normalized) for Photoshop-style Shift+Click straight-line chaining.
     var lastPenEndpoint: CGPoint? = nil
@@ -662,23 +666,37 @@ struct QuickAnnotatorView: View {
 
     @ViewBuilder
     private func toolGlyph(for tool: AnnotationTool) -> some View {
+        let straightActive = model.isStraightModeActive && model.tool == tool
         switch tool {
         case .rect:
             RoundedRectangle(cornerRadius: 2.2, style: .continuous)
                 .stroke(lineWidth: 1.7)
                 .frame(width: 13, height: 10)
         case .arrow:
-            Image(systemName: "arrow.up.right")
+            Image(systemName: straightActive ? "arrow.right" : "arrow.up.right")
                 .font(.system(size: 13, weight: .semibold))
         case .pen:
-            Image(systemName: "scribble.variable")
-                .font(.system(size: 13, weight: .semibold))
+            Image(systemName: straightActive ? "line.diagonal" : "scribble.variable")
+                .font(.system(size: 13, weight: straightActive ? .bold : .semibold))
         case .mosaic:
             MosaicCheckerboardGlyph()
                 .frame(width: 14, height: 14)
         case .text:
             Text("T")
                 .font(.system(size: 14, weight: .bold, design: .serif))
+        }
+    }
+
+    /// Tiny bottom-right corner triangle (like desktop graphics suites) indicating a Shift alternate mode.
+    private struct ToolCornerIndicator: View {
+        var body: some View {
+            Path { p in
+                p.move(to: CGPoint(x: 4.5, y: 0))
+                p.addLine(to: CGPoint(x: 4.5, y: 4.5))
+                p.addLine(to: CGPoint(x: 0, y: 4.5))
+                p.closeSubpath()
+            }
+            .frame(width: 4.5, height: 4.5)
         }
     }
 
@@ -711,31 +729,49 @@ struct QuickAnnotatorView: View {
         }
     }
 
+    private func toolButton(for t: AnnotationTool) -> some View {
+        let active = model.tool == t
+        let hasShiftMode = (t == .pen || t == .arrow)
+        let helpCopy: String
+        switch t {
+        case .pen:
+            helpCopy = "画笔（快捷键 3 · 点击右侧「Shift 直线」或按住 Shift 键画直线 / 连线）"
+        case .arrow:
+            helpCopy = "箭头（快捷键 2 · 点击右侧「Shift 对齐」或按住 Shift 键吸附 0°/45°/90°）"
+        default:
+            helpCopy = "\(t.title)（快捷键 \(t.shortcutHint)）"
+        }
+        return Button {
+            if model.pendingTextOrigin != nil { model.commitPendingText() }
+            model.tool = t
+        } label: {
+            ZStack {
+                toolGlyph(for: t)
+                    .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
+                if hasShiftMode {
+                    ToolCornerIndicator()
+                        .foregroundStyle(active ? Color.white.opacity(0.82) : Color.white.opacity(0.36))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .padding(3)
+                }
+            }
+            .frame(width: 30, height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(active ? Paper.vermilion : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(helpCopy)
+    }
+
     private var toolbar: some View {
         HStack(spacing: 8) {
             // 5 crisp 30x30 icon-only tools inside a recessed darkroom capsule
             HStack(spacing: 2) {
                 ForEach(AnnotationTool.allCases) { t in
-                    let active = model.tool == t
-                    Button {
-                        if model.pendingTextOrigin != nil { model.commitPendingText() }
-                        model.tool = t
-                    } label: {
-                        toolGlyph(for: t)
-                            .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
-                            .frame(width: 30, height: 30)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(active ? Paper.vermilion : Color.clear)
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(
-                        t == .pen ? "画笔（快捷键 3 · 按住 ⇧ 画直线 / Shift+点击连线）" :
-                        t == .arrow ? "箭头（快捷键 2 · 按住 ⇧ 吸附水平/垂直/45°）" :
-                        "\(t.title)（快捷键 \(t.shortcutHint)）"
-                    )
+                    toolButton(for: t)
                 }
             }
             .padding(2)
@@ -798,28 +834,35 @@ struct QuickAnnotatorView: View {
 
                 if model.tool == .pen || model.tool == .arrow {
                     let isArrow = model.tool == .arrow
-                    HStack(spacing: 3) {
-                        Text("⇧")
-                            .font(.system(size: 10.5, weight: .bold))
-                        Text(isArrow ? "对齐" : "直线")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .lineLimit(1)
+                    let active = model.isStraightModeActive
+                    Button {
+                        model.straightLineLocked.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: isArrow ? "arrow.right" : "line.diagonal")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text(isArrow ? "Shift 对齐" : "Shift 直线")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(active ? Paper.vermilion : Color.white.opacity(0.09))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(active ? Color.clear : Color.white.opacity(0.16), lineWidth: 0.7)
+                                )
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
-                    .foregroundStyle(model.isShiftPressed ? Color.white : Color.white.opacity(0.70))
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(model.isShiftPressed ? Paper.vermilion : Color.white.opacity(0.08))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(model.isShiftPressed ? Color.clear : Color.white.opacity(0.12), lineWidth: 0.7)
-                            )
-                    )
+                    .buttonStyle(.plain)
                     .fixedSize()
                     .help(isArrow
-                          ? "按住 ⇧ Shift 拖拽，箭头自动吸附到 0° 水平、45° 斜角或 90° 垂直"
-                          : "参考 Photoshop：按住 ⇧ Shift 拖拽画直线（支持水平/垂直/45° 磁吸），或按住 ⇧ 点击连接上一笔终点")
+                          ? "点击锁定角度对齐，或拖拽时按住键盘 Shift 键自动吸附 0° / 45° / 90°"
+                          : "点击锁定直线模式，或画线时按住键盘 Shift 键临时变直线（支持 Shift+点击连线）")
                 }
             } else {
                 Text("拖选打码")
@@ -977,13 +1020,13 @@ struct QuickAnnotatorView: View {
         case .rect:
             model.draftItem = .rect(id: UUID(), start: start, end: cur, color: model.color, width: model.strokeWidth)
         case .arrow:
-            let shiftDown = model.isShiftPressed || NSEvent.modifierFlags.contains(.shift)
+            let shiftDown = model.isStraightModeActive || NSEvent.modifierFlags.contains(.shift)
             let endPt = shiftDown ? ImageAnnotationRenderer.snappedArrowEndpoint(from: start, to: cur, in: canvasSize) : cur
             model.draftItem = .arrow(id: UUID(), start: start, end: endPt, color: model.color, width: model.strokeWidth)
         case .mosaic:
             model.draftItem = .mosaic(id: UUID(), start: start, end: cur)
         case .pen:
-            let shiftDown = model.isShiftPressed || NSEvent.modifierFlags.contains(.shift)
+            let shiftDown = model.isStraightModeActive || NSEvent.modifierFlags.contains(.shift)
             if shiftDown {
                 let anchor: CGPoint
                 let draftID: UUID
@@ -1017,7 +1060,7 @@ struct QuickAnnotatorView: View {
             textFocused = true
             return
         }
-        let shiftDown = model.isShiftPressed || NSEvent.modifierFlags.contains(.shift)
+        let shiftDown = model.isStraightModeActive || NSEvent.modifierFlags.contains(.shift)
         let cur = ImageAnnotationRenderer.normalize(value.location, in: canvasSize)
         let travelPx = hypot(value.translation.width, value.translation.height)
 

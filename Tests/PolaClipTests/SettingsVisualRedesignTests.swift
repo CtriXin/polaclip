@@ -279,6 +279,125 @@ final class SettingsVisualRedesignTests: XCTestCase {
             try pickerPNG.write(to: URL(fileURLWithPath: exportDir, isDirectory: true).appendingPathComponent("settings_paper_picker_v3.png"))
         }
     }
+
+    @MainActor
+    func testOCROverlayHitTestAnnotatorShiftAndPhotoPocketExport() throws {
+        // 1. Verify ImageOCR.hitBlockIndex never swallows top clicks onto the bottom block
+        let imageRect = CGRect(x: 40, y: 20, width: 400, height: 600)
+        let topBlock = ImageOCR.LineBlock(text: "Top Header", box: CGRect(x: 0.05, y: 0.88, width: 0.60, height: 0.06))
+        let bottomBlock = ImageOCR.LineBlock(text: "Run schedule", box: CGRect(x: 0.10, y: 0.08, width: 0.30, height: 0.05))
+        let blocks = [topBlock, bottomBlock]
+        let topCenter = CGPoint(
+            x: ImageOCR.topLeftRect(for: topBlock.box, imageRect: imageRect).midX,
+            y: ImageOCR.topLeftRect(for: topBlock.box, imageRect: imageRect).midY
+        )
+        let bottomCenter = CGPoint(
+            x: ImageOCR.topLeftRect(for: bottomBlock.box, imageRect: imageRect).midX,
+            y: ImageOCR.topLeftRect(for: bottomBlock.box, imageRect: imageRect).midY
+        )
+        XCTAssertEqual(ImageOCR.hitBlockIndex(at: topCenter, blocks: blocks, imageRect: imageRect), 0)
+        XCTAssertEqual(ImageOCR.hitBlockIndex(at: bottomCenter, blocks: blocks, imageRect: imageRect), 1)
+        XCTAssertNil(ImageOCR.hitBlockIndex(at: CGPoint(x: 240, y: 320), blocks: blocks, imageRect: imageRect))
+
+        // 2. Verify SettingsTab.general is named "通用" (not redundant "设置")
+        XCTAssertEqual(SettingsTab.general.title, "通用")
+
+        // 3. Verify QuickAnnotatorModel clickable straightLineLocked works cleanly alongside Shift
+        let sample = NSImage(size: NSSize(width: 400, height: 240))
+        sample.lockFocus()
+        NSColor(srgbRed: 0.14, green: 0.15, blue: 0.18, alpha: 1).setFill()
+        NSBezierPath(rect: NSRect(x: 0, y: 0, width: 400, height: 240)).fill()
+        sample.unlockFocus()
+        let cgSample = try XCTUnwrap(sample.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let annotatorModel = QuickAnnotatorModel(cgImage: cgSample)
+        annotatorModel.tool = .pen
+        XCTAssertFalse(annotatorModel.isStraightModeActive)
+        annotatorModel.straightLineLocked = true
+        XCTAssertTrue(annotatorModel.isStraightModeActive)
+
+        // 4. Export crisp 2x raw UI PNGs into POLACLIP_MEDIA_RAW_DIR when requested
+        guard let rawDir = ProcessInfo.processInfo.environment["POLACLIP_MEDIA_RAW_DIR"] else { return }
+        try FileManager.default.createDirectory(atPath: rawDir, withIntermediateDirectories: true)
+
+        func writePNG(_ view: some View, width: CGFloat? = nil, name: String) throws {
+            let r = ImageRenderer(content: view)
+            r.scale = 2.0
+            if let width { r.proposedSize = ProposedViewSize(width: width, height: nil) }
+            let cg = try XCTUnwrap(r.cgImage, "Must render \(name)")
+            let data = try XCTUnwrap(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+            try data.write(to: URL(fileURLWithPath: rawDir, isDirectory: true).appendingPathComponent(name))
+        }
+
+        // a) Skills ON vs OFF
+        let suite = "polaclip.test.mediaRaw.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let s = PolaSettings(defaults: defaults)
+        s.stickyAutoBurnOnCopy = true
+        s.watchScreenshots = true
+        s.maskSecrets = true
+        s.stripMarkdownOnDefaultCopy = true
+        try writePNG(
+            SettingsSkillsTab(settings: s).pageContent.background(SettingsCanvasPalette.canvas(.light)).environment(\.colorScheme, .light),
+            width: 626,
+            name: "raw-settings-skills-on.png"
+        )
+        s.stickyAutoBurnOnCopy = false
+        s.watchScreenshots = false
+        s.maskSecrets = false
+        s.stripMarkdownOnDefaultCopy = false
+        try writePNG(
+            SettingsSkillsTab(settings: s).pageContent.background(SettingsCanvasPalette.canvas(.light)).environment(\.colorScheme, .light),
+            width: 626,
+            name: "raw-settings-skills-off.png"
+        )
+
+        // b) Quick Annotator with Shift Straight-Line active
+        let annotatorView = QuickAnnotatorView(model: annotatorModel, canvasSize: CGSize(width: 560, height: 220), onCancel: {}, onDone: {})
+            .frame(width: 640, height: 290)
+            .padding(14)
+            .background(Color(red: 0.92, green: 0.93, blue: 0.95))
+            .environment(\.colorScheme, .dark)
+        try writePNG(annotatorView, width: 668, name: "raw-annotator-shift-straight.png")
+
+        // c) 4-style Photo Pocket Micro-Barcode Text Cards
+        let model = DrawerModel()
+        let prevStyle = PolaSettings.shared.photoPaperStyle
+        defer { PolaSettings.shared.photoPaperStyle = prevStyle }
+        var textCards: [NSImage] = []
+        let sampleTexts = [
+            "https://polaclip.app\n像拍立得一样，随手定格每一条灵感与截图。",
+            "swift test --filter ClockSkewCatchUpTests\nExecuted 3 tests, 0 failures",
+            "明日评审重点：\n1. 4 款画廊相纸自由切换\n2. 便利贴原地 OCR 炸词",
+            "## 今日待办\n- 导出 2× 媒体素材包\n- 准备小红书与 X 发布",
+        ]
+        for (idx, style) in PhotoPaperStyle.allCases.enumerated() {
+            PolaSettings.shared.photoPaperStyle = style
+            let item = ClipItem(
+                kind: .text,
+                text: sampleTexts[idx],
+                imageURL: nil,
+                sender: ClipSender(name: "本机", id: "", platform: "macos"),
+                isRemote: false,
+                sourceApp: idx == 1 ? "Terminal" : "微信",
+                contentHash: "pocket-\(idx)"
+            )
+            let card = PolaroidCardView(item: item, model: model, index: idx, width: 196, fixedHeight: 236)
+                .padding(14)
+                .background(Color(red: 0.89, green: 0.90, blue: 0.92))
+                .environment(\.colorScheme, .light)
+            let r = ImageRenderer(content: card)
+            r.scale = 2.0
+            let cg = try XCTUnwrap(r.cgImage)
+            textCards.append(NSImage(cgImage: cg, size: NSSize(width: cg.width / 2, height: cg.height / 2)))
+        }
+        let textStrip = HStack(spacing: 0) {
+            ForEach(Array(textCards.enumerated()), id: \.offset) { _, img in
+                Image(nsImage: img).resizable().frame(width: img.size.width, height: img.size.height)
+            }
+        }
+        try writePNG(textStrip, name: "raw-photo-pocket-text-4styles.png")
+    }
 }
 
 private struct MockSidebarForSnapshot: View {

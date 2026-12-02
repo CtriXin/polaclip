@@ -175,6 +175,26 @@ private final class ImageOCROverlayModel: ObservableObject {
     @Published var errorMessage: String?
 }
 
+extension ImageOCR {
+    /// Pixel-accurate hit-test for clicking a recognized text block in top-left view coordinates.
+    /// Prefers the smallest-area containing block when Vision boxes overlap, with gentle tap slop.
+    static func hitBlockIndex(at point: CGPoint, blocks: [LineBlock], imageRect: CGRect, slop: CGFloat = 4) -> Int? {
+        var bestIndex: Int?
+        var bestArea = CGFloat.greatestFiniteMagnitude
+        for (idx, block) in blocks.enumerated() {
+            let rect = topLeftRect(for: block.box, imageRect: imageRect)
+            if rect.insetBy(dx: -slop, dy: -slop).contains(point) {
+                let area = max(1, rect.width * rect.height)
+                if area < bestArea {
+                    bestArea = area
+                    bestIndex = idx
+                }
+            }
+        }
+        return bestIndex
+    }
+}
+
 private struct ImageOCROverlayView: View {
     @ObservedObject var model: ImageOCROverlayModel
     @ObservedObject private var speaker = SystemSpeechSpeaker.shared
@@ -187,12 +207,38 @@ private struct ImageOCROverlayView: View {
 
     private var headerHint: String {
         if model.isLoading {
-            return "正在离线识别中…（复杂排版偶有误差，建议核对）"
+            return "正在离线识别图上文字…"
         }
         if selected.isEmpty {
-            return "点击或拖动选区 · 复杂排版建议核对"
+            return "点击单段文字或拖拽框选多段 · 支持直接复制与分词炸词"
         }
-        return "已选 \(selected.count) 段"
+        return "已选 \(selected.count) 段 · 可直接复制或分词炸开"
+    }
+
+    private func copySelection() {
+        guard !selectedText.isEmpty else { return }
+        let pb = AppIdentity.pasteboard
+        pb.clearContents()
+        pb.setString(selectedText, forType: .string)
+        ClipboardWatcher.ownChangeCount = pb.changeCount
+        SoundEngine.shared.playCopyText()
+        toast?("doc.on.doc", "已复制选区", "\(selected.count) 段")
+    }
+
+    private func explodeSelection() {
+        let source = selectedText.isEmpty ? model.blocks.map(\.text).joined(separator: "\n") : selectedText
+        guard !source.isEmpty else { return }
+        let item = ClipItem(
+            kind: .text,
+            text: source,
+            imageURL: nil,
+            sender: ClipSender(name: "OCR 框选", id: nil, platform: "macos"),
+            isRemote: false,
+            sourceApp: "OCR 框选",
+            contentHash: ClipStore.hash(Data(source.utf8), kind: "text")
+        )
+        _ = FloatingStickyNoteManager.shared.pin(item, initialMode: .explode)
+        onClose()
     }
 
     var body: some View {
@@ -229,58 +275,115 @@ private struct ImageOCROverlayView: View {
                         ProgressView("正在识别…")
                     }
 
+                    // Google-Lens style translucent selectable text overlays (hit-tested cleanly via unified canvas gesture)
                     ForEach(Array(model.blocks.enumerated()), id: \.offset) { index, block in
                         let rect = ImageOCR.topLeftRect(for: block.box, imageRect: imageRect)
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(selected.contains(index) ? Color.orange.opacity(0.32) : Color.yellow.opacity(0.14))
+                        let isSelected = selected.contains(index)
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(isSelected ? Paper.vermilion.opacity(0.28) : Color.white.opacity(0.14))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 3)
-                                    .stroke(selected.contains(index) ? Color.orange : Color.yellow.opacity(0.85),
-                                            lineWidth: selected.contains(index) ? 2 : 1)
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .stroke(
+                                        isSelected ? Paper.vermilion : Color.white.opacity(0.62),
+                                        lineWidth: isSelected ? 2 : 0.9
+                                    )
                             )
-                            .frame(width: rect.width, height: rect.height)
+                            .frame(width: max(8, rect.width), height: max(8, rect.height))
                             .position(x: rect.midX, y: rect.midY)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if selected.contains(index) {
-                                    selected.remove(index)
-                                } else {
-                                    selected.insert(index)
-                                }
-                            }
+                            .allowsHitTesting(false)
                     }
 
                     if let marquee {
                         Rectangle()
-                            .fill(Color.orange.opacity(0.12))
-                            .overlay(Rectangle().stroke(Color.orange, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
+                            .fill(Paper.vermilion.opacity(0.14))
+                            .overlay(Rectangle().stroke(Paper.vermilion, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
                             .frame(width: marquee.width, height: marquee.height)
                             .position(x: marquee.midX, y: marquee.midY)
                             .allowsHitTesting(false)
+                    }
+
+                    // Floating quick action pill (Google Lens style) whenever 1+ segments are selected
+                    if !selected.isEmpty {
+                        VStack {
+                            HStack(spacing: 6) {
+                                Button { copySelection() } label: {
+                                    Label("复制 (\(selected.count))", systemImage: "doc.on.doc")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(Color.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Capsule().fill(Paper.vermilion))
+                                }
+                                .buttonStyle(.plain)
+
+                                Button { explodeSelection() } label: {
+                                    Label("分词炸词", systemImage: "sparkles")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.14))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Capsule().fill(Color.black.opacity(0.06)))
+                                }
+                                .buttonStyle(.plain)
+
+                                Button { selected.removeAll() } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(Color(red: 0.40, green: 0.40, blue: 0.44))
+                                        .frame(width: 22, height: 22)
+                                        .background(Circle().fill(Color.black.opacity(0.06)))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule()
+                                    .fill(Color.white.opacity(0.96))
+                                    .shadow(color: .black.opacity(0.28), radius: 12, y: 4)
+                            )
+                            .padding(.top, 12)
+                            Spacer()
+                        }
                     }
 
                     if let errorMessage = model.errorMessage {
                         Text(errorMessage).foregroundStyle(.white.opacity(0.85))
                     }
                 }
+                .contentShape(Rectangle())
                 .coordinateSpace(name: "ocr-image")
                 .gesture(
-                    DragGesture(minimumDistance: 5, coordinateSpace: .named("ocr-image"))
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named("ocr-image"))
                         .onChanged { value in
-                            marquee = CGRect(
-                                x: min(value.startLocation.x, value.location.x),
-                                y: min(value.startLocation.y, value.location.y),
-                                width: abs(value.location.x - value.startLocation.x),
-                                height: abs(value.location.y - value.startLocation.y)
-                            )
-                        }
-                        .onEnded { _ in
-                            guard let marquee else { return }
-                            let hit = model.blocks.indices.filter {
-                                ImageOCR.topLeftRect(for: model.blocks[$0].box, imageRect: imageRect).intersects(marquee)
+                            let travel = hypot(value.translation.width, value.translation.height)
+                            if travel >= 5 {
+                                marquee = CGRect(
+                                    x: min(value.startLocation.x, value.location.x),
+                                    y: min(value.startLocation.y, value.location.y),
+                                    width: abs(value.location.x - value.startLocation.x),
+                                    height: abs(value.location.y - value.startLocation.y)
+                                )
                             }
-                            selected.formUnion(hit)
-                            self.marquee = nil
+                        }
+                        .onEnded { value in
+                            let travel = hypot(value.translation.width, value.translation.height)
+                            if travel < 5 {
+                                marquee = nil
+                                if let hitIdx = ImageOCR.hitBlockIndex(at: value.location, blocks: model.blocks, imageRect: imageRect) {
+                                    if selected.contains(hitIdx) {
+                                        selected.remove(hitIdx)
+                                    } else {
+                                        selected.insert(hitIdx)
+                                    }
+                                }
+                            } else if let marquee {
+                                let hit = model.blocks.indices.filter {
+                                    ImageOCR.topLeftRect(for: model.blocks[$0].box, imageRect: imageRect).intersects(marquee)
+                                }
+                                selected.formUnion(hit)
+                                self.marquee = nil
+                            }
                         }
                 )
                 .onAppear {
@@ -293,29 +396,12 @@ private struct ImageOCROverlayView: View {
 
             HStack(spacing: 8) {
                 Button("💥 分词炸开") {
-                    guard !selectedText.isEmpty else { return }
-                    let item = ClipItem(
-                        kind: .text,
-                        text: selectedText,
-                        imageURL: nil,
-                        sender: ClipSender(name: "OCR 框选", id: nil, platform: "macos"),
-                        isRemote: false,
-                        sourceApp: "OCR 框选",
-                        contentHash: ClipStore.hash(Data(selectedText.utf8), kind: "text")
-                    )
-                    _ = FloatingStickyNoteManager.shared.pin(item, initialMode: .explode)
-                    onClose()
+                    explodeSelection()
                 }
                 .buttonStyle(.borderedProminent)
 
                 Button("📋 复制选区") {
-                    guard !selectedText.isEmpty else { return }
-                    let pb = AppIdentity.pasteboard
-                    pb.clearContents()
-                    pb.setString(selectedText, forType: .string)
-                    ClipboardWatcher.ownChangeCount = pb.changeCount
-                    SoundEngine.shared.playCopyText()
-                    toast?("doc.on.doc", "已复制选区", "\(selected.count) 段")
+                    copySelection()
                 }
                 .buttonStyle(.bordered)
 

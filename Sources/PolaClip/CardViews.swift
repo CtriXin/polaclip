@@ -264,7 +264,7 @@ struct PolaroidCardView: View {
         return item.displayText
     }
     private var peel: CGFloat {
-        if item.kind == .image {
+        if item.kind == .image || item.kind == .text {
             return hovering ? Self.peelHover : 0
         }
         return hovering ? Self.peelHover : Self.peelRest
@@ -690,29 +690,33 @@ struct PolaroidCardView: View {
         return PolaSettings.shared.deviceAliases[item.sender.key] ?? item.sender.name
     }
 
-    /// 2. TEXT / OCR (Style A): Airy warm cotton photo-lab work slip — same 1:1.2 archival rhythm,
-    /// understated vermilion stamp + serial, single delicate dashed tear line, zero wireframe clutter.
+    /// 2. TEXT / OCR (Photo Pocket Archival Label): synced cleanly with all 4 `PhotoPaperStyle`s,
+    /// crisp archival header + hairline separator + readable body + miniature archival barcode footer.
     private var ticketCardFront: some View {
+        let style = settings.photoPaperStyle
+        let isDarkPaper = style == .darkroomFilm
         let stubHeight: CGFloat = 25
-        let footHeight: CGFloat = 22
+        let footHeight: CGFloat = 24
         let bodyHeight = max(36, frontHeight - stubHeight - footHeight)
-        let dashColor = Color(red: 0.53, green: 0.49, blue: 0.43).opacity(scheme == .dark ? 0.34 : 0.36)
-        let stampTint = pinTint ?? Color(red: 0.79, green: 0.27, blue: 0.14)
+        let primaryText = isDarkPaper ? Color(red: 0.94, green: 0.93, blue: 0.90) : Color(red: 0.12, green: 0.12, blue: 0.13)
+        let mutedText = isDarkPaper ? Color(red: 0.66, green: 0.64, blue: 0.60) : Color(red: 0.48, green: 0.48, blue: 0.50)
+        let dashColor = isDarkPaper ? Color.white.opacity(0.16) : Color.black.opacity(0.14)
+        let stampTint = pinTint ?? (isDarkPaper ? Color(red: 0.92, green: 0.76, blue: 0.44) : Paper.vermilion)
 
         return ZStack(alignment: .topLeading) {
-            Paper.ticketBg(scheme)
+            photoPaperBackground(for: style)
             VStack(spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                HStack(alignment: .center, spacing: 4.5) {
                     PlatformDot(color: item.sender.sourcePlatform.sprocketColor, syncing: item.syncing)
                     Text(deviceLabel)
-                        .font(.system(size: 8.8, weight: .bold, design: .monospaced))
-                        .tracking(0.3)
+                        .font(.system(size: 8.6, weight: .bold, design: .monospaced))
+                        .tracking(0.25)
                         .foregroundStyle(stampTint)
                         .lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 2)
                     Text(String(format: "NO.%02d", min(99, index + 1)))
-                        .font(.system(size: 7.6, weight: .medium, design: .monospaced))
-                        .foregroundStyle(ink.opacity(0.46))
+                        .font(.system(size: 7.4, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(mutedText.opacity(0.85))
                         .fixedSize()
                 }
                 .padding(.horizontal, 10)
@@ -724,7 +728,7 @@ struct PolaroidCardView: View {
                 ZStack(alignment: .topLeading) {
                     Text(displayedText.replacingOccurrences(of: "\t", with: "  "))
                         .font(.system(size: compact ? 10.2 : 10.8, weight: .regular))
-                        .foregroundStyle(ink.opacity(settings.highContrastMode ? 0.98 : 0.90))
+                        .foregroundStyle(primaryText.opacity(settings.highContrastMode ? 0.99 : 0.92))
                         .lineSpacing(2.6)
                         .multilineTextAlignment(.leading)
                         .lineLimit(max(2, Int((bodyHeight - 10) / 15.5)))
@@ -813,37 +817,63 @@ struct PolaroidCardView: View {
                     }
                 }
 
-                HStack(spacing: 4) {
+                Rectangle()
+                    .fill(isDarkPaper ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
+                    .frame(width: width - 20, height: 0.5)
+
+                HStack(alignment: .center, spacing: 5) {
                     if let t = item.text {
                         Text(((item.looksLikeMarkdown || convertedToMarkdown) ? "MD · " : "") + "\(t.count) 字")
-                            .font(.system(size: 7.8, weight: .medium, design: .monospaced))
-                            .foregroundStyle(ink.opacity(settings.highContrastMode ? 0.72 : 0.50))
+                            .font(.system(size: 7.4, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(mutedText)
                             .lineLimit(1)
                     }
-                    Spacer(minLength: 2)
                     Text(Self.time(item.date))
-                        .font(.system(size: 8, weight: .medium, design: .monospaced))
-                        .foregroundStyle(ink.opacity(settings.highContrastMode ? 0.72 : 0.52))
+                        .font(.system(size: 7.4, weight: .medium, design: .monospaced))
+                        .foregroundStyle(mutedText.opacity(0.82))
                         .fixedSize()
+                    Spacer(minLength: 3)
+                    MicroBarcodeGlyph(seed: item.id.hashValue)
+                        .foregroundStyle(primaryText.opacity(isDarkPaper ? 0.36 : 0.26))
+                        .frame(width: 28, height: 9)
                     if index < 9 {
                         Text("⌘\(index + 1)")
-                            .font(.system(size: 7.4, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(ink.opacity(0.38))
+                            .font(.system(size: 7.2, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(mutedText.opacity(0.86))
                             .fixedSize()
                     }
                 }
-                .padding(.leading, 10)
-                .padding(.trailing, Self.peelRest + 7)
+                .padding(.horizontal, 10)
                 .frame(width: width, height: footHeight)
             }
         }
         .frame(width: width, height: frontHeight, alignment: .topLeading)
         .developing(since: item.arrivedAt)
-        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: style == .leicaWhite ? 2.0 : 2.5, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .strokeBorder(Color.black.opacity(scheme == .dark ? 0.36 : 0.09), lineWidth: 0.7)
+            RoundedRectangle(cornerRadius: style == .leicaWhite ? 2.0 : 2.5, style: .continuous)
+                .strokeBorder(photoFrameOutline(for: style), lineWidth: style == .darkroomFilm ? 0.75 : 0.65)
         )
+    }
+
+    /// Subtle archival barcode glyph inspired by photo-pocket sleeves & lab tickets.
+    private struct MicroBarcodeGlyph: View {
+        let seed: Int
+        private static let pattern: [CGFloat] = [1.2, 0.6, 1.8, 0.7, 0.7, 1.5, 0.6, 1.1, 1.6, 0.7, 0.9, 1.4]
+
+        var body: some View {
+            Canvas { ctx, size in
+                let shift = abs(seed) % Self.pattern.count
+                var x: CGFloat = 0
+                for i in 0..<Self.pattern.count {
+                    let w = Self.pattern[(i + shift) % Self.pattern.count]
+                    if x + w > size.width { break }
+                    ctx.fill(Path(CGRect(x: x, y: 0, width: w, height: size.height)), with: .foreground)
+                    x += w + (i % 3 == 0 ? 1.3 : 0.9)
+                }
+            }
+            .allowsHitTesting(false)
+        }
     }
 
     /// 3. LINK: Clean darkroom cobalt index tag card.

@@ -832,6 +832,60 @@ struct FloatingStickyNoteView: View {
     @State private var tokenFrames: [Int: CGRect] = [:]
     @State private var dragSelecting: Bool? = nil
     @State private var copiedExploded = false
+    // In-place OCR state for floating image sticky notes (Google-Lens style overlay + Big-Bang explode)
+    @State private var ocrBlocks: [ImageOCR.LineBlock] = []
+    @State private var ocrSelectedBlockIndices: Set<Int> = []
+    @State private var ocrRecognizing = false
+    @State private var ocrMode: ImageStickyOCRMode = .image
+    @State private var ocrMarquee: CGRect? = nil
+
+    private enum ImageStickyOCRMode {
+        case image, overlay, explode, paragraph
+    }
+
+    private var ocrJoinedText: String {
+        if !ocrSelectedBlockIndices.isEmpty {
+            return ocrSelectedBlockIndices.sorted()
+                .compactMap { ocrBlocks.indices.contains($0) ? ocrBlocks[$0].text : nil }
+                .joined(separator: "\n")
+        }
+        return ocrBlocks.map(\.text).joined(separator: "\n")
+    }
+
+    private var activeBodyText: String {
+        item.kind == .image ? ocrJoinedText : (item.text ?? "")
+    }
+
+    private func runInPlaceImageOCR() {
+        if !ocrBlocks.isEmpty {
+            withAnimation(.easeInOut(duration: 0.14)) {
+                ocrMode = (ocrMode == .image) ? .overlay : .image
+            }
+            return
+        }
+        guard let url = item.imageURL, !ocrRecognizing else { return }
+        ocrRecognizing = true
+        ImageOCR.recognizeBlocks(url: url) { result in
+            Task { @MainActor in
+                ocrRecognizing = false
+                switch result {
+                case .success(let blocks):
+                    if blocks.isEmpty {
+                        onToast("text.viewfinder", "未在图片中识别到文字", nil)
+                    } else {
+                        ocrBlocks = blocks
+                        ocrSelectedBlockIndices.removeAll()
+                        selectedTokenIDs.removeAll()
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            ocrMode = .overlay
+                        }
+                    }
+                case .failure:
+                    onToast("exclamationmark.triangle", "无法识别图片文字", nil)
+                }
+            }
+        }
+    }
 
     init(item: ClipItem, isSecret: Bool, initiallyOverflowing: Bool,
          initialMode: StickyTextMode = .lines,
@@ -1030,14 +1084,24 @@ struct FloatingStickyNoteView: View {
             .allowsHitTesting(false)
             Spacer(minLength: 4)
             if item.kind == .image {
-                headerChip(copiedAll ? "已复制 ✓" : "复制", symbol: "doc.on.doc") {
-                    let autoBurn = localAutoBurn
-                    onCopyImage(autoBurn)
-                    copiedAll = true
-                    if autoBurn {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { triggerBurn() }
-                    } else {
+                let copyingOCRText = ocrMode != .image && !ocrJoinedText.isEmpty
+                headerChip(
+                    copiedAll ? "已复制 ✓" : (copyingOCRText ? (ocrSelectedBlockIndices.isEmpty ? "复制文字" : "复制(\(ocrSelectedBlockIndices.count))") : "复制"),
+                    symbol: "doc.on.doc"
+                ) {
+                    if copyingOCRText {
+                        handleTextCopy(ocrJoinedText, lineID: -1)
+                        copiedAll = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedAll = false }
+                    } else {
+                        let autoBurn = localAutoBurn
+                        onCopyImage(autoBurn)
+                        copiedAll = true
+                        if autoBurn {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { triggerBurn() }
+                        } else {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedAll = false }
+                        }
                     }
                 }
             } else {
@@ -1080,6 +1144,12 @@ struct FloatingStickyNoteView: View {
         if item.kind == .image {
             if forSnapshot {
                 imageBody(forSnapshot: true)
+            } else if ocrMode == .explode && !ocrBlocks.isEmpty {
+                explodeBody
+            } else if ocrMode == .paragraph && !ocrBlocks.isEmpty {
+                wholeTextBody
+            } else if ocrMode == .overlay && !ocrBlocks.isEmpty {
+                imageOCROverlayBody
             } else {
                 imageBody(forSnapshot: false)
                     .background(StickyWindowDragArea())
@@ -1178,9 +1248,33 @@ struct FloatingStickyNoteView: View {
                         footerActionChip("标注", symbol: "pencil.tip", action: onAnnotate)
                             .help("快速标注（红框 / 箭头 / 马赛克 / 文字）")
                     }
-                    if let onOCR {
-                        footerActionChip("OCR", symbol: "text.viewfinder", action: onOCR)
-                            .help("识别图片中的文字")
+                    if !ocrBlocks.isEmpty {
+                        HStack(spacing: 1) {
+                            modeSegment("原图", active: ocrMode == .image) {
+                                withAnimation(.easeInOut(duration: 0.14)) { ocrMode = .image }
+                            }
+                            modeSegment("框选", active: ocrMode == .overlay) {
+                                withAnimation(.easeInOut(duration: 0.14)) { ocrMode = .overlay }
+                            }
+                            modeSegment("分词", active: ocrMode == .explode) {
+                                selectedTokenIDs.removeAll()
+                                withAnimation(.easeInOut(duration: 0.14)) { ocrMode = .explode }
+                            }
+                            modeSegment("整段", active: ocrMode == .paragraph) {
+                                withAnimation(.easeInOut(duration: 0.14)) { ocrMode = .paragraph }
+                            }
+                        }
+                        .padding(1.5)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+                        .fixedSize()
+                        .help("原地切换：原图 / 图上点选文字框 / 分词炸词 / 整段划选")
+                    } else if onOCR != nil || item.imageURL != nil {
+                        footerActionChip(ocrRecognizing ? "识别中…" : "OCR", symbol: "text.viewfinder") {
+                            runInPlaceImageOCR()
+                        }
+                        .disabled(ocrRecognizing)
+                        .help("原地识别图片文字，直接在便利贴内点选复制或分词炸词")
                     }
                     if isSecret {
                         Text("密文")
@@ -1286,8 +1380,147 @@ struct FloatingStickyNoteView: View {
         }
     }
 
+    /// Google-Lens style interactive OCR highlight layer directly inside a floating image sticky note.
+    /// Click any text box to select/toggle it, drag to marquee-select multiple blocks, or tap the floating bar to copy / explode.
+    private var imageOCROverlayBody: some View {
+        let displayImg = item.imageURL.flatMap {
+            Thumbnails.cachedImage(for: $0, maxPixel: 1000) ?? stickyImage ?? Thumbnails.cachedImage(for: $0, maxPixel: 720) ?? NSImage(contentsOf: $0)
+        }
+        return GeometryReader { proxy in
+            let pad: CGFloat = 6
+            let innerSize = CGSize(width: max(1, proxy.size.width - pad * 2), height: max(1, proxy.size.height - pad * 2))
+            let imgSize = displayImg?.size ?? item.imageSize
+            let fitted = ImageOCR.aspectFitImageRect(
+                imageSize: imgSize.width > 0 && imgSize.height > 0 ? imgSize : CGSize(width: 1, height: 1),
+                in: CGRect(origin: CGPoint(x: pad, y: pad), size: innerSize)
+            )
+            ZStack {
+                StickyWindowDragArea()
+                if let img = displayImg {
+                    Image(nsImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(pad)
+                }
+
+                ForEach(Array(ocrBlocks.enumerated()), id: \.offset) { idx, block in
+                    let rect = ImageOCR.topLeftRect(for: block.box, imageRect: fitted)
+                    let selected = ocrSelectedBlockIndices.contains(idx)
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .fill(selected ? Paper.vermilion.opacity(0.28) : Color.white.opacity(0.20))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                .stroke(
+                                    selected ? Paper.vermilion : Paper.vermilion.opacity(0.68),
+                                    lineWidth: selected ? 1.8 : 0.9
+                                )
+                        )
+                        .frame(width: max(6, rect.width), height: max(6, rect.height))
+                        .position(x: rect.midX, y: rect.midY)
+                        .allowsHitTesting(false)
+                }
+
+                if let marquee = ocrMarquee {
+                    Rectangle()
+                        .fill(Paper.vermilion.opacity(0.14))
+                        .overlay(Rectangle().stroke(Paper.vermilion, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
+                        .frame(width: marquee.width, height: marquee.height)
+                        .position(x: marquee.midX, y: marquee.midY)
+                        .allowsHitTesting(false)
+                }
+
+                // Floating action bar directly inside the sticky note whenever blocks are selected
+                if !ocrSelectedBlockIndices.isEmpty {
+                    VStack {
+                        HStack(spacing: 5) {
+                            Button {
+                                handleTextCopy(ocrJoinedText, lineID: -1)
+                                copiedAll = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedAll = false }
+                            } label: {
+                                Label("复制 (\(ocrSelectedBlockIndices.count))", systemImage: "doc.on.doc")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(Color.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .background(Capsule().fill(Paper.vermilion))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                selectedTokenIDs.removeAll()
+                                withAnimation(.easeInOut(duration: 0.14)) { ocrMode = .explode }
+                            } label: {
+                                Label("炸词", systemImage: "sparkles")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.14))
+                                    .padding(.horizontal, 7.5)
+                                    .padding(.vertical, 3.5)
+                                    .background(Capsule().fill(Color.black.opacity(0.07)))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button { ocrSelectedBlockIndices.removeAll() } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(Color(red: 0.42, green: 0.42, blue: 0.46))
+                                    .frame(width: 18, height: 18)
+                                    .background(Circle().fill(Color.black.opacity(0.07)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule()
+                                .fill(Color.white.opacity(0.95))
+                                .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+                        )
+                        .padding(.top, 8)
+                        Spacer()
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .coordinateSpace(name: "stickyOCRCanvas")
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("stickyOCRCanvas"))
+                    .onChanged { value in
+                        if hypot(value.translation.width, value.translation.height) >= 5 {
+                            ocrMarquee = CGRect(
+                                x: min(value.startLocation.x, value.location.x),
+                                y: min(value.startLocation.y, value.location.y),
+                                width: abs(value.location.x - value.startLocation.x),
+                                height: abs(value.location.y - value.startLocation.y)
+                            )
+                        }
+                    }
+                    .onEnded { value in
+                        let travel = hypot(value.translation.width, value.translation.height)
+                        if travel < 5 {
+                            ocrMarquee = nil
+                            if let hit = ImageOCR.hitBlockIndex(at: value.location, blocks: ocrBlocks, imageRect: fitted) {
+                                if ocrSelectedBlockIndices.contains(hit) {
+                                    ocrSelectedBlockIndices.remove(hit)
+                                } else {
+                                    ocrSelectedBlockIndices.insert(hit)
+                                }
+                            }
+                        } else if let marquee = ocrMarquee {
+                            let hit = ocrBlocks.indices.filter {
+                                ImageOCR.topLeftRect(for: ocrBlocks[$0].box, imageRect: fitted).intersects(marquee)
+                            }
+                            ocrSelectedBlockIndices.formUnion(hit)
+                            ocrMarquee = nil
+                        }
+                    }
+            )
+        }
+    }
+
     private var explodeBody: some View {
-        let tokens = TextTokenizer.explode(item.text ?? "", granularity: explodeGranularity)
+        let tokens = TextTokenizer.explode(activeBodyText, granularity: explodeGranularity)
         let accent = Paper.accent(for: scheme)
         let groupedLines: [(lineIndex: Int, items: [ExplodedToken])] = {
             var order: [Int] = []
@@ -1469,7 +1702,7 @@ struct FloatingStickyNoteView: View {
     }
 
     private var wholeTextBody: some View {
-        let fullText = item.text ?? ""
+        let fullText = activeBodyText
         return ScrollView(.vertical, showsIndicators: initiallyOverflowing) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(fullText)

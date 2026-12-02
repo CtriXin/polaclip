@@ -17,7 +17,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// secrets, so by default it is invisible to screen sharing and recording
     /// (C2). 防投屏隐身 off (remote desktop use) makes it `.readOnly`.
     static func makeWindow(hide: Bool = ScreenCaptureProtection.storedHide()) -> NSWindow {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 650),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 830, height: 680),
                          styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                          backing: .buffered, defer: false)
         w.title = "PolaClip"
@@ -207,7 +207,7 @@ enum SettingsTab: String, CaseIterable, Hashable, Identifiable {
         case .sync: return "多设备"
         case .pinboard: return "钉板"
         case .privacy: return "隐私与安全"
-        case .general: return "设置"
+        case .general: return "通用"
         }
     }
     var symbol: String {
@@ -251,7 +251,7 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebarPane
-                .frame(width: 184)
+                .frame(width: 204)
             Rectangle()
                 .fill(SettingsCanvasPalette.hairline(scheme))
                 .frame(width: 1)
@@ -259,7 +259,7 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(SettingsCanvasPalette.canvas(scheme))
-        .frame(width: 780, height: 650)
+        .frame(width: 830, height: 680)
     }
 
     private var sidebarPane: some View {
@@ -278,20 +278,20 @@ struct SettingsView: View {
                         .frame(width: 9, height: 9)
                 }
                 Text("PolaClip")
-                    .font(.system(size: 14.5, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                 Spacer()
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 38)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 18)
+            .padding(.top, 44)
+            .padding(.bottom, 16)
 
             // Compact inline search field
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                TextField("搜索设置…", text: $searchQuery)
+                TextField("搜索…", text: $searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                 if !searchQuery.isEmpty {
@@ -304,36 +304,36 @@ struct SettingsView: View {
                     .help("清空搜索")
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045))
             )
-            .padding(.horizontal, 10)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 16)
 
             // Primary navigation group
-            VStack(spacing: 3) {
+            VStack(spacing: 4) {
                 ForEach(SettingsTab.primarySidebarTabs) { tab in
                     sidebarRow(tab)
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 14)
 
             Rectangle()
                 .fill(SettingsCanvasPalette.hairline(scheme))
                 .frame(height: 1)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
 
             // System / management group
-            VStack(spacing: 3) {
+            VStack(spacing: 4) {
                 ForEach(SettingsTab.systemSidebarTabs) { tab in
                     sidebarRow(tab)
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 14)
 
             Spacer(minLength: 10)
 
@@ -1319,8 +1319,8 @@ struct GeneralTab: View {
                 }
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 20)
+        .padding(.horizontal, 32)
+        .padding(.vertical, 26)
     }
 }
 
@@ -1332,6 +1332,8 @@ struct EdgeTriggerTab: View {
     let edge: EdgeTriggerController
     var onChanged: () -> Void
     var onTestShutter: () -> Void = {}
+    @State private var showTopFineTune = false
+    @State private var showOpticalDetail = false
 
     private var choice: Binding<PlacementChoice> {
         Binding(get: { settings.placementChoice }, set: { settings.placementChoice = $0; onChanged() })
@@ -1405,17 +1407,21 @@ struct EdgeTriggerTab: View {
                                 }
                             }
                         } label: {
-                            Label(
-                                settings.livePreview ? "暂停常驻预览 · 亲自滑边试唤出" : "正在试唤出（点此恢复常驻预览）",
-                                systemImage: settings.livePreview ? "hand.draw" : "checkmark.circle.fill"
-                            )
+                            HStack(spacing: 5) {
+                                Image(systemName: settings.livePreview ? "hand.point.up.left" : "ellipsis.circle.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text(settings.livePreview ? "我来试试" : "试试中… 点此恢复")
+                                    .lineLimit(1)
+                            }
                             .frame(maxWidth: .infinity)
                         }
+                        .help(settings.livePreview ? "暂时收起预览，把鼠标滑到屏幕边缘亲自试试唤出暗盒" : "已暂停常驻预览，点击恢复")
                         Button {
                             settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
                             onTestShutter()
                         } label: {
-                            Label("试演收纸入刘海", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                            Label("试演收片", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                                .lineLimit(1)
                                 .frame(maxWidth: .infinity)
                         }
                         Button {
@@ -1423,22 +1429,16 @@ struct EdgeTriggerTab: View {
                             onChanged()
                         } label: {
                             Label("恢复默认", systemImage: "arrow.counterclockwise")
+                                .lineLimit(1)
                         }
                     }
                     .controlSize(.regular)
                     .frame(maxWidth: .infinity)
-                    Text("点击迷你屏的顶边 / 左边 / 右边即可切换模式（⇧ 点击另一侧 = 双侧）；直接拖动朱红触发条与两端把手调整位置和宽窄。")
+                    Text("点迷你屏的顶边或左右边切换位置，拖动橙条可调触发宽窄。")
                         .font(.caption).foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
-                }
-                Picker("触发位置", selection: choice) {
-                    ForEach(PlacementChoice.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: settings.placementChoice) { _, _ in
-                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
                 }
                 Toggle(isOn: $settings.edgeEnabled) {
                     HStack(spacing: 6) {
@@ -1519,56 +1519,68 @@ struct EdgeTriggerTab: View {
     private var topSection: some View {
         let resolvedShapes = NSScreen.screens.map { TopGlowGeometry.resolve(style: settings.topGlowStyle, screen: $0).shape }
         let controls = settings.topGlowStyle.visibleControls(resolvedShapes: resolvedShapes)
-        return Section("顶部正中触发带") {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("顶部发光形态")
-                    Spacer()
-                    Picker("", selection: Binding(get: { settings.topGlowStyle },
-                                                  set: { settings.topGlowStyle = $0; onChanged() })) {
-                        ForEach(TopGlowStyle.allCases) { Text($0.title).tag($0) }
+        return Section {
+            DisclosureGroup(isExpanded: $showTopFineTune) {
+                liveSlider("水平位置", value: $settings.topCenter, range: TopTriggerConfig.centerRange,
+                           text: { let s = settings.topConfig.span; return "\(Int(s.left * 100))% – \(Int(s.right * 100))%" })
+                liveSlider("触发宽度", value: $settings.topWidth, range: TopTriggerConfig.widthRange,
+                           text: { "\(Int(settings.topWidth * 100))% 屏宽" })
+                DwellControl(settings: settings, edge: edge, onChanged: onChanged)
+                Toggle("顶边轻划也能展开（沿顶边横向轻划 ≥56pt）", isOn: $settings.topGlide)
+                    .onChange(of: settings.topGlide) { _, _ in onChanged() }
+
+                DisclosureGroup(isExpanded: $showOpticalDetail) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("顶部发光形态")
+                            Spacer()
+                            Picker("", selection: Binding(get: { settings.topGlowStyle },
+                                                          set: { settings.topGlowStyle = $0; onChanged() })) {
+                                ForEach(TopGlowStyle.allCases) { Text($0.title).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 280)
+                        }
+                        Text(glowSummary)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 300)
+                    if controls.showsWingLength {
+                        liveSlider("刘海两翼长度", value: $settings.notchWingLength, range: TopGlowTuning.wingRange,
+                                   step: TopGlowTuning.wingStep, text: { "\(Int(settings.notchWingLength.rounded()))pt" }) {
+                            QuickPills(options: TopGlowTuning.wingPresets.map { ("\($0.title) \(Int($0.value))pt", $0.value) },
+                                       isOn: { abs($0 - settings.notchWingLength) < 0.5 },
+                                       pick: { v in settings.notchWingLength = v; onChanged() })
+                        }
+                    }
+                    if controls.showsBarLength {
+                        let barTitle = settings.topGlowStyle == .bar ? "顶部光条长度" : "外接屏光条长度"
+                        liveSlider(barTitle, value: $settings.externalBarLength, range: TopGlowTuning.barRange,
+                                   step: TopGlowTuning.barStep, text: { "\(Int(settings.externalBarLength.rounded()))pt" })
+                    }
+                    liveSlider("光带粗细", value: $settings.glowLineWidth, range: TopGlowTuning.lineWidthRange,
+                               step: TopGlowTuning.lineWidthStep, text: { String(format: "%.1fpt", settings.glowLineWidth) })
+                } label: {
+                    HStack {
+                        Text("进阶光带与外形精调")
+                            .font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        Text("刘海形态 / 光条长宽")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                Text(glowSummary)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            liveSlider("水平位置", value: $settings.topCenter, range: TopTriggerConfig.centerRange,
-                       text: { let s = settings.topConfig.span; return "\(Int(s.left * 100))% – \(Int(s.right * 100))%" })
-            liveSlider("触发宽度", value: $settings.topWidth, range: TopTriggerConfig.widthRange,
-                       text: { "\(Int(settings.topWidth * 100))% 屏宽" })
-            if controls.showsWingLength {
-                liveSlider("刘海两翼长度", value: $settings.notchWingLength, range: TopGlowTuning.wingRange,
-                           step: TopGlowTuning.wingStep, text: { "\(Int(settings.notchWingLength.rounded()))pt" }) {
-                    QuickPills(options: TopGlowTuning.wingPresets.map { ("\($0.title) \(Int($0.value))pt", $0.value) },
-                               isOn: { abs($0 - settings.notchWingLength) < 0.5 },
-                               pick: { v in settings.notchWingLength = v; onChanged() })
-                    Text("经典刘海轮廓沿屏幕顶边向两侧渐变延伸的长度：0pt 为纯 U 形渐细收尾，4pt 为细微唇边，最长 80pt。")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+                HStack {
+                    Text("微调触发区域与手感")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Spacer()
+                    Text(showTopFineTune ? "收起" : "默认已调好，想微调再点开")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
-            if controls.showsBarLength {
-                let barTitle = settings.topGlowStyle == .bar ? "顶部光条长度" : "外接屏光条长度"
-                liveSlider(barTitle, value: $settings.externalBarLength, range: TopGlowTuning.barRange,
-                           step: TopGlowTuning.barStep, text: { "\(Int(settings.externalBarLength.rounded()))pt" }) {
-                    Text("无刘海屏幕（以及「顶部光条」形态）顶边光条的固定宽度。")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            liveSlider("光带粗细", value: $settings.glowLineWidth, range: TopGlowTuning.lineWidthRange,
-                       step: TopGlowTuning.lineWidthStep, text: { String(format: "%.1fpt", settings.glowLineWidth) }) {
-                Text("发光轮廓的描边粗细，外圈柔光随之等比缩放。")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            DwellControl(settings: settings, edge: edge, onChanged: onChanged)
-            Toggle("顶边轻划：沿顶边水平轻划 ≥56pt 也可展开", isOn: $settings.topGlide)
-                .onChange(of: settings.topGlide) { _, _ in onChanged() }
         }
     }
 
@@ -3548,8 +3560,8 @@ struct PrivacyTab: View {
                 }
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 20)
+        .padding(.horizontal, 32)
+        .padding(.vertical, 26)
     }
 
     private func pickExcludedApp() {

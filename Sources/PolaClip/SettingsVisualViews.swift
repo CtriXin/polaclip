@@ -741,118 +741,168 @@ private struct PlacementMiniScreen: View {
     }
 }
 
-/// Miniature warm sticky note preview (used in Home scenario card & Skills capability card).
+/// Miniature desktop sticky-note preview reacting live to `autoBurn` (OFF = stays pinned, ON = burns after copy).
 struct StickyBurnMiniPreview: View {
     @Environment(\.colorScheme) private var scheme
+    var autoBurn: Bool = true
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 7.5, weight: .bold))
-                    .foregroundStyle(Paper.vermilion)
-                Text("临时便利贴")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(Color(red: 0.11, green: 0.11, blue: 0.12))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(autoBurn ? "开启效果：复制完自动火焰焚毁" : "关闭效果：复制完保留在桌面")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(autoBurn ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
                 Spacer()
-                HStack(spacing: 2) {
-                    Image(systemName: "flame.fill").font(.system(size: 7.5, weight: .bold))
-                    Text("焚毁").font(.system(size: 8, weight: .bold))
-                }
-                .foregroundStyle(Paper.vermilion)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Paper.vermilion.opacity(0.15)))
+                Text(autoBurn ? "阅后即焚" : "保持置顶")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(autoBurn ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(autoBurn ? Paper.vermilion.opacity(0.13) : SettingsCanvasPalette.tagFill(scheme)))
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Paper.vermilion.opacity(0.08))
 
-            VStack(spacing: 4) {
-                miniLine("HOST relay.polaclip")
-                miniLine("KEY  pk_984a•••")
+            VStack(spacing: 0) {
+                HStack(spacing: 4) {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundStyle(autoBurn ? Paper.vermilion : Color(red: 0.42, green: 0.44, blue: 0.48))
+                    Text("临时便利贴")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color(red: 0.11, green: 0.11, blue: 0.12))
+                    Spacer()
+                    if autoBurn {
+                        HStack(spacing: 2) {
+                            Image(systemName: "flame.fill").font(.system(size: 7.5, weight: .bold))
+                            Text("复制即焚").font(.system(size: 8, weight: .bold))
+                        }
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Paper.vermilion))
+                    } else {
+                        Text("常驻桌面")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.42, green: 0.44, blue: 0.48))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.black.opacity(0.06)))
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(autoBurn ? Paper.vermilion.opacity(0.09) : Color.black.opacity(0.04))
+
+                VStack(spacing: 4) {
+                    miniLine("HOST relay.polaclip", burned: autoBurn)
+                    miniLine("KEY  pk_984a•••", burned: false)
+                }
+                .padding(7)
             }
-            .padding(7)
+            .background(autoBurn ? Color(red: 1.0, green: 0.990, blue: 0.964) : Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(autoBurn ? Paper.vermilion.opacity(0.36) : Color.black.opacity(0.10), lineWidth: 0.85)
+            )
+            .shadow(color: .black.opacity(scheme == .dark ? 0.25 : 0.06), radius: 6, y: 2)
         }
-        .background(Color(red: 1.0, green: 0.992, blue: 0.968))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Paper.vermilion.opacity(0.28), lineWidth: 0.85)
-        )
-        .shadow(color: .black.opacity(scheme == .dark ? 0.25 : 0.06), radius: 6, y: 2)
     }
 
-    private func miniLine(_ text: String) -> some View {
+    private func miniLine(_ text: String, burned: Bool) -> some View {
         HStack {
             Text(text)
                 .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(Color(red: 0.24, green: 0.24, blue: 0.27))
+                .foregroundStyle(burned ? Color(red: 0.52, green: 0.48, blue: 0.44) : Color(red: 0.24, green: 0.24, blue: 0.27))
+                .strikethrough(burned, color: Paper.vermilion.opacity(0.65))
                 .lineLimit(1)
             Spacer()
-            Text("复制")
+            Text(burned ? "已焚毁" : "复制")
                 .font(.system(size: 8, weight: .semibold))
-                .foregroundStyle(Paper.vermilion)
+                .foregroundStyle(burned ? Color(red: 0.55, green: 0.50, blue: 0.46) : Paper.vermilion)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
-        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.black.opacity(0.045)))
+        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(burned ? Paper.vermilion.opacity(0.07) : Color.black.opacity(0.045)))
     }
 }
 
-/// Miniature darkroom red-box & checkerboard mosaic preview.
+/// Miniature darkroom screenshot & annotator preview reacting live to `watchEnabled`.
 struct DarkroomAnnotatorMiniPreview: View {
+    @Environment(\.colorScheme) private var scheme
+    var watchEnabled: Bool = true
+
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 4) {
-                HStack(spacing: 3) {
-                    toolDot(symbol: "rectangle", active: true)
-                    toolDot(symbol: "arrow.up.right", active: false)
-                    miniMosaicBadge
-                    Text("T")
-                        .font(.system(size: 8.5, weight: .bold, design: .serif))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .frame(width: 15, height: 15)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.08)))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(watchEnabled ? Color.green : Color.secondary.opacity(0.45))
+                        .frame(width: 6, height: 6)
+                    Text(watchEnabled ? "开启效果：系统截图秒入暗盒，悬停可识字标注" : "关闭效果：暂停自动收录，仅手动截屏入盒")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(watchEnabled ? SettingsCanvasPalette.ink(scheme) : SettingsCanvasPalette.muted(scheme))
                 }
                 Spacer()
-                Text("✓ 完成")
-                    .font(.system(size: 7.5, weight: .bold))
-                    .foregroundStyle(.white)
+                Text(watchEnabled ? "自动收录中" : "已暂停")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(watchEnabled ? Color.green : SettingsCanvasPalette.muted(scheme))
                     .padding(.horizontal, 6)
-                    .padding(.vertical, 2.5)
-                    .background(Capsule().fill(Paper.vermilion))
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(watchEnabled ? Color.green.opacity(0.13) : SettingsCanvasPalette.tagFill(scheme)))
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(red: 0.13, green: 0.13, blue: 0.15)))
 
-            HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .strokeBorder(Paper.vermilion, lineWidth: 1.8)
-                    .frame(width: 56, height: 24)
-                Spacer()
-                Canvas { ctx, size in
-                    let cell: CGFloat = 5
-                    let cols = Int(size.width / cell)
-                    let rows = Int(size.height / cell)
-                    for r in 0..<rows {
-                        for c in 0..<cols {
-                            let rect = CGRect(x: CGFloat(c) * cell, y: CGFloat(r) * cell, width: cell, height: cell)
-                            ctx.fill(Path(rect), with: .color((r + c) % 2 == 0 ? Color.black.opacity(0.24) : Color.black.opacity(0.06)))
+            VStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    HStack(spacing: 3) {
+                        toolDot(symbol: "rectangle", active: watchEnabled)
+                        toolDot(symbol: "arrow.up.right", active: false)
+                        miniMosaicBadge
+                        Text("T")
+                            .font(.system(size: 8.5, weight: .bold, design: .serif))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .frame(width: 15, height: 15)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.08)))
+                    }
+                    Spacer()
+                    Text(watchEnabled ? "✓ 秒入暗盒" : "仅手动截屏")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(watchEnabled ? Paper.vermilion : Color.white.opacity(0.18)))
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(red: 0.13, green: 0.13, blue: 0.15)))
+
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .strokeBorder(watchEnabled ? Paper.vermilion : Color.gray.opacity(0.45), lineWidth: 1.8)
+                        .frame(width: 56, height: 24)
+                    Spacer()
+                    Canvas { ctx, size in
+                        let cell: CGFloat = 5
+                        let cols = Int(size.width / cell)
+                        let rows = Int(size.height / cell)
+                        for r in 0..<rows {
+                            for c in 0..<cols {
+                                let rect = CGRect(x: CGFloat(c) * cell, y: CGFloat(r) * cell, width: cell, height: cell)
+                                ctx.fill(Path(rect), with: .color((r + c) % 2 == 0 ? Color.black.opacity(0.24) : Color.black.opacity(0.06)))
+                            }
                         }
                     }
+                    .frame(width: 45, height: 20)
+                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
                 }
-                .frame(width: 45, height: 20)
-                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                .padding(.horizontal, 8)
+                .frame(height: 36)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white))
             }
-            .padding(.horizontal, 8)
-            .frame(height: 38)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white))
+            .padding(6)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(red: 0.08, green: 0.08, blue: 0.09)))
+            .opacity(watchEnabled ? 1.0 : 0.52)
+            .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
         }
-        .padding(6)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(red: 0.08, green: 0.08, blue: 0.09)))
-        .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
     }
 
     private func toolDot(symbol: String, active: Bool) -> some View {
@@ -875,6 +925,94 @@ struct DarkroomAnnotatorMiniPreview: View {
         .frame(width: 8, height: 8)
         .padding(3.5)
         .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.08)))
+    }
+}
+
+/// Live before/after Markdown strip preview reacting directly to `enabled`.
+/// OFF: pasted output retains raw `## **...**` markers.
+/// ON: pasted output strips symbols into clean plain text.
+struct MarkdownStripMiniPreview: View {
+    @Environment(\.colorScheme) private var scheme
+    let enabled: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(enabled ? "开启效果：粘贴出去自动剥离星号与井号" : "关闭效果：原样保留 Markdown 符号")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(enabled ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
+                Spacer()
+                Text(enabled ? "已去格式" : "保留原符号")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(enabled ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(enabled ? Paper.vermilion.opacity(0.13) : SettingsCanvasPalette.tagFill(scheme)))
+            }
+
+            HStack(spacing: 8) {
+                // Left: original copied Markdown
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("复制的原文")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    Text(verbatim: "## **今日重点**\n- `npm run build`")
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme).opacity(0.82))
+                        .lineSpacing(2.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(SettingsCanvasPalette.island(scheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.7)
+                        )
+                )
+
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(enabled ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
+
+                // Right: actual pasted result depending on switch state
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("粘贴出去")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(enabled ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
+                    if enabled {
+                        Text(verbatim: "今日重点\nnpm run build")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                            .lineSpacing(2.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(verbatim: "## **今日重点**\n- `npm run build`")
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                            .lineSpacing(2.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(enabled ? Paper.vermilion.opacity(scheme == .dark ? 0.14 : 0.06) : SettingsCanvasPalette.island(scheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(enabled ? Paper.vermilion.opacity(0.38) : SettingsCanvasPalette.hairline(scheme), lineWidth: enabled ? 1.0 : 0.7)
+                        )
+                )
+            }
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(SettingsCanvasPalette.subtleSurface(scheme))
+            )
+        }
     }
 }
 
@@ -1325,6 +1463,11 @@ struct SettingsHomeTab: View {
 struct SettingsSkillsTab: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var settings: PolaSettings
+    /// Tracks which skill preview illustrations are collapsed (default empty = all expanded for instant visual clarity).
+    @State private var collapsedIDs: Set<String> = []
+
+    private static let allSkillIDs: Set<String> = ["sticky", "screenshot", "secret", "markdown"]
+    private var allCollapsed: Bool { collapsedIDs.isSuperset(of: Self.allSkillIDs) }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
@@ -1334,22 +1477,41 @@ struct SettingsSkillsTab: View {
     }
 
     var pageContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            PolaSettingsPageHeader(
-                title: "能力",
-                subtitle: "按需开启每一项顺手的小能力，用场景标签与实景图示代替繁琐参数"
-            )
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .bottom) {
+                PolaSettingsPageHeader(
+                    title: "能力",
+                    subtitle: "拨动开关即刻看到开与关的实际效果，熟悉后可一键折起图示"
+                )
+                Spacer(minLength: 8)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        if allCollapsed {
+                            collapsedIDs.removeAll()
+                        } else {
+                            collapsedIDs = Self.allSkillIDs
+                        }
+                    }
+                } label: {
+                    Label(allCollapsed ? "展开全部图示" : "收起全部图示",
+                          systemImage: allCollapsed ? "chevron.down.circle" : "chevron.up.circle")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 4)
+            }
 
             // Skill 1: Sticky Note & Auto-Burn
             skillCard(
+                id: "sticky",
                 title: "桌面便利贴 · 复制后自动阅后即焚",
-                description: "把卡片拖出暗盒变成置顶便利贴，支持多行逐行复制与分词炸词；开启后复制完自动触发火焰焚毁。",
+                description: "拖出卡片变成置顶便利贴；开启后复制完自动火焰焚毁，关闭则继续留在桌面。",
                 tags: ["逐行复制", "分词炸词", "火焰焚毁"],
+                liveBadge: settings.stickyAutoBurnOnCopy ? "开启 · 自动焚毁" : "关闭 · 留在桌面",
                 isOn: $settings.stickyAutoBurnOnCopy
             ) {
-                StickyBurnMiniPreview()
-                    .frame(maxWidth: 260)
-                    .frame(maxWidth: .infinity)
+                StickyBurnMiniPreview(autoBurn: settings.stickyAutoBurnOnCopy)
                     .padding(10)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -1359,14 +1521,14 @@ struct SettingsSkillsTab: View {
 
             // Skill 2: Screenshot Ingest + OCR & Darkroom Annotator
             skillCard(
+                id: "screenshot",
                 title: "自动收集新截图 · OCR 与暗房轻标注",
-                description: "监控系统截图文件夹并秒入暗盒，悬停即可一键识字或呼出红框、箭头与棋盘格马赛克。",
+                description: "系统截屏后自动收入暗盒，悬停即可一键识字、涂鸦圈选或马赛克打码。",
                 tags: ["自动收集", "一键识字", "红框圈选", "棋盘打码"],
+                liveBadge: settings.watchScreenshots ? "开启 · 秒入暗盒" : "关闭 · 仅手动截屏",
                 isOn: $settings.watchScreenshots
             ) {
-                DarkroomAnnotatorMiniPreview()
-                    .frame(maxWidth: 260)
-                    .frame(maxWidth: .infinity)
+                DarkroomAnnotatorMiniPreview(watchEnabled: settings.watchScreenshots)
                     .padding(10)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -1376,37 +1538,44 @@ struct SettingsSkillsTab: View {
 
             // Skill 3: Password & Secret Shield
             skillCard(
+                id: "secret",
                 title: "密码与密钥防窥盾",
-                description: "自动识别密码、Token 与 API Key 并遮挡显示，防止他人在身旁或录屏时瞥见明文。",
+                description: "自动识别密码与 API Key 并打码遮挡，录屏共享时自动隐身。",
                 tags: ["自动遮挡", "限时显影", "录屏隐身"],
+                liveBadge: settings.maskSecrets ? "开启 · 自动打码" : "关闭 · 明文直显",
                 isOn: $settings.maskSecrets
             ) {
-                SecretShieldMiniPreview()
+                SecretShieldMiniPreview(settings: settings)
             }
 
             // Skill 4: Markdown Strip
             skillCard(
+                id: "markdown",
                 title: "Markdown 自动去格式",
-                description: "从 AI 对话或笔记软件复制带星号、井号与代码围栏的文本时，默认剥离标记再粘贴。",
+                description: "复制带星号、井号和反引号的文本时，粘贴出去自动变成干净纯文本。",
                 tags: ["纯文本粘贴", "聊天无乱码"],
+                liveBadge: settings.stripMarkdownOnDefaultCopy ? "开启 · 剥离符号" : "关闭 · 保留原符号",
                 isOn: $settings.stripMarkdownOnDefaultCopy
             ) {
-                EmptyView()
+                MarkdownStripMiniPreview(enabled: settings.stripMarkdownOnDefaultCopy)
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 20)
+        .padding(.horizontal, 32)
+        .padding(.vertical, 26)
     }
 
     private func skillCard<Preview: View>(
+        id: String,
         title: String,
         description: String,
         tags: [String],
+        liveBadge: String,
         isOn: Binding<Bool>,
         @ViewBuilder preview: () -> Preview
     ) -> some View {
         let previewView = preview()
-        return PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        let isCollapsed = collapsedIDs.contains(id)
+        return PolaSettingsIsland(padding: 18, cornerRadius: 18) {
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(title)
@@ -1421,6 +1590,35 @@ struct SettingsSkillsTab: View {
                         ForEach(tags, id: \.self) { tag in
                             PolaSettingsSceneTag(text: tag)
                         }
+                        if Preview.self != EmptyView.self {
+                            Spacer(minLength: 4)
+                            if isCollapsed {
+                                Text(liveBadge)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(isOn.wrappedValue ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
+                            }
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    if isCollapsed {
+                                        collapsedIDs.remove(id)
+                                    } else {
+                                        collapsedIDs.insert(id)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text(isCollapsed ? "展开图示" : "收起图示")
+                                    Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                }
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(SettingsCanvasPalette.tagFill(scheme)))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                     .padding(.top, 3)
                 }
@@ -1428,7 +1626,7 @@ struct SettingsSkillsTab: View {
                 PolaMinimalSwitch(isOn: isOn)
                     .padding(.top, 2)
             }
-            if Preview.self != EmptyView.self {
+            if Preview.self != EmptyView.self && !isCollapsed {
                 previewView
             }
         }
