@@ -25,6 +25,28 @@ struct ExplodedToken: Identifiable, Equatable {
     let isASCIIWord: Bool
     /// True when the original source had whitespace directly before this token on the same line.
     let precededBySpace: Bool
+    /// Paragraph group index (increments across blank lines or OCR vertical paragraph gaps).
+    let paragraphIndex: Int
+    /// Visual indentation level (0...2) preserved from source leading whitespace or OCR left-margin geometry.
+    let indentLevel: Int
+
+    init(
+        id: Int,
+        text: String,
+        lineIndex: Int,
+        isASCIIWord: Bool,
+        precededBySpace: Bool,
+        paragraphIndex: Int = 0,
+        indentLevel: Int = 0
+    ) {
+        self.id = id
+        self.text = text
+        self.lineIndex = lineIndex
+        self.isASCIIWord = isASCIIWord
+        self.precededBySpace = precededBySpace
+        self.paragraphIndex = paragraphIndex
+        self.indentLevel = indentLevel
+    }
 }
 
 /// Fast offline bilingual tokenizer + smart selected-token joiner for macOS Big-Bang text explosion.
@@ -34,21 +56,65 @@ enum TextTokenizer {
         let lines = normalized.components(separatedBy: "\n")
         var tokens: [ExplodedToken] = []
         var nextID = 0
+        var paragraphIndex = 0
+        var sawBlankAfterContent = false
 
         for (lineIdx, line) in lines.enumerated() {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty else { continue }
+            if trimmed.isEmpty {
+                if !tokens.isEmpty { sawBlankAfterContent = true }
+                continue
+            }
+            if sawBlankAfterContent {
+                paragraphIndex += 1
+                sawBlankAfterContent = false
+            }
+            let indent = leadingIndentLevel(for: line)
             switch granularity {
             case .word:
-                appendWordTokens(from: line, lineIndex: lineIdx, into: &tokens, nextID: &nextID)
+                appendWordTokens(from: line, lineIndex: lineIdx, paragraphIndex: paragraphIndex, indentLevel: indent, into: &tokens, nextID: &nextID)
             case .character:
-                appendCharacterTokens(from: line, lineIndex: lineIdx, into: &tokens, nextID: &nextID)
+                appendCharacterTokens(from: line, lineIndex: lineIdx, paragraphIndex: paragraphIndex, indentLevel: indent, into: &tokens, nextID: &nextID)
             }
         }
         return tokens
     }
 
-    private static func appendWordTokens(from line: String, lineIndex: Int, into out: inout [ExplodedToken], nextID: inout Int) {
+    /// Explodes geometrically grouped OCR lines directly so paragraph gaps and indentation match the source image.
+    static func explode(structuredLines: [ImageOCR.StructuredLine], granularity: TokenGranularity = .word) -> [ExplodedToken] {
+        var tokens: [ExplodedToken] = []
+        var nextID = 0
+        var paragraphIndex = 0
+
+        for line in structuredLines {
+            let trimmed = line.text.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            if line.paragraphBreakBefore && !tokens.isEmpty {
+                paragraphIndex += 1
+            }
+            switch granularity {
+            case .word:
+                appendWordTokens(from: trimmed, lineIndex: line.id, paragraphIndex: paragraphIndex, indentLevel: line.indentLevel, into: &tokens, nextID: &nextID)
+            case .character:
+                appendCharacterTokens(from: trimmed, lineIndex: line.id, paragraphIndex: paragraphIndex, indentLevel: line.indentLevel, into: &tokens, nextID: &nextID)
+            }
+        }
+        return tokens
+    }
+
+    private static func leadingIndentLevel(for line: String) -> Int {
+        var cols = 0
+        for ch in line {
+            if ch == " " { cols += 1 }
+            else if ch == "\t" { cols += 4 }
+            else { break }
+        }
+        if cols >= 4 { return 2 }
+        if cols >= 2 { return 1 }
+        return 0
+    }
+
+    private static func appendWordTokens(from line: String, lineIndex: Int, paragraphIndex: Int, indentLevel: Int, into out: inout [ExplodedToken], nextID: inout Int) {
         let tokenizer = NLTokenizer(unit: .word)
         tokenizer.string = line
 
@@ -71,7 +137,9 @@ enum TextTokenizer {
                 text: s,
                 lineIndex: lineIndex,
                 isASCIIWord: asciiWord,
-                precededBySpace: precededBySpace
+                precededBySpace: precededBySpace,
+                paragraphIndex: paragraphIndex,
+                indentLevel: indentLevel
             ))
             nextID += 1
         }
@@ -105,7 +173,7 @@ enum TextTokenizer {
         }
     }
 
-    private static func appendCharacterTokens(from line: String, lineIndex: Int, into out: inout [ExplodedToken], nextID: inout Int) {
+    private static func appendCharacterTokens(from line: String, lineIndex: Int, paragraphIndex: Int, indentLevel: Int, into out: inout [ExplodedToken], nextID: inout Int) {
         var idx = line.startIndex
         var sawSpace = false
 
@@ -127,7 +195,9 @@ enum TextTokenizer {
                     text: word,
                     lineIndex: lineIndex,
                     isASCIIWord: true,
-                    precededBySpace: sawSpace
+                    precededBySpace: sawSpace,
+                    paragraphIndex: paragraphIndex,
+                    indentLevel: indentLevel
                 ))
                 nextID += 1
                 sawSpace = false
@@ -140,7 +210,9 @@ enum TextTokenizer {
                     text: piece,
                     lineIndex: lineIndex,
                     isASCIIWord: false,
-                    precededBySpace: sawSpace
+                    precededBySpace: sawSpace,
+                    paragraphIndex: paragraphIndex,
+                    indentLevel: indentLevel
                 ))
                 nextID += 1
                 sawSpace = false
@@ -149,7 +221,7 @@ enum TextTokenizer {
         }
     }
 
-    /// Reassembles selected tokens in original order, preserving line breaks and natural spacing
+    /// Reassembles selected tokens in original order, preserving line breaks, paragraph gaps, and natural spacing
     /// (spaces between ASCII words or originally spaced cross-script runs, never unwanted spaces between CJK chars).
     static func joinSelected(_ tokens: [ExplodedToken], selectedIDs: Set<Int>) -> String {
         let picked = tokens.filter { selectedIDs.contains($0.id) }
@@ -160,7 +232,7 @@ enum TextTokenizer {
         for tok in picked {
             if let prev {
                 if tok.lineIndex != prev.lineIndex {
-                    out.append("\n")
+                    out.append(tok.paragraphIndex != prev.paragraphIndex ? "\n\n" : "\n")
                 } else {
                     let adjacent = (tok.id == prev.id + 1)
                     if prev.isASCIIWord && tok.isASCIIWord {

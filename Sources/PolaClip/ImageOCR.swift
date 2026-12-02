@@ -22,6 +22,114 @@ enum ImageOCR {
         let box: CGRect
     }
 
+    /// Geometrically grouped OCR line preserving visual row order, paragraph gaps, and indentation
+    /// for side-by-side Big-Bang text explosion and structured copying.
+    struct StructuredLine: Equatable, Identifiable {
+        let id: Int
+        let text: String
+        /// Original indices into the `blocks` array that compose this visual row.
+        let blockIndices: [Int]
+        /// Union Vision bounding box (bottom-left normalized 0...1).
+        let box: CGRect
+        /// True when a noticeable vertical gap separates this line from the previous line.
+        let paragraphBreakBefore: Bool
+        /// Visual indentation level (0...2) relative to the column's left baseline.
+        let indentLevel: Int
+    }
+
+    /// Clusters Vision `LineBlock`s into reading-order visual rows (merging same-row fragments),
+    /// inferring paragraph breaks from vertical gaps and indentation from left-margin offsets.
+    static func layoutLines(from blocks: [LineBlock], selectedIndices: Set<Int>? = nil) -> [StructuredLine] {
+        let indexed: [(index: Int, block: LineBlock)] = blocks.enumerated().compactMap { idx, blk in
+            if let sel = selectedIndices, !sel.isEmpty, !sel.contains(idx) { return nil }
+            let trimmed = blk.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            return (idx, LineBlock(text: trimmed, box: blk.box))
+        }
+        guard !indexed.isEmpty else { return [] }
+
+        // Sort top-to-bottom (higher Vision maxY first), then left-to-right.
+        let sorted = indexed.sorted { a, b in
+            if abs(a.block.box.midY - b.block.box.midY) > min(a.block.box.height, b.block.box.height) * 0.45 {
+                return a.block.box.midY > b.block.box.midY
+            }
+            return a.block.box.minX < b.block.box.minX
+        }
+
+        // Cluster fragments whose vertical spans overlap on the same visual row.
+        var rowClusters: [[(index: Int, block: LineBlock)]] = []
+        for entry in sorted {
+            if var lastCluster = rowClusters.last {
+                let rowBox = lastCluster.reduce(lastCluster[0].block.box) { $0.union($1.block.box) }
+                let overlap = min(rowBox.maxY, entry.block.box.maxY) - max(rowBox.minY, entry.block.box.minY)
+                let minH = max(0.001, min(rowBox.height, entry.block.box.height))
+                if overlap >= minH * 0.45 {
+                    lastCluster.append(entry)
+                    rowClusters[rowClusters.count - 1] = lastCluster
+                    continue
+                }
+            }
+            rowClusters.append([entry])
+        }
+
+        // Normalize each row left-to-right and compute its union box.
+        struct RawRow {
+            let text: String
+            let blockIndices: [Int]
+            let box: CGRect
+        }
+        let rows: [RawRow] = rowClusters.map { cluster in
+            let ordered = cluster.sorted { $0.block.box.minX < $1.block.box.minX }
+            let text = ordered.map(\.block.text).joined(separator: " ")
+            let indices = ordered.map(\.index)
+            let box = ordered.reduce(ordered[0].block.box) { $0.union($1.block.box) }
+            return RawRow(text: text, blockIndices: indices, box: box)
+        }
+
+        let heights = rows.map { max($0.box.height, 0.004) }.sorted()
+        let medianH = heights[heights.count / 2]
+        let baseLeftX = rows.map(\.box.minX).min() ?? 0
+
+        var result: [StructuredLine] = []
+        result.reserveCapacity(rows.count)
+        for (i, row) in rows.enumerated() {
+            let gap: CGFloat = i > 0 ? max(0, rows[i - 1].box.minY - row.box.maxY) : 0
+            let paragraphBreak = i > 0 && gap >= medianH * 0.80
+            let indentDelta = max(0, row.box.minX - baseLeftX)
+            let indentLevel: Int
+            if indentDelta >= medianH * 2.4 {
+                indentLevel = 2
+            } else if indentDelta >= medianH * 0.85 {
+                indentLevel = 1
+            } else {
+                indentLevel = 0
+            }
+            result.append(StructuredLine(
+                id: i,
+                text: row.text,
+                blockIndices: row.blockIndices,
+                box: row.box,
+                paragraphBreakBefore: paragraphBreak,
+                indentLevel: indentLevel
+            ))
+        }
+        return result
+    }
+
+    /// Joins OCR blocks into clean reading-order text while preserving blank lines for paragraph breaks.
+    static func formatStructuredText(from blocks: [LineBlock], selectedIndices: Set<Int>? = nil) -> String {
+        let lines = layoutLines(from: blocks, selectedIndices: selectedIndices)
+        guard !lines.isEmpty else { return "" }
+        var out = ""
+        for (i, line) in lines.enumerated() {
+            if i > 0 {
+                out.append(line.paragraphBreakBefore ? "\n\n" : "\n")
+            }
+            out.append(line.text)
+        }
+        return out
+    }
+
     /// Recognizes text from an image file on a background queue and invokes
     /// `completion` on the main queue with the joined text (empty if none).
     static func recognize(url: URL, completion: @escaping @Sendable (Result<String, Error>) -> Void) {

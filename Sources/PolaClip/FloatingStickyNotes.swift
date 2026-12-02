@@ -852,13 +852,14 @@ struct FloatingStickyNoteView: View {
         case image, overlay, explode, paragraph
     }
 
+    private var ocrStructuredLines: [ImageOCR.StructuredLine] {
+        let sel = ocrSelectedBlockIndices.isEmpty ? nil : ocrSelectedBlockIndices
+        return ImageOCR.layoutLines(from: ocrBlocks, selectedIndices: sel)
+    }
+
     private var ocrJoinedText: String {
-        if !ocrSelectedBlockIndices.isEmpty {
-            return ocrSelectedBlockIndices.sorted()
-                .compactMap { ocrBlocks.indices.contains($0) ? ocrBlocks[$0].text : nil }
-                .joined(separator: "\n")
-        }
-        return ocrBlocks.map(\.text).joined(separator: "\n")
+        let sel = ocrSelectedBlockIndices.isEmpty ? nil : ocrSelectedBlockIndices
+        return ImageOCR.formatStructuredText(from: ocrBlocks, selectedIndices: sel)
     }
 
     private var activeBodyText: String {
@@ -1542,16 +1543,32 @@ struct FloatingStickyNoteView: View {
     }
 
     private var explodeBody: some View {
-        let tokens = TextTokenizer.explode(activeBodyText, granularity: explodeGranularity)
+        let tokens: [ExplodedToken] = (item.kind == .image && !ocrBlocks.isEmpty)
+            ? TextTokenizer.explode(structuredLines: ocrStructuredLines, granularity: explodeGranularity)
+            : TextTokenizer.explode(activeBodyText, granularity: explodeGranularity)
         let accent = Paper.accent(for: scheme)
-        let groupedLines: [(lineIndex: Int, items: [ExplodedToken])] = {
+        struct ExplodedLineGroup {
+            let lineIndex: Int
+            let paragraphIndex: Int
+            let indentLevel: Int
+            let items: [ExplodedToken]
+        }
+        let groupedLines: [ExplodedLineGroup] = {
             var order: [Int] = []
             var map: [Int: [ExplodedToken]] = [:]
             for t in tokens {
                 if map[t.lineIndex] == nil { order.append(t.lineIndex) }
                 map[t.lineIndex, default: []].append(t)
             }
-            return order.map { ($0, map[$0] ?? []) }
+            return order.compactMap { idx in
+                guard let items = map[idx], let first = items.first else { return nil }
+                return ExplodedLineGroup(
+                    lineIndex: idx,
+                    paragraphIndex: first.paragraphIndex,
+                    indentLevel: first.indentLevel,
+                    items: items
+                )
+            }
         }()
         let selectedCount = tokens.reduce(0) { $0 + (selectedTokenIDs.contains($1.id) ? 1 : 0) }
 
@@ -1643,42 +1660,72 @@ struct FloatingStickyNoteView: View {
 
             Divider().opacity(isSecret ? 0.14 : 0.08)
 
-            // Paint-swipeable Big-Bang token canvas
+            // Paint-swipeable Big-Bang token canvas (preserving paragraph gaps, indentation & explicit line breaks)
             ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 7) {
-                    ForEach(groupedLines, id: \.lineIndex) { group in
-                        StickyTokenFlowLayout(spacing: 5, lineSpacing: 5) {
-                            ForEach(group.items) { tok in
-                                let isSelected = selectedTokenIDs.contains(tok.id)
-                                Text(tok.text)
-                                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium, design: tok.isASCIIWord ? .rounded : .default))
-                                    .foregroundStyle(isSelected ? Paper.accentForeground(for: scheme) : cardInk)
-                                    .padding(.horizontal, tok.text.count == 1 && !tok.isASCIIWord ? 6.5 : 8)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(
-                                                isSelected
-                                                    ? accent
-                                                    : (isSecret ? Color.white.opacity(0.08) : Color.primary.opacity(scheme == .dark ? 0.10 : 0.055))
-                                            )
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .strokeBorder(
-                                                isSelected ? Color.white.opacity(0.25) : Color.primary.opacity(0.06),
-                                                lineWidth: 0.7
-                                            )
-                                    )
-                                    .background(
-                                        GeometryReader { geo in
-                                            Color.clear.preference(
-                                                key: ExplodedTokenFrameKey.self,
-                                                value: [tok.id: geo.frame(in: .named("explodeCanvas"))]
-                                            )
-                                        }
-                                    )
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(groupedLines.enumerated()), id: \.element.lineIndex) { pos, group in
+                        let isNewParagraph = pos > 0 && group.paragraphIndex != groupedLines[pos - 1].paragraphIndex
+                        let hasSelectedInLine = group.items.contains { selectedTokenIDs.contains($0.id) }
+                        let isLastLine = pos == groupedLines.count - 1
+
+                        VStack(alignment: .leading, spacing: 0) {
+                            if isNewParagraph {
+                                Rectangle()
+                                    .fill(Color.primary.opacity(isSecret ? 0.12 : 0.07))
+                                    .frame(height: 0.75)
+                                    .padding(.top, 5)
+                                    .padding(.bottom, 10)
                             }
+                            HStack(alignment: .top, spacing: 6) {
+                                if groupedLines.count > 1 {
+                                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                        .fill(hasSelectedInLine ? accent.opacity(0.85) : Color.primary.opacity(isSecret ? 0.16 : 0.10))
+                                        .frame(width: 2)
+                                        .padding(.vertical, 3)
+                                }
+                                StickyTokenFlowLayout(spacing: 5, lineSpacing: 4) {
+                                    ForEach(group.items) { tok in
+                                        let isSelected = selectedTokenIDs.contains(tok.id)
+                                        Text(tok.text)
+                                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium, design: tok.isASCIIWord ? .rounded : .default))
+                                            .foregroundStyle(isSelected ? Paper.accentForeground(for: scheme) : cardInk)
+                                            .padding(.horizontal, tok.text.count == 1 && !tok.isASCIIWord ? 6.5 : 8)
+                                            .padding(.vertical, 4)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                    .fill(
+                                                        isSelected
+                                                            ? accent
+                                                            : (isSecret ? Color.white.opacity(0.08) : Color.primary.opacity(scheme == .dark ? 0.10 : 0.055))
+                                                    )
+                                            )
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                    .strokeBorder(
+                                                        isSelected ? Color.white.opacity(0.25) : Color.primary.opacity(0.06),
+                                                        lineWidth: 0.7
+                                                    )
+                                            )
+                                            .background(
+                                                GeometryReader { geo in
+                                                    Color.clear.preference(
+                                                        key: ExplodedTokenFrameKey.self,
+                                                        value: [tok.id: geo.frame(in: .named("explodeCanvas"))]
+                                                    )
+                                                }
+                                            )
+                                    }
+                                    if groupedLines.count > 1 && !isLastLine {
+                                        Text("↵")
+                                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(cardSecondary.opacity(0.45))
+                                            .padding(.horizontal, 2)
+                                            .padding(.vertical, 5)
+                                            .allowsHitTesting(false)
+                                    }
+                                }
+                            }
+                            .padding(.leading, CGFloat(group.indentLevel) * 14)
                         }
                     }
                 }
@@ -2150,14 +2197,14 @@ enum StickyTextMode: Equatable {
     case explode
 }
 
-private struct ExplodedTokenFrameKey: PreferenceKey {
+struct ExplodedTokenFrameKey: PreferenceKey {
     static var defaultValue: [Int: CGRect] = [:]
     static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
         value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
-private struct StickyTokenFlowLayout: Layout {
+struct StickyTokenFlowLayout: Layout {
     var spacing: CGFloat = 5
     var lineSpacing: CGFloat = 5
 

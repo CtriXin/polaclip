@@ -1493,13 +1493,12 @@ struct QuickAnnotatorView: View {
                 .help(model.isTextStyleContext ? "展开/收起文字颜色、字号与底色设置" : "展开/收起颜色与线宽设置")
             }
 
-            // Subtle, unobtrusive darkroom memo tip bottom-aligned with the toolbar controls (non-blocking: empty area remains draggable)
+            // Subtle, unobtrusive darkroom memo tip (vertically centered; empty area remains draggable)
             Text(toolbarMemoTip)
                 .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(model.isShiftPressed ? Paper.vermilion.opacity(0.95) : Color.white.opacity(0.42))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(height: 28, alignment: .bottom)
                 .allowsHitTesting(false)
 
             Spacer(minLength: 12)

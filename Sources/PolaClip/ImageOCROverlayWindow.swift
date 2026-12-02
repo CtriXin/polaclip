@@ -118,7 +118,7 @@ final class ImageOCROverlayWindow: NSObject, NSWindowDelegate {
         })
         let panel = self.panel ?? makePanel()
         panel.contentViewController = host
-        panel.setContentSize(NSSize(width: 780, height: 650))
+        panel.setContentSize(NSSize(width: 1040, height: 660))
         panel.center()
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -147,12 +147,12 @@ final class ImageOCROverlayWindow: NSObject, NSWindowDelegate {
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 780, height: 650),
+            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 660),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
-        panel.title = "框选文字"
+        panel.title = "框选文字 · 实时炸词"
         panel.isReleasedWhenClosed = false
         panel.level = .floating
         panel.hidesOnDeactivate = false
@@ -196,6 +196,7 @@ extension ImageOCR {
 }
 
 private struct ImageOCROverlayView: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var model: ImageOCROverlayModel
     @ObservedObject private var speaker = SystemSpeechSpeaker.shared
     let url: URL
@@ -205,28 +206,57 @@ private struct ImageOCROverlayView: View {
     @State private var marquee: CGRect?
     @State private var image: NSImage?
 
+    // Live side-by-side Big-Bang state (appears simultaneously as OCR completes)
+    @State private var granularity: TokenGranularity = .word
+    @State private var selectedTokenIDs: Set<Int> = []
+    @State private var tokenFrames: [Int: CGRect] = [:]
+    @State private var dragSelecting: Bool? = nil
+    @State private var copiedBadge = false
+    @State private var hoveredLineID: Int? = nil
+    @State private var hoveredBlockIndices: Set<Int> = []
+
+    private var activeStructuredLines: [ImageOCR.StructuredLine] {
+        ImageOCR.layoutLines(from: model.blocks, selectedIndices: selected.isEmpty ? nil : selected)
+    }
+
+    private var activeExplodedTokens: [ExplodedToken] {
+        TextTokenizer.explode(structuredLines: activeStructuredLines, granularity: granularity)
+    }
+
     private var headerHint: String {
         if model.isLoading {
-            return "正在离线识别图上文字…"
+            return "正在离线识别图上文字，右侧将同步展开分词…"
+        }
+        if model.blocks.isEmpty {
+            return model.errorMessage ?? "未在图片中识别到文字"
         }
         if selected.isEmpty {
-            return "点击单段文字或拖拽框选多段 · 支持直接复制与分词炸词"
+            return "左侧点选或拖框筛选区域 · 右侧已按原图换行实时炸开"
         }
-        return "已选 \(selected.count) 段 · 可直接复制或分词炸开"
+        return "左侧已框选 \(selected.count) 处 · 右侧同步聚焦对应段落"
+    }
+
+    private func copyText(_ text: String, title: String, subtitle: String? = nil) {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let pb = AppIdentity.pasteboard
+        pb.clearContents()
+        pb.setString(cleaned, forType: .string)
+        ClipboardWatcher.ownChangeCount = pb.changeCount
+        SoundEngine.shared.playCopyText()
+        toast?("doc.on.doc", title, subtitle)
     }
 
     private func copySelection() {
-        guard !selectedText.isEmpty else { return }
-        let pb = AppIdentity.pasteboard
-        pb.clearContents()
-        pb.setString(selectedText, forType: .string)
-        ClipboardWatcher.ownChangeCount = pb.changeCount
-        SoundEngine.shared.playCopyText()
-        toast?("doc.on.doc", "已复制选区", "\(selected.count) 段")
+        let text = selectedText
+        guard !text.isEmpty else { return }
+        copyText(text, title: "已复制选区", subtitle: "\(selected.count) 处")
     }
 
-    private func explodeSelection() {
-        let source = selectedText.isEmpty ? model.blocks.map(\.text).joined(separator: "\n") : selectedText
+    private func pinToStickyNote() {
+        let tokens = activeExplodedTokens
+        let picked = TextTokenizer.joinSelected(tokens, selectedIDs: selectedTokenIDs)
+        let source = picked.isEmpty ? activeStructuredText : picked
         guard !source.isEmpty else { return }
         let item = ClipItem(
             kind: .text,
@@ -241,190 +271,492 @@ private struct ImageOCROverlayView: View {
         onClose()
     }
 
+    private func hitToken(at point: CGPoint) -> Int? {
+        for (id, rect) in tokenFrames {
+            if rect.insetBy(dx: -2, dy: -2).contains(point) {
+                return id
+            }
+        }
+        return nil
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            // Clean single top header bar
             HStack(spacing: 8) {
-                Image(systemName: "text.viewfinder").foregroundStyle(Paper.accent)
+                Image(systemName: "text.viewfinder")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Paper.accent)
                 Text(headerHint)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer()
-                Button("全选") { selected = Set(model.blocks.indices) }
+                if !model.blocks.isEmpty {
+                    Button("全选图区") {
+                        selected = Set(model.blocks.indices)
+                    }
                     .buttonStyle(.bordered)
-                Button("清空") { selected.removeAll() }
-                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    if !selected.isEmpty {
+                        Button("重置选区") {
+                            selected.removeAll()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
 
             Divider()
 
-            GeometryReader { proxy in
-                let container = CGRect(origin: .zero, size: proxy.size)
-                let imageSize = image?.size ?? CGSize(width: 1, height: 1)
-                let imageRect = ImageOCR.aspectFitImageRect(imageSize: imageSize, in: container)
-                ZStack {
-                    Color.black.opacity(0.88)
-                    if let image {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if model.errorMessage == nil {
-                        ProgressView("正在识别…")
-                    }
+            // Side-by-side live workspace: Left = Interactive OCR Image, Right = Simultaneous Layout-Aligned Big-Bang
+            HStack(spacing: 0) {
+                leftImagePane
+                    .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
 
-                    // Google-Lens style translucent selectable text overlays (hit-tested cleanly via unified canvas gesture)
-                    ForEach(Array(model.blocks.enumerated()), id: \.offset) { index, block in
-                        let rect = ImageOCR.topLeftRect(for: block.box, imageRect: imageRect)
-                        let isSelected = selected.contains(index)
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(isSelected ? Paper.vermilion.opacity(0.28) : Color.white.opacity(0.14))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .stroke(
-                                        isSelected ? Paper.vermilion : Color.white.opacity(0.62),
-                                        lineWidth: isSelected ? 2 : 0.9
-                                    )
-                            )
-                            .frame(width: max(8, rect.width), height: max(8, rect.height))
-                            .position(x: rect.midX, y: rect.midY)
-                            .allowsHitTesting(false)
-                    }
+                Divider()
 
-                    if let marquee {
-                        Rectangle()
-                            .fill(Paper.vermilion.opacity(0.14))
-                            .overlay(Rectangle().stroke(Paper.vermilion, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
-                            .frame(width: marquee.width, height: marquee.height)
-                            .position(x: marquee.midX, y: marquee.midY)
-                            .allowsHitTesting(false)
-                    }
+                rightBigBangPane
+                    .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(minWidth: 780, minHeight: 520)
+        .background(.regularMaterial)
+        .onChange(of: selected) { _, _ in
+            selectedTokenIDs.removeAll()
+            tokenFrames.removeAll()
+        }
+    }
 
-                    // Floating quick action pill (Google Lens style) whenever 1+ segments are selected
-                    if !selected.isEmpty {
-                        VStack {
-                            HStack(spacing: 6) {
-                                Button { copySelection() } label: {
-                                    Label("复制 (\(selected.count))", systemImage: "doc.on.doc")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(Color.white)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Capsule().fill(Paper.vermilion))
-                                }
-                                .buttonStyle(.plain)
+    private var leftImagePane: some View {
+        GeometryReader { proxy in
+            let container = CGRect(origin: .zero, size: proxy.size)
+            let imageSize = image?.size ?? CGSize(width: 1, height: 1)
+            let imageRect = ImageOCR.aspectFitImageRect(imageSize: imageSize, in: container)
+            ZStack {
+                Color(red: 0.08, green: 0.08, blue: 0.09)
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if model.errorMessage == nil {
+                    ProgressView("正在加载图片…")
+                        .tint(.white)
+                        .foregroundStyle(.white.opacity(0.8))
+                }
 
-                                Button { explodeSelection() } label: {
-                                    Label("分词炸词", systemImage: "sparkles")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.14))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Capsule().fill(Color.black.opacity(0.06)))
-                                }
-                                .buttonStyle(.plain)
+                // Translucent selectable OCR boxes with bidirectional hover sync from the right Big-Bang pane
+                ForEach(Array(model.blocks.enumerated()), id: \.offset) { index, block in
+                    let rect = ImageOCR.topLeftRect(for: block.box, imageRect: imageRect)
+                    let isSelected = selected.contains(index)
+                    let isHoveredFromRight = hoveredBlockIndices.contains(index)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(
+                            isHoveredFromRight
+                                ? Color(red: 0.25, green: 0.62, blue: 0.98).opacity(0.28)
+                                : (isSelected ? Paper.vermilion.opacity(0.26) : Color.white.opacity(0.11))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .stroke(
+                                    isHoveredFromRight
+                                        ? Color(red: 0.35, green: 0.72, blue: 1.0)
+                                        : (isSelected ? Paper.vermilion : Color.white.opacity(0.48)),
+                                    lineWidth: (isSelected || isHoveredFromRight) ? 1.8 : 0.85
+                                )
+                        )
+                        .frame(width: max(8, rect.width), height: max(8, rect.height))
+                        .position(x: rect.midX, y: rect.midY)
+                        .allowsHitTesting(false)
+                }
 
-                                Button { selected.removeAll() } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(Color(red: 0.40, green: 0.40, blue: 0.44))
-                                        .frame(width: 22, height: 22)
-                                        .background(Circle().fill(Color.black.opacity(0.06)))
-                                }
-                                .buttonStyle(.plain)
+                if let marquee {
+                    Rectangle()
+                        .fill(Paper.vermilion.opacity(0.14))
+                        .overlay(Rectangle().stroke(Paper.vermilion, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
+                        .frame(width: marquee.width, height: marquee.height)
+                        .position(x: marquee.midX, y: marquee.midY)
+                        .allowsHitTesting(false)
+                }
+
+                // Minimal floating copy pill ONLY when specific boxes are selected on the image
+                if !selected.isEmpty {
+                    VStack {
+                        HStack(spacing: 6) {
+                            Button { copySelection() } label: {
+                                Label("复制框选 (\(selected.count))", systemImage: "doc.on.doc")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(Color.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Capsule().fill(Paper.vermilion))
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule()
-                                    .fill(Color.white.opacity(0.96))
-                                    .shadow(color: .black.opacity(0.28), radius: 12, y: 4)
-                            )
-                            .padding(.top, 12)
-                            Spacer()
-                        }
-                    }
+                            .buttonStyle(.plain)
 
-                    if let errorMessage = model.errorMessage {
-                        Text(errorMessage).foregroundStyle(.white.opacity(0.85))
+                            Button { selected.removeAll() } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(Color(red: 0.38, green: 0.38, blue: 0.42))
+                                    .frame(width: 22, height: 22)
+                                    .background(Circle().fill(Color.black.opacity(0.07)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("取消框选，右侧恢复显示全部识别结果")
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(Color.white.opacity(0.95))
+                                .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+                        )
+                        .padding(.top, 12)
+                        Spacer()
                     }
                 }
-                .contentShape(Rectangle())
-                .coordinateSpace(name: "ocr-image")
-                .gesture(
-                    DragGesture(minimumDistance: 0, coordinateSpace: .named("ocr-image"))
-                        .onChanged { value in
-                            let travel = hypot(value.translation.width, value.translation.height)
-                            if travel >= 5 {
-                                marquee = CGRect(
-                                    x: min(value.startLocation.x, value.location.x),
-                                    y: min(value.startLocation.y, value.location.y),
-                                    width: abs(value.location.x - value.startLocation.x),
-                                    height: abs(value.location.y - value.startLocation.y)
-                                )
-                            }
+
+                if let errorMessage = model.errorMessage {
+                    Text(errorMessage)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+            }
+            .contentShape(Rectangle())
+            .coordinateSpace(name: "ocr-image")
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("ocr-image"))
+                    .onChanged { value in
+                        let travel = hypot(value.translation.width, value.translation.height)
+                        if travel >= 5 {
+                            marquee = CGRect(
+                                x: min(value.startLocation.x, value.location.x),
+                                y: min(value.startLocation.y, value.location.y),
+                                width: abs(value.location.x - value.startLocation.x),
+                                height: abs(value.location.y - value.startLocation.y)
+                            )
                         }
-                        .onEnded { value in
-                            let travel = hypot(value.translation.width, value.translation.height)
-                            if travel < 5 {
-                                marquee = nil
-                                if let hitIdx = ImageOCR.hitBlockIndex(at: value.location, blocks: model.blocks, imageRect: imageRect) {
-                                    if selected.contains(hitIdx) {
-                                        selected.remove(hitIdx)
-                                    } else {
-                                        selected.insert(hitIdx)
+                    }
+                    .onEnded { value in
+                        let travel = hypot(value.translation.width, value.translation.height)
+                        if travel < 5 {
+                            marquee = nil
+                            if let hitIdx = ImageOCR.hitBlockIndex(at: value.location, blocks: model.blocks, imageRect: imageRect) {
+                                if selected.contains(hitIdx) {
+                                    selected.remove(hitIdx)
+                                } else {
+                                    selected.insert(hitIdx)
+                                }
+                            }
+                        } else if let marquee {
+                            let hit = model.blocks.indices.filter {
+                                ImageOCR.topLeftRect(for: model.blocks[$0].box, imageRect: imageRect).intersects(marquee)
+                            }
+                            selected.formUnion(hit)
+                            self.marquee = nil
+                        }
+                    }
+            )
+            .onAppear {
+                image = NSImage(contentsOf: url)
+            }
+        }
+    }
+
+    private var rightBigBangPane: some View {
+        let lines = activeStructuredLines
+        let tokens = activeExplodedTokens
+        let tokensByLine: [Int: [ExplodedToken]] = Dictionary(grouping: tokens, by: \.lineIndex)
+        let selectedCount = tokens.reduce(0) { $0 + (selectedTokenIDs.contains($1.id) ? 1 : 0) }
+        let accent = Paper.accent(for: scheme)
+        let copyPayload = selectedCount > 0
+            ? TextTokenizer.joinSelected(tokens, selectedIDs: selectedTokenIDs)
+            : activeStructuredText
+        let speakMeta = PolaCastQuickAction.compactButtonLabel(isSpeaking: speaker.isSpeaking)
+
+        return VStack(spacing: 0) {
+            // Compact Big-Bang toolbar
+            HStack(spacing: 6) {
+                HStack(spacing: 1) {
+                    granularityPill("词", active: granularity == .word) {
+                        granularity = .word
+                        selectedTokenIDs.removeAll()
+                        tokenFrames.removeAll()
+                    }
+                    granularityPill("字", active: granularity == .character) {
+                        granularity = .character
+                        selectedTokenIDs.removeAll()
+                        tokenFrames.removeAll()
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                .help("「词」：智能中英文分词；「字」：中文逐字、英文整词")
+
+                if !tokens.isEmpty {
+                    Button {
+                        selectedTokenIDs = Set(tokens.map(\.id))
+                    } label: {
+                        Text("全选")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3.5)
+                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    }
+                    .buttonStyle(.plain)
+
+                    if selectedCount > 0 {
+                        Button {
+                            selectedTokenIDs.removeAll()
+                        } label: {
+                            Text("清空")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    guard !copyPayload.isEmpty else { return }
+                    copyText(
+                        copyPayload,
+                        title: selectedCount > 0 ? "已复制已选词块" : (selected.isEmpty ? "已复制全部识别文字" : "已复制框选文字"),
+                        subtitle: selectedCount > 0 ? "\(selectedCount) 词" : "\(lines.count) 行"
+                    )
+                    copiedBadge = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedBadge = false }
+                } label: {
+                    Label(
+                        copiedBadge ? "已复制" : (selectedCount > 0 ? "复制已选 (\(selectedCount))" : (selected.isEmpty ? "复制全文" : "复制选区")),
+                        systemImage: copiedBadge ? "checkmark" : "doc.on.doc"
+                    )
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(copiedBadge ? Color.green : accent))
+                }
+                .buttonStyle(.plain)
+                .disabled(copyPayload.isEmpty && !copiedBadge)
+
+                Button {
+                    if speaker.isSpeaking {
+                        PolaCastQuickAction.speak("", toast: toast)
+                    } else {
+                        PolaCastQuickAction.speak(copyPayload, toast: toast)
+                    }
+                } label: {
+                    Image(systemName: speakMeta.symbol)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(speaker.isSpeaking ? accent : .secondary)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                }
+                .buttonStyle(.plain)
+                .disabled(copyPayload.isEmpty && !speaker.isSpeaking)
+                .help(speakMeta.title)
+
+                Button {
+                    pinToStickyNote()
+                } label: {
+                    Image(systemName: "pin")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                }
+                .buttonStyle(.plain)
+                .disabled(copyPayload.isEmpty)
+                .help("贴到桌面作为悬浮便利贴")
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+
+            Divider().opacity(0.6)
+
+            // Live layout-aligned Big-Bang canvas
+            if model.isLoading {
+                VStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text("正在离线识别并同步分词…")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if lines.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.tertiary)
+                    Text(model.errorMessage ?? "未在图片中识别到文字")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(lines.enumerated()), id: \.element.id) { pos, line in
+                            let lineTokens = tokensByLine[line.id] ?? []
+                            let hasSelectedInLine = lineTokens.contains { selectedTokenIDs.contains($0.id) }
+                            let isHovered = hoveredLineID == line.id
+                            let isLastLine = pos == lines.count - 1
+
+                            VStack(alignment: .leading, spacing: 0) {
+                                if line.paragraphBreakBefore {
+                                    Rectangle()
+                                        .fill(Color.primary.opacity(scheme == .dark ? 0.12 : 0.08))
+                                        .frame(height: 0.75)
+                                        .padding(.top, 5)
+                                        .padding(.bottom, 11)
+                                }
+
+                                HStack(alignment: .top, spacing: 7) {
+                                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                        .fill(
+                                            isHovered
+                                                ? Color(red: 0.25, green: 0.62, blue: 0.98)
+                                                : (hasSelectedInLine ? accent.opacity(0.85) : Color.primary.opacity(scheme == .dark ? 0.18 : 0.12))
+                                        )
+                                        .frame(width: 2.5)
+                                        .padding(.vertical, 3)
+
+                                    StickyTokenFlowLayout(spacing: 5, lineSpacing: 4) {
+                                        ForEach(lineTokens) { tok in
+                                            let isSelected = selectedTokenIDs.contains(tok.id)
+                                            Text(tok.text)
+                                                .font(.system(size: 13, weight: isSelected ? .semibold : .medium, design: tok.isASCIIWord ? .rounded : .default))
+                                                .foregroundStyle(isSelected ? Paper.accentForeground(for: scheme) : Color.primary)
+                                                .padding(.horizontal, tok.text.count == 1 && !tok.isASCIIWord ? 6.5 : 8.5)
+                                                .padding(.vertical, 4.5)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                        .fill(
+                                                            isSelected
+                                                                ? accent
+                                                                : Color.primary.opacity(scheme == .dark ? 0.11 : 0.06)
+                                                        )
+                                                )
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                        .strokeBorder(
+                                                            isSelected ? Color.white.opacity(0.25) : Color.primary.opacity(0.07),
+                                                            lineWidth: 0.7
+                                                        )
+                                                )
+                                                .background(
+                                                    GeometryReader { geo in
+                                                        Color.clear.preference(
+                                                            key: ExplodedTokenFrameKey.self,
+                                                            value: [tok.id: geo.frame(in: .named("ocrExplodeCanvas"))]
+                                                        )
+                                                    }
+                                                )
+                                        }
+                                        if lines.count > 1 && !isLastLine {
+                                            Text("↵")
+                                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                                .foregroundStyle(.tertiary)
+                                                .padding(.horizontal, 2)
+                                                .padding(.vertical, 5.5)
+                                                .allowsHitTesting(false)
+                                        }
                                     }
                                 }
-                            } else if let marquee {
-                                let hit = model.blocks.indices.filter {
-                                    ImageOCR.topLeftRect(for: model.blocks[$0].box, imageRect: imageRect).intersects(marquee)
+                                .padding(.leading, CGFloat(line.indentLevel) * 16)
+                                .padding(.vertical, 1.5)
+                                .onHover { inside in
+                                    if inside {
+                                        hoveredLineID = line.id
+                                        hoveredBlockIndices = Set(line.blockIndices)
+                                    } else if hoveredLineID == line.id {
+                                        hoveredLineID = nil
+                                        hoveredBlockIndices = []
+                                    }
                                 }
-                                selected.formUnion(hit)
-                                self.marquee = nil
                             }
                         }
-                )
-                .onAppear {
-                    image = NSImage(contentsOf: url)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .coordinateSpace(name: "ocrExplodeCanvas")
+                    .onPreferenceChange(ExplodedTokenFrameKey.self) { frames in
+                        tokenFrames = frames
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 0, coordinateSpace: .named("ocrExplodeCanvas"))
+                            .onChanged { value in
+                                guard let hitID = hitToken(at: value.location) else { return }
+                                if dragSelecting == nil {
+                                    dragSelecting = !selectedTokenIDs.contains(hitID)
+                                }
+                                if let mode = dragSelecting {
+                                    if mode {
+                                        selectedTokenIDs.insert(hitID)
+                                    } else {
+                                        selectedTokenIDs.remove(hitID)
+                                    }
+                                }
+                            }
+                            .onEnded { _ in
+                                dragSelecting = nil
+                            }
+                    )
                 }
+
+                // Whisper-quiet footer hint
+                HStack(spacing: 8) {
+                    Text(selected.isEmpty ? "共 \(lines.count) 行 · 涂抹或点击选词" : "已框选 \(lines.count) 行 · 涂抹或点击选词")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                    Text("↵ 对应原图换行 · 悬停行高亮原图位置")
+                        .font(.system(size: 10.5, weight: .regular))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(Color.primary.opacity(scheme == .dark ? 0.04 : 0.025))
             }
-            .padding(12)
-
-            Divider()
-
-            HStack(spacing: 8) {
-                Button("💥 分词炸开") {
-                    explodeSelection()
-                }
-                .buttonStyle(.borderedProminent)
-
-                Button("📋 复制选区") {
-                    copySelection()
-                }
-                .buttonStyle(.bordered)
-
-                Button(PolaCastQuickAction.buttonTitle(isSpeaking: speaker.isSpeaking)) {
-                    PolaCastQuickAction.speak(selectedText, toast: toast)
-                }
-                .buttonStyle(.bordered)
-                .disabled(selectedText.isEmpty && !speaker.isSpeaking)
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 16)
         }
-        .frame(minWidth: 620, minHeight: 520)
-        .background(.regularMaterial)
+        .background(scheme == .dark ? Color(red: 0.11, green: 0.11, blue: 0.125) : Color(red: 0.985, green: 0.982, blue: 0.976))
+    }
+
+    private func granularityPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? Color.primary : Color.secondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule().fill(active ? (scheme == .dark ? Color.white.opacity(0.16) : Color.white) : Color.clear)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var activeStructuredText: String {
+        ImageOCR.formatStructuredText(from: model.blocks, selectedIndices: selected.isEmpty ? nil : selected)
     }
 
     private var selectedText: String {
-        model.blocks.enumerated()
-            .filter { selected.contains($0.offset) }
-            .map(\.element.text)
-            .joined(separator: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !selected.isEmpty else { return "" }
+        return ImageOCR.formatStructuredText(from: model.blocks, selectedIndices: selected)
     }
 }
