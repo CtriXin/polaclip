@@ -131,16 +131,35 @@ enum StarterCardSeeder {
         let ink = NSColor(srgbRed: 0.11, green: 0.11, blue: 0.13, alpha: 1)
         let muted = NSColor(srgbRed: 0.40, green: 0.41, blue: 0.45, alpha: 1)
 
-        // Brand camera emblem (top-left)
+        // Authentic PolaClip clipboard brand emblem (top-left)
         let iconRect = CGRect(x: 56, y: height - 110, width: 52, height: 52)
-        let iconPath = CGPath(roundedRect: iconRect, cornerWidth: 14, cornerHeight: 14, transform: nil)
-        cg.setFillColor(ink.cgColor)
-        cg.addPath(iconPath)
-        cg.fillPath()
+        let iconBg = CGPath(roundedRect: iconRect, cornerWidth: 14, cornerHeight: 14, transform: nil)
         cg.setFillColor(NSColor.white.cgColor)
-        cg.fillEllipse(in: iconRect.insetBy(dx: 12, dy: 12))
+        cg.addPath(iconBg)
+        cg.fillPath()
+        cg.setStrokeColor(NSColor(srgbRed: 0.87, green: 0.87, blue: 0.89, alpha: 1).cgColor)
+        cg.setLineWidth(1.5)
+        cg.addPath(iconBg)
+        cg.strokePath()
+        // Mini clipboard card + 3 text bars + vermilion chin dash
+        let cardBox = iconRect.insetBy(dx: 13, dy: 11)
+        cg.setStrokeColor(ink.cgColor)
+        cg.setLineWidth(2.6)
+        cg.addPath(CGPath(roundedRect: cardBox, cornerWidth: 4, cornerHeight: 4, transform: nil))
+        cg.strokePath()
+        let clipTop = CGRect(x: iconRect.midX - 7, y: cardBox.maxY - 3, width: 14, height: 7)
+        cg.setFillColor(ink.cgColor)
+        cg.addPath(CGPath(roundedRect: clipTop, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil))
+        cg.fillPath()
+        for (idx, w) in [14.0, 16.0, 11.0].enumerated() {
+            let ly = cardBox.maxY - 10 - CGFloat(idx) * 5.2
+            cg.setFillColor(ink.cgColor)
+            cg.addPath(CGPath(roundedRect: CGRect(x: cardBox.minX + 5, y: ly, width: w, height: 2.4), cornerWidth: 1.2, cornerHeight: 1.2, transform: nil))
+            cg.fillPath()
+        }
         cg.setFillColor(vermilion.cgColor)
-        cg.fillEllipse(in: iconRect.insetBy(dx: 17, dy: 17))
+        cg.addPath(CGPath(roundedRect: CGRect(x: iconRect.midX - 5, y: cardBox.minY + 3.2, width: 10, height: 2.8), cornerWidth: 1.4, cornerHeight: 1.4, transform: nil))
+        cg.fillPath()
 
         // Header Title (high-contrast for instant readability & OCR)
         let titleAttr: [NSAttributedString.Key: Any] = [

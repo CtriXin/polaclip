@@ -283,19 +283,10 @@ struct SettingsView: View {
 
     private var sidebarPane: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Brand header
+            // Brand header (authentic PolaClip BrandMark)
             HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                        .fill(Color(red: 0.094, green: 0.094, blue: 0.106))
-                        .frame(width: 24, height: 24)
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 13, height: 13)
-                    Circle()
-                        .fill(Paper.vermilion)
-                        .frame(width: 9, height: 9)
-                }
+                BrandMark()
+                    .frame(width: 22, height: 22)
                 Text("PolaClip")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(SettingsCanvasPalette.ink(scheme))
@@ -1478,19 +1469,19 @@ struct AboutTab: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(spacing: 18) {
-                // Centered brand hero
+                // Centered brand hero (authentic PolaClip BrandMark)
                 VStack(spacing: 10) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(Color(red: 0.094, green: 0.094, blue: 0.106))
-                            .frame(width: 68, height: 68)
-                            .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.18), radius: 14, y: 6)
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 36, height: 36)
-                        Circle()
-                            .fill(Paper.vermilion)
-                            .frame(width: 24, height: 24)
+                            .fill(SettingsCanvasPalette.island(scheme))
+                            .frame(width: 72, height: 72)
+                            .shadow(color: .black.opacity(scheme == .dark ? 0.42 : 0.10), radius: 14, y: 6)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.9)
+                            )
+                        BrandMark()
+                            .frame(width: 44, height: 44)
                     }
                     Text("PolaClip")
                         .font(.system(size: 26, weight: .bold))
