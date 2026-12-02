@@ -12,8 +12,8 @@ import UIKit
 struct QRPairingView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case pairing = "同步与连接"
-        case privacy = "剪贴与隐私"
-        case advanced = "高级与关于"
+        case privacy = "外观与隐私"
+        case advanced = "通用"
         var id: String { rawValue }
         func title(isPaired: Bool) -> String { rawValue }
     }
@@ -47,9 +47,12 @@ struct QRPairingView: View {
     private let guideState = GuideState()
 
     @AppStorage(PolaClipSyncClient.syncSecretsKey, store: PolaClipSharedStore.defaults) private var syncSecrets = false
+    @AppStorage(PolaClipSyncClient.maskSecretsKey, store: PolaClipSharedStore.defaults) private var maskSecrets = true
+    @AppStorage(PhotoPaperStyle.storageKey, store: PolaClipSharedStore.defaults) private var photoPaperStyleRaw = PhotoPaperStyle.default.rawValue
     @AppStorage(PolaClipSyncClient.stripMarkdownKey, store: PolaClipSharedStore.defaults) private var stripMarkdown = true
     @AppStorage(SecretRevealDuration.preferenceKey, store: PolaClipSharedStore.defaults) private var revealSeconds = 3
     @AppStorage(ScreenshotCollector.enabledKey, store: PolaClipSharedStore.defaults) private var autoCollectScreenshots = false
+    @State private var secretPreviewRevealed = false
 
     /// `initialTab` lets the feed's locked-pinboard banner land straight on the Vault tools.
     init(initialTab: Tab = .pairing) {
@@ -87,6 +90,7 @@ struct QRPairingView: View {
                                 manualPairingCard
                             }
                         case .privacy:
+                            photoPaperStyleCard
                             clipboardPrivacyCard
                             cacheHealthCard
                             PinboardPrivacyCard(store: pinboard, access: pinAccess)
@@ -110,7 +114,7 @@ struct QRPairingView: View {
                 .scrollDismissesKeyboard(.interactively)
             }
         }
-        .navigationTitle(sync.isPaired ? "同步与设置" : "配对与设置")
+        .navigationTitle(sync.isPaired ? "通用" : "配对与通用")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             deviceNameDraft = sync.displayDeviceName
@@ -641,20 +645,128 @@ struct QRPairingView: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
     }
 
-    // MARK: - Tab 2: Clipboard & Privacy
+    // MARK: - Tab 2: Appearance, Clipboard & Privacy
+
+    private var photoPaperStyleCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Label("相纸画框风格", systemImage: "photo.artframe")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(PolaTheme.ink)
+                Spacer()
+                Text("图片与文字卡联动")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            PhotoPaperStylePicker(selectionRaw: $photoPaperStyleRaw)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 1))
+    }
+
+    private func togglePreviewStrip(active: Bool, badge: String, detail: String, activeTint: Color = PolaTheme.emerald) -> some View {
+        HStack(spacing: 7) {
+            Text(badge)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(active ? activeTint : .secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background((active ? activeTint : Color.secondary).opacity(0.12), in: Capsule())
+            Text(detail)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 0.6))
+    }
+
+    private var secretShieldLivePreview: some View {
+        let showingPlain = !maskSecrets || secretPreviewRevealed
+        return Button {
+            guard maskSecrets else { return }
+            withAnimation(.easeInOut(duration: 0.14)) { secretPreviewRevealed.toggle() }
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(maskSecrets ? PolaTheme.ochre.opacity(0.18) : Color.primary.opacity(0.06))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: maskSecrets ? "lock.shield.fill" : "lock.open.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(maskSecrets ? PolaTheme.ochre : .secondary)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(showingPlain ? "sk-proj-9a8f2c4e1b7d" : "sk-proj-••••••••••••")
+                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(PolaTheme.ink)
+                            .lineLimit(1)
+                        Text(maskSecrets ? (secretPreviewRevealed ? "临时显影" : "已打码") : "明文直显")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(maskSecrets ? PolaTheme.ochre : .secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background((maskSecrets ? PolaTheme.ochre : Color.secondary).opacity(0.15), in: Capsule())
+                    }
+                    Text(maskSecrets
+                         ? (secretPreviewRevealed ? "再次轻点即可恢复遮挡" : "自动识别密码与密钥并打码；轻点此卡片可试看显影")
+                         : "遮挡已关闭：列表中将直接显示明文密码与密钥")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .background(PolaTheme.paper, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 0.7))
+        }
+        .buttonStyle(.plain)
+    }
 
     private var clipboardPrivacyCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("剪贴板同步与隐私", systemImage: "hand.raised.fill")
+            Label("剪贴板同步与防窥", systemImage: "hand.raised.fill")
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(PolaTheme.ink)
 
-            Toggle(isOn: $sync.outboundSyncEnabled) {
-                Text("将本机复制同步到其他设备")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(PolaTheme.ink)
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(isOn: $maskSecrets) {
+                    Text("密码与密钥自动防窥遮挡")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(PolaTheme.ink)
+                }
+                .tint(PolaTheme.coral)
+                .onChange(of: maskSecrets) { _, isOn in
+                    if !isOn { secretPreviewRevealed = false }
+                }
+                secretShieldLivePreview
             }
-            .tint(PolaTheme.coral)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(isOn: $sync.outboundSyncEnabled) {
+                    Text("将本机复制同步到其他设备")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(PolaTheme.ink)
+                }
+                .tint(PolaTheme.coral)
+                togglePreviewStrip(
+                    active: sync.outboundSyncEnabled,
+                    badge: sync.outboundSyncEnabled ? "双向同步" : "仅接收",
+                    detail: sync.outboundSyncEnabled
+                        ? "开启：本机新发送的文字与图片会自动同步给同组设备"
+                        : "关闭：暂停本机向外发送，仍正常接收电脑发来的卡片"
+                )
+            }
 
             Divider()
 
@@ -663,67 +775,93 @@ struct QRPairingView: View {
                 Picker("机密内容显影时长", selection: $revealSeconds) {
                     ForEach(SecretRevealDuration.allCases) { Text($0.title).tag($0.rawValue) }
                 }.pickerStyle(.segmented)
-                Text("永久仅在本次会话中保留；可随时重新隐藏，离开 App 后自动隐藏。")
+                Text("到时自动恢复遮挡；离开应用后也会立即隐藏。")
                     .font(.caption2).foregroundStyle(.secondary)
             }
 
             Divider()
 
-            Toggle(isOn: $stripMarkdown) {
-                Text("自动清除 Markdown 格式")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(PolaTheme.ink)
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(isOn: $stripMarkdown) {
+                    Text("Markdown 自动去格式")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(PolaTheme.ink)
+                }
+                .tint(PolaTheme.coral)
+                togglePreviewStrip(
+                    active: stripMarkdown,
+                    badge: stripMarkdown ? "纯文本" : "保留符号",
+                    detail: stripMarkdown
+                        ? "示例：### **重点** → 重点（自动去掉星号、井号与反引号）"
+                        : "示例：### **重点** → ### **重点**（原样保留 Markdown 标记）",
+                    activeTint: PolaTheme.cobalt
+                )
             }
-            .tint(PolaTheme.coral)
 
             Divider()
 
-            Toggle(isOn: Binding(
-                get: { autoCollectScreenshots },
-                set: { enabled in
-                    photoPermissionHint = nil
-                    if !enabled {
-                        autoCollectScreenshots = false
-                        return
-                    }
-                    Task {
-                        let granted = await ScreenshotCollector.requestAuthorizationIfNeeded()
-                        await MainActor.run {
-                            if granted {
-                                autoCollectScreenshots = true
-                            } else {
-                                autoCollectScreenshots = false
-                                photoPermissionHint = "未获得相册权限，请在系统设置中允许 PolaClip 读取照片。"
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(isOn: Binding(
+                    get: { autoCollectScreenshots },
+                    set: { enabled in
+                        photoPermissionHint = nil
+                        if !enabled {
+                            autoCollectScreenshots = false
+                            return
+                        }
+                        Task {
+                            let granted = await ScreenshotCollector.requestAuthorizationIfNeeded()
+                            await MainActor.run {
+                                if granted {
+                                    autoCollectScreenshots = true
+                                } else {
+                                    autoCollectScreenshots = false
+                                    photoPermissionHint = "未获得相册权限，请在系统设置中允许 PolaClip 读取照片。"
+                                }
                             }
                         }
                     }
+                )) {
+                    Text("打开应用时自动收取最新截图")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(PolaTheme.ink)
                 }
-            )) {
-                Text("打开 App 时自动收取最新截图")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(PolaTheme.ink)
-            }
-            .tint(PolaTheme.coral)
+                .tint(PolaTheme.coral)
 
-            if let hint = photoPermissionHint {
-                Text(hint)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(PolaTheme.ochre)
+                togglePreviewStrip(
+                    active: autoCollectScreenshots,
+                    badge: autoCollectScreenshots ? "自动收片" : "手动发送",
+                    detail: autoCollectScreenshots
+                        ? "开启：每次回到应用自动把刚截的图装裱成相纸卡片"
+                        : "关闭：不读取相册截图，需要时点底部按钮手动选图"
+                )
+
+                if let hint = photoPermissionHint {
+                    Text(hint)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(PolaTheme.ochre)
+                }
             }
 
             Divider()
 
-            Toggle(isOn: $syncSecrets) {
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(isOn: $syncSecrets) {
                     Text("同步密钥类内容")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(PolaTheme.ink)
-                    Text("开启后密码/Token 将端到端加密发往同组设备，仍不进键盘扩展。")
-                        .font(.caption2)
-                        .foregroundStyle(PolaTheme.ochre)
                 }
+                .tint(PolaTheme.coral)
+
+                togglePreviewStrip(
+                    active: syncSecrets,
+                    badge: syncSecrets ? "加密同步" : "仅留本机",
+                    detail: syncSecrets
+                        ? "开启：密码与密钥会端到端加密发往同组设备，不进快捷键盘"
+                        : "关闭：识别到的密码与密钥默认不发出，仅留在本机",
+                    activeTint: PolaTheme.ochre
+                )
             }
-            .tint(PolaTheme.coral)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)

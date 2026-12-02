@@ -4,10 +4,18 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import java.nio.charset.StandardCharsets;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
@@ -444,5 +452,297 @@ final class Ui {
             col.addView(dot, lp);
         }
         return col;
+    }
+
+    // ------------------------------------------------------------------ 4 Gallery Photo Paper Styles
+
+    static boolean isDarkPaper(String style) {
+        return SyncPrefs.PHOTO_PAPER_DARKROOM_FILM.equals(SyncPrefs.normalizePhotoPaperStyle(style));
+    }
+
+    static String photoPaperTitle(String style) {
+        String s = SyncPrefs.normalizePhotoPaperStyle(style);
+        if (SyncPrefs.PHOTO_PAPER_DARKROOM_FILM.equals(s)) return "暗房胶片黑";
+        if (SyncPrefs.PHOTO_PAPER_VINTAGE_POLAROID.equals(s)) return "复古拍立得";
+        if (SyncPrefs.PHOTO_PAPER_PASTEL_DREAM.equals(s)) return "柔彩相纸";
+        return "徕卡画廊白";
+    }
+
+    static String photoPaperSubtitle(String style) {
+        String s = SyncPrefs.normalizePhotoPaperStyle(style);
+        if (SyncPrefs.PHOTO_PAPER_DARKROOM_FILM.equals(s)) return "哑光炭黑 · 胶片微孔";
+        if (SyncPrefs.PHOTO_PAPER_VINTAGE_POLAROID.equals(s)) return "暖象牙纸 · 经典留白";
+        if (SyncPrefs.PHOTO_PAPER_PASTEL_DREAM.equals(s)) return "轻透淡虹 · 彩边相纸";
+        return "纯白装裱 · 红标竖线";
+    }
+
+    static int paperPrimaryInk(String style) {
+        return isDarkPaper(style) ? Color.parseColor("#F0EDE6") : Color.parseColor("#1C1C1E");
+    }
+
+    static int paperMutedInk(String style) {
+        String s = SyncPrefs.normalizePhotoPaperStyle(style);
+        if (SyncPrefs.PHOTO_PAPER_DARKROOM_FILM.equals(s)) return Color.parseColor("#ADA89E");
+        if (SyncPrefs.PHOTO_PAPER_VINTAGE_POLAROID.equals(s)) return Color.parseColor("#7D7366");
+        return Color.parseColor("#75757D");
+    }
+
+    static int paperSpecInk(String style) {
+        return isDarkPaper(style) ? Color.parseColor("#DEB86B") : withAlpha(Color.parseColor("#1C1C1E"), 214);
+    }
+
+    static int paperDivider(String style) {
+        String s = SyncPrefs.normalizePhotoPaperStyle(style);
+        if (SyncPrefs.PHOTO_PAPER_DARKROOM_FILM.equals(s)) return Color.parseColor("#29FFFFFF");
+        if (SyncPrefs.PHOTO_PAPER_VINTAGE_POLAROID.equals(s)) return Color.parseColor("#52877D6E");
+        if (SyncPrefs.PHOTO_PAPER_PASTEL_DREAM.equals(s)) return Color.parseColor("#336B758F");
+        return Color.parseColor("#1F000000");
+    }
+
+    static int paperSleeveTint(String style) {
+        String s = SyncPrefs.normalizePhotoPaperStyle(style);
+        if (SyncPrefs.PHOTO_PAPER_DARKROOM_FILM.equals(s)) return Color.parseColor("#0DFFFFFF");
+        if (SyncPrefs.PHOTO_PAPER_VINTAGE_POLAROID.equals(s)) return Color.parseColor("#FFF4EFE6");
+        if (SyncPrefs.PHOTO_PAPER_PASTEL_DREAM.equals(s)) return Color.parseColor("#8CFFFFFF");
+        return Color.parseColor("#FFF8F8F7");
+    }
+
+    static int paperBarcodeInk(String style) {
+        String s = SyncPrefs.normalizePhotoPaperStyle(style);
+        if (SyncPrefs.PHOTO_PAPER_DARKROOM_FILM.equals(s)) return Color.parseColor("#94DEB86B");
+        if (SyncPrefs.PHOTO_PAPER_VINTAGE_POLAROID.equals(s)) return Color.parseColor("#57574A3D");
+        if (SyncPrefs.PHOTO_PAPER_PASTEL_DREAM.equals(s)) return Color.parseColor("#473D455C");
+        return Color.parseColor("#42000000");
+    }
+
+    /** Ultra-restrained 35mm darkroom sprocket perforations along the top edge of darkroomFilm cards. */
+    View filmSprocketRow(int count) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        int fill = Color.parseColor("#29FFFFFF");
+        for (int i = 0; i < count; i++) {
+            View hole = new View(ctx);
+            hole.setBackground(round(fill, 1f, 0, 0));
+            row.addView(hole, new LinearLayout.LayoutParams(dp(9f), dp(4.5f)));
+            if (i < count - 1) {
+                row.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
+            }
+        }
+        return row;
+    }
+
+    /** Delicate single-pixel dashed tear hairline for photo-sleeve text cards. */
+    View dashedHairline(final int color) {
+        View line = new View(ctx) {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(color);
+                paint.setStrokeWidth(Math.max(1f, density * 0.8f));
+                paint.setPathEffect(new DashPathEffect(new float[]{density * 3.2f, density * 2.6f}, 0f));
+            }
+            @Override
+            protected void onDraw(Canvas canvas) {
+                float y = getHeight() * 0.5f;
+                canvas.drawLine(0f, y, getWidth(), y, paint);
+            }
+        };
+        line.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        line.setLayoutParams(new LinearLayout.LayoutParams(-1, Math.max(2, dp(1.5f))));
+        return line;
+    }
+
+    /** Minimalist deterministic vector micro-barcode for photo-sleeve text cards. */
+    View microBarcodeView(String seed, final int color, final int barCount, final float heightDp) {
+        final float[] widths = new float[barCount];
+        long h = 1469598103934665603L;
+        byte[] bytes = (seed == null ? "polaclip" : seed).getBytes(StandardCharsets.UTF_8);
+        for (byte b : bytes) {
+            h ^= (b & 0xFFL);
+            h *= 1099511628211L;
+        }
+        float totalDp = 0f;
+        for (int i = 0; i < barCount; i++) {
+            float w;
+            if (i == 0 || i == barCount - 1) {
+                w = 1.6f;
+            } else {
+                h ^= (h >>> 12);
+                h ^= (h << 25);
+                h ^= (h >>> 27);
+                long v = ((h * 2685821657736338717L) >>> 60) & 3L;
+                if (v == 0L) w = 0.8f;
+                else if (v == 1L) w = 1.4f;
+                else if (v == 2L) w = 2.1f;
+                else w = 1.0f;
+            }
+            widths[i] = w;
+            totalDp += w + (i < barCount - 1 ? 1.4f : 0f);
+        }
+        final int wPx = Math.max(dp(24), dp(totalDp));
+        final int hPx = Math.max(dp(8), dp(heightDp));
+        View v = new View(ctx) {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final RectF rect = new RectF();
+            {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(color);
+            }
+            @Override
+            protected void onDraw(Canvas canvas) {
+                float x = 0f;
+                float hFull = getHeight();
+                float gap = 1.4f * density;
+                float rad = 0.4f * density;
+                for (int i = 0; i < widths.length; i++) {
+                    float bw = widths[i] * density;
+                    float bh = (i % 5 == 0) ? hFull : (hFull * 0.82f);
+                    float top = (hFull - bh) * 0.5f;
+                    rect.set(x, top, x + bw, top + bh);
+                    canvas.drawRoundRect(rect, rad, rad, paint);
+                    x += bw + gap;
+                }
+            }
+        };
+        v.setLayoutParams(new LinearLayout.LayoutParams(wPx, hPx));
+        return v;
+    }
+
+    /** Miniature framed gallery photo print for the Settings 4-in-1 visual picker. */
+    View photoPaperMiniPreview(final String styleRaw) {
+        final String style = SyncPrefs.normalizePhotoPaperStyle(styleRaw);
+        final boolean darkPaper = isDarkPaper(style);
+        View v = new View(ctx) {
+            private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final RectF r = new RectF();
+            private final Path cliff = new Path();
+            {
+                stroke.setStyle(Paint.Style.STROKE);
+            }
+            @Override
+            protected void onDraw(Canvas c) {
+                float w = getWidth();
+                float h = getHeight();
+                if (w <= 0 || h <= 0) return;
+
+                // Display mat backdrop
+                fill.setShader(null);
+                fill.setColor(dark ? Color.parseColor("#24252A") : Color.parseColor("#EAEBF0"));
+                r.set(0, 0, w, h);
+                c.drawRoundRect(r, 9 * density, 9 * density, fill);
+
+                // Miniature framed print centered inside mat
+                float pw = Math.min(w - 16 * density, 66 * density);
+                float ph = Math.min(h - 10 * density, 60 * density);
+                float px = (w - pw) * 0.5f;
+                float py = (h - ph) * 0.5f;
+
+                // Soft shadow under print
+                fill.setShader(null);
+                fill.setColor(dark ? Color.parseColor("#55000000") : Color.parseColor("#24000000"));
+                r.set(px + 0.5f * density, py + 1.8f * density, px + pw + 0.5f * density, py + ph + 1.8f * density);
+                c.drawRoundRect(r, 2.5f * density, 2.5f * density, fill);
+
+                // Paper gradient fill
+                if (SyncPrefs.PHOTO_PAPER_DARKROOM_FILM.equals(style)) {
+                    fill.setShader(new LinearGradient(px, py, px, py + ph,
+                            Color.parseColor("#242529"), Color.parseColor("#141518"), Shader.TileMode.CLAMP));
+                } else if (SyncPrefs.PHOTO_PAPER_VINTAGE_POLAROID.equals(style)) {
+                    fill.setShader(new LinearGradient(px, py, px, py + ph,
+                            Color.parseColor("#FBF8F1"), Color.parseColor("#F1EDE4"), Shader.TileMode.CLAMP));
+                } else if (SyncPrefs.PHOTO_PAPER_PASTEL_DREAM.equals(style)) {
+                    fill.setShader(new LinearGradient(px, py, px + pw, py + ph,
+                            new int[]{Color.parseColor("#FCECF2"), Color.parseColor("#FCF7EB"), Color.parseColor("#E6F3FD")},
+                            null, Shader.TileMode.CLAMP));
+                } else {
+                    fill.setShader(null);
+                    fill.setColor(Color.WHITE);
+                }
+                r.set(px, py, px + pw, py + ph);
+                c.drawRoundRect(r, 2.2f * density, 2.2f * density, fill);
+                fill.setShader(null);
+
+                // Top 35mm sprocket holes for darkroomFilm
+                if (darkPaper) {
+                    fill.setColor(Color.parseColor("#33FFFFFF"));
+                    int holes = 8;
+                    float margin = 4 * density;
+                    float span = pw - margin * 2;
+                    float hw = 3.5f * density;
+                    float step = (span - hw) / Math.max(1, holes - 1);
+                    for (int i = 0; i < holes; i++) {
+                        float hx = px + margin + i * step;
+                        r.set(hx, py + 1.8f * density, hx + hw, py + 3.6f * density);
+                        c.drawRoundRect(r, 0.5f * density, 0.5f * density, fill);
+                    }
+                }
+
+                // Miniature scenic seascape aperture
+                float aw = pw - 8 * density;
+                float ah = ph * 0.64f;
+                float ax = px + 4 * density;
+                float ay = py + (darkPaper ? 5.2f : 3.8f) * density;
+                fill.setShader(new LinearGradient(ax, ay, ax, ay + ah,
+                        new int[]{Color.parseColor("#B8CADE"), Color.parseColor("#7399B5"), Color.parseColor("#2B4F69")},
+                        null, Shader.TileMode.CLAMP));
+                c.drawRect(ax, ay, ax + aw, ay + ah, fill);
+                fill.setShader(null);
+
+                // Cliff silhouette + surf line
+                cliff.reset();
+                cliff.moveTo(ax, ay + ah * 0.78f);
+                cliff.lineTo(ax + aw * 0.34f, ay + ah * 0.64f);
+                cliff.lineTo(ax + aw * 0.58f, ay + ah * 0.74f);
+                cliff.lineTo(ax + aw * 0.58f, ay + ah);
+                cliff.lineTo(ax, ay + ah);
+                cliff.close();
+                fill.setColor(Color.parseColor("#A6384757"));
+                c.drawPath(cliff, fill);
+                fill.setColor(Color.parseColor("#8CFFFFFF"));
+                c.drawRect(ax, ay + ah - 6 * density, ax + aw, ay + ah - 4.8f * density, fill);
+
+                // Aperture subtle hairline
+                stroke.setColor(darkPaper ? Color.parseColor("#20FFFFFF") : Color.parseColor("#16000000"));
+                stroke.setStrokeWidth(Math.max(1f, 0.5f * density));
+                c.drawRect(ax, ay, ax + aw, ay + ah, stroke);
+
+                // Miniature chin: title bars | red dot + divider + spec bars
+                float cy = ay + ah + (py + ph - (ay + ah)) * 0.5f;
+                fill.setColor(darkPaper ? Color.parseColor("#D9FFFFFF") : Color.parseColor("#B8000000"));
+                r.set(ax, cy - 2.2f * density, ax + 15 * density, cy - 0.4f * density);
+                c.drawRoundRect(r, 0.5f * density, 0.5f * density, fill);
+                fill.setColor(darkPaper ? Color.parseColor("#59FFFFFF") : Color.parseColor("#47000000"));
+                r.set(ax, cy + 0.8f * density, ax + 10 * density, cy + 2.0f * density);
+                c.drawRoundRect(r, 0.5f * density, 0.5f * density, fill);
+
+                float rightX = ax + aw;
+                // Spec bars on right
+                fill.setColor(darkPaper ? Color.parseColor("#DEB86B") : Color.parseColor("#9E000000"));
+                r.set(rightX - 12 * density, cy - 2.0f * density, rightX, cy - 0.5f * density);
+                c.drawRoundRect(r, 0.5f * density, 0.5f * density, fill);
+                fill.setColor(darkPaper ? Color.parseColor("#4DFFFFFF") : Color.parseColor("#42000000"));
+                r.set(rightX - 12 * density, cy + 0.8f * density, rightX - 3 * density, cy + 2.0f * density);
+                c.drawRoundRect(r, 0.5f * density, 0.5f * density, fill);
+
+                // Vertical divider
+                float divX = rightX - 14.5f * density;
+                fill.setColor(darkPaper ? Color.parseColor("#38FFFFFF") : Color.parseColor("#2E000000"));
+                c.drawRect(divX, cy - 3.2f * density, divX + 0.6f * density, cy + 3.2f * density, fill);
+
+                // Vermilion Leica-style red dot
+                fill.setColor(CORAL);
+                c.drawCircle(divX - 4.2f * density, cy, 2.4f * density, fill);
+
+                // Outer print hairline
+                stroke.setColor(darkPaper ? Color.parseColor("#2EFFFFFF") : Color.parseColor("#1F000000"));
+                stroke.setStrokeWidth(Math.max(1f, 0.6f * density));
+                r.set(px, py, px + pw, py + ph);
+                c.drawRoundRect(r, 2.2f * density, 2.2f * density, stroke);
+            }
+        };
+        v.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(72)));
+        return v;
     }
 }

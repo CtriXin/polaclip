@@ -23,25 +23,24 @@ public final class PolaroidCard extends FrameLayout {
     private final TextView stamp;
 
     public PolaroidCard(Context ctx, boolean dark) {
-        this(ctx, dark, false);
+        this(ctx, dark, false, null);
     }
 
     public PolaroidCard(Context ctx, boolean dark, boolean pinned) {
+        this(ctx, dark, pinned, null);
+    }
+
+    public PolaroidCard(Context ctx, boolean dark, boolean pinned, String paperStyle) {
         super(ctx);
         dp = ctx.getResources().getDisplayMetrics().density;
 
-        GradientDrawable frame = new GradientDrawable();
-        frame.setColor(dark ? Color.parseColor("#242421") : Color.parseColor("#FDFCF8"));
-        frame.setCornerRadius(16 * dp);
-        int stroke = pinned
-                ? Color.parseColor("#59FF5A36")
-                : (dark ? Color.parseColor("#1EF7F4EE") : Color.parseColor("#14191816"));
-        frame.setStroke(Math.max(1, Math.round((pinned ? 1.3f : 1f) * dp)), stroke);
+        GradientDrawable frame = buildFrameDrawable(dark, pinned, paperStyle);
         setBackground(frame);
 
+        boolean darkPaper = SyncPrefs.PHOTO_PAPER_DARKROOM_FILM.equals(paperStyle);
         setElevation(5.5f * dp);
         if (Build.VERSION.SDK_INT >= 28) {
-            int shadow = dark ? Color.parseColor("#66000000") : Color.parseColor("#22191816");
+            int shadow = (dark || darkPaper) ? Color.parseColor("#66000000") : Color.parseColor("#22191816");
             setOutlineAmbientShadowColor(shadow);
             setOutlineSpotShadowColor(shadow);
         }
@@ -61,6 +60,46 @@ public final class PolaroidCard extends FrameLayout {
         stamp.setAlpha(0f);
         stamp.setVisibility(View.GONE);
         addView(stamp, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+    }
+
+    private GradientDrawable buildFrameDrawable(boolean dark, boolean pinned, String paperStyle) {
+        if (paperStyle == null) {
+            GradientDrawable frame = new GradientDrawable();
+            frame.setColor(dark ? Color.parseColor("#242421") : Color.parseColor("#FDFCF8"));
+            frame.setCornerRadius(16 * dp);
+            int stroke = pinned
+                    ? Color.parseColor("#59FF5A36")
+                    : (dark ? Color.parseColor("#1EF7F4EE") : Color.parseColor("#14191816"));
+            frame.setStroke(Math.max(1, Math.round((pinned ? 1.3f : 1f) * dp)), stroke);
+            return frame;
+        }
+        String norm = SyncPrefs.normalizePhotoPaperStyle(paperStyle);
+        GradientDrawable frame;
+        int stroke;
+        float radiusDp = SyncPrefs.PHOTO_PAPER_LEICA_WHITE.equals(norm) ? 10f : 12f;
+        if (SyncPrefs.PHOTO_PAPER_DARKROOM_FILM.equals(norm)) {
+            frame = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{Color.parseColor("#202125"), Color.parseColor("#151618")});
+            stroke = pinned ? Color.parseColor("#73FF5A36") : Color.parseColor("#2EFFFFFF");
+        } else if (SyncPrefs.PHOTO_PAPER_VINTAGE_POLAROID.equals(norm)) {
+            frame = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{Color.parseColor("#FBF8F1"), Color.parseColor("#F1EDE4")});
+            stroke = pinned ? Color.parseColor("#66FF5A36")
+                    : (dark ? Color.parseColor("#38FFFFFF") : Color.parseColor("#1F191816"));
+        } else if (SyncPrefs.PHOTO_PAPER_PASTEL_DREAM.equals(norm)) {
+            frame = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#FCECF2"), Color.parseColor("#FCF7EB"), Color.parseColor("#E6F3FD")});
+            stroke = pinned ? Color.parseColor("#66FF5A36")
+                    : (dark ? Color.parseColor("#38FFFFFF") : Color.parseColor("#1F191816"));
+        } else {
+            frame = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{Color.parseColor("#FFFFFF"), Color.parseColor("#FCFCFB")});
+            stroke = pinned ? Color.parseColor("#66FF5A36")
+                    : (dark ? Color.parseColor("#42000000") : Color.parseColor("#1C191816"));
+        }
+        frame.setCornerRadius(radiusDp * dp);
+        frame.setStroke(Math.max(1, Math.round((pinned ? 1.35f : 0.9f) * dp)), stroke);
+        return frame;
     }
 
     /** Subtle press scale cue. */

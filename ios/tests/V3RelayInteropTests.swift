@@ -190,6 +190,47 @@ final class V3RelayInteropTests {
         phone.receive(catchUp.marshal(), via: .relay, isCatchUp: true)
         s.check(phoneTexts.contains("catch-up 7m ago") && phone.clockSkewNotice == nil,
                 "past catch-up clip (>5 min old) is delivered without tripping clockSkewNotice")
+        // parseStreamID boundary checks
+        s.check(V3SyncEngine.parseStreamID("bootA:42")?.seq == 42 && V3SyncEngine.parseStreamID("bootA:0")?.seq == 0,
+                "parseStreamID accepts non-negative seq")
+        s.check(V3SyncEngine.parseStreamID("bootA:-1") == nil && V3SyncEngine.parseStreamID(":5") == nil
+                && V3SyncEngine.parseStreamID("nocolon") == nil && V3SyncEngine.parseStreamID(nil) == nil,
+                "parseStreamID rejects malformed / negative ids")
+        // Past catch-up older than 24h is silently skipped without triggering clockSkewNotice
+        let tooOldCatchUp = try owner.envelope(kind: "text", raw: Data("catch-up 25h ago".utf8),
+                                               timestamp: Int64(Date().timeIntervalSince1970) - 90_000)
+        phone.receive(tooOldCatchUp.marshal(), via: .relay, isCatchUp: true)
+        s.check(!phoneTexts.contains("catch-up 25h ago") && phone.clockSkewNotice == nil,
+                "past catch-up clip (>24h old) is silently dropped without clockSkewNotice")
+        // Future >5 min (even when isCatchUp == true) triggers clockSkewNotice after 2 failures
+        let future1 = try owner.envelope(kind: "text", raw: Data("future 1".utf8),
+                                         timestamp: Int64(Date().timeIntervalSince1970) + 420)
+        let future2 = try owner.envelope(kind: "text", raw: Data("future 2".utf8),
+                                         timestamp: Int64(Date().timeIntervalSince1970) + 421)
+        phone.receive(future1.marshal(), via: .relay, isCatchUp: true)
+        phone.receive(future2.marshal(), via: .relay, isCatchUp: true)
+        s.check(phone.clockSkewNotice != nil && !phoneTexts.contains("future 1") && !phoneTexts.contains("future 2"),
+                "future >5 min clips are strictly rejected and surface clockSkewNotice")
+        // A fresh live clip from the same sender clears clockSkewNotice
+        let freshRecovery = try owner.envelope(kind: "text", raw: Data("fresh recovery".utf8),
+                                               timestamp: Int64(Date().timeIntervalSince1970))
+        phone.receive(freshRecovery.marshal(), via: .relay, isCatchUp: false)
+        s.check(phoneTexts.contains("fresh recovery") && phone.clockSkewNotice == nil,
+                "fresh live clip clears sender clockSkewNotice")
+        // Past ephemeral / OTP clip (>5 min old, even during catch-up) is strictly rejected
+        let staleOtp1 = try owner.envelope(kind: "otp", raw: Data("112233".utf8),
+                                           timestamp: Int64(Date().timeIntervalSince1970) - 420)
+        let staleOtp2 = try owner.envelope(kind: "otp", raw: Data("445566".utf8),
+                                           timestamp: Int64(Date().timeIntervalSince1970) - 421)
+        phone.receive(staleOtp1.marshal(), via: .relay, isCatchUp: true)
+        phone.receive(staleOtp2.marshal(), via: .relay, isCatchUp: true)
+        s.check(phone.clockSkewNotice != nil && !phoneOTPs.contains(where: { $0.0 == "112233" || $0.0 == "445566" }),
+                "ephemeral OTP >5 min old is strictly rejected even on catch-up")
+        // stop() resets clockSkewNotice cleanly, then restart to continue interop suite
+        phone.stop()
+        s.check(phone.clockSkewNotice == nil, "stop() resets clockSkewNotice")
+        phone.start()
+        try await until("phone reconnected after stop/start") { phone.isConnected }
 
         // 3) CrossDesk LAN fast path: encrypted lan_hint → 250 ms hello → direct E2EE delivery
         if lanIP != nil, !owner.lanURL.isEmpty {

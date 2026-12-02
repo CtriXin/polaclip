@@ -414,9 +414,18 @@ public final class V3Sync {
         t.start();
     }
 
+    private void resetCatchUpAndSkew() {
+        catchUpBoot = null;
+        catchUpSeq = -1L;
+        synchronized (freshnessFailures) { freshnessFailures.clear(); }
+        clockSkewSenderId = null;
+        clockSkewNotice = null;
+    }
+
     public void stop() {
         generation.incrementAndGet();
         closeStream();
+        resetCatchUpAndSkew();
         connected = false;
         state = "未开启";
         relayDevices = new ArrayList<>();
@@ -451,6 +460,7 @@ public final class V3Sync {
             host.persist(null);
             replay = new V3Crypto.ReplayGuard();
             lastStreamId = null;
+            resetCatchUpAndSkew();
             window = null;
             pendingPairSession = null;
             pendingPairLabel = null;
@@ -804,31 +814,40 @@ public final class V3Sync {
 
     // ------------------------------------------------------------------ receive (§4.6)
 
-    private void setCatchUpCursor(String latestId) {
-        if (latestId == null) { catchUpBoot = null; catchUpSeq = -1L; return; }
-        int colon = latestId.indexOf(':');
-        if (colon <= 0 || colon == latestId.length() - 1) { catchUpBoot = null; catchUpSeq = -1L; return; }
+    /** Parses a stream id of the form {@code <boot>:<non-negative-seq>}; returns null if malformed. */
+    static String[] parseStreamId(String id) {
+        if (id == null) return null;
+        int colon = id.indexOf(':');
+        if (colon <= 0 || colon == id.length() - 1) return null;
+        String boot = id.substring(0, colon);
         try {
-            long seq = Long.parseLong(latestId.substring(colon + 1));
-            if (seq >= 0) {
-                catchUpBoot = latestId.substring(0, colon);
-                catchUpSeq = seq;
-                return;
-            }
-        } catch (NumberFormatException ignored) {}
-        catchUpBoot = null;
-        catchUpSeq = -1L;
+            long seq = Long.parseLong(id.substring(colon + 1));
+            if (seq < 0) return null;
+            return new String[]{boot, Long.toString(seq)};
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private void setCatchUpCursor(String latestId) {
+        String[] parsed = parseStreamId(latestId);
+        if (parsed == null) {
+            catchUpBoot = null;
+            catchUpSeq = -1L;
+            return;
+        }
+        catchUpBoot = parsed[0];
+        catchUpSeq = Long.parseLong(parsed[1]);
     }
 
     private boolean consumeCatchUpCheck(String clipId) {
         String boot = catchUpBoot;
         long maxSeq = catchUpSeq;
         if (boot == null || maxSeq < 0 || clipId == null) return false;
-        int colon = clipId.indexOf(':');
-        if (colon <= 0 || colon == clipId.length() - 1) return false;
-        String b = clipId.substring(0, colon);
-        long seq;
-        try { seq = Long.parseLong(clipId.substring(colon + 1)); } catch (NumberFormatException ex) { return false; }
+        String[] parsed = parseStreamId(clipId);
+        if (parsed == null) return false;
+        String b = parsed[0];
+        long seq = Long.parseLong(parsed[1]);
         if (!boot.equals(b)) { catchUpBoot = null; catchUpSeq = -1L; return false; }
         if (seq <= maxSeq) {
             if (seq == maxSeq) { catchUpBoot = null; catchUpSeq = -1L; }
@@ -1343,6 +1362,7 @@ public final class V3Sync {
         synchronized (writeLock) {
             replay = new V3Crypto.ReplayGuard();
             lastStreamId = null;
+            resetCatchUpAndSkew();
             if (!setGroup(g)) log("new group credentials could not be persisted");
         }
         start();
@@ -1736,7 +1756,10 @@ public final class V3Sync {
         Group g;
         synchronized (writeLock) {
             g = group;
-            if (g == null || leavingGroup != null) return;
+            if (g == null || leavingGroup != null) {
+                if (g == null) resetCatchUpAndSkew();
+                return;
+            }
             if (g.isOwner()) {
                 wipe("已解散此组");
                 return;

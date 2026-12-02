@@ -91,9 +91,21 @@ enum PolaClipSecurity {
         return value
     }
 
+    /// Pure HTTP/HTTPS URL (no whitespace, valid host) — aligned with macOS `ClipStore.link(in:)`
+    /// and Android `ClipFormat.isLink`, exempt from secret false positives.
+    static func isLink(_ text: String?) -> Bool {
+        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return false }
+        guard !t.contains(where: \.isWhitespace) else { return false }
+        let lower = t.lowercased()
+        guard (lower.hasPrefix("http://") || lower.hasPrefix("https://")), t.count > 8 else { return false }
+        guard let url = URL(string: t), let host = url.host, !host.isEmpty else { return false }
+        return true
+    }
+
     /// Password / API key / token heuristic (kept in line with Android `SecretDetector`).
     static func looksSecret(_ text: String?) -> Bool {
         guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return false }
+        if isLink(t) { return false }
         if t.contains("-----BEGIN") && t.contains("PRIVATE KEY") { return true }
         let known = [
             #"\bAKIA[0-9A-Z]{16}\b"#, #"\bgh[pousr]_[A-Za-z0-9]{30,}\b"#, #"\bsk-[A-Za-z0-9_-]{16,}"#,

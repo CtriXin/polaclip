@@ -154,6 +154,10 @@ final class V3SyncEngine: ObservableObject {
         generation += 1
         streamTask?.cancel()
         streamTask = nil
+        catchUpCursor = nil
+        freshnessFailures.removeAll()
+        clockSkewSenderID = nil
+        clockSkewNotice = nil
         if state != .idle { state = .idle }
     }
 
@@ -166,6 +170,7 @@ final class V3SyncEngine: ObservableObject {
         networkRestartTask = nil
         if clearCrossNetworkFlag { crossNetworkUnavailable = false }
         streamTask?.cancel()
+        catchUpCursor = nil
         generation += 1
         let gen = generation
         state = .connecting
@@ -185,6 +190,10 @@ final class V3SyncEngine: ObservableObject {
         dedup = V3ContentDedup()
         lastSentSHA = nil
         lastStreamID = nil
+        catchUpCursor = nil
+        freshnessFailures.removeAll()
+        clockSkewSenderID = nil
+        clockSkewNotice = nil
         relayLimits = nil
         controlBackoffUntil = .distantPast
         stopReason = reason
@@ -906,7 +915,13 @@ final class V3SyncEngine: ObservableObject {
     @discardableResult
     func leave() async -> LeaveResult {
         guard !isLeaving else { return .inProgress }
-        guard let original = group else { return .left }
+        guard let original = group else {
+            catchUpCursor = nil
+            freshnessFailures.removeAll()
+            clockSkewSenderID = nil
+            clockSkewNotice = nil
+            return .left
+        }
         isLeaving = true
         defer { isLeaving = false }
         func failed() -> LeaveResult {

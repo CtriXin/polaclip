@@ -356,7 +356,7 @@ struct OnboardingGuideView: View {
             Button {
                 onOpenPairing()
             } label: {
-                Label("打开配对与权限设置", systemImage: "slider.horizontal.3")
+                Label("打开同步与通用", systemImage: "slider.horizontal.3")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(GuidePrimaryButtonStyle())
