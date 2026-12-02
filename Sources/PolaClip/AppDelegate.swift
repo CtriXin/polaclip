@@ -196,6 +196,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch launchGuide {
         case .onboarding:
             AppIdentity.defaults.removeObject(forKey: "updater.pendingWhatsNew")
+            StarterCardSeeder.seedIfFreshInstall(
+                store: .shared,
+                settings: settings,
+                pinboard: .shared,
+                sync: sync
+            )
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.onboarding.show() }
         case .whatsNew:
             AppIdentity.defaults.removeObject(forKey: "updater.pendingWhatsNew")

@@ -958,7 +958,7 @@ struct KindSwitcher: View {
     }
 
     static let options: [(ClipKind?, String, String)] = [
-        (nil, "全部", "square.grid.2x2"),
+        (nil, "全部类型", "square.grid.2x2"),
         (.image, "照片", "photo"),
         (.text, "文字", "text.alignleft"),
         (.link, "链接", "link"),
@@ -968,7 +968,13 @@ struct KindSwitcher: View {
     var body: some View {
         let currentIndex = Self.options.firstIndex { $0.0 == model.kindFilter } ?? 0
         let current = Self.options[currentIndex]
+        let isFiltered = model.kindFilter != nil
         let color = settings.accentTheme.color(for: scheme)
+        let triggerLabel = isFiltered ? current.1 : "类型"
+        let fg: Color = isFiltered ? color : (hovering || isOpen ? Color.primary.opacity(0.86) : Color.secondary)
+        let bgOpacity: Double = isFiltered
+            ? (isOpen ? (scheme == .dark ? 0.20 : 0.14) : (hovering ? (scheme == .dark ? 0.14 : 0.10) : (scheme == .dark ? 0.10 : 0.06)))
+            : (isOpen ? (scheme == .dark ? 0.12 : 0.08) : (hovering ? (scheme == .dark ? 0.08 : 0.05) : 0))
         Button {
             TopBarTooltipController.shared.dismissAll()
             withAnimation(.spring(response: 0.20, dampingFraction: 0.86)) {
@@ -977,19 +983,19 @@ struct KindSwitcher: View {
         } label: {
             HStack(spacing: 3.5) {
                 Image(systemName: current.2)
-                    .font(.system(size: 10.5, weight: .semibold))
-                Text(current.1)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 10.5, weight: isFiltered ? .semibold : .medium))
+                Text(triggerLabel)
+                    .font(.system(size: 11.5, weight: isFiltered ? .semibold : .medium))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .bold))
                     .rotationEffect(.degrees(isOpen ? 180 : 0))
             }
-            .foregroundStyle(color)
-            .padding(.horizontal, 6)
+            .foregroundStyle(fg)
+            .padding(.horizontal, 6.5)
             .padding(.vertical, 3)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(color.opacity(isOpen ? (scheme == .dark ? 0.18 : 0.12) : (hovering ? (scheme == .dark ? 0.10 : 0.07) : 0)))
+                    .fill((isFiltered ? color : Color.primary).opacity(bgOpacity))
             )
             .contentShape(Rectangle())
         }

@@ -154,6 +154,13 @@ final class AppUpdater: ObservableObject {
         }
     }
 
+    var isAvailableOrReady: Bool {
+        switch state {
+        case .available, .readyToInstall: return true
+        default: return false
+        }
+    }
+
     var currentInfo: UpdateInfo? {
         switch state {
         case .available(let i), .downloading(let i, _, _, _), .verifying(let i),
@@ -1398,6 +1405,31 @@ private struct AppUpdateSheetView: View {
                 Label(msg, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.orange)
+            }
+
+            if updater.isAvailableOrReady {
+                let recentCount = ClipStore.shared.items.count
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: recentCount > 0 ? "exclamationmark.circle.fill" : "info.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(recentCount > 0 ? Color.orange : Color.secondary)
+                        .padding(.top, 1)
+                    Text(
+                        recentCount > 0
+                            ? "提示：更新重启会清空本机「最近」临时记录（当前 \(recentCount) 项）；重要内容请先拖入左侧「常用 / 钉板」常驻保留，设置与多设备配对不受影响。"
+                            : "提示：更新重启仅清理临时缓存，「常用」「密钥」等常驻钉板、设置与多设备配对均不受影响。"
+                    )
+                    .font(.system(size: 11))
+                    .foregroundStyle(recentCount > 0 ? Color.primary.opacity(0.86) : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(recentCount > 0 ? Color.orange.opacity(0.10) : Color.primary.opacity(0.045))
+                )
             }
 
             HStack(spacing: 8) {
