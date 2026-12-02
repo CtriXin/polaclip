@@ -20,6 +20,22 @@ struct PlatformUpdateArtifact: Codable, Equatable {
     let minOS: String?
 }
 
+struct ReleaseHighlight: Codable, Equatable, Identifiable {
+    let title: String
+    let caption: String
+    let imageUrl: String
+    let badge: String?
+
+    var id: String { "\(title)|\(imageUrl)" }
+
+    init(title: String, caption: String, imageUrl: String, badge: String? = nil) {
+        self.title = title
+        self.caption = caption
+        self.imageUrl = imageUrl
+        self.badge = badge
+    }
+}
+
 struct ReleaseNoteEntry: Codable, Equatable, Identifiable {
     let version: String
     let build: Int
@@ -27,20 +43,30 @@ struct ReleaseNoteEntry: Codable, Equatable, Identifiable {
     let features: [String]
     let improvements: [String]
     let fixes: [String]
+    let highlights: [ReleaseHighlight]
 
     var id: String { "\(version)-\(build)" }
 
-    init(version: String, build: Int, date: String, features: [String], improvements: [String], fixes: [String]) {
+    init(
+        version: String,
+        build: Int,
+        date: String,
+        features: [String],
+        improvements: [String],
+        fixes: [String],
+        highlights: [ReleaseHighlight] = []
+    ) {
         self.version = version
         self.build = build
         self.date = date
         self.features = features
         self.improvements = improvements
         self.fixes = fixes
+        self.highlights = highlights
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, build, date, features, improvements, fixes, notes
+        case version, build, date, features, improvements, fixes, notes, highlights
     }
 
     init(from decoder: Decoder) throws {
@@ -53,6 +79,7 @@ struct ReleaseNoteEntry: Codable, Equatable, Identifiable {
         features = decodedFeatures.isEmpty ? decodedNotes : decodedFeatures
         improvements = try c.decodeIfPresent([String].self, forKey: .improvements) ?? []
         fixes = try c.decodeIfPresent([String].self, forKey: .fixes) ?? []
+        highlights = try c.decodeIfPresent([ReleaseHighlight].self, forKey: .highlights) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -63,6 +90,9 @@ struct ReleaseNoteEntry: Codable, Equatable, Identifiable {
         try c.encode(features, forKey: .features)
         try c.encode(improvements, forKey: .improvements)
         try c.encode(fixes, forKey: .fixes)
+        if !highlights.isEmpty {
+            try c.encode(highlights, forKey: .highlights)
+        }
     }
 }
 
@@ -698,7 +728,7 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
                 break
             }
         }
-        present(title: "PolaClip 软件更新", size: NSSize(width: 500, height: 430)) {
+        present(title: "PolaClip 软件更新", size: NSSize(width: 580, height: 560)) {
             AppUpdateSheetView(updater: AppUpdater.shared) { [weak self] in
                 self?.close()
             }
@@ -706,9 +736,12 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
     }
 
     func showWhatsNew(_ pending: PendingWhatsNew) {
+        let hasHighlights = pending.releases.contains { !$0.highlights.isEmpty }
         let totalBullets = pending.releases.reduce(0) { $0 + $1.features.count + $1.improvements.count + $1.fixes.count }
-        let h: CGFloat = totalBullets <= 4 ? 330 : 440
-        present(title: "PolaClip 更新记录", size: NSSize(width: 500, height: h)) {
+        let size: NSSize = hasHighlights
+            ? NSSize(width: 580, height: 580)
+            : NSSize(width: 500, height: totalBullets <= 4 ? 330 : 440)
+        present(title: "PolaClip 更新记录", size: size) {
             WhatsNewSheetView(pending: pending) { [weak self] in
                 self?.close()
             }
@@ -1100,11 +1133,106 @@ private struct WhatsNewSheetView: View {
     }
 }
 
-// MARK: - Grouped Release Notes List
+// MARK: - Grouped Release Notes List (Visual Highlights + Structured Bullets)
 
-private struct ReleaseNotesListView: View {
+/// Lightweight in-memory image cache for illustrated release highlight screenshots.
+@MainActor
+final class ReleaseHighlightImageCache {
+    static let shared = ReleaseHighlightImageCache()
+    private let cache = NSCache<NSString, NSImage>()
+
+    func cached(for urlString: String) -> NSImage? {
+        cache.object(forKey: urlString as NSString)
+    }
+
+    func load(urlString: String) async -> NSImage? {
+        if let hit = cached(for: urlString) { return hit }
+        guard let url = URL(string: urlString) else { return nil }
+        if url.isFileURL {
+            if let img = NSImage(contentsOf: url) {
+                cache.setObject(img, forKey: urlString as NSString)
+                return img
+            }
+            return nil
+        }
+        guard url.scheme == "https" || url.scheme == "http" else { return nil }
+        var req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 15)
+        req.setValue("PolaClip/\(AppIdentity.version) (Build \(AppIdentity.build))", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let img = NSImage(data: data) else {
+            return nil
+        }
+        cache.setObject(img, forKey: urlString as NSString)
+        return img
+    }
+}
+
+private struct ReleaseHighlightImageView: View {
+    let urlString: String
+    @State private var image: NSImage?
+    @State private var failed = false
+
+    init(urlString: String) {
+        self.urlString = urlString
+        // Synchronously resolve local file:// URLs or already-cached images for crisp zero-flicker rendering & snapshot tests
+        if let cached = ReleaseHighlightImageCache.shared.cached(for: urlString) {
+            _image = State(initialValue: cached)
+        } else if let url = URL(string: urlString), url.isFileURL, let img = NSImage(contentsOf: url) {
+            _image = State(initialValue: img)
+        } else {
+            _image = State(initialValue: nil)
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let img = image {
+                Image(nsImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: 240)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8)
+                    )
+            } else if !failed {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在加载更新预览图…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 110)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.04))
+                )
+            }
+        }
+        .task(id: urlString) {
+            guard image == nil else { return }
+            if let loaded = await ReleaseHighlightImageCache.shared.load(urlString: urlString) {
+                image = loaded
+            } else {
+                failed = true
+            }
+        }
+    }
+}
+
+struct ReleaseNotesListView: View {
     let releases: [ReleaseNoteEntry]
+    @State private var zoomedHighlight: (highlight: ReleaseHighlight, versionTag: String)? = nil
 
+    private var visualHighlights: [(highlight: ReleaseHighlight, versionTag: String)] {
+        releases.flatMap { r in
+            r.highlights.map { ($0, "v\(r.version) · b\(r.build)") }
+        }
+    }
     private var features: [(String, String)] {
         releases.flatMap { r in r.features.map { ($0, "v\(r.version) · b\(r.build)") } }
     }
@@ -1116,26 +1244,148 @@ private struct ReleaseNotesListView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if !features.isEmpty {
-                    section("新功能", count: features.count, items: features)
-                }
-                if !improvements.isEmpty {
-                    section("改进", count: improvements.count, items: improvements)
-                }
-                if !fixes.isEmpty {
-                    section("修复", count: fixes.count, items: fixes)
-                }
-                if features.isEmpty && improvements.isEmpty && fixes.isEmpty {
-                    Text("包含体验优化与稳定性改进。")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                }
+        ZStack {
+            ScrollView {
+                releaseBodyContent
             }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let zoomed = zoomedHighlight {
+                ZStack {
+                    Color.black.opacity(0.76)
+                        .ignoresSafeArea()
+                        .onTapGesture { zoomedHighlight = nil }
+                    VStack(spacing: 10) {
+                        HStack {
+                            Text(zoomed.highlight.title)
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                            Spacer()
+                            Button {
+                                zoomedHighlight = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 18))
+                                    .foregroundStyle(.white.opacity(0.85))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        ReleaseHighlightImageView(urlString: zoomed.highlight.imageUrl)
+                            .frame(maxHeight: 420)
+                        if !zoomed.highlight.caption.isEmpty {
+                            Text(zoomed.highlight.caption)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.white.opacity(0.84))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(16)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color(red: 0.11, green: 0.11, blue: 0.125))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                            )
+                    )
+                    .padding(18)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.16), value: zoomedHighlight != nil)
+    }
+
+    /// Exposed for static offscreen snapshot rendering without ScrollView clipping.
+    var releaseBodyContent: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if !visualHighlights.isEmpty {
+                highlightsSection
+            }
+            if !features.isEmpty {
+                section("新功能", count: features.count, items: features)
+            }
+            if !improvements.isEmpty {
+                section("改进", count: improvements.count, items: improvements)
+            }
+            if !fixes.isEmpty {
+                section("修复", count: fixes.count, items: fixes)
+            }
+            if visualHighlights.isEmpty && features.isEmpty && improvements.isEmpty && fixes.isEmpty {
+                Text("包含体验优化与稳定性改进。")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var highlightsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "photo.on.rectangle.angled")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Paper.vermilion)
+                Text("本次更新亮点")
+                    .font(.system(size: 13, weight: .bold))
+                Text("\(visualHighlights.count)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("点击图片可放大")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+            }
+
+            ForEach(Array(visualHighlights.enumerated()), id: \.offset) { _, entry in
+                let h = entry.highlight
+                VStack(alignment: .leading, spacing: 10) {
+                    Button {
+                        zoomedHighlight = entry
+                    } label: {
+                        ReleaseHighlightImageView(urlString: h.imageUrl)
+                    }
+                    .buttonStyle(.plain)
+                    .help("点击查看大图")
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .center, spacing: 6) {
+                            if let badge = h.badge, !badge.isEmpty {
+                                Text(badge)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Paper.vermilion)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Paper.vermilion.opacity(0.12)))
+                            }
+                            Text(h.title)
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Text(entry.versionTag)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                        }
+                        if !h.caption.isEmpty {
+                            Text(h.caption)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.035))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8)
+                        )
+                )
+            }
         }
     }
 

@@ -17,6 +17,10 @@
 2. **禁止泄露敏感信息与内部术语**：
    - 严禁把原始 IP、SSH 用户名、Apple Team/Key/Issuer ID、`.p8` 私钥内容、Keystore 密码写入 Git 跟踪文件、日志或回复。
    - **对外面向用户的文案**（`What's New`、`updates.json`、GitHub Release Notes、海报/宣传素材）**严禁出现任何参考/竞品应用名称或内部 Git/commit 术语**，只描述产品自身功能。
+   - **图文更新日志铁律（从 Build 48 起强制执行）**：今后**每一个发布版本**都必须配套 2× Retina 真实界面截图来向用户展示核心改动：
+     1. 导出本版关键改动的 2× 真实界面截图，上传至 `syd-oracle` 的 `https://polaclip.evilsngx.ccwu.cc/downloads/releases/b<N>/`（先上传并校验 HTTP 200）；
+     2. 在 `updates.json` 对应版本的 `releases` 条目中写入 `highlights: [{ title, caption, imageUrl, badge }]`，让应用内「发现新版本 / 更新记录」直接图文并茂展示（兼容老版本自动降级纯文字）；
+     3. 在 **GitHub Release Notes** 中同样以 Markdown 图片嵌入这些 2× 截图，让用户和开发者都能一眼看清每一版改了什么。
 3. **本地保护红线**：
    - **不要覆盖**本机 MBP 的 `/Applications/PolaClip.app`（保留给用户实测应用内自动升级）。
    - **不要触碰**同级目录 `clipline`，**不要**暂存/提交/还原本地既有的 `build/updates.json` 或 `android/evidence/`。

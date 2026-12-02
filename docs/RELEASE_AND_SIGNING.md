@@ -14,7 +14,9 @@
 
 1. **产物先于清单（Atomic Release Order）**：发布到公网时，**必须先上传并校验二进制产物**（`.dmg` / `.apk` / `.zip` HTTP 200 且字节数与 SHA-256 完全匹配），**最后再原子更新 `updates.json`**，杜绝用户拉到新清单却下到旧包导致 SHA-256 校验失败。
 2. **先备份、后原子替换（Zero Destructive Delete）**：覆盖远端或双 mini 应用前，先按时间戳备份旧版本，再通过临时文件 `mv` 原子切换；macOS/mini 侧禁用 `sudo` 与 `rm -rf`。
-3. **跨平台字段与历史记录不可覆盖**：更新 `updates.json` 必须先读取线上实时 JSON，**完整保留其他平台块**（如发 macOS 时保留 `android`，发 Android 时保留 `macos`）以及**全部历史 `releases` 列表**，且所有下载 `url` 必须为完整 `https://` 绝对地址。
+3. **跨平台字段、历史记录与图文亮点（Visual What's New）**：
+   - 更新 `updates.json` 必须先读取线上实时 JSON，**完整保留其他平台块**（如发 macOS 时保留 `android`，发 Android 时保留 `macos`）以及**全部历史 `releases` 列表**，且所有下载 `url` 与图片 `imageUrl` 必须为完整 `https://` 绝对地址。
+   - **图文更新日志规范（Build 48+）**：每次发版必须将本版核心视觉/交互改动的 2× Retina 真实截图上传至 `https://polaclip.evilsngx.ccwu.cc/downloads/releases/b<N>/`，在 `updates.json` 对应版本的 `highlights` 数组中写入 `{ "title", "caption", "imageUrl", "badge" }`（应用内「软件更新 / 更新记录」将直接以图文卡片展示并支持点击放大），并在 GitHub Release Notes 中嵌入同一组截图。
 4. **本地测试保护面**：
    - 本机 MBP `/Applications/PolaClip.app` 默认保留不覆盖，便于随时实测应用内自动升级。
    - `home-mini` 保持 `privacy.hideFromScreenCapture == 0` 以便远端排查画面。

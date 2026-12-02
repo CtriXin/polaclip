@@ -8,4 +8,4 @@
 - **iOS 签名上传 TestFlight**：`bash ios/scripts/build-testflight.sh --upload`（自动加载 `ios/Local.xcconfig` 与 `~/.config/polaclip/asc.env`）。
 - **Android 签名出包**：`bash scripts/build-android-remote.sh`（自动在 `home-mini` 用稳定 Keystore 签名、校验固定 SHA-256 指纹与 0 `.onnx`，产物回传 `android/build/PolaClip.apk`）。
 - **Windows 编译并安装到 `xin-pc`**：`bash scripts/deploy-windows.sh`（免密传包、编译、备份旧 exe、替换并在交互桌面 Session 1 拉起，不动 `%APPDATA%\PolaClip`）。
-- **对外文案铁律**：`What's New`、`updates.json`、Release Notes 与宣传图严禁出现任何参考/竞品名或内部 Git 术语。
+- **对外文案与图文更新日志铁律**：`What's New`、`updates.json`、Release Notes 与宣传图严禁出现任何参考/竞品名或内部 Git 术语；**从 Build 48 起，每次发版必须将本版 2× 真实界面截图上传至 `downloads/releases/b<N>/`，写入 `updates.json` 的 `highlights` 图文数组并同步嵌入 GitHub Release Notes**。
