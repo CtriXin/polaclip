@@ -73,7 +73,6 @@ final class OnboardingController: NSObject, NSWindowDelegate {
             window = w
         }
         if let w = window { WindowPlacement.present(w, on: screen, isNew: isNew) }
-        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -86,7 +85,6 @@ final class OnboardingController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         GuideState.completeOnboarding(settings: .shared)
         window = nil
-        NSApp.setActivationPolicy(.accessory)
         onFinish?()
     }
 }

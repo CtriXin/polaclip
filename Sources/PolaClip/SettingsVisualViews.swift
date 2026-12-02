@@ -2187,11 +2187,10 @@ struct SettingsSkillsTab: View {
         isOn: Binding<Bool>,
         @ViewBuilder preview: () -> Preview
     ) -> some View {
-        let previewView = preview()
         let hasPreview = Preview.self != EmptyView.self
         let isExpanded = expandedIDs.contains(id)
         let toggleExpanded: () -> Void = {
-            withAnimation(.easeInOut(duration: 0.16)) {
+            withAnimation(.easeOut(duration: 0.16)) {
                 if isExpanded {
                     expandedIDs.remove(id)
                 } else {
@@ -2224,14 +2223,17 @@ struct SettingsSkillsTab: View {
                 }
                 if hasPreview {
                     Spacer(minLength: 4)
-                    HStack(spacing: 3) {
+                    HStack(spacing: 4) {
                         Text(isExpanded ? "收起详情" : "展开详情")
-                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .fixedSize()
+                        Image(systemName: "chevron.down")
                             .font(.system(size: 8.5, weight: .semibold))
+                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                            .animation(.easeOut(duration: 0.16), value: isExpanded)
                     }
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 3.5)
                     .background(Capsule().fill(SettingsCanvasPalette.tagFill(scheme)))
                 }
@@ -2242,6 +2244,7 @@ struct SettingsSkillsTab: View {
         .contentShape(Rectangle())
 
         return PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            // Lock header layout/controls against accordion height animation so switches & buttons never jump or jitter
             HStack(alignment: .top, spacing: 14) {
                 if hasPreview {
                     Button(action: toggleExpanded) {
@@ -2255,11 +2258,14 @@ struct SettingsSkillsTab: View {
                 PolaMinimalSwitch(isOn: isOn)
                     .padding(.top, 2)
             }
+            .transaction { $0.animation = nil }
+
             if hasPreview && isExpanded {
-                previewView
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                preview()
+                    .transition(.identity)
             }
         }
+        .clipped()
     }
 }
 

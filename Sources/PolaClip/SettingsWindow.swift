@@ -200,7 +200,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             nudgeClearOfOpenDrawer()
         }
         AppDelegate.applyAppIcon()
-        NSApp.setActivationPolicy(.regular)
+        // Stay in `.accessory` policy so opening/closing Settings never makes macOS's menu bar or Dock jump.
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         DispatchQueue.main.async { [weak self] in
@@ -229,7 +229,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         edge.setAdjusting(false, source: "tab")
         edge.setAdjusting(false, source: "slider")
         window = nil
-        NSApp.setActivationPolicy(.accessory)
     }
 }
 

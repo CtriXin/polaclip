@@ -129,13 +129,23 @@ struct ChatterflyShortcutRow: View {
                             }
                         }
                     } label: {
-                        Image(systemName: "chevron.down.circle")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
+                        ZStack {
+                            Circle()
+                                .fill(Color.primary.opacity(0.06))
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+                                )
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Color.primary.opacity(0.55))
+                        }
+                        .frame(width: 22, height: 22)
                     }
+                    .tint(Color.primary.opacity(0.55))
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
-                    .frame(width: 18, height: 18)
+                    .frame(width: 22, height: 22)
                     .help("快速选择预设")
                 }
             }

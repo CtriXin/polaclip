@@ -827,10 +827,17 @@ struct PinboardSettingsSection: View {
                 PolaSettingsDivider()
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
-                        Picker("放入分组", selection: $addGroup) {
-                            ForEach(pinboard.groups) { Text($0.name).tag($0.name) }
-                        }
-                        .frame(width: 170)
+                        let groupOptions = pinboard.groups.map { PinGroupChoice(id: $0.name) }
+                        PolaSelectMenu(
+                            selection: Binding(
+                                get: { PinGroupChoice(id: addGroup) },
+                                set: { addGroup = $0.id }
+                            ),
+                            options: groupOptions,
+                            label: "放入分组",
+                            title: \.id,
+                            minWidth: 148
+                        )
                         TextField("", text: $addTitle, prompt: Text("备注名（可选）"))
                             .textFieldStyle(.roundedBorder)
                             .labelsHidden()
@@ -960,30 +967,36 @@ struct PinboardSettingsSection: View {
             PolaSettingsSectionLabel(title: "备份与清理")
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 PolaSettingsRow(title: "保留策略") {
-                    Picker("保留策略", selection: $settings.pinRetention) {
-                        Text("始终保留（默认）").tag(0)
-                        Text("每次启动清空").tag(1)
-                        Text("版本升级后清空").tag(2)
-                    }
-                    .labelsHidden()
-                    .frame(width: 180)
+                    PolaSelectMenu(
+                        selection: Binding(
+                            get: { PinRetentionChoice(rawValue: settings.pinRetention) ?? .keepAlways },
+                            set: { settings.pinRetention = $0.rawValue }
+                        ),
+                        options: PinRetentionChoice.allCases,
+                        label: "保留策略",
+                        title: \.title,
+                        minWidth: 172
+                    )
                 }
                 PolaSettingsDivider()
                 PolaSettingsRow(title: "加密备份") {
                     HStack(spacing: 8) {
-                        Button("导出备份…") { exportVault() }
-                        Button("导入备份…") { importVault() }
+                        PolaCapsuleButton(title: "导出备份…", style: .subtle, disabled: vaultBusy) {
+                            exportVault()
+                        }
+                        PolaCapsuleButton(title: "导入备份…", style: .subtle, disabled: vaultBusy) {
+                            importVault()
+                        }
                     }
-                    .disabled(vaultBusy)
-                    .controlSize(.small)
                 }
                 if let vaultNotice {
                     Text(vaultNotice).font(.caption).foregroundStyle(.secondary)
                 }
                 PolaSettingsDivider()
                 PolaSettingsRow(title: "清空本机数据") {
-                    Button(role: .destructive) { confirmWipe = true } label: { Text("清空收藏库…") }
-                        .controlSize(.small)
+                    PolaCapsuleButton(title: "清空收藏库…", style: .destructive) {
+                        confirmWipe = true
+                    }
                 }
             }
         }
@@ -1156,17 +1169,41 @@ private struct PinnedItemRow: View {
             Text(pinboard.isSecret(item) ? Secrets.conceal(item.text) : Secrets.mask(item.text).0)
                 .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
             Spacer()
-            Button("复制") {
+            PolaCapsuleButton(title: "复制", style: .subtle) {
                 ClipboardWatcher.copy(pinboard.clipItem(for: item))
             }
-            .controlSize(.mini)
-            Picker("", selection: Binding(get: { item.groupName }, set: { pinboard.move(item.id, to: $0) })) {
-                ForEach(pinboard.groups) { Text($0.name).tag($0.name) }
-            }
-            .labelsHidden().frame(width: 96)
+            PolaSelectMenu(
+                selection: Binding(
+                    get: { PinGroupChoice(id: item.groupName) },
+                    set: { pinboard.move(item.id, to: $0.id) }
+                ),
+                options: pinboard.groups.map { PinGroupChoice(id: $0.name) },
+                label: "移动分组",
+                title: \.id,
+                minWidth: 96
+            )
             Button(role: .destructive) { requestDelete(item) } label: { Image(systemName: "minus.circle") }
                 .buttonStyle(.borderless)
         }
         .font(.system(size: 12))
     }
+}
+
+private enum PinRetentionChoice: Int, CaseIterable, Identifiable, Hashable {
+    case keepAlways = 0
+    case clearOnLaunch = 1
+    case clearOnUpgrade = 2
+
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .keepAlways: return "始终保留（默认）"
+        case .clearOnLaunch: return "每次启动清空"
+        case .clearOnUpgrade: return "版本升级后清空"
+        }
+    }
+}
+
+private struct PinGroupChoice: Identifiable, Hashable {
+    let id: String
 }

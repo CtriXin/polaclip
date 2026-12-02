@@ -59,7 +59,6 @@ final class WhatsNewGuideController: NSObject, NSWindowDelegate {
             window = w
             WindowPlacement.present(w, on: screen, isNew: isNew)
         }
-        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -71,7 +70,6 @@ final class WhatsNewGuideController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         GuideState.markWhatsNewSeen(settings: .shared)
         window = nil
-        NSApp.setActivationPolicy(.accessory)
     }
 }
 
