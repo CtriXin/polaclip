@@ -232,9 +232,17 @@ struct TopTrayView: View {
     /// Isolated scroll-edge state observed ONLY by the `<` / `>` chevrons so
     /// horizontal scrolling triggers ZERO re-renders of `TopTrayView` or its cards.
     @StateObject private var stripEdgeState = StripEdgeButtonsState()
+    private enum FilmEjectPhase: Int, Equatable {
+        case idle
+        case flash
+        case emergingFlat
+        case standingUp
+        case glidingToSlot
+    }
+
     @State private var shutterFlashing = false
     @State private var flyingCue: LensEjectCue?
-    @State private var filmLanded = false
+    @State private var ejectPhase: FilmEjectPhase = .idle
     @State private var filmVisible = false
     @State private var showTempSession = false
 
@@ -503,8 +511,8 @@ struct TopTrayView: View {
         reset.disablesAnimations = true
         withTransaction(reset) {
             flyingCue = cue
-            filmLanded = false
-            // Beat 1: Flash fires immediately at 0ms while photo stays hidden
+            ejectPhase = cue != nil ? .flash : .idle
+            // Beat 1: Xenon flash blooms & 6-blade iris contracts while print stays hidden inside slot
             filmVisible = false
             shutterFlashing = cue != nil
         }
@@ -514,36 +522,113 @@ struct TopTrayView: View {
             model.stripScroller.scroll(to: 0, duration: 0.30)
         }
         do {
-            // Beat 2: Photo develops cleanly as flash peaks
-            try await Task.sleep(for: .milliseconds(100))
-            withAnimation(.easeOut(duration: 0.10)) { filmVisible = true }
-            try await Task.sleep(for: .milliseconds(35))
-            shutterFlashing = false
-            // Beat 3: Shrink large -> small straight into the center gray lens circle
+            // Beat 2: Print slides out FLAT in 3D perspective (76° pitch) straight from the horizontal slot
+            try await Task.sleep(for: .milliseconds(95))
+            withAnimation(.easeOut(duration: 0.10)) {
+                filmVisible = true
+            }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                ejectPhase = .emergingFlat
+            }
             try await Task.sleep(for: .milliseconds(65))
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { filmLanded = true }
-            try await Task.sleep(for: .milliseconds(280))
-            withAnimation(.easeOut(duration: 0.06)) { filmVisible = false }
-            try await Task.sleep(for: .milliseconds(60))
+            shutterFlashing = false
+
+            // Beat 3: Print pitches upright in 3D (76° -> 0°, facing straight forward) as Polaroid develops
+            try await Task.sleep(for: .milliseconds(165))
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
+                ejectPhase = .standingUp
+            }
+
+            // Beat 4: Print glides smoothly left into Card Slot #1 and settles into the real strip
+            try await Task.sleep(for: .milliseconds(250))
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                ejectPhase = .glidingToSlot
+            }
+            try await Task.sleep(for: .milliseconds(270))
+            withAnimation(.easeOut(duration: 0.08)) {
+                filmVisible = false
+            }
+            try await Task.sleep(for: .milliseconds(80))
             flyingCue = nil
+            ejectPhase = .idle
             if model.lensEjectCue?.id == cue.id { model.lensEjectCue = nil }
         } catch { /* The next cue resets every phase before starting. */ }
     }
 
     private func lensEjectOverlay(_ cue: LensEjectCue, in size: CGSize) -> some View {
         let optics = PolaroidOptics(stripSize: size)
+        let targetX = min(size.width * 0.5, 22 + cardSize.width / 2)
+        let targetY = size.height / 2
+
+        let pitchX: Double
+        let bankY: Double
+        let scale: CGFloat
+        let posX: CGFloat
+        let posY: CGFloat
+        let developHaze: Double
+        let shadowRadius: CGFloat
+        let shadowY: CGFloat
+
+        switch ejectPhase {
+        case .idle, .flash:
+            pitchX = 78
+            bankY = 0
+            scale = 0.42
+            posX = optics.slotCenter.x
+            posY = optics.slotCenter.y - 6
+            developHaze = 0.55
+            shadowRadius = 4
+            shadowY = 2
+        case .emergingFlat:
+            pitchX = 68
+            bankY = 0
+            scale = 0.68
+            posX = optics.slotCenter.x
+            posY = optics.slotCenter.y - 26
+            developHaze = 0.28
+            shadowRadius = 10
+            shadowY = 8
+        case .standingUp:
+            pitchX = 0
+            bankY = -6
+            scale = 0.90
+            posX = optics.slotCenter.x - 16
+            posY = targetY + 4
+            developHaze = 0.06
+            shadowRadius = 16
+            shadowY = 10
+        case .glidingToSlot:
+            pitchX = 0
+            bankY = 0
+            scale = 1.0
+            posX = targetX
+            posY = targetY
+            developHaze = 0.0
+            shadowRadius = 8
+            shadowY = 4
+        }
+
         return ZStack {
-            Circle()
-                .strokeBorder(Paper.accent.opacity(filmLanded ? 0.55 : (shutterFlashing ? 0.42 : 0)), lineWidth: 1.5)
-                .frame(width: optics.lensDiam * 0.386, height: optics.lensDiam * 0.386)
-                .scaleEffect(filmLanded ? 1.12 : 0.90)
-                .position(optics.lensCenter)
-                .animation(.easeOut(duration: 0.16), value: filmLanded)
-                .animation(.easeOut(duration: 0.14), value: shutterFlashing)
-            LensEjectPrint(imageURL: cue.imageURL, size: cardSize, rounded: !filmLanded)
-                .scaleEffect(filmLanded ? 0.14 : 1.04)
-                .opacity(filmVisible ? (filmLanded ? 0.0 : 1.0) : 0)
-                .position(x: optics.lensCenter.x, y: optics.lensCenter.y + (filmLanded ? 0 : 10))
+            // Subtle warm slot lip glow while film emerges
+            Capsule()
+                .fill(Paper.accent.opacity(ejectPhase == .emergingFlat ? 0.35 : 0))
+                .frame(width: optics.slotWidth * 0.82, height: 3.5)
+                .blur(radius: 3)
+                .position(optics.slotCenter)
+                .animation(.easeOut(duration: 0.2), value: ejectPhase)
+
+            LensEjectPrint(imageURL: cue.imageURL, size: cardSize, rounded: true)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Color.white.opacity(developHaze))
+                        .allowsHitTesting(false)
+                )
+                .rotation3DEffect(.degrees(pitchX), axis: (x: 1, y: 0, z: 0), anchor: .top, perspective: 0.58)
+                .rotation3DEffect(.degrees(bankY), axis: (x: 0, y: 1, z: 0), anchor: .center, perspective: 0.58)
+                .scaleEffect(scale)
+                .shadow(color: Color.black.opacity(filmVisible ? 0.22 : 0), radius: shadowRadius, y: shadowY)
+                .opacity(filmVisible ? (ejectPhase == .glidingToSlot ? 0.92 : 1.0) : 0)
+                .position(x: posX, y: posY)
                 .id(cue.id)
         }
         .allowsHitTesting(false)
@@ -607,11 +692,13 @@ struct TopTrayView: View {
             .background {
                 let isSecretVault = (model.shelf == .group(Pinboard.secretGroupName))
                     || (model.shelf == .recent && model.kindFilter == .secret)
+                let occupiedWidth = slotCount > 0 ? expectedWidth : 0
                 PolaroidBodyEtch(
                     itemCount: items.count,
                     limit: store.limit,
                     flashPulse: shutterFlashing,
-                    lensCapClosed: isSecretVault
+                    lensCapClosed: isSecretVault,
+                    cardsOccupiedWidth: occupiedWidth
                 )
                 .allowsHitTesting(false)
             }
@@ -1253,14 +1340,50 @@ final class TopHandlePanel: NSPanel {
 /// Borderless translucent camera body etch integrated directly onto the frosted TopTray glass
 /// (no inner card box, no rainbow stripe). Adapts naturally to light/dark/colored backgrounds,
 /// and cards seamlessly float over it as the strip fills.
+/// Shared industrial-design geometry for the right-hand Polaroid camera silhouette,
+/// horizontal Fresnel flash lamp, machined 6-blade optical lens, and bottom film ejection slot.
 struct PolaroidOptics {
     let stripSize: CGSize
     var h: CGFloat { max(140, stripSize.height) }
-    var lensDiam: CGFloat { (h * 1.18).rounded() }
-    var lensOffsetY: CGFloat { -(lensDiam * 0.10).rounded() }
-    var trailingPad: CGFloat { max(74, (h * 0.36).rounded()) }
+    var lensDiam: CGFloat { (h * 0.74).rounded() }
+    var trailingPad: CGFloat { max(42, (h * 0.24).rounded()) }
     var lensCenter: CGPoint {
-        CGPoint(x: stripSize.width - trailingPad - lensDiam / 2, y: stripSize.height / 2 + lensOffsetY)
+        CGPoint(
+            x: stripSize.width - trailingPad - lensDiam / 2,
+            y: (h * 0.455).rounded()
+        )
+    }
+    var flashSize: CGSize {
+        CGSize(width: max(46, (lensDiam * 0.46).rounded()), height: max(20, (lensDiam * 0.21).rounded()))
+    }
+    var flashCenter: CGPoint {
+        CGPoint(
+            x: lensCenter.x - (lensDiam * 0.84).rounded(),
+            y: lensCenter.y - (lensDiam * 0.14).rounded()
+        )
+    }
+    var flashLeftX: CGFloat {
+        flashCenter.x - flashSize.width / 2
+    }
+    var viewfinderSize: CGFloat {
+        max(16, (lensDiam * 0.155).rounded())
+    }
+    var viewfinderCenter: CGPoint {
+        CGPoint(
+            x: flashCenter.x - flashSize.width * 0.10,
+            y: lensCenter.y + (lensDiam * 0.16).rounded()
+        )
+    }
+    /// Bottom film ejection slot shifted slightly lower & left relative to the lens center
+    /// so it clears the bottom-right PolaClip version stamp cleanly.
+    var slotWidth: CGFloat {
+        max(110, (lensDiam * 1.12).rounded())
+    }
+    var slotCenter: CGPoint {
+        CGPoint(
+            x: lensCenter.x - (lensDiam * 0.34).rounded(),
+            y: h - 18
+        )
     }
 }
 
@@ -1269,6 +1392,7 @@ struct PolaroidBodyEtch: View {
     let limit: Int
     let flashPulse: Bool
     var lensCapClosed = false
+    var cardsOccupiedWidth: CGFloat = 0
     var showSpec = true
     @Environment(\.colorScheme) private var scheme
 
@@ -1283,220 +1407,548 @@ struct PolaroidBodyEtch: View {
         return "v\(ver) · b\(bld)"
     }
 
+    private var targetIrisOpenness: CGFloat {
+        if lensCapClosed { return 0.0 }
+        if flashPulse { return 0.36 }
+        return 1.0
+    }
+
     var body: some View {
         GeometryReader { geo in
             let optics = PolaroidOptics(stripSize: geo.size)
-            let h = optics.h
-            let lensDiam = optics.lensDiam
-            let lensOffsetY = optics.lensOffsetY
-            let trailingPad = optics.trailingPad
-            let spacing = max(20, (h * 0.125).rounded())
-            ZStack(alignment: .bottomTrailing) {
-                // Keep layout bounds strictly locked to geo.size so the proportional oversized lens
-                // (drawn in an overlay) scales seamlessly across 小 / 中 / 大 card sizes while
-                // always cropping ~1/5 past the top edge and never clipping bottom-right text.
-                Color.clear
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .overlay(alignment: .trailing) {
-                        HStack(spacing: spacing) {
-                            fresnelFlash(trayHeight: h)
-                            etchedLens(diameter: lensDiam)
-                        }
-                        .padding(.trailing, trailingPad)
-                        .offset(y: lensOffsetY)
-                    }
+            // Smart occlusion attenuation: smoothly dim the flash & chassis contrast when cards overlap them
+            let flashOccluded = cardsOccupiedWidth > 0 && cardsOccupiedWidth >= optics.flashLeftX - 16
+            let lensOccluded = cardsOccupiedWidth > 0 && cardsOccupiedWidth >= (optics.lensCenter.x - optics.lensDiam * 0.48)
+            let chassisScaleOpacity: Double = lensOccluded ? 0.30 : (flashOccluded ? 0.62 : 1.0)
+            let flashOpacity: Double = flashOccluded ? 0.16 : 1.0
 
-                // Debossed PolaClip version + counter engraving pinned cleanly in the bottom-right corner.
+            ZStack(alignment: .bottomTrailing) {
+                // 1. Subtle sculpted camera shoulder silhouette melting seamlessly into the frosted glass
+                cameraShoulderSilhouette(optics: optics, canvasSize: geo.size)
+                    .opacity(chassisScaleOpacity)
+
+                // 2. Realistic horizontal Fresnel xenon flash lamp (dims cleanly when cards overlap)
+                fresnelFlashLamp(size: optics.flashSize, occluded: flashOccluded)
+                    .position(optics.flashCenter)
+                    .opacity(flashOpacity)
+
+                // 3. Minimalist viewfinder square + self-timer indicator dot beneath the flash
+                HStack(spacing: max(6, (optics.viewfinderSize * 0.38).rounded())) {
+                    RoundedRectangle(cornerRadius: max(4, (optics.viewfinderSize * 0.24).rounded()), style: .continuous)
+                        .fill(strokeTint.opacity(scheme == .dark ? 0.05 : 0.025))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: max(4, (optics.viewfinderSize * 0.24).rounded()), style: .continuous)
+                                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.22 : 0.16), lineWidth: 0.9)
+                        )
+                        .frame(width: optics.viewfinderSize, height: optics.viewfinderSize)
+
+                    Circle()
+                        .fill(strokeTint.opacity(scheme == .dark ? 0.06 : 0.03))
+                        .overlay(
+                            Circle()
+                                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.22 : 0.16), lineWidth: 0.85)
+                        )
+                        .frame(width: max(5.5, (optics.viewfinderSize * 0.28).rounded()),
+                               height: max(5.5, (optics.viewfinderSize * 0.28).rounded()))
+                }
+                .position(x: optics.viewfinderCenter.x + 4, y: optics.viewfinderCenter.y)
+                .opacity(flashOpacity)
+
+                // 4. Machined Polaroid/Leica optical lens barrel + animated 6-blade iris + crisp curved typography
+                PolaroidLensBarrelView(
+                    diameter: optics.lensDiam,
+                    irisOpenness: targetIrisOpenness,
+                    isSecretVault: lensCapClosed,
+                    scheme: scheme
+                )
+                .position(optics.lensCenter)
+                .opacity(chassisScaleOpacity)
+
+                // 5. Recessed double-bevel film ejection slot (shifted slightly lower & left)
+                filmEjectionSlot(width: optics.slotWidth)
+                    .position(optics.slotCenter)
+                    .opacity(chassisScaleOpacity)
+
+                // 6. Debossed PolaClip brand + version stamp in bottom-right corner
                 if showSpec {
                     VStack(alignment: .trailing, spacing: 1.5) {
                         Text("PolaClip")
                             .font(.system(size: 11.5, weight: .heavy, design: .rounded))
-                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.18 : 0.15))
+                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.22 : 0.18))
                         Text(
                             lensCapClosed
                                 ? "ENCRYPT · \(compactVersionLabel)"
                                 : String(format: "%@ · %02d/%02d", compactVersionLabel, itemCount, limit)
                         )
-                        .font(.system(size: 8.3, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 8.2, weight: .semibold, design: .monospaced))
                         .tracking(0.55)
-                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.28 : 0.25))
+                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.30 : 0.26))
                     }
                     .padding(.trailing, 16)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 10)
+                    .opacity(lensOccluded ? 0.45 : 1.0)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
+            .animation(.spring(response: 0.44, dampingFraction: 0.80), value: targetIrisOpenness)
+            .animation(.easeOut(duration: 0.22), value: flashOccluded)
+            .animation(.easeOut(duration: 0.22), value: lensOccluded)
         }
     }
 
-    private func fresnelFlash(trayHeight h: CGFloat) -> some View {
-        let fw = min(44, max(28, (h * 0.16).rounded()))
-        let fh = min(124, max(78, (h * 0.46).rounded()))
+    private func cameraShoulderSilhouette(optics: PolaroidOptics, canvasSize: CGSize) -> some View {
+        let topY = max(8, optics.lensCenter.y - optics.lensDiam * 0.54)
+        let leftX = max(20, optics.flashLeftX - optics.lensDiam * 0.24)
+        let cornerR = min(56, optics.lensDiam * 0.34)
+        return Path { p in
+            p.move(to: CGPoint(x: leftX, y: canvasSize.height - 6))
+            p.addLine(to: CGPoint(x: leftX, y: topY + cornerR))
+            p.addQuadCurve(
+                to: CGPoint(x: leftX + cornerR, y: topY),
+                control: CGPoint(x: leftX, y: topY)
+            )
+            p.addLine(to: CGPoint(x: canvasSize.width, y: topY))
+        }
+        .stroke(
+            LinearGradient(
+                colors: [
+                    strokeTint.opacity(0.0),
+                    strokeTint.opacity(scheme == .dark ? 0.14 : 0.11),
+                    strokeTint.opacity(scheme == .dark ? 0.12 : 0.09),
+                    strokeTint.opacity(0.03)
+                ],
+                startPoint: .bottomLeading,
+                endPoint: .topTrailing
+            ),
+            style: StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round)
+        )
+    }
+
+    private func fresnelFlashLamp(size: CGSize, occluded: Bool) -> some View {
+        let firing = flashPulse && !occluded
+        let ribCount = 15
         return ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(flashPulse ? Color.white.opacity(0.75) : strokeTint.opacity(scheme == .dark ? 0.045 : 0.035))
-            HStack(spacing: 3) {
-                ForEach(0..<6, id: \.self) { _ in
+            // Soft recessed reflector well
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: scheme == .dark
+                            ? [Color.white.opacity(firing ? 0.72 : 0.10), Color.white.opacity(firing ? 0.35 : 0.04)]
+                            : [Color.black.opacity(0.065), Color.white.opacity(0.42), Color.black.opacity(0.045)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+
+            // Warm xenon lamp glow core (suppressed when occluded so it never looks like a stray artifact)
+            if !occluded {
+                Ellipse()
+                    .fill(
+                        RadialGradient(
+                            colors: firing
+                                ? [Color(red: 1.0, green: 0.98, blue: 0.92).opacity(0.95), Color(red: 1.0, green: 0.88, blue: 0.70).opacity(0.45), .clear]
+                                : [Color(red: 1.0, green: 0.97, blue: 0.91).opacity(scheme == .dark ? 0.24 : 0.80),
+                                   Color(red: 1.0, green: 0.92, blue: 0.80).opacity(scheme == .dark ? 0.08 : 0.25),
+                                   .clear],
+                            center: .center,
+                            startRadius: 2,
+                            endRadius: size.width * 0.44
+                        )
+                    )
+                    .frame(width: size.width * 0.86, height: size.height * 0.82)
+            }
+
+            // Fine vertical Fresnel prism ribs
+            HStack(spacing: max(1.8, (size.width - 14) / CGFloat(ribCount))) {
+                ForEach(0..<ribCount, id: \.self) { _ in
                     Capsule()
-                        .fill(scheme == .dark ? Color.white.opacity(flashPulse ? 0.85 : 0.12) : Color.black.opacity(flashPulse ? 0.05 : 0.065))
-                        .frame(width: 1.5)
+                        .fill(strokeTint.opacity(scheme == .dark ? (firing ? 0.35 : 0.14) : (firing ? 0.06 : 0.10)))
+                        .frame(width: 0.75)
                 }
             }
-            .padding(.vertical, 6)
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.15 : 0.11), lineWidth: 1.0)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 3.5)
+
+            // Subtle horizontal xenon tube glint across center
+            Capsule()
+                .fill(Color.white.opacity(firing ? 0.95 : (occluded ? 0.05 : (scheme == .dark ? 0.16 : 0.55))))
+                .frame(width: size.width * 0.58, height: 2.2)
+                .blur(radius: firing ? 2.5 : 1.0)
+
+            // Machined outer bezel rim + inner specular bevel
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            strokeTint.opacity(scheme == .dark ? 0.26 : 0.18),
+                            strokeTint.opacity(scheme == .dark ? 0.12 : 0.09)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.95
+                )
         }
-        .frame(width: fw, height: fh)
-        .shadow(color: flashPulse ? Color.white.opacity(0.65) : .clear, radius: 16)
-        .animation(.easeOut(duration: flashPulse ? 0.02 : 0.13), value: flashPulse)
+        .frame(width: size.width, height: size.height)
+        .shadow(color: firing ? Color(red: 1.0, green: 0.94, blue: 0.82).opacity(0.82) : .clear, radius: 18)
+        .animation(.easeOut(duration: firing ? 0.03 : 0.18), value: firing)
     }
 
-    private func etchedLens(diameter d: CGFloat) -> some View {
-        let midD = (d * 0.727).rounded()
-        let coreD = (d * 0.386).rounded()
-        return ZStack {
-            Circle()
-                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.12 : 0.085), lineWidth: 1.7)
-                .frame(width: d, height: d)
-            Circle()
-                .strokeBorder(
-                    strokeTint.opacity(scheme == .dark ? 0.12 : 0.085),
-                    style: StrokeStyle(lineWidth: 1.05, dash: [4.5, 4.5])
-                )
-                .background(
-                    Circle().fill(
-                        RadialGradient(
-                            colors: [
-                                Color.white.opacity(scheme == .dark ? 0.08 : 0.28),
-                                strokeTint.opacity(scheme == .dark ? 0.12 : 0.03),
-                                .clear
-                            ],
-                            center: .topLeading, startRadius: max(4, d * 0.03), endRadius: max(40, d * 0.365)
+    private func filmEjectionSlot(width: CGFloat) -> some View {
+        ZStack {
+            // Outer machined pill bezel
+            Capsule()
+                .fill(scheme == .dark ? Color.white.opacity(0.04) : Color.white.opacity(0.45))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    strokeTint.opacity(scheme == .dark ? 0.22 : 0.16),
+                                    Color.white.opacity(scheme == .dark ? 0.08 : 0.65)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.9
                         )
-                    )
                 )
-                .frame(width: midD, height: midD)
-            Circle()
-                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.15 : 0.10), lineWidth: 1.15)
-                .background(
-                    Circle().fill(
-                        RadialGradient(
-                            colors: [
-                                Color.white.opacity(scheme == .dark ? 0.15 : 0.44),
-                                strokeTint.opacity(scheme == .dark ? 0.18 : 0.055)
-                            ],
-                            center: .topLeading, startRadius: max(2, d * 0.015), endRadius: max(24, d * 0.197)
-                        )
-                    )
-                )
-                .frame(width: coreD, height: coreD)
-                .opacity(lensCapClosed ? 0.15 : 1)
+                .frame(width: width, height: 10.5)
 
-            // Mechanical pinch-grip camera lens cap + 6-blade iris shutter that snaps shut in Secret Vault mode
-            let capD = (midD * 0.96).rounded()
+            // Inner deep recessed dark slot opening
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: scheme == .dark
+                            ? [Color.black.opacity(0.65), Color.black.opacity(0.32)]
+                            : [Color.black.opacity(0.24), Color.black.opacity(0.11)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .frame(width: max(24, width - 10), height: 4.2)
+        }
+    }
+}
+
+/// Animatable machined optical lens barrel with 96-tick radial knurling, crisp curved arc engravings
+/// (`POLACLIP LENS` / `f/2.8 · 28mm`), 6-blade smoothly opening/closing mechanical iris, and dynamic glass specular highlight.
+private struct PolaroidLensBarrelView: View, Animatable {
+    let diameter: CGFloat
+    var irisOpenness: CGFloat
+    let isSecretVault: Bool
+    let scheme: ColorScheme
+
+    var animatableData: CGFloat {
+        get { irisOpenness }
+        set { irisOpenness = newValue }
+    }
+
+    private var ink: Color { scheme == .dark ? Color.white : Color.black }
+
+    var body: some View {
+        let d = diameter
+        let outerR = d * 0.50
+        let tickOuterR = d * 0.455
+        let tickInnerMajor = d * 0.415
+        let tickInnerMinor = d * 0.428
+        let midBezelD = d * 0.785
+        let glassD = d * 0.635
+        let open = min(max(irisOpenness, 0), 1)
+
+        return ZStack {
+            // 1. Sculpted outer lens housing rings + 96 precision radial ticks + crisp curved arc engravings
+            Canvas { ctx, size in
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+
+                // Soft outer ambient rim ring
+                let outerPath = Path(ellipseIn: CGRect(x: center.x - outerR, y: center.y - outerR, width: outerR * 2, height: outerR * 2))
+                ctx.stroke(outerPath, with: .color(ink.opacity(scheme == .dark ? 0.16 : 0.12)), lineWidth: 1.0)
+
+                // Secondary subtle step ring just inside outer edge
+                let stepR = outerR - 3.5
+                let stepPath = Path(ellipseIn: CGRect(x: center.x - stepR, y: center.y - stepR, width: stepR * 2, height: stepR * 2))
+                ctx.stroke(stepPath, with: .color(ink.opacity(scheme == .dark ? 0.08 : 0.06)), lineWidth: 0.7)
+
+                // 96 precision radial knurling ticks (leaving clean breathing arcs for top/bottom text)
+                let tickCount = 96
+                for i in 0..<tickCount {
+                    let deg = Double(i) * (360.0 / Double(tickCount))
+                    // Leave clean arc windows at top (238°..302°) and bottom (62°..118°)
+                    let inTopGap = (deg >= 238 && deg <= 302)
+                    let inBottomGap = (deg >= 62 && deg <= 118)
+                    if inTopGap || inBottomGap { continue }
+
+                    let rad = deg * .pi / 180.0
+                    let isMajor = (i % 4 == 0)
+                    let r1 = isMajor ? tickInnerMajor : tickInnerMinor
+                    let r2 = tickOuterR
+                    var p = Path()
+                    p.move(to: CGPoint(x: center.x + CGFloat(cos(rad)) * r1, y: center.y + CGFloat(sin(rad)) * r1))
+                    p.addLine(to: CGPoint(x: center.x + CGFloat(cos(rad)) * r2, y: center.y + CGFloat(sin(rad)) * r2))
+                    ctx.stroke(
+                        p,
+                        with: .color(ink.opacity(isMajor ? (scheme == .dark ? 0.28 : 0.23) : (scheme == .dark ? 0.14 : 0.11))),
+                        style: StrokeStyle(lineWidth: isMajor ? 0.9 : 0.55, lineCap: .round)
+                    )
+                }
+
+                // Crisp curved top engraving: "POLACLIP LENS"
+                drawArcText(
+                    "POLACLIP LENS",
+                    in: &ctx,
+                    center: center,
+                    radius: d * 0.436,
+                    centerAngleDeg: -90,
+                    stepDeg: 4.5,
+                    flipBottom: false,
+                    fontSize: max(6.8, d * 0.044),
+                    color: ink.opacity(scheme == .dark ? 0.34 : 0.30)
+                )
+
+                // Crisp curved bottom engraving: "f/2.8 · 28mm" (or "ENCRYPT · E2EE" in Secret Vault)
+                drawArcText(
+                    isSecretVault ? "ENCRYPT · E2EE" : "f/2.8 · 28mm",
+                    in: &ctx,
+                    center: center,
+                    radius: d * 0.436,
+                    centerAngleDeg: 90,
+                    stepDeg: 4.4,
+                    flipBottom: true,
+                    fontSize: max(6.6, d * 0.042),
+                    color: ink.opacity(scheme == .dark ? 0.32 : 0.28)
+                )
+            }
+            .frame(width: d, height: d)
+
+            // 2. Machined mid-barrel 3D bevel ring (top-left bright rim, bottom-right soft shadow)
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: scheme == .dark
+                            ? [Color.white.opacity(0.08), Color.black.opacity(0.22)]
+                            : [Color.white.opacity(0.68), Color.black.opacity(0.055)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: scheme == .dark
+                                    ? [Color.white.opacity(0.26), Color.white.opacity(0.07)]
+                                    : [Color.white.opacity(0.92), Color.black.opacity(0.18)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.5
+                        )
+                )
+                .frame(width: midBezelD, height: midBezelD)
+                .shadow(color: Color.black.opacity(scheme == .dark ? 0.28 : 0.07), radius: 5, x: 1.5, y: 2.5)
+
+            // 3. Recessed optical well + true animated 6-blade curved aperture iris + dynamic glass specular highlight
             ZStack {
-                // Matte lens cap body with subtle radial studio lighting
+                // Deep optical glass cavity
                 Circle()
                     .fill(
                         RadialGradient(
                             colors: scheme == .dark
-                                ? [Color.white.opacity(0.14), Color.black.opacity(0.42)]
-                                : [Color.black.opacity(0.065), Color.black.opacity(0.14)],
-                            center: .topLeading,
-                            startRadius: max(8, capD * 0.08),
-                            endRadius: capD * 0.65
+                                ? [Color.white.opacity(0.08 * open + 0.04), Color.black.opacity(0.45)]
+                                : [Color.black.opacity(0.02), Color.black.opacity(0.08 + 0.04 * (1 - open))],
+                            center: .center,
+                            startRadius: 2,
+                            endRadius: glassD * 0.52
                         )
                     )
-                    .overlay(
-                        Circle()
-                            .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.24 : 0.18), lineWidth: 1.5)
-                    )
-                    .overlay(
-                        Circle()
-                            .inset(by: 5)
-                            .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.12 : 0.10), lineWidth: 0.9)
-                    )
 
-                // 6-blade mechanical aperture iris lines radiating cleanly around the cap center
+                // 6-Blade Mechanical Curved Iris Aperture (physically sweeps open <-> closed!)
                 Canvas { ctx, size in
-                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                    let outerR = min(size.width, size.height) * 0.44
-                    let innerR = min(size.width, size.height) * 0.17
+                    let c = CGPoint(x: size.width / 2, y: size.height / 2)
+                    let R = min(size.width, size.height) * 0.50
+                    // Pupil radius smoothly shrinks from 34% (open) down to 0% (closed shutter!)
+                    let pupilR = R * 0.34 * open
+                    let twist = Double(1.0 - open) * 0.52 // ~30° mechanical iris blade rotation as it closes
+
                     for i in 0..<6 {
-                        let a1 = Double(i) * (.pi / 3.0)
-                        let a2 = a1 + (.pi / 3.0) * 0.92
-                        var p = Path()
-                        p.move(to: CGPoint(x: center.x + CGFloat(cos(a1)) * innerR, y: center.y + CGFloat(sin(a1)) * innerR))
-                        p.addLine(to: CGPoint(x: center.x + CGFloat(cos(a2)) * outerR, y: center.y + CGFloat(sin(a2)) * outerR))
-                        ctx.stroke(p, with: .color(strokeTint.opacity(scheme == .dark ? 0.14 : 0.11)), lineWidth: 1.0)
+                        let a0 = Double(i) * (.pi / 3.0) + twist
+                        let a1 = a0 + (.pi / 3.0) * 1.18
+                        let innerPt = CGPoint(x: c.x + CGFloat(cos(a0)) * pupilR, y: c.y + CGFloat(sin(a0)) * pupilR)
+                        let nextInnerPt = CGPoint(
+                            x: c.x + CGFloat(cos(a0 + .pi / 3.0)) * pupilR,
+                            y: c.y + CGFloat(sin(a0 + .pi / 3.0)) * pupilR
+                        )
+                        let outerPt1 = CGPoint(x: c.x + CGFloat(cos(a1)) * R * 1.04, y: c.y + CGFloat(sin(a1)) * R * 1.04)
+                        let outerPt0 = CGPoint(x: c.x + CGFloat(cos(a0 + 0.25)) * R * 1.04, y: c.y + CGFloat(sin(a0 + 0.25)) * R * 1.04)
+
+                        // Curved shutter leaf shape
+                        var blade = Path()
+                        blade.move(to: innerPt)
+                        blade.addQuadCurve(
+                            to: outerPt1,
+                            control: CGPoint(
+                                x: (nextInnerPt.x + outerPt1.x) * 0.52 + CGFloat(cos(a0 + 1.1)) * R * 0.08,
+                                y: (nextInnerPt.y + outerPt1.y) * 0.52 + CGFloat(sin(a0 + 1.1)) * R * 0.08
+                            )
+                        )
+                        blade.addLine(to: outerPt0)
+                        blade.closeSubpath()
+
+                        let shadeOffset = (i % 2 == 0) ? 0.015 : 0.0
+                        let bladeFill: Color = scheme == .dark
+                            ? Color.white.opacity(0.09 + 0.05 * (1 - open) + shadeOffset)
+                            : Color.black.opacity(0.045 + 0.045 * (1 - open) + shadeOffset)
+                        ctx.fill(blade, with: .color(bladeFill))
+
+                        // Crisp overlapping curved blade lip edge
+                        var lip = Path()
+                        lip.move(to: innerPt)
+                        lip.addQuadCurve(
+                            to: outerPt1,
+                            control: CGPoint(
+                                x: (nextInnerPt.x + outerPt1.x) * 0.52 + CGFloat(cos(a0 + 1.1)) * R * 0.08,
+                                y: (nextInnerPt.y + outerPt1.y) * 0.52 + CGFloat(sin(a0 + 1.1)) * R * 0.08
+                            )
+                        )
+                        ctx.stroke(
+                            lip,
+                            with: .color(ink.opacity(scheme == .dark ? (0.24 + 0.12 * (1 - open)) : (0.17 + 0.10 * (1 - open)))),
+                            style: StrokeStyle(lineWidth: 0.85, lineCap: .round)
+                        )
+                    }
+
+                    // Soft inner optical pupil glass disc when iris is open
+                    if open > 0.06 {
+                        let pupilRect = CGRect(x: c.x - pupilR, y: c.y - pupilR, width: pupilR * 2, height: pupilR * 2)
+                        ctx.fill(
+                            Path(ellipseIn: pupilRect),
+                            with: .radialGradient(
+                                Gradient(colors: scheme == .dark
+                                    ? [Color.white.opacity(0.18 * open), Color.black.opacity(0.45 * open)]
+                                    : [Color.white.opacity(0.55 * open), Color.black.opacity(0.10 * open)]),
+                                center: CGPoint(x: c.x - pupilR * 0.28, y: c.y - pupilR * 0.28),
+                                startRadius: 1,
+                                endRadius: max(4, pupilR * 1.2)
+                            )
+                        )
+                        ctx.stroke(
+                            Path(ellipseIn: pupilRect),
+                            with: .color(ink.opacity(0.14 * open)),
+                            lineWidth: 0.75
+                        )
                     }
                 }
                 .clipShape(Circle())
 
-                // Classic center-pinch ribbed grip notches on left & right of the lens cap
-                HStack {
-                    lensCapPinchGrip(height: max(28, (capD * 0.28).rounded()))
-                    Spacer()
-                    lensCapPinchGrip(height: max(28, (capD * 0.28).rounded()))
-                }
-                .padding(.horizontal, max(9, (capD * 0.09).rounded()))
+                // Dynamic Curved Glass Specular Crescent Highlight (bright glossy dome when open, soft matte satin when closed!)
+                Canvas { ctx, size in
+                    let c = CGPoint(x: size.width / 2, y: size.height / 2)
+                    let r = min(size.width, size.height) * 0.38
+                    let gloss = 0.28 + 0.72 * open
 
-                // Debossed center eye-slash privacy shield emblem ("捂住眼睛 · 避光封存")
-                VStack(spacing: 4) {
-                    Image(systemName: "eye.slash.fill")
-                        .font(.system(size: max(18, (capD * 0.17).rounded()), weight: .semibold))
-                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.36 : 0.30))
-                    Text("LENS CAP")
-                        .font(.system(size: max(7, (capD * 0.055).rounded()), weight: .bold, design: .monospaced))
-                        .tracking(1.4)
-                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.26 : 0.22))
+                    // Main upper-left curved glass reflection arc
+                    var crescent = Path()
+                    crescent.addArc(center: c, radius: r, startAngle: .degrees(198), endAngle: .degrees(262), clockwise: false)
+                    ctx.stroke(
+                        crescent,
+                        with: .color(Color.white.opacity((scheme == .dark ? 0.34 : 0.88) * gloss)),
+                        style: StrokeStyle(lineWidth: max(4.5, size.width * 0.082), lineCap: .round)
+                    )
+
+                    // Soft outer glass dome bloom on top-left
+                    let domeRect = CGRect(x: c.x - r * 1.05, y: c.y - r * 1.05, width: r * 1.35, height: r * 1.05)
+                    ctx.fill(
+                        Path(ellipseIn: domeRect),
+                        with: .radialGradient(
+                            Gradient(colors: [
+                                Color.white.opacity((scheme == .dark ? 0.14 : 0.45) * gloss),
+                                Color.clear
+                            ]),
+                            center: CGPoint(x: c.x - r * 0.38, y: c.y - r * 0.44),
+                            startRadius: 2,
+                            endRadius: r * 0.85
+                        )
+                    )
+
+                    // Subtle cool bottom-right bounce specular
+                    var bounce = Path()
+                    bounce.addArc(center: c, radius: r * 1.04, startAngle: .degrees(22), endAngle: .degrees(68), clockwise: false)
+                    ctx.stroke(
+                        bounce,
+                        with: .color(Color.white.opacity((scheme == .dark ? 0.14 : 0.42) * gloss)),
+                        style: StrokeStyle(lineWidth: max(2.2, size.width * 0.036), lineCap: .round)
+                    )
                 }
+                .clipShape(Circle())
+                .blur(radius: 0.6)
+
+                // Whisper-quiet closed-eye privacy icon centered ONLY when shutter blades are closed (密钥)
+                Image(systemName: "eye.slash.fill")
+                    .font(.system(size: max(14, glassD * 0.21), weight: .semibold))
+                    .foregroundStyle(ink.opacity(scheme == .dark ? 0.38 : 0.30))
+                    .scaleEffect(0.72 + 0.28 * (1 - open))
+                    .opacity(Double(max(0, 1 - open * 2.2)))
+
+                // Crisp inner metallic glass rim bevel
+                Circle()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: scheme == .dark
+                                ? [Color.black.opacity(0.45), Color.white.opacity(0.24)]
+                                : [Color.black.opacity(0.24), Color.white.opacity(0.85)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.5
+                    )
             }
-            .frame(width: capD, height: capD)
-            .scaleEffect(lensCapClosed ? 1.0 : 1.16)
-            .rotationEffect(.degrees(lensCapClosed ? 0 : -24))
-            .opacity(lensCapClosed ? 1 : 0)
+            .frame(width: glassD, height: glassD)
         }
         .frame(width: d, height: d)
-        .animation(.spring(response: 0.42, dampingFraction: 0.78), value: lensCapClosed)
     }
 
-    private func lensCapPinchGrip(height: CGFloat) -> some View {
-        VStack(spacing: 3) {
-            ForEach(0..<4, id: \.self) { _ in
-                Capsule()
-                    .fill(strokeTint.opacity(scheme == .dark ? 0.24 : 0.19))
-                    .frame(width: 9, height: 1.8)
-            }
-        }
-        .padding(.vertical, 5)
-        .padding(.horizontal, 4)
-        .frame(height: height)
-        .background(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.18 : 0.14), lineWidth: 0.9)
-        )
-    }
+    /// Draws razor-sharp character-by-character curved text along a circular lens barrel arc.
+    private func drawArcText(
+        _ text: String,
+        in ctx: inout GraphicsContext,
+        center: CGPoint,
+        radius: CGFloat,
+        centerAngleDeg: Double,
+        stepDeg: Double,
+        flipBottom: Bool,
+        fontSize: CGFloat,
+        color: Color
+    ) {
+        let chars = Array(text)
+        guard !chars.isEmpty else { return }
+        let totalSpan = Double(chars.count - 1) * stepDeg
+        let startDeg = flipBottom
+            ? (centerAngleDeg + totalSpan / 2.0)
+            : (centerAngleDeg - totalSpan / 2.0)
 
-    private var viewfinder: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(strokeTint.opacity(scheme == .dark ? 0.22 : 0.06))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.16 : 0.11), lineWidth: 1.1)
-                )
-            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.18 : 0.12), lineWidth: 0.9)
-                .frame(width: 22, height: 22)
-                .overlay {
-                    Text(String(format: "%02d", itemCount))
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.48 : 0.40))
-                }
+        for (idx, ch) in chars.enumerated() {
+            if ch == " " { continue }
+            let angleDeg = flipBottom
+                ? (startDeg - Double(idx) * stepDeg)
+                : (startDeg + Double(idx) * stepDeg)
+            let rad = angleDeg * .pi / 180.0
+            let pt = CGPoint(
+                x: center.x + CGFloat(cos(rad)) * radius,
+                y: center.y + CGFloat(sin(rad)) * radius
+            )
+            let rotationRad = flipBottom ? (rad - .pi / 2.0) : (rad + .pi / 2.0)
+            var glyphCtx = ctx
+            glyphCtx.translateBy(x: pt.x, y: pt.y)
+            glyphCtx.rotate(by: Angle(radians: rotationRad))
+            let resolved = glyphCtx.resolve(
+                Text(String(ch))
+                    .font(.system(size: fontSize, weight: .semibold, design: .rounded))
+                    .foregroundStyle(color)
+            )
+            glyphCtx.draw(resolved, at: .zero, anchor: .center)
         }
-        .frame(width: 38, height: 38)
     }
 }
 
