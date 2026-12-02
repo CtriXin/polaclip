@@ -745,20 +745,23 @@ private struct PlacementMiniScreen: View {
 struct StickyBurnMiniPreview: View {
     @Environment(\.colorScheme) private var scheme
     var autoBurn: Bool = true
+    var showStatusHeader: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(autoBurn ? "开启效果：复制完自动火焰焚毁" : "关闭效果：复制完保留在桌面")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(autoBurn ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
-                Spacer()
-                Text(autoBurn ? "阅后即焚" : "保持置顶")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(autoBurn ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(autoBurn ? Paper.vermilion.opacity(0.13) : SettingsCanvasPalette.tagFill(scheme)))
+            if showStatusHeader {
+                HStack {
+                    Text(autoBurn ? "开启效果：复制完自动火焰焚毁" : "关闭效果：复制完保留在桌面")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(autoBurn ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
+                    Spacer()
+                    Text(autoBurn ? "阅后即焚" : "保持置顶")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(autoBurn ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(autoBurn ? Paper.vermilion.opacity(0.13) : SettingsCanvasPalette.tagFill(scheme)))
+                }
             }
 
             VStack(spacing: 0) {
@@ -830,25 +833,28 @@ struct StickyBurnMiniPreview: View {
 struct DarkroomAnnotatorMiniPreview: View {
     @Environment(\.colorScheme) private var scheme
     var watchEnabled: Bool = true
+    var showStatusHeader: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(watchEnabled ? Color.green : Color.secondary.opacity(0.45))
-                        .frame(width: 6, height: 6)
-                    Text(watchEnabled ? "开启效果：系统截图秒入暗盒，悬停可识字标注" : "关闭效果：暂停自动收录，仅手动截屏入盒")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(watchEnabled ? SettingsCanvasPalette.ink(scheme) : SettingsCanvasPalette.muted(scheme))
+            if showStatusHeader {
+                HStack {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(watchEnabled ? Color.green : Color.secondary.opacity(0.45))
+                            .frame(width: 6, height: 6)
+                        Text(watchEnabled ? "开启效果：系统截图秒入暗盒，悬停可识字标注" : "关闭效果：暂停自动收录，仅手动截屏入盒")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(watchEnabled ? SettingsCanvasPalette.ink(scheme) : SettingsCanvasPalette.muted(scheme))
+                    }
+                    Spacer()
+                    Text(watchEnabled ? "自动收录中" : "已暂停")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(watchEnabled ? Color.green : SettingsCanvasPalette.muted(scheme))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(watchEnabled ? Color.green.opacity(0.13) : SettingsCanvasPalette.tagFill(scheme)))
                 }
-                Spacer()
-                Text(watchEnabled ? "自动收录中" : "已暂停")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(watchEnabled ? Color.green : SettingsCanvasPalette.muted(scheme))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(watchEnabled ? Color.green.opacity(0.13) : SettingsCanvasPalette.tagFill(scheme)))
             }
 
             VStack(spacing: 6) {
@@ -1253,207 +1259,327 @@ struct SettingsHomeTab: View {
     var homeAmbientBackground: some View {
         ZStack(alignment: .top) {
             SettingsCanvasPalette.canvas(scheme)
-            RadialGradient(
-                colors: [
-                    Paper.vermilion.opacity(scheme == .dark ? 0.14 : 0.11),
-                    Paper.vermilion.opacity(scheme == .dark ? 0.04 : 0.04),
-                    Color.clear
-                ],
-                center: .top,
-                startRadius: 10,
-                endRadius: 320
-            )
-            .frame(height: 240)
+
+            // Airy, weightless gallery morning-mist gradient (soft pearl luminescence, zero heavy saturation)
+            ZStack(alignment: .top) {
+                LinearGradient(
+                    stops: scheme == .dark ? [
+                        .init(color: Color(red: 0.44, green: 0.24, blue: 0.20).opacity(0.24), location: 0.0),
+                        .init(color: Color(red: 0.24, green: 0.25, blue: 0.30).opacity(0.14), location: 0.48),
+                        .init(color: Color.clear, location: 1.0)
+                    ] : [
+                        .init(color: Color(red: 0.96, green: 0.88, blue: 0.85).opacity(0.55), location: 0.0),
+                        .init(color: Color(red: 0.94, green: 0.95, blue: 0.98).opacity(0.45), location: 0.45),
+                        .init(color: Color.clear, location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                // Soft pearl-coral whisper on top-left corner
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.95, green: 0.62, blue: 0.52).opacity(scheme == .dark ? 0.14 : 0.16),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.12, y: 0.02),
+                    startRadius: 10,
+                    endRadius: 300
+                )
+
+                // Cool airy silver-sky whisper on top-right corner for gallery balance
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.72, green: 0.83, blue: 0.96).opacity(scheme == .dark ? 0.12 : 0.22),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.88, y: 0.04),
+                    startRadius: 10,
+                    endRadius: 310
+                )
+
+                // Bright silky center bloom behind title
+                RadialGradient(
+                    colors: [
+                        Color.white.opacity(scheme == .dark ? 0.05 : 0.72),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.50, y: 0.26),
+                    startRadius: 10,
+                    endRadius: 220
+                )
+
+                // Subtle architectural viewfinder watermark behind title
+                homeHeroWatermark
+                    .padding(.top, 14)
+            }
+            .frame(height: 290)
             .allowsHitTesting(false)
         }
     }
 
+    private var homeHeroWatermark: some View {
+        ZStack {
+            // Soft outer Polaroid frame silhouette
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(Color.white.opacity(scheme == .dark ? 0.045 : 0.34))
+                .frame(width: 146, height: 146)
+                .blur(radius: 1.5)
+
+            // Crisp subtle inner shutter ring
+            Circle()
+                .strokeBorder(Color.white.opacity(scheme == .dark ? 0.09 : 0.58), lineWidth: 10)
+                .frame(width: 82, height: 82)
+                .blur(radius: 0.8)
+
+            // Subtle corner viewfinder ticks
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white.opacity(scheme == .dark ? 0.06 : 0.42), lineWidth: 2)
+                .frame(width: 122, height: 122)
+        }
+        .opacity(0.82)
+        .allowsHitTesting(false)
+    }
+
     var pageContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Hero title + warm Polaroid paper ambiance
-                VStack(spacing: 4) {
-                    Text("PolaClip")
-                        .font(.system(size: 26, weight: .bold))
-                        .tracking(-0.5)
-                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                    Text("像拍立得一样，随手定格每一条灵感与截图")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 6)
-                .padding(.bottom, 2)
+        VStack(alignment: .leading, spacing: 15) {
+            // Hero title + spacious gallery aura
+            VStack(spacing: 7) {
+                Text("PolaClip")
+                    .font(.system(size: 36, weight: .bold))
+                    .tracking(-1.0)
+                    .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                Text("像拍立得一样，随手定格每一条灵感与截图")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(SettingsCanvasPalette.ink(scheme).opacity(scheme == .dark ? 0.68 : 0.62))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 24)
+            .padding(.bottom, 6)
 
-                // Live 4-column summary stats
-                HStack(spacing: 8) {
-                    statColumn(title: "暗盒记录", value: "\(store.items.count) 条")
-                    statColumn(title: "截图定格", value: "\(imageCount) 张")
-                    statColumn(title: "常驻钉板", value: "\(pinboard.items.count) 项")
-                    statColumn(title: "在线设备", value: sync.isEnabled ? "\(sync.otherDevices.count + 1) 台" : "仅本机")
-                }
-                .padding(.vertical, 2)
+            // Live 4-column flagship KPI stats
+            HStack(spacing: 10) {
+                statColumn(title: "暗盒记录", value: "\(store.items.count) 条")
+                statColumn(title: "截图定格", value: "\(imageCount) 张")
+                statColumn(title: "常驻钉板", value: "\(pinboard.items.count) 项")
+                statColumn(title: "在线设备", value: sync.isEnabled ? "\(sync.otherDevices.count + 1) 台" : "仅本机")
+            }
+            .padding(.vertical, 4)
 
-                // 3 core "how to use" floating cards
-                HStack(spacing: 10) {
-                    quickActionCard(
-                        title: "唤出暗盒",
-                        subtitle: "滑向边缘或按快捷键",
-                        pills: [placementShortLabel, settings.shortcut.display]
-                    ) {
-                        onJumpToTab(.edge)
-                    }
-                    quickActionCard(
-                        title: "桌面便利贴",
-                        subtitle: "把卡片拖出暗盒即置顶",
-                        pills: ["拖出松手", settings.stickyAutoBurnOnCopy ? "复制即焚" : "手动焚毁"]
-                    ) {
-                        onJumpToTab(.skills)
-                    }
-                    quickActionCard(
-                        title: "截图与轻标注",
-                        subtitle: "截完秒入，悬停可标注",
-                        pills: [settings.watchScreenshots ? "自动收集" : "已暂停", "OCR"]
-                    ) {
-                        onJumpToTab(.skills)
-                    }
+            // 3 tall, spacious floating feature cards
+            HStack(spacing: 14) {
+                quickActionCard(
+                    title: "唤出暗盒",
+                    subtitle: "滑向边缘或按快捷键",
+                    pills: [placementShortLabel, settings.shortcut.display]
+                ) {
+                    onJumpToTab(.edge)
                 }
-
-                // Single clean master recording switch island
-                PolaSettingsIsland(padding: 15, cornerRadius: 16) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("自动记录剪贴板与新截图")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                            Text("在任意应用中复制文字、链接或系统截屏，自动安静收入暗盒")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                        }
-                        Spacer(minLength: 8)
-                        PolaMinimalSwitch(
-                            isOn: Binding(
-                                get: { settings.watchClipboard },
-                                set: { enabled in
-                                    settings.watchClipboard = enabled
-                                    settings.watchScreenshots = enabled
-                                }
-                            )
-                        )
-                    }
+                quickActionCard(
+                    title: "桌面便利贴",
+                    subtitle: "把卡片拖出暗盒即置顶",
+                    pills: ["拖出松手", settings.stickyAutoBurnOnCopy ? "复制即焚" : "手动焚毁"]
+                ) {
+                    onJumpToTab(.skills)
                 }
-
-                // Visual usage scenarios (natural feature discovery, zero manual fatigue)
-                HStack {
-                    Text("常用玩法")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                    Spacer()
-                    Button {
-                        onTestShutter()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "play.circle.fill")
-                                .font(.system(size: 11))
-                            Text("试演一次收纸效果")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        .foregroundStyle(Paper.vermilion)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 2)
-                .padding(.top, 2)
-
-                HStack(spacing: 12) {
-                    scenarioCard(
-                        title: "拖成桌面便利贴",
-                        subtitle: "核对截图或账号密码时拖到桌面置顶，用完一键焚毁。"
-                    ) {
-                        StickyBurnMiniPreview()
-                    }
-                    scenarioCard(
-                        title: "发图前顺手标两笔",
-                        subtitle: "不打断默认截图流，悬停卡片点红笔即可圈选打码。"
-                    ) {
-                        DarkroomAnnotatorMiniPreview()
-                    }
+                quickActionCard(
+                    title: "截图与轻标注",
+                    subtitle: "截完秒入，悬停可标注",
+                    pills: [settings.watchScreenshots ? "自动收集" : "已暂停", "OCR"]
+                ) {
+                    onJumpToTab(.skills)
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 20)
+
+            // Generous master recording switch island
+            PolaSettingsIsland(padding: 18, cornerRadius: 18) {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("自动记录剪贴板与新截图")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                        Text("在任意应用中复制文字、链接或系统截屏，自动安静收入暗盒")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    }
+                    Spacer(minLength: 12)
+                    PolaMinimalSwitch(
+                        isOn: Binding(
+                            get: { settings.watchClipboard },
+                            set: { enabled in
+                                settings.watchClipboard = enabled
+                                settings.watchScreenshots = enabled
+                            }
+                        )
+                    )
+                }
+            }
+
+            // Visual usage scenarios (editorial full-bleed studio cards)
+            HStack {
+                Text("常用玩法")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                Spacer()
+                Button {
+                    onTestShutter()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: 12.5))
+                        Text("试演一次收纸效果")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(Paper.vermilion)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 2)
+            .padding(.top, 2)
+
+            HStack(spacing: 16) {
+                scenarioCard(
+                    title: "拖成桌面便利贴",
+                    subtitle: "核对截图或账号密码时拖到桌面置顶，原地 OCR 识字，用完一键焚毁。",
+                    stageGradient: scheme == .dark
+                        ? [Color(red: 0.28, green: 0.16, blue: 0.14), Color(red: 0.16, green: 0.13, blue: 0.14)]
+                        : [Color(red: 0.99, green: 0.87, blue: 0.81), Color(red: 0.98, green: 0.93, blue: 0.88)]
+                ) {
+                    StickyBurnMiniPreview(autoBurn: settings.stickyAutoBurnOnCopy, showStatusHeader: false)
+                        .padding(.horizontal, 18)
+                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.35 : 0.10), radius: 12, y: 5)
+                }
+                scenarioCard(
+                    title: "发图前顺手标两笔",
+                    subtitle: "不打断默认截图流，悬停卡片点红笔即可框选、打码、拖移无底文字。",
+                    stageGradient: scheme == .dark
+                        ? [Color(red: 0.15, green: 0.18, blue: 0.24), Color(red: 0.12, green: 0.13, blue: 0.16)]
+                        : [Color(red: 0.84, green: 0.90, blue: 0.97), Color(red: 0.92, green: 0.94, blue: 0.98)]
+                ) {
+                    DarkroomAnnotatorMiniPreview(watchEnabled: settings.watchScreenshots, showStatusHeader: false)
+                        .padding(.horizontal, 18)
+                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.40 : 0.14), radius: 12, y: 5)
+                }
+            }
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 18)
     }
 
     private func statColumn(title: String, value: String) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 5) {
             Text(title)
-                .font(.system(size: 10.5))
-                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(SettingsCanvasPalette.ink(scheme).opacity(scheme == .dark ? 0.62 : 0.56))
             Text(value)
-                .font(.system(size: 15.5, weight: .bold))
+                .font(.system(size: 20, weight: .bold))
+                .tracking(-0.4)
                 .foregroundStyle(SettingsCanvasPalette.ink(scheme))
         }
         .frame(maxWidth: .infinity)
     }
 
+    private func homeKeycapPill(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(SettingsCanvasPalette.ink(scheme).opacity(0.88))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.white)
+                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.06), radius: 2, y: 1)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(SettingsCanvasPalette.hairline(scheme).opacity(1.2), lineWidth: 0.9)
+            )
+            .fixedSize()
+    }
+
     private func quickActionCard(title: String, subtitle: String, pills: [String], action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 11) {
-                VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                     Text(subtitle)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                         .lineLimit(1)
                 }
-                HStack(spacing: 5) {
+                Spacer(minLength: 18)
+                HStack(spacing: 7) {
                     ForEach(pills, id: \.self) { p in
-                        PolaSettingsKbdPill(text: p)
+                        homeKeycapPill(p)
                     }
                 }
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 122, alignment: .topLeading)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(SettingsCanvasPalette.island(scheme))
-                    .shadow(color: SettingsCanvasPalette.cardShadow(scheme), radius: 9, y: 2)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(SettingsCanvasPalette.island(scheme).opacity(scheme == .dark ? 0.94 : 0.96))
+                    .shadow(color: SettingsCanvasPalette.cardShadow(scheme).opacity(1.35), radius: 14, y: 5)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.8)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 
-    private func scenarioCard<Art: View>(title: String, subtitle: String, @ViewBuilder art: () -> Art) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            art()
-                .frame(maxWidth: .infinity)
-            VStack(alignment: .leading, spacing: 3) {
+    private func scenarioCard<Art: View>(
+        title: String,
+        subtitle: String,
+        stageGradient: [Color],
+        @ViewBuilder art: () -> Art
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Full-bleed studio-gradient visual showcase header
+            ZStack {
+                LinearGradient(
+                    colors: stageGradient,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                RadialGradient(
+                    colors: [Color.white.opacity(scheme == .dark ? 0.08 : 0.45), Color.clear],
+                    center: .topTrailing,
+                    startRadius: 8,
+                    endRadius: 180
+                )
+                art()
+                    .frame(maxWidth: .infinity)
+            }
+            .frame(height: 134)
+            .clipped()
+
+            VStack(alignment: .leading, spacing: 5) {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 14.5, weight: .bold))
                     .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                 Text(subtitle)
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                    .lineSpacing(2)
+                    .lineSpacing(2.5)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(16)
         }
-        .padding(13)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(SettingsCanvasPalette.island(scheme))
-                .shadow(color: SettingsCanvasPalette.cardShadow(scheme), radius: 9, y: 2)
+                .shadow(color: SettingsCanvasPalette.cardShadow(scheme).opacity(1.3), radius: 14, y: 4)
         )
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.8)
         )
     }
 }

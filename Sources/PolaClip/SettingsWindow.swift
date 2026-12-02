@@ -17,7 +17,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// secrets, so by default it is invisible to screen sharing and recording
     /// (C2). 防投屏隐身 off (remote desktop use) makes it `.readOnly`.
     static func makeWindow(hide: Bool = ScreenCaptureProtection.storedHide()) -> NSWindow {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 830, height: 680),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 720),
                          styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                          backing: .buffered, defer: false)
         w.title = "PolaClip"
@@ -259,7 +259,7 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(SettingsCanvasPalette.canvas(scheme))
-        .frame(width: 830, height: 680)
+        .frame(width: 880, height: 720)
     }
 
     private var sidebarPane: some View {
@@ -417,11 +417,11 @@ struct SettingsView: View {
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: tab.symbol)
-                    .font(.system(size: 12.5, weight: active ? .semibold : .regular))
-                    .frame(width: 16)
+                    .font(.system(size: 13.5, weight: active ? .semibold : .regular))
+                    .frame(width: 18)
                     .foregroundStyle(active ? SettingsCanvasPalette.ink(scheme) : SettingsCanvasPalette.muted(scheme))
                 Text(tab.title)
-                    .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                    .font(.system(size: 13.5, weight: active ? .semibold : .medium))
                     .foregroundStyle(active ? SettingsCanvasPalette.ink(scheme) : SettingsCanvasPalette.muted(scheme))
                 Spacer()
                 if hasNew {
@@ -431,8 +431,8 @@ struct SettingsView: View {
                         .help("此页有新改动")
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9.5)
             .background {
                 if active {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1303,6 +1303,18 @@ struct GeneralTab: View {
                             .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                             .textSelection(.enabled)
                     }
+                }
+                PolaSettingsDivider()
+                PolaSettingsRow(
+                    title: "自动静默下载更新",
+                    subtitle: "发现新版本后在后台自动断点续传预下载并验签，完成后顶栏提示「重启更新」，不打断当前工作"
+                ) {
+                    Toggle("", isOn: $settings.autoDownloadUpdates)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .onChange(of: settings.autoDownloadUpdates) { _, enabled in
+                            updater.handleAutoDownloadPreferenceChanged(enabled: enabled)
+                        }
                 }
                 PolaSettingsDivider()
                 HStack {

@@ -220,6 +220,7 @@ final class PolaSettings: ObservableObject {
         static let advancedSettingsMode = "settings.advancedMode"
         static let acceptedPublicRelayTerms = "sync.acceptedPublicRelayTerms"
         static let appearance = "ui.appearance"
+        static let autoDownloadUpdates = "updater.autoDownloadUpdates"
     }
 
     // Edge trigger
@@ -506,6 +507,10 @@ final class PolaSettings: ObservableObject {
     @Published var bottomEdgeEnabled: Bool {
         didSet { d.set(bottomEdgeEnabled, forKey: K.bottomEdgeEnabled) }
     }
+    /// Default ON: silently pre-download newer releases in the background with HTTP Range resume & verification.
+    @Published var autoDownloadUpdates: Bool {
+        didSet { d.set(autoDownloadUpdates, forKey: K.autoDownloadUpdates) }
+    }
 
     /// `defaults` is injectable so tests use a throwaway suite, never the
     /// app's real preferences.
@@ -611,6 +616,7 @@ final class PolaSettings: ObservableObject {
         screenshotBinding = TriggerBinding.decode(from: d.string(forKey: K.screenshotBinding))
         enabledScreenCorners = Set(d.stringArray(forKey: K.enabledScreenCorners) ?? [])
         bottomEdgeEnabled = bool(K.bottomEdgeEnabled, false)
+        autoDownloadUpdates = bool(K.autoDownloadUpdates, true)
         if defaults === AppIdentity.defaults { ClipStore.shared.limit = historyLimit }
     }
 

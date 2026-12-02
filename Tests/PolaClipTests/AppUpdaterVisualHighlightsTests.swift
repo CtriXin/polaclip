@@ -1,4 +1,6 @@
 import AppKit
+import CryptoKit
+import Darwin
 import SwiftUI
 import XCTest
 @testable import PolaClip
@@ -120,5 +122,166 @@ final class AppUpdaterVisualHighlightsTests: XCTestCase {
                 try png.write(to: dirURL.appendingPathComponent("whats_new_visual_preview.png"))
             }
         }
+    }
+
+    @MainActor
+    func testAutoDownloadUpdatesDefaultsToOnAndPersists() {
+        let suiteName = "polaclip.test.autodl.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let s1 = PolaSettings(defaults: defaults)
+        XCTAssertTrue(s1.autoDownloadUpdates, "自动静默下载更新开关必须默认开启")
+        s1.autoDownloadUpdates = false
+
+        let s2 = PolaSettings(defaults: defaults)
+        XCTAssertFalse(s2.autoDownloadUpdates, "关闭自动静默下载更新应正确持久化")
+    }
+
+    func testResumableFileDownloaderHandlesTCPDropWithRange206AndCacheReuse() async throws {
+        // Build deterministic 128 KB payload + SHA-256
+        let totalSize = 128 * 1024
+        let cutAt = 48 * 1024
+        var payload = Data(count: totalSize)
+        payload.withUnsafeMutableBytes { raw in
+            let p = raw.bindMemory(to: UInt8.self)
+            for i in 0..<totalSize { p[i] = UInt8((i * 31 + 17) & 0xFF) }
+        }
+        let expectedSha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+
+        // Minimal local POSIX TCP server on ephemeral loopback port
+        let listenFD = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(listenFD, 0)
+        var yes: Int32 = 1
+        setsockopt(listenFD, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bindRC = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(listenFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        XCTAssertEqual(bindRC, 0)
+        XCTAssertEqual(Darwin.listen(listenFD, 8), 0)
+
+        var boundAddr = sockaddr_in()
+        var boundLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &boundAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(listenFD, $0, &boundLen)
+            }
+        }
+        let port = Int(UInt16(bigEndian: boundAddr.sin_port))
+        XCTAssertGreaterThan(port, 0)
+
+        final class ServerState: @unchecked Sendable {
+            let lock = NSLock()
+            var seenRanges: [String] = []
+            var requestCount: Int = 0
+            func record(range: String) -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                requestCount += 1
+                seenRanges.append(range)
+                return requestCount
+            }
+        }
+        let srvState = ServerState()
+
+        let serverQueue = DispatchQueue(label: "polaclip.test.range-server")
+        serverQueue.async {
+            for _ in 0..<2 {
+                let clientFD = Darwin.accept(listenFD, nil, nil)
+                if clientFD < 0 { break }
+                var reqBuf = [UInt8](repeating: 0, count: 4096)
+                let n = Darwin.read(clientFD, &reqBuf, reqBuf.count)
+                let reqStr = n > 0 ? String(decoding: reqBuf[0..<n], as: UTF8.self) : ""
+                var rangeHeader = ""
+                for line in reqStr.components(separatedBy: "\r\n") {
+                    if line.lowercased().hasPrefix("range:") {
+                        rangeHeader = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                    }
+                }
+                let seq = srvState.record(range: rangeHeader)
+                func sendAll(_ data: Data) {
+                    data.withUnsafeBytes { raw in
+                        guard let base = raw.baseAddress else { return }
+                        var offset = 0
+                        while offset < data.count {
+                            let w = Darwin.write(clientFD, base.advanced(by: offset), data.count - offset)
+                            if w <= 0 { break }
+                            offset += w
+                        }
+                    }
+                }
+                if seq == 1 {
+                    // Simulate realistic mid-stream TCP drop after client receives & flushes first 48 KB
+                    let header = "HTTP/1.1 200 OK\r\nContent-Length: \(totalSize)\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
+                    sendAll(Data(header.utf8))
+                    sendAll(payload.prefix(cutAt))
+                    usleep(120_000)
+                    Darwin.close(clientFD)
+                } else {
+                    // Parse requested byte offset and serve 206 Partial Content
+                    let startOffset: Int = {
+                        let clean = rangeHeader.lowercased()
+                            .replacingOccurrences(of: "bytes=", with: "")
+                            .split(separator: "-").first.flatMap { Int($0) }
+                        return clean ?? 0
+                    }()
+                    let remaining = payload.subdata(in: startOffset..<totalSize)
+                    let header = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes \(startOffset)-\(totalSize - 1)/\(totalSize)\r\nContent-Length: \(remaining.count)\r\nConnection: close\r\n\r\n"
+                    sendAll(Data(header.utf8))
+                    sendAll(remaining)
+                    Darwin.close(clientFD)
+                }
+            }
+            Darwin.close(listenFD)
+        }
+
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("polaclip-resume-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let url = URL(string: "http://127.0.0.1:\(port)/PolaClip-test.dmg")!
+        let first = try await ResumableFileDownloader.downloadWithResume(
+            url: url,
+            cacheDir: cacheDir,
+            fileName: "PolaClip-test.dmg",
+            expectedSha256: expectedSha,
+            expectedTotalBytes: Int64(totalSize),
+            maxAttempts: 4,
+            stallTimeoutSeconds: 5,
+            retryDelayBaseSeconds: 0.05
+        )
+        XCTAssertEqual(first.attempts, 2, "Must recover from first mid-stream drop on attempt 2")
+        XCTAssertFalse(first.resumedFromCache)
+        XCTAssertEqual(first.resumedFromPartBytes, Int64(cutAt))
+        XCTAssertEqual(first.totalBytes, Int64(totalSize))
+        XCTAssertEqual(first.actualSha256, expectedSha)
+        XCTAssertEqual(srvState.seenRanges.count, 2)
+        XCTAssertEqual(srvState.seenRanges[0], "")
+        XCTAssertEqual(srvState.seenRanges[1], "bytes=\(cutAt)-")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cacheDir.appendingPathComponent("PolaClip-test.dmg.part").path))
+
+        // Second call against same cache dir must hit verified cache with 0 HTTP requests
+        let second = try await ResumableFileDownloader.downloadWithResume(
+            url: url,
+            cacheDir: cacheDir,
+            fileName: "PolaClip-test.dmg",
+            expectedSha256: expectedSha,
+            expectedTotalBytes: Int64(totalSize),
+            maxAttempts: 2,
+            stallTimeoutSeconds: 5,
+            retryDelayBaseSeconds: 0.05
+        )
+        XCTAssertTrue(second.resumedFromCache)
+        XCTAssertEqual(second.attempts, 0)
+        XCTAssertEqual(second.actualSha256, expectedSha)
+        XCTAssertEqual(srvState.requestCount, 2, "Verified cache hit must make 0 additional HTTP requests")
     }
 }

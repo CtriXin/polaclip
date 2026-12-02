@@ -136,11 +136,12 @@ final class AppUpdater: ObservableObject {
     @Published private(set) var state: State = .idle
     @Published private(set) var lastCheckedAt: Date?
     @Published private(set) var currentReleaseNotes: [ReleaseNoteEntry] = []
+    @Published private(set) var isSilentBackgroundDownload: Bool = false
+    @Published private(set) var downloadStatusNote: String? = nil
 
     private var timer: Timer?
-    private var activeDownloadTask: URLSessionDownloadTask?
-    private var activeSession: URLSession?
-    private var downloadDelegate: DownloadProgressDelegate?
+    private var activeDownloadTask: Task<Void, Never>?
+    private var suppressedSilentSha256: String? = nil
 
     var hasUpdate: Bool {
         switch state {
@@ -171,9 +172,11 @@ final class AppUpdater: ObservableObject {
         case .available:
             return "有更新"
         case .downloading(_, let p, _, _):
+            // Keep top bar calm during automatic background prefetch; show live % when user triggered it.
+            if isSilentBackgroundDownload { return "有更新" }
             return "\(Int((min(max(p, 0), 1) * 100).rounded()))%"
         case .verifying:
-            return "校验中"
+            return isSilentBackgroundDownload ? "有更新" : "校验中"
         case .readyToInstall:
             return "重启更新"
         case .installing:
@@ -323,14 +326,26 @@ final class AppUpdater: ObservableObject {
                 // Preserve ready DMG ONLY if it matches the exact latest artifact SHA-256;
                 // otherwise supersede the stale DMG so the user jumps straight to the newest build.
                 if let ready = previousReady,
-                   ready.info.artifact.sha256 == mac.sha256,
+                   ready.info.artifact.sha256.lowercased() == mac.sha256.lowercased(),
                    FileManager.default.fileExists(atPath: ready.dmg.path) {
                     state = .readyToInstall(info, dmgURL: ready.dmg)
                 } else {
                     if let stale = previousReady?.dmg {
                         try? FileManager.default.removeItem(at: stale)
                     }
+                    // If the same build was already downloaded & SHA-256 verified in persistent cache,
+                    // jump straight to verification / ready-to-install with 0 bytes downloaded.
+                    if let cached = Self.existingCachedDMG(for: mac) {
+                        isSilentBackgroundDownload = !userInitiated
+                        downloadStatusNote = "已命中本地更新缓存，免重复下载"
+                        await verifyDownloadedDMG(cached, info: info, silent: !userInitiated)
+                        return
+                    }
                     state = .available(info)
+                    let autoEnabled = PolaSettings.shared.autoDownloadUpdates
+                    if autoEnabled && suppressedSilentSha256?.lowercased() != mac.sha256.lowercased() {
+                        startDownload(silent: true)
+                    }
                 }
             } else {
                 state = .upToDate
@@ -342,87 +357,174 @@ final class AppUpdater: ObservableObject {
         }
     }
 
-    // MARK: Download & Verify
+    // MARK: Download & Verify (HTTP Range Resume + Verified Cache + Silent Prefetch)
 
-    func startDownload() {
+    nonisolated static func defaultUpdateCacheRoot() -> URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("PolaClip/updates", isDirectory: true)
+    }
+
+    nonisolated static func cacheDirectory(for artifact: PlatformUpdateArtifact, root: URL = defaultUpdateCacheRoot()) -> URL {
+        let shaPrefix = String(artifact.sha256.lowercased().prefix(12))
+        let folder = "b\(artifact.latestBuild)-\(shaPrefix.isEmpty ? "pkg" : shaPrefix)"
+        return root.appendingPathComponent(folder, isDirectory: true)
+    }
+
+    nonisolated static func cachedDMGFilename(for artifact: PlatformUpdateArtifact) -> String {
+        "PolaClip-\(artifact.latestVersion)-b\(artifact.latestBuild).dmg"
+    }
+
+    nonisolated static func existingCachedDMG(for artifact: PlatformUpdateArtifact, root: URL = defaultUpdateCacheRoot()) -> URL? {
+        let dir = cacheDirectory(for: artifact, root: root)
+        let finalURL = dir.appendingPathComponent(cachedDMGFilename(for: artifact))
+        guard FileManager.default.fileExists(atPath: finalURL.path) else { return nil }
+        let expected = artifact.sha256.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !expected.isEmpty, let actual = try? sha256Hex(of: finalURL), actual == expected else {
+            return nil
+        }
+        return finalURL
+    }
+
+    func handleAutoDownloadPreferenceChanged(enabled: Bool) {
+        if enabled {
+            suppressedSilentSha256 = nil
+            if case .available = state {
+                startDownload(silent: true)
+            }
+        } else if isSilentBackgroundDownload {
+            cancelDownload(suppressAutoRetry: false)
+        }
+    }
+
+    func startDownload(silent: Bool = false) {
         guard let info = currentInfo,
               let url = URL(string: info.artifact.url, relativeTo: Self.manifestURL)?.absoluteURL,
               url.scheme == "https" else {
-            state = .error("无效的更新下载地址", info: currentInfo)
+            if !silent { state = .error("无效的更新下载地址", info: currentInfo) }
             return
         }
-        cancelDownloadInternal()
-        state = .downloading(info, progress: 0, receivedBytes: 0, totalBytes: info.artifact.sizeBytes)
 
-        let delegate = DownloadProgressDelegate(
-            onProgress: { [weak self] written, expected in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    let total = expected > 0 ? expected : info.artifact.sizeBytes
-                    let pct = total > 0 ? Double(written) / Double(total) : 0
-                    self.state = .downloading(info, progress: min(max(pct, 0), 1), receivedBytes: written, totalBytes: total)
-                }
-            },
-            onFinish: { [weak self] tempURL in
-                let destDir = FileManager.default.temporaryDirectory.appendingPathComponent("polaclip-updates", isDirectory: true)
-                try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
-                let dest = destDir.appendingPathComponent("PolaClip-\(info.artifact.latestVersion)-b\(info.artifact.latestBuild).dmg")
-                try? FileManager.default.removeItem(at: dest)
-                do {
-                    try FileManager.default.moveItem(at: tempURL, to: dest)
-                    Task { @MainActor [weak self] in
-                        self?.activeDownloadTask = nil
-                        await self?.verifyDownloadedDMG(dest, info: info)
+        // If a silent download for this exact build is already in flight and the user clicked Download,
+        // promote it to foreground instead of restarting!
+        if !silent, isSilentBackgroundDownload, case .downloading(let cur, _, _, _) = state,
+           cur.artifact.sha256.lowercased() == info.artifact.sha256.lowercased() {
+            isSilentBackgroundDownload = false
+            suppressedSilentSha256 = nil
+            return
+        }
+
+        if !silent { suppressedSilentSha256 = nil }
+        cancelDownloadInternal()
+        isSilentBackgroundDownload = silent
+        downloadStatusNote = silent ? "正在后台自动下载（支持断点续传）…" : nil
+
+        let cacheRoot = Self.defaultUpdateCacheRoot()
+        let cacheDir = Self.cacheDirectory(for: info.artifact, root: cacheRoot)
+        let fileName = Self.cachedDMGFilename(for: info.artifact)
+        let expectedSha = info.artifact.sha256.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let expectedSize = info.artifact.sizeBytes
+
+        // Resume offset display immediately if `.part` already exists on disk
+        let existingPartBytes: Int64 = {
+            let partURL = cacheDir.appendingPathComponent(fileName + ".part")
+            let attrs = try? FileManager.default.attributesOfItem(atPath: partURL.path)
+            return (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        }()
+        let initProgress = expectedSize > 0 ? min(max(Double(existingPartBytes) / Double(expectedSize), 0), 1) : 0
+        state = .downloading(info, progress: initProgress, receivedBytes: existingPartBytes, totalBytes: expectedSize)
+
+        let userAgent = "PolaClip/\(AppIdentity.version) (macOS; Build \(AppIdentity.build))"
+        activeDownloadTask = Task.detached(priority: silent ? .utility : .userInitiated) { [weak self] in
+            ResumableFileDownloader.pruneStaleCacheDirs(in: cacheRoot, keepingDirName: cacheDir.lastPathComponent)
+            do {
+                let result = try await ResumableFileDownloader.downloadWithResume(
+                    url: url,
+                    cacheDir: cacheDir,
+                    fileName: fileName,
+                    expectedSha256: expectedSha.isEmpty ? nil : expectedSha,
+                    expectedTotalBytes: expectedSize > 0 ? expectedSize : nil,
+                    userAgent: userAgent,
+                    maxAttempts: 6,
+                    stallTimeoutSeconds: 30,
+                    onProgress: { p in
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            let total = p.totalBytes > 0 ? p.totalBytes : expectedSize
+                            let pct = total > 0 ? min(max(Double(p.downloadedBytes) / Double(total), 0), 1) : 0
+                            if p.retrying {
+                                let mbDone = String(format: "%.1f MB", Double(p.downloadedBytes) / (1024 * 1024))
+                                self.downloadStatusNote = "网络波动，正在自动断点续传（第 \(p.attempt)/\(p.maxAttempts) 次，已保留 \(mbDone)）…"
+                            } else if p.resumedBytes > 0 {
+                                self.downloadStatusNote = self.isSilentBackgroundDownload
+                                    ? "正在后台断点续传安装包…"
+                                    : "已从断点继续下载…"
+                            } else {
+                                self.downloadStatusNote = self.isSilentBackgroundDownload
+                                    ? "正在后台自动下载（支持断点续传）…"
+                                    : nil
+                            }
+                            self.state = .downloading(info, progress: pct, receivedBytes: p.downloadedBytes, totalBytes: total)
+                        }
                     }
-                } catch {
-                    Task { @MainActor [weak self] in
-                        self?.activeDownloadTask = nil
-                        self?.state = .error("保存安装包失败：\(error.localizedDescription)", info: info)
-                    }
-                }
-            },
-            onError: { [weak self] err in
-                Task { @MainActor [weak self] in
+                )
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
                     guard let self else { return }
                     self.activeDownloadTask = nil
-                    if (err as NSError).code == NSURLErrorCancelled {
+                    self.downloadStatusNote = result.resumedFromCache ? "已命中本地已校验缓存，免重复下载" : nil
+                }
+                await self?.verifyDownloadedDMG(result.fileURL, info: info, silent: silent)
+            } catch is CancellationError {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.activeDownloadTask = nil
+                    self.isSilentBackgroundDownload = false
+                    self.downloadStatusNote = nil
+                    if case .downloading = self.state {
+                        self.state = .available(info)
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.activeDownloadTask = nil
+                    let wasSilent = self.isSilentBackgroundDownload
+                    self.isSilentBackgroundDownload = false
+                    self.downloadStatusNote = nil
+                    if wasSilent {
+                        // Never pop alarming error alerts for background prefetch; `.part` stays on disk for next resume.
                         self.state = .available(info)
                     } else {
-                        self.state = .error("下载失败：\(err.localizedDescription)", info: info)
+                        self.state = .error("下载失败（断点进度已保留，重试将自动续传）：\(error.localizedDescription)", info: info)
                     }
                 }
             }
-        )
-        self.downloadDelegate = delegate
-        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
-        self.activeSession = session
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
-        req.setValue("PolaClip/\(AppIdentity.version)", forHTTPHeaderField: "User-Agent")
-        let task = session.downloadTask(with: req)
-        self.activeDownloadTask = task
-        task.resume()
+        }
     }
 
-    func cancelDownload() {
+    func cancelDownload(suppressAutoRetry: Bool = true) {
         let info = currentInfo
+        if suppressAutoRetry, let sha = info?.artifact.sha256 {
+            suppressedSilentSha256 = sha
+        }
         cancelDownloadInternal()
+        isSilentBackgroundDownload = false
+        downloadStatusNote = nil
         if let info { state = .available(info) }
     }
 
     private func cancelDownloadInternal() {
         activeDownloadTask?.cancel()
         activeDownloadTask = nil
-        activeSession?.invalidateAndCancel()
-        activeSession = nil
-        downloadDelegate = nil
     }
 
-    private func verifyDownloadedDMG(_ dmgURL: URL, info: UpdateInfo) async {
+    private func verifyDownloadedDMG(_ dmgURL: URL, info: UpdateInfo, silent: Bool = false) async {
         state = .verifying(info)
         let expectedHash = info.artifact.sha256.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let currentAppURL = Bundle.main.bundleURL
 
-        let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+        let result: Result<Void, Error> = await Task.detached(priority: silent ? .utility : .userInitiated) {
             // 1. Streaming SHA-256 verification
             let actualHash = try Self.sha256Hex(of: dmgURL)
             guard actualHash == expectedHash else {
@@ -441,10 +543,19 @@ final class AppUpdater: ObservableObject {
 
         switch result {
         case .success:
+            isSilentBackgroundDownload = false
+            downloadStatusNote = nil
             state = .readyToInstall(info, dmgURL: dmgURL)
         case .failure(let err):
             try? FileManager.default.removeItem(at: dmgURL)
-            state = .error(err.localizedDescription, info: info)
+            let wasSilent = silent || isSilentBackgroundDownload
+            isSilentBackgroundDownload = false
+            downloadStatusNote = nil
+            if wasSilent {
+                state = .available(info)
+            } else {
+                state = .error(err.localizedDescription, info: info)
+            }
         }
     }
 
@@ -585,7 +696,7 @@ final class AppUpdater: ObservableObject {
         }
     }
 
-    nonisolated private static func sha256Hex(of url: URL) throws -> String {
+    nonisolated static func sha256Hex(of url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
@@ -675,32 +786,305 @@ final class AppUpdater: ObservableObject {
     }
 }
 
-private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    let onProgress: (Int64, Int64) -> Void
-    let onFinish: (URL) -> Void
-    let onError: (Error) -> Void
+// MARK: - HTTP Range Resumable Downloader + Persistent Verified Cache
 
-    init(onProgress: @escaping (Int64, Int64) -> Void,
-         onFinish: @escaping (URL) -> Void,
-         onError: @escaping (Error) -> Void) {
-        self.onProgress = onProgress
-        self.onFinish = onFinish
-        self.onError = onError
+struct ResumableDownloadProgress: Sendable {
+    let downloadedBytes: Int64
+    let totalBytes: Int64
+    let attempt: Int
+    let maxAttempts: Int
+    let retrying: Bool
+    let resumedBytes: Int64
+}
+
+struct ResumableDownloadResult: Sendable {
+    let fileURL: URL
+    let actualSha256: String
+    let totalBytes: Int64
+    let attempts: Int
+    let resumedFromCache: Bool
+    let resumedFromPartBytes: Int64
+}
+
+enum ResumableFileDownloader {
+    enum DownloadError: LocalizedError {
+        case badStatus(Int)
+        case truncated(received: Int64, expected: Int64)
+        case checksumMismatch(actual: String, expected: String)
+        case exhausted(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .badStatus(let code): return "服务器返回异常状态码 HTTP \(code)"
+            case .truncated(let got, let exp): return "连接提前结束（已收 \(got)/\(exp) 字节）"
+            case .checksumMismatch: return "安装包 SHA-256 校验未通过"
+            case .exhausted(let detail): return detail
+            }
+        }
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
-                    totalBytesExpectedToWrite: Int64) {
-        onProgress(totalBytesWritten, totalBytesExpectedToWrite)
+    static func pruneStaleCacheDirs(in root: URL, keepingDirName: String) {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        for item in entries where item.lastPathComponent != keepingDirName {
+            try? FileManager.default.removeItem(at: item)
+        }
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didFinishDownloadingTo location: URL) {
-        onFinish(location)
+    /// Parses `Content-Range: bytes <start>-<end>/<total>` and returns `(start, total)` when valid.
+    static func parseContentRange(_ header: String) -> (start: Int64, total: Int64?)? {
+        let trimmed = header.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("bytes ") else { return nil }
+        let spec = trimmed.dropFirst(6).trimmingCharacters(in: .whitespaces)
+        let parts = spec.split(separator: "/", maxSplits: 1)
+        guard parts.count == 2 else { return nil }
+        let rangePart = parts[0].split(separator: "-", maxSplits: 1)
+        guard rangePart.count == 2, let start = Int64(rangePart[0]) else { return nil }
+        let total = parts[1] == "*" ? nil : Int64(parts[1])
+        return (start, total)
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error { onError(error) }
+    /// Resilient downloader with:
+    /// 1. Persistent verified cache reuse (0 bytes re-downloaded if `finalPath` SHA-256 already matches);
+    /// 2. HTTP `Range: bytes=<offset>-` resume into `.part` across TCP drops or stall timeouts;
+    /// 3. Streaming 64KB chunk writes + SHA-256 integrity check before atomic promote `.part` → `finalPath`.
+    static func downloadWithResume(
+        url: URL,
+        cacheDir: URL,
+        fileName: String,
+        expectedSha256: String?,
+        expectedTotalBytes: Int64? = nil,
+        userAgent: String = "PolaClip",
+        maxAttempts: Int = 6,
+        stallTimeoutSeconds: TimeInterval = 30,
+        retryDelayBaseSeconds: TimeInterval = 1.0,
+        onProgress: (@Sendable (ResumableDownloadProgress) -> Void)? = nil
+    ) async throws -> ResumableDownloadResult {
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let finalURL = cacheDir.appendingPathComponent(fileName)
+        let partURL = cacheDir.appendingPathComponent(fileName + ".part")
+        let normalizedExpectedSha = expectedSha256?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let attemptsLimit = max(1, maxAttempts)
+
+        // 1. Verified cache hit — zero network traffic
+        if let exp = normalizedExpectedSha, !exp.isEmpty, FileManager.default.fileExists(atPath: finalURL.path) {
+            if let cachedHash = try? AppUpdater.sha256Hex(of: finalURL), cachedHash == exp {
+                let sz = fileSize(of: finalURL)
+                onProgress?(ResumableDownloadProgress(
+                    downloadedBytes: sz, totalBytes: sz, attempt: 1, maxAttempts: attemptsLimit,
+                    retrying: false, resumedBytes: sz
+                ))
+                return ResumableDownloadResult(
+                    fileURL: finalURL,
+                    actualSha256: cachedHash,
+                    totalBytes: sz,
+                    attempts: 0,
+                    resumedFromCache: true,
+                    resumedFromPartBytes: sz
+                )
+            }
+            try? FileManager.default.removeItem(at: finalURL)
+        }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = max(2, stallTimeoutSeconds)
+        cfg.timeoutIntervalForResource = max(60, stallTimeoutSeconds * 20)
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: cfg)
+        defer { session.invalidateAndCancel() }
+
+        var initialResumedBytes: Int64 = 0
+        var lastError: Error? = nil
+
+        for attempt in 1...attemptsLimit {
+            try Task.checkCancellation()
+            var existingBytes = fileSize(of: partURL)
+            if attempt == 1 { initialResumedBytes = existingBytes }
+
+            // If `.part` is already complete and matches SHA-256, promote immediately without a network round-trip.
+            if let exp = normalizedExpectedSha, !exp.isEmpty, existingBytes > 0,
+               let partHash = try? AppUpdater.sha256Hex(of: partURL), partHash == exp {
+                try? FileManager.default.removeItem(at: finalURL)
+                try FileManager.default.moveItem(at: partURL, to: finalURL)
+                onProgress?(ResumableDownloadProgress(
+                    downloadedBytes: existingBytes, totalBytes: existingBytes, attempt: attempt,
+                    maxAttempts: attemptsLimit, retrying: false, resumedBytes: existingBytes
+                ))
+                return ResumableDownloadResult(
+                    fileURL: finalURL,
+                    actualSha256: partHash,
+                    totalBytes: existingBytes,
+                    attempts: attempt,
+                    resumedFromCache: false,
+                    resumedFromPartBytes: existingBytes
+                )
+            }
+
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: max(2, stallTimeoutSeconds))
+            req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            if existingBytes > 0 {
+                req.setValue("bytes=\(existingBytes)-", forHTTPHeaderField: "Range")
+            }
+
+            do {
+                let (asyncBytes, response) = try await session.bytes(for: req)
+                guard let http = response as? HTTPURLResponse else {
+                    throw DownloadError.badStatus(0)
+                }
+
+                if http.statusCode == 416 {
+                    // Range offset invalid (e.g. file grew/changed on server) — reset `.part` and retry cleanly.
+                    try? FileManager.default.removeItem(at: partURL)
+                    existingBytes = 0
+                    throw DownloadError.badStatus(416)
+                }
+
+                guard http.statusCode == 200 || http.statusCode == 206 else {
+                    throw DownloadError.badStatus(http.statusCode)
+                }
+
+                let isPartial: Bool
+                var totalBytes: Int64 = expectedTotalBytes ?? 0
+                if http.statusCode == 206 && existingBytes > 0 {
+                    if let crHeader = http.value(forHTTPHeaderField: "Content-Range"),
+                       let parsed = parseContentRange(crHeader),
+                       parsed.start == existingBytes {
+                        isPartial = true
+                        if let t = parsed.total, t > 0 { totalBytes = t }
+                    } else {
+                        isPartial = true
+                        if response.expectedContentLength > 0 {
+                            totalBytes = existingBytes + response.expectedContentLength
+                        }
+                    }
+                } else {
+                    isPartial = false
+                    existingBytes = 0
+                    if response.expectedContentLength > 0 {
+                        totalBytes = response.expectedContentLength
+                    }
+                }
+
+                if !isPartial || !FileManager.default.fileExists(atPath: partURL.path) {
+                    FileManager.default.createFile(atPath: partURL.path, contents: nil)
+                }
+                let handle = try FileHandle(forWritingTo: partURL)
+                if isPartial {
+                    try handle.seekToEnd()
+                } else {
+                    try handle.truncate(atOffset: 0)
+                }
+
+                var writtenBytes = existingBytes
+                var buffer = Data()
+                buffer.reserveCapacity(16 * 1024)
+                var lastReportTime = Date.distantPast
+
+                do {
+                    for try await byte in asyncBytes {
+                        try Task.checkCancellation()
+                        buffer.append(byte)
+                        if buffer.count >= 16 * 1024 {
+                            try handle.write(contentsOf: buffer)
+                            writtenBytes += Int64(buffer.count)
+                            buffer.removeAll(keepingCapacity: true)
+                            let now = Date()
+                            if now.timeIntervalSince(lastReportTime) >= 0.08 {
+                                lastReportTime = now
+                                onProgress?(ResumableDownloadProgress(
+                                    downloadedBytes: writtenBytes,
+                                    totalBytes: totalBytes,
+                                    attempt: attempt,
+                                    maxAttempts: attemptsLimit,
+                                    retrying: false,
+                                    resumedBytes: isPartial ? existingBytes : 0
+                                ))
+                            }
+                        }
+                    }
+                    if !buffer.isEmpty {
+                        try handle.write(contentsOf: buffer)
+                        writtenBytes += Int64(buffer.count)
+                        buffer.removeAll(keepingCapacity: false)
+                    }
+                    try handle.synchronize()
+                    try handle.close()
+                } catch {
+                    // Flush any already-buffered bytes before closing so resume picks up right here.
+                    if !buffer.isEmpty {
+                        try? handle.write(contentsOf: buffer)
+                        try? handle.synchronize()
+                    }
+                    try? handle.close()
+                    throw error
+                }
+
+                let actualSize = fileSize(of: partURL)
+                if totalBytes > 0 && actualSize < totalBytes {
+                    throw DownloadError.truncated(received: actualSize, expected: totalBytes)
+                }
+
+                let actualSha = try AppUpdater.sha256Hex(of: partURL)
+                if let exp = normalizedExpectedSha, !exp.isEmpty, actualSha != exp {
+                    try? FileManager.default.removeItem(at: partURL)
+                    throw DownloadError.checksumMismatch(actual: actualSha, expected: exp)
+                }
+
+                try? FileManager.default.removeItem(at: finalURL)
+                try FileManager.default.moveItem(at: partURL, to: finalURL)
+
+                let finalSize = fileSize(of: finalURL)
+                onProgress?(ResumableDownloadProgress(
+                    downloadedBytes: finalSize,
+                    totalBytes: max(totalBytes, finalSize),
+                    attempt: attempt,
+                    maxAttempts: attemptsLimit,
+                    retrying: false,
+                    resumedBytes: isPartial ? existingBytes : 0
+                ))
+
+                return ResumableDownloadResult(
+                    fileURL: finalURL,
+                    actualSha256: actualSha,
+                    totalBytes: finalSize,
+                    attempts: attempt,
+                    resumedFromCache: false,
+                    resumedFromPartBytes: max(initialResumedBytes, isPartial ? existingBytes : 0)
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+                // Do not retry deterministic checksum corruption if server returned corrupted full file
+                if case DownloadError.checksumMismatch = error {
+                    throw error
+                }
+                if attempt < attemptsLimit {
+                    let saved = fileSize(of: partURL)
+                    onProgress?(ResumableDownloadProgress(
+                        downloadedBytes: saved,
+                        totalBytes: expectedTotalBytes ?? 0,
+                        attempt: attempt + 1,
+                        maxAttempts: attemptsLimit,
+                        retrying: true,
+                        resumedBytes: saved
+                    ))
+                    let delay = min(retryDelayBaseSeconds * pow(1.8, Double(attempt - 1)), 8.0)
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                }
+            }
+        }
+
+        throw DownloadError.exhausted(lastError?.localizedDescription ?? "网络连接中断")
+    }
+
+    private static func fileSize(of url: URL) -> Int64 {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let n = attrs[.size] as? NSNumber else { return 0 }
+        return n.int64Value
     }
 }
 
@@ -983,9 +1367,13 @@ private struct AppUpdateSheetView: View {
                     ProgressView(value: progress)
                         .tint(Paper.vermilion)
                     HStack {
-                        Text("正在下载安装包… \(Self.formatMB(received)) / \(Self.formatMB(total))")
+                        let prefix = updater.downloadStatusNote
+                            ?? (updater.isSilentBackgroundDownload ? "正在后台静默下载（支持断点续传）…" : "正在下载安装包（支持断点续传）…")
+                        Text("\(prefix) \(Self.formatMB(received)) / \(Self.formatMB(total))")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         Spacer()
                         Text("\(Int((progress * 100).rounded()))%")
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
