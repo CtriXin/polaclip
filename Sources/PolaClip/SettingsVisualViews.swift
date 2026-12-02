@@ -1254,11 +1254,13 @@ struct SettingsHomeTab: View {
             pageContent
         }
         .background(homeAmbientBackground)
+        .ignoresSafeArea(.container, edges: .top)
     }
 
     var homeAmbientBackground: some View {
         ZStack(alignment: .top) {
             SettingsCanvasPalette.canvas(scheme)
+                .ignoresSafeArea(.container, edges: .top)
 
             // Airy, weightless gallery morning-mist gradient (soft pearl luminescence, zero heavy saturation)
             ZStack(alignment: .top) {

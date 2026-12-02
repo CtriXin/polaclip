@@ -316,4 +316,38 @@ final class ImageQuickAnnotatorTests: XCTestCase {
             }
         }
     }
+
+    @MainActor
+    func testShapeSubtoolsSquareCircleLockAndEllipseExport() throws {
+        // Non-square 400x200 canvas: 1:1 square/circle must have identical pixel width and height
+        let canvas = CGSize(width: 400, height: 200)
+        let start = CGPoint(x: 0.2, y: 0.2)
+        let rawEnd = CGPoint(x: 0.7, y: 0.5) // dx=200px, dy=60px
+        let locked = ImageAnnotationRenderer.constrainedBoxEndpoint(from: start, to: rawEnd, in: canvas, lockEqualSides: true)
+        let lockedRect = ImageAnnotationRenderer.denormalizedRect(start: start, end: locked, in: canvas)
+        XCTAssertEqual(lockedRect.width, lockedRect.height, accuracy: 0.5, "1:1 square/circle must produce equal pixel sides")
+
+        // Ellipse / circle perimeter hit-test succeeds on rim and ignores center
+        let circleItem = AnnotationItem.rect(
+            id: UUID(),
+            start: CGPoint(x: 0.25, y: 0.20),
+            end: CGPoint(x: 0.55, y: 0.80),
+            color: .vermilion,
+            width: .medium,
+            shape: .circle
+        )
+        let r = ImageAnnotationRenderer.denormalizedRect(start: CGPoint(x: 0.25, y: 0.20), end: CGPoint(x: 0.55, y: 0.80), in: canvas)
+        XCTAssertEqual(
+            ImageAnnotationRenderer.hitTestItem(at: CGPoint(x: r.maxX, y: r.midY), items: [circleItem], in: canvas, scale: 1.0),
+            circleItem.id
+        )
+        XCTAssertNil(
+            ImageAnnotationRenderer.hitTestItem(at: CGPoint(x: r.midX, y: r.midY), items: [circleItem], in: canvas, scale: 1.0)
+        )
+
+        // Full-res export renders ellipse/circle cleanly with vermilion pixels
+        let src = makeCheckerboard(width: 320, height: 240, cell: 12)
+        let png = try XCTUnwrap(ImageAnnotationRenderer.renderAnnotatedPNG(source: src, items: [circleItem]))
+        XCTAssertGreaterThan(png.count, 500)
+    }
 }

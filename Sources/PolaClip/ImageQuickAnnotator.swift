@@ -90,8 +90,29 @@ enum AnnotationStrokeWidth: String, CaseIterable, Identifiable {
     }
 }
 
+enum AnnotationShapeKind: String, CaseIterable, Identifiable {
+    case rectangle
+    case square
+    case ellipse
+    case circle
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .rectangle: return "长方形"
+        case .square: return "正方形"
+        case .ellipse: return "椭圆"
+        case .circle: return "正圆"
+        }
+    }
+
+    var isOval: Bool { self == .ellipse || self == .circle }
+    var locksEqualSides: Bool { self == .square || self == .circle }
+}
+
 enum AnnotationItem: Equatable, Identifiable {
-    case rect(id: UUID, start: CGPoint, end: CGPoint, color: AnnotationColor, width: AnnotationStrokeWidth)
+    case rect(id: UUID, start: CGPoint, end: CGPoint, color: AnnotationColor, width: AnnotationStrokeWidth, shape: AnnotationShapeKind = .rectangle)
     case arrow(id: UUID, start: CGPoint, end: CGPoint, color: AnnotationColor, width: AnnotationStrokeWidth)
     case pen(id: UUID, points: [CGPoint], color: AnnotationColor, width: AnnotationStrokeWidth)
     case mosaic(id: UUID, start: CGPoint, end: CGPoint)
@@ -99,7 +120,7 @@ enum AnnotationItem: Equatable, Identifiable {
 
     var id: UUID {
         switch self {
-        case .rect(let id, _, _, _, _),
+        case .rect(let id, _, _, _, _, _),
              .arrow(let id, _, _, _, _),
              .pen(let id, _, _, _),
              .mosaic(let id, _, _),
@@ -204,6 +225,23 @@ enum ImageAnnotationRenderer {
         return normalize(snapped, in: canvasSize)
     }
 
+    /// Constrains a box endpoint in pixel space so 1:1 squares and perfect circles never distort on non-square canvases.
+    static func constrainedBoxEndpoint(from start: CGPoint, to end: CGPoint, in canvasSize: CGSize, lockEqualSides: Bool) -> CGPoint {
+        guard lockEqualSides, canvasSize.width > 1, canvasSize.height > 1 else { return end }
+        let p1 = CGPoint(x: start.x * canvasSize.width, y: start.y * canvasSize.height)
+        let p2 = CGPoint(x: end.x * canvasSize.width, y: end.y * canvasSize.height)
+        let dx = p2.x - p1.x
+        let dy = p2.y - p1.y
+        let side = max(abs(dx), abs(dy))
+        let sx: CGFloat = dx >= 0 ? 1 : -1
+        let sy: CGFloat = dy >= 0 ? 1 : -1
+        let clampedX = min(max(p1.x + sx * side, 0), canvasSize.width)
+        let clampedY = min(max(p1.y + sy * side, 0), canvasSize.height)
+        let actualSide = min(abs(clampedX - p1.x), abs(clampedY - p1.y))
+        let snapped = CGPoint(x: p1.x + sx * actualSide, y: p1.y + sy * actualSide)
+        return normalize(snapped, in: canvasSize)
+    }
+
     /// Photoshop / Figma-style Shift 45°-increment snapping for Arrow in pixel space
     /// (snaps strictly to 0°, 45°, 90°, 135°, 180° while preserving exact pixel length).
     static func snappedArrowEndpoint(from start: CGPoint, to end: CGPoint, in canvasSize: CGSize) -> CGPoint {
@@ -257,7 +295,7 @@ enum ImageAnnotationRenderer {
     /// Bounding rectangle for any annotation item in `canvasSize` coordinates (used for selection UI & handles).
     static func itemBounds(_ item: AnnotationItem, in canvasSize: CGSize, scale: CGFloat) -> CGRect? {
         switch item {
-        case .rect(_, let s, let e, _, _), .mosaic(_, let s, let e):
+        case .rect(_, let s, let e, _, _, _), .mosaic(_, let s, let e):
             return denormalizedRect(start: s, end: e, in: canvasSize)
         case .arrow(_, let s, let e, _, _):
             return denormalizedRect(start: s, end: e, in: canvasSize)
@@ -302,12 +340,24 @@ enum ImageAnnotationRenderer {
                    box.insetBy(dx: -8, dy: -8).contains(point) {
                     return item.id
                 }
-            case .rect(_, let s, let e, _, _):
+            case .rect(_, let s, let e, _, _, let shape):
                 let r = denormalizedRect(start: s, end: e, in: canvasSize)
-                let outer = r.insetBy(dx: -9, dy: -9)
-                let inner = r.insetBy(dx: 10, dy: 10)
-                if outer.contains(point) && (inner.isNull || inner.width <= 0 || inner.height <= 0 || !inner.contains(point)) {
-                    return item.id
+                if shape.isOval {
+                    let rx = max(r.width * 0.5, 1)
+                    let ry = max(r.height * 0.5, 1)
+                    let dx = (point.x - r.midX) / rx
+                    let dy = (point.y - r.midY) / ry
+                    let normDist = hypot(dx, dy)
+                    let tol = max(10.0 / min(rx, ry), 0.16)
+                    if abs(normDist - 1.0) <= tol {
+                        return item.id
+                    }
+                } else {
+                    let outer = r.insetBy(dx: -9, dy: -9)
+                    let inner = r.insetBy(dx: 10, dy: 10)
+                    if outer.contains(point) && (inner.isNull || inner.width <= 0 || inner.height <= 0 || !inner.contains(point)) {
+                        return item.id
+                    }
                 }
             case .mosaic(_, let s, let e):
                 let r = denormalizedRect(start: s, end: e, in: canvasSize)
@@ -386,19 +436,23 @@ enum ImageAnnotationRenderer {
                 cg.draw(mImg, in: fullRect)
                 cg.restoreGState()
 
-            case .rect(_, let start, let end, let color, let width):
+            case .rect(_, let start, let end, let color, let width, let shape):
                 let r = denormalizedRect(start: start, end: end, in: canvasSize)
                 guard r.width >= 2, r.height >= 2 else { continue }
                 let lw = width.referenceWidth * scale
-                let radius = min(4.0 * scale, min(r.width, r.height) * 0.25)
-                let path = CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
                 cg.saveGState()
                 cg.setShadow(offset: CGSize(width: 0, height: 1 * scale), blur: 3 * scale, color: NSColor.black.withAlphaComponent(0.28).cgColor)
                 cg.setStrokeColor(color.cgColor)
                 cg.setLineWidth(lw)
                 cg.setLineJoin(.round)
-                cg.addPath(path)
-                cg.strokePath()
+                if shape.isOval {
+                    cg.strokeEllipse(in: r)
+                } else {
+                    let radius = min(4.0 * scale, min(r.width, r.height) * 0.25)
+                    let path = CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                    cg.addPath(path)
+                    cg.strokePath()
+                }
                 cg.restoreGState()
 
             case .arrow(_, let start, let end, let color, let width):
@@ -524,6 +578,8 @@ final class QuickAnnotatorModel: ObservableObject {
     }
     @Published var color: AnnotationColor = .vermilion
     @Published var strokeWidth: AnnotationStrokeWidth = .medium
+    /// Active shape sub-tool for `.rect` (long-press / right-click to switch: rectangle / square / ellipse / circle).
+    @Published var shapeKind: AnnotationShapeKind = .rectangle
     /// Text style: default false (clean borderless text with subtle drop shadow); toggleable to dark pill.
     @Published var textHasBackground: Bool = false
     /// Default font scale for newly placed text (and synchronized when selecting an existing text item).
@@ -658,8 +714,11 @@ final class QuickAnnotatorModel: ObservableObject {
         selectedItemID = id
         guard let item = selectedItem else { return }
         switch item {
-        case .rect(_, _, _, let c, let w),
-             .arrow(_, _, _, let c, let w),
+        case .rect(_, _, _, let c, let w, let sh):
+            color = c
+            strokeWidth = w
+            shapeKind = sh
+        case .arrow(_, _, _, let c, let w),
              .pen(_, _, let c, let w):
             color = c
             strokeWidth = w
@@ -677,9 +736,9 @@ final class QuickAnnotatorModel: ObservableObject {
         color = newColor
         guard let id = selectedItemID, let idx = items.firstIndex(where: { $0.id == id }) else { return }
         switch items[idx] {
-        case .rect(let i, let s, let e, _, let w):
+        case .rect(let i, let s, let e, _, let w, let sh):
             pushUndoSnapshot()
-            items[idx] = .rect(id: i, start: s, end: e, color: newColor, width: w)
+            items[idx] = .rect(id: i, start: s, end: e, color: newColor, width: w, shape: sh)
         case .arrow(let i, let s, let e, _, let w):
             pushUndoSnapshot()
             items[idx] = .arrow(id: i, start: s, end: e, color: newColor, width: w)
@@ -698,9 +757,9 @@ final class QuickAnnotatorModel: ObservableObject {
         strokeWidth = newWidth
         guard let id = selectedItemID, let idx = items.firstIndex(where: { $0.id == id }) else { return }
         switch items[idx] {
-        case .rect(let i, let s, let e, let c, _):
+        case .rect(let i, let s, let e, let c, _, let sh):
             pushUndoSnapshot()
-            items[idx] = .rect(id: i, start: s, end: e, color: c, width: newWidth)
+            items[idx] = .rect(id: i, start: s, end: e, color: c, width: newWidth, shape: sh)
         case .arrow(let i, let s, let e, let c, _):
             pushUndoSnapshot()
             items[idx] = .arrow(id: i, start: s, end: e, color: c, width: newWidth)
@@ -763,8 +822,8 @@ final class QuickAnnotatorModel: ObservableObject {
             CGPoint(x: min(max(p.x + dx, 0), 1), y: min(max(p.y + dy, 0), 1))
         }
         switch snapshot {
-        case .rect(let i, let s, let e, let c, let w):
-            items[idx] = .rect(id: i, start: clampPt(s), end: clampPt(e), color: c, width: w)
+        case .rect(let i, let s, let e, let c, let w, let sh):
+            items[idx] = .rect(id: i, start: clampPt(s), end: clampPt(e), color: c, width: w, shape: sh)
         case .arrow(let i, let s, let e, let c, let w):
             items[idx] = .arrow(id: i, start: clampPt(s), end: clampPt(e), color: c, width: w)
         case .mosaic(let i, let s, let e):
@@ -788,9 +847,13 @@ final class QuickAnnotatorModel: ObservableObject {
             let nextScale = min(max(origScale * ratio, 0.55), 3.2)
             textFontScale = nextScale
             items[idx] = .text(id: i, origin: o, content: t, color: c, width: w, fontScale: nextScale, hasBackground: bg)
-        case (.rect(let i, let s, let e, let c, let w), .resizeBottomRight):
+        case (.rect(let i, let s, let e, let c, let w, let sh), .resizeBottomRight):
             let topLeft = CGPoint(x: min(s.x, e.x), y: min(s.y, e.y))
-            items[idx] = .rect(id: i, start: topLeft, end: cur, color: c, width: w)
+            let endPt = ImageAnnotationRenderer.constrainedBoxEndpoint(
+                from: topLeft, to: cur, in: canvasSize,
+                lockEqualSides: sh.locksEqualSides || isShiftPressed
+            )
+            items[idx] = .rect(id: i, start: topLeft, end: endPt, color: c, width: w, shape: sh)
         case (.mosaic(let i, let s, let e), .resizeBottomRight):
             let topLeft = CGPoint(x: min(s.x, e.x), y: min(s.y, e.y))
             items[idx] = .mosaic(id: i, start: topLeft, end: cur)
@@ -980,6 +1043,7 @@ final class ImageQuickAnnotatorWindow {
                 switch ch {
                 case "v", "0": model.tool = .select; return nil
                 case "1": model.tool = .rect; return nil
+                case "o": model.tool = .rect; model.shapeKind = .circle; return nil
                 case "2": model.tool = .arrow; return nil
                 case "3": model.tool = .pen; return nil
                 case "4": model.tool = .mosaic; return nil
@@ -1067,9 +1131,24 @@ struct QuickAnnotatorView: View {
             Image(systemName: "cursorarrow")
                 .font(.system(size: 13, weight: .semibold))
         case .rect:
-            RoundedRectangle(cornerRadius: 2.2, style: .continuous)
-                .stroke(lineWidth: 1.7)
-                .frame(width: 13, height: 10)
+            switch model.shapeKind {
+            case .rectangle:
+                RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                    .stroke(lineWidth: 1.7)
+                    .frame(width: 14, height: 9.5)
+            case .square:
+                RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                    .stroke(lineWidth: 1.7)
+                    .frame(width: 11.5, height: 11.5)
+            case .ellipse:
+                Ellipse()
+                    .stroke(lineWidth: 1.7)
+                    .frame(width: 14.5, height: 9.5)
+            case .circle:
+                Circle()
+                    .stroke(lineWidth: 1.7)
+                    .frame(width: 12.5, height: 12.5)
+            }
         case .arrow:
             Image(systemName: straightActive ? "arrow.right" : "arrow.up.right")
                 .font(.system(size: 13, weight: .semibold))
@@ -1129,11 +1208,13 @@ struct QuickAnnotatorView: View {
 
     private func toolButton(for t: AnnotationTool) -> some View {
         let active = model.tool == t
-        let hasShiftMode = (t == .pen || t == .arrow)
+        let hasSubmenu = (t == .rect || t == .pen || t == .arrow)
         let helpCopy: String
         switch t {
         case .select:
             helpCopy = "选择指针（快捷键 V · 点选标注拖拽移动、拖角点缩放、双击文字重编辑、⌫ 删除）"
+        case .rect:
+            helpCopy = "框选（快捷键 1 / O · 长按或右键切换「长方形 / 正方形 / 椭圆 / 正圆」，按住 Shift 可临时锁 1:1）"
         case .pen:
             helpCopy = "画笔（快捷键 3 · 长按或右键弹出「自由画笔 / 直线」子菜单，或按住 Shift 键）"
         case .arrow:
@@ -1144,7 +1225,7 @@ struct QuickAnnotatorView: View {
         let iconFace = ZStack {
             toolGlyph(for: t)
                 .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
-            if hasShiftMode {
+            if hasSubmenu {
                 ToolCornerIndicator()
                     .foregroundStyle(active ? Color.white.opacity(0.82) : Color.white.opacity(0.36))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -1159,7 +1240,7 @@ struct QuickAnnotatorView: View {
         .contentShape(Rectangle())
 
         return Group {
-            if hasShiftMode {
+            if hasSubmenu {
                 iconFace
                     .onTapGesture {
                         flyoutTool = nil
@@ -1171,7 +1252,16 @@ struct QuickAnnotatorView: View {
                         flyoutTool = t
                     }
                     .contextMenu {
-                        if t == .pen {
+                        if t == .rect {
+                            ForEach(AnnotationShapeKind.allCases) { sh in
+                                Button {
+                                    model.tool = .rect
+                                    model.shapeKind = sh
+                                } label: {
+                                    Text(sh.title)
+                                }
+                            }
+                        } else if t == .pen {
                             Button {
                                 model.tool = .pen
                                 model.straightLineLocked = false
@@ -1221,31 +1311,52 @@ struct QuickAnnotatorView: View {
         .help(helpCopy)
     }
 
+    @ViewBuilder
     private func toolSubmenuFlyout(for t: AnnotationTool) -> some View {
-        let isPen = (t == .pen)
-        let primaryTitle = isPen ? "自由画笔" : "自由箭头"
-        let primaryIcon = isPen ? "scribble.variable" : "arrow.up.right"
-        let primaryHint = isPen ? "3" : "2"
-        let altTitle = isPen ? "直线 / 连线" : "45° 对齐箭头"
-        let altIcon = isPen ? "line.diagonal" : "arrow.right"
-        let altActive = model.tool == t && model.straightLineLocked
-        let primaryActive = model.tool == t && !model.straightLineLocked
+        if t == .rect {
+            VStack(alignment: .leading, spacing: 3) {
+                flyoutRow(icon: "rectangle", title: "长方形", shortcut: "1", selected: model.tool == .rect && model.shapeKind == .rectangle) {
+                    model.tool = .rect; model.shapeKind = .rectangle; flyoutTool = nil
+                }
+                flyoutRow(icon: "square", title: "正方形（1:1）", shortcut: "Shift", selected: model.tool == .rect && model.shapeKind == .square) {
+                    model.tool = .rect; model.shapeKind = .square; flyoutTool = nil
+                }
+                flyoutRow(icon: "oval", title: "椭圆", shortcut: "1", selected: model.tool == .rect && model.shapeKind == .ellipse) {
+                    model.tool = .rect; model.shapeKind = .ellipse; flyoutTool = nil
+                }
+                flyoutRow(icon: "circle", title: "正圆（1:1）", shortcut: "O", selected: model.tool == .rect && model.shapeKind == .circle) {
+                    model.tool = .rect; model.shapeKind = .circle; flyoutTool = nil
+                }
+            }
+            .padding(6)
+            .frame(width: 176)
+            .background(Color(red: 0.14, green: 0.14, blue: 0.155))
+        } else {
+            let isPen = (t == .pen)
+            let primaryTitle = isPen ? "自由画笔" : "自由箭头"
+            let primaryIcon = isPen ? "scribble.variable" : "arrow.up.right"
+            let primaryHint = isPen ? "3" : "2"
+            let altTitle = isPen ? "直线 / 连线" : "45° 对齐箭头"
+            let altIcon = isPen ? "line.diagonal" : "arrow.right"
+            let altActive = model.tool == t && model.straightLineLocked
+            let primaryActive = model.tool == t && !model.straightLineLocked
 
-        return VStack(alignment: .leading, spacing: 3) {
-            flyoutRow(icon: primaryIcon, title: primaryTitle, shortcut: primaryHint, selected: primaryActive) {
-                model.tool = t
-                model.straightLineLocked = false
-                flyoutTool = nil
+            VStack(alignment: .leading, spacing: 3) {
+                flyoutRow(icon: primaryIcon, title: primaryTitle, shortcut: primaryHint, selected: primaryActive) {
+                    model.tool = t
+                    model.straightLineLocked = false
+                    flyoutTool = nil
+                }
+                flyoutRow(icon: altIcon, title: altTitle, shortcut: "Shift", selected: altActive) {
+                    model.tool = t
+                    model.straightLineLocked = true
+                    flyoutTool = nil
+                }
             }
-            flyoutRow(icon: altIcon, title: altTitle, shortcut: "Shift", selected: altActive) {
-                model.tool = t
-                model.straightLineLocked = true
-                flyoutTool = nil
-            }
+            .padding(6)
+            .frame(width: 176)
+            .background(Color(red: 0.14, green: 0.14, blue: 0.155))
         }
-        .padding(6)
-        .frame(width: 176)
-        .background(Color(red: 0.14, green: 0.14, blue: 0.155))
     }
 
     private func flyoutRow(icon: String, title: String, shortcut: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -1337,7 +1448,36 @@ struct QuickAnnotatorView: View {
                 .help(model.isTextStyleContext ? "展开/收起文字颜色、字号与底色设置" : "展开/收起颜色与线宽设置")
             }
 
-            if model.tool == .pen || model.tool == .arrow {
+            if model.tool == .rect {
+                Button {
+                    model.showToolOptionsPopover = false
+                    flyoutTool = (flyoutTool == .rect ? nil : .rect)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(model.shapeKind.title)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.62))
+                    }
+                    .foregroundStyle(Color.white.opacity(0.84))
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(flyoutTool == .rect ? Paper.vermilion : Color.white.opacity(0.08))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(flyoutTool == .rect ? Color.clear : Color.white.opacity(0.15), lineWidth: 0.7)
+                            )
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("切换框选形状：长方形 / 正方形 / 椭圆 / 正圆（也可长按或右键点击框选图标）")
+            } else if model.tool == .pen || model.tool == .arrow {
                 let isArrow = model.tool == .arrow
                 let active = model.isStraightModeActive
                 Button {
@@ -1773,7 +1913,10 @@ struct QuickAnnotatorView: View {
 
         switch model.tool {
         case .rect:
-            model.draftItem = .rect(id: UUID(), start: start, end: cur, color: model.color, width: model.strokeWidth)
+            let shiftDown = model.isShiftPressed || NSEvent.modifierFlags.contains(.shift)
+            let lockSquare = model.shapeKind.locksEqualSides || shiftDown
+            let endPt = ImageAnnotationRenderer.constrainedBoxEndpoint(from: start, to: cur, in: canvasSize, lockEqualSides: lockSquare)
+            model.draftItem = .rect(id: UUID(), start: start, end: endPt, color: model.color, width: model.strokeWidth, shape: model.shapeKind)
         case .arrow:
             let shiftDown = model.isStraightModeActive || NSEvent.modifierFlags.contains(.shift)
             let endPt = shiftDown ? ImageAnnotationRenderer.snappedArrowEndpoint(from: start, to: cur, in: canvasSize) : cur
@@ -1871,7 +2014,7 @@ struct QuickAnnotatorView: View {
         model.draftItem = nil
 
         switch draft {
-        case .rect(_, let s, let e, _, _), .mosaic(_, let s, let e):
+        case .rect(_, let s, let e, _, _, _), .mosaic(_, let s, let e):
             let r = ImageAnnotationRenderer.denormalizedRect(start: s, end: e, in: canvasSize)
             if r.width >= 4 && r.height >= 4 { model.appendItem(draft) }
         case .arrow(_, let s, let e, _, _):
@@ -1930,16 +2073,24 @@ struct QuickAnnotatorView: View {
                     style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
                 )
             }
-        case .rect(_, let start, let end, let color, let width):
+        case .rect(_, let start, let end, let color, let width, let shape):
             let r = ImageAnnotationRenderer.denormalizedRect(start: start, end: end, in: size)
             guard r.width >= 2, r.height >= 2 else { return }
             let lw = width.referenceWidth * scale
-            let cr = min(4 * scale, min(r.width, r.height) * 0.25)
-            ctx.stroke(
-                Path(roundedRect: r, cornerRadius: cr),
-                with: .color(color.swiftUIColor),
-                style: StrokeStyle(lineWidth: lw, lineJoin: .round)
-            )
+            if shape.isOval {
+                ctx.stroke(
+                    Path(ellipseIn: r),
+                    with: .color(color.swiftUIColor),
+                    style: StrokeStyle(lineWidth: lw)
+                )
+            } else {
+                let cr = min(4 * scale, min(r.width, r.height) * 0.25)
+                ctx.stroke(
+                    Path(roundedRect: r, cornerRadius: cr),
+                    with: .color(color.swiftUIColor),
+                    style: StrokeStyle(lineWidth: lw, lineJoin: .round)
+                )
+            }
         case .arrow(_, let start, let end, let color, let width):
             let p1 = CGPoint(x: start.x * size.width, y: start.y * size.height)
             let p2 = CGPoint(x: end.x * size.width, y: end.y * size.height)

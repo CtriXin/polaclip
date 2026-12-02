@@ -838,6 +838,15 @@ struct FloatingStickyNoteView: View {
     @State private var ocrRecognizing = false
     @State private var ocrMode: ImageStickyOCRMode = .image
     @State private var ocrMarquee: CGRect? = nil
+    /// Live card width so header/footer/OCR controls scale smoothly when the user drags a sticky note larger.
+    @State private var cardWidth: CGFloat = 320
+
+    /// Smooth responsive UI chrome scale: 1.0× at narrow/compact widths (<= 360pt),
+    /// scaling cleanly up to 1.32× as the sticky note is dragged wide (>= 760pt).
+    private var uiScale: CGFloat {
+        let t = min(max((cardWidth - 360) / 400, 0), 1)
+        return 1.0 + t * 0.32
+    }
 
     private enum ImageStickyOCRMode {
         case image, overlay, explode, paragraph
@@ -1031,6 +1040,15 @@ struct FloatingStickyNoteView: View {
             stickyBodyContent(forSnapshot: forSnapshot)
             stickyFooterBar
         }
+        .background {
+            if !forSnapshot {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { cardWidth = proxy.size.width }
+                        .onChange(of: proxy.size.width) { _, w in cardWidth = w }
+                }
+            }
+        }
     }
 
     private var stickyCardInner: some View {
@@ -1071,13 +1089,14 @@ struct FloatingStickyNoteView: View {
     }
 
     private func stickyHeaderBar(forSnapshot: Bool) -> some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 6) {
+        let s = uiScale
+        return HStack(spacing: 6 * s) {
+            HStack(spacing: 6 * s) {
                 Image(systemName: isSecret ? "key.fill" : (item.kind == .image ? "photo.fill" : "pin.fill"))
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(size: 10.5 * s, weight: .bold))
                     .foregroundStyle(isSecret ? Color(red: 0.98, green: 0.68, blue: 0.22) : Paper.vermilion)
                 Text(headerTitle)
-                    .font(.system(size: 11.5, weight: .bold))
+                    .font(.system(size: 11.5 * s, weight: .bold))
                     .foregroundStyle(cardInk)
                     .lineLimit(1)
             }
@@ -1110,16 +1129,16 @@ struct FloatingStickyNoteView: View {
                 }
             }
             Button { triggerBurn() } label: {
-                HStack(spacing: 2.5) {
+                HStack(spacing: 2.5 * s) {
                     Image(systemName: "flame.fill")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 10 * s, weight: .bold))
                     Text("焚毁")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 10 * s, weight: .bold))
                         .lineLimit(1)
                 }
                 .foregroundStyle(Paper.vermilion)
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 3)
+                .padding(.horizontal, 6.5 * s)
+                .padding(.vertical, 3 * s)
                 .background(Capsule().fill(Paper.vermilion.opacity(isSecret ? 0.22 : 0.13)))
                 .contentShape(Capsule())
                 .fixedSize()
@@ -1127,8 +1146,8 @@ struct FloatingStickyNoteView: View {
             .buttonStyle(.plain)
             .help("阅后即焚：立即销毁这张临时便利贴（原内容保留在暗盒中）")
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 11 * s)
+        .padding(.vertical, 8 * s)
         .background(
             ZStack {
                 (isSecret ? Color.white.opacity(0.05) : Paper.vermilion.opacity(scheme == .dark ? 0.10 : 0.06))
@@ -1292,27 +1311,28 @@ struct FloatingStickyNoteView: View {
             Button {
                 withAnimation(.easeInOut(duration: 0.16)) { localAutoBurn.toggle() }
             } label: {
+                let s = uiScale
                 let isLineBurn = textMode == .lines && lines.count > 1 && item.kind != .image
-                HStack(spacing: 5) {
+                HStack(spacing: 5 * s) {
                     ZStack(alignment: localAutoBurn ? .trailing : .leading) {
                         Capsule()
                             .fill(localAutoBurn ? Paper.vermilion : Color.primary.opacity(0.20))
-                            .frame(width: 18, height: 10)
+                            .frame(width: 18 * s, height: 10 * s)
                         Circle()
                             .fill(Color.white)
-                            .frame(width: 8, height: 8)
+                            .frame(width: 8 * s, height: 8 * s)
                             .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
-                            .padding(1)
+                            .padding(1 * s)
                     }
                     Text(localAutoBurn
                          ? (isLineBurn ? "逐行即焚 · 剩 \(visibleLines.count) 项" : "复制即焚 · 开")
                          : (isLineBurn ? "逐行即焚 · 关" : "复制即焚 · 关"))
-                        .font(.system(size: 8.5, weight: localAutoBurn ? .semibold : .medium))
+                        .font(.system(size: 8.5 * s, weight: localAutoBurn ? .semibold : .medium))
                         .lineLimit(1)
                 }
                 .foregroundStyle(localAutoBurn ? Paper.vermilion : cardSecondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
+                .padding(.horizontal, 6 * s)
+                .padding(.vertical, 3 * s)
                 .background(Capsule().fill(localAutoBurn ? Paper.vermilion.opacity(0.13) : Color.primary.opacity(0.05)))
                 .overlay(Capsule().strokeBorder(localAutoBurn ? Paper.vermilion.opacity(0.45) : Color.primary.opacity(0.12), lineWidth: 0.7))
                 .fixedSize()
@@ -1320,19 +1340,20 @@ struct FloatingStickyNoteView: View {
             .buttonStyle(.plain)
             .help("点击切换（仅对当前便利贴生效）：开启后复制即销毁，关闭则保留原文")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 10 * uiScale)
+        .padding(.vertical, 5 * uiScale)
     }
 
     private func footerActionChip(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 3) {
-                Image(systemName: symbol).font(.system(size: 8.5, weight: .semibold))
-                Text(title).font(.system(size: 8.5, weight: .semibold)).lineLimit(1)
+        let s = uiScale
+        return Button(action: action) {
+            HStack(spacing: 3 * s) {
+                Image(systemName: symbol).font(.system(size: 8.5 * s, weight: .semibold))
+                Text(title).font(.system(size: 8.5 * s, weight: .semibold)).lineLimit(1)
             }
             .foregroundStyle(cardInk.opacity(0.84))
-            .padding(.horizontal, 6.5)
-            .padding(.vertical, 3)
+            .padding(.horizontal, 6.5 * s)
+            .padding(.vertical, 3 * s)
             .background(Capsule().fill(isSecret ? Color.white.opacity(0.10) : Color.primary.opacity(0.06)))
             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
             .contentShape(Capsule())
@@ -1432,18 +1453,19 @@ struct FloatingStickyNoteView: View {
 
                 // Floating action bar directly inside the sticky note whenever blocks are selected
                 if !ocrSelectedBlockIndices.isEmpty {
+                    let s = uiScale
                     VStack {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 5 * s) {
                             Button {
                                 handleTextCopy(ocrJoinedText, lineID: -1)
                                 copiedAll = true
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedAll = false }
                             } label: {
                                 Label("复制 (\(ocrSelectedBlockIndices.count))", systemImage: "doc.on.doc")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.system(size: 9.5 * s, weight: .semibold))
                                     .foregroundStyle(Color.white)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3.5)
+                                    .padding(.horizontal, 8 * s)
+                                    .padding(.vertical, 3.5 * s)
                                     .background(Capsule().fill(Paper.vermilion))
                             }
                             .buttonStyle(.plain)
@@ -1453,31 +1475,31 @@ struct FloatingStickyNoteView: View {
                                 withAnimation(.easeInOut(duration: 0.14)) { ocrMode = .explode }
                             } label: {
                                 Label("炸词", systemImage: "sparkles")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.system(size: 9.5 * s, weight: .semibold))
                                     .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.14))
-                                    .padding(.horizontal, 7.5)
-                                    .padding(.vertical, 3.5)
+                                    .padding(.horizontal, 7.5 * s)
+                                    .padding(.vertical, 3.5 * s)
                                     .background(Capsule().fill(Color.black.opacity(0.07)))
                             }
                             .buttonStyle(.plain)
 
                             Button { ocrSelectedBlockIndices.removeAll() } label: {
                                 Image(systemName: "xmark")
-                                    .font(.system(size: 8.5, weight: .bold))
+                                    .font(.system(size: 8.5 * s, weight: .bold))
                                     .foregroundStyle(Color(red: 0.42, green: 0.42, blue: 0.46))
-                                    .frame(width: 18, height: 18)
+                                    .frame(width: 18 * s, height: 18 * s)
                                     .background(Circle().fill(Color.black.opacity(0.07)))
                             }
                             .buttonStyle(.plain)
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 6 * s)
+                        .padding(.vertical, 4 * s)
                         .background(
                             Capsule()
                                 .fill(Color.white.opacity(0.95))
                                 .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
                         )
-                        .padding(.top, 8)
+                        .padding(.top, 8 * s)
                         Spacer()
                     }
                 }
@@ -1720,12 +1742,13 @@ struct FloatingStickyNoteView: View {
     }
 
     private func modeSegment(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let s = uiScale
+        return Button(action: action) {
             Text(title)
-                .font(.system(size: 8.5, weight: active ? .semibold : .medium))
+                .font(.system(size: 8.5 * s, weight: active ? .semibold : .medium))
                 .foregroundStyle(active ? cardInk : cardSecondary)
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 2)
+                .padding(.horizontal, 6.5 * s)
+                .padding(.vertical, 2 * s)
                 .background(
                     Capsule().fill(active ? (isSecret || scheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.92)) : Color.clear)
                 )
@@ -1808,13 +1831,14 @@ struct FloatingStickyNoteView: View {
     }
 
     private func headerChip(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 3) {
-                Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
-                Text(title).font(.system(size: 9.5, weight: .semibold)).lineLimit(1)
+        let s = uiScale
+        return Button(action: action) {
+            HStack(spacing: 3 * s) {
+                Image(systemName: symbol).font(.system(size: 9 * s, weight: .semibold))
+                Text(title).font(.system(size: 9.5 * s, weight: .semibold)).lineLimit(1)
             }
             .foregroundStyle(cardInk.opacity(0.85))
-            .padding(.horizontal, 6).padding(.vertical, 2.5)
+            .padding(.horizontal, 6 * s).padding(.vertical, 2.5 * s)
             .background(Capsule().fill(isSecret ? Color.white.opacity(0.10) : Color.primary.opacity(0.07)))
             .contentShape(Capsule())
             .fixedSize()

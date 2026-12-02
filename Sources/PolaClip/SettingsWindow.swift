@@ -255,10 +255,13 @@ struct SettingsView: View {
             Rectangle()
                 .fill(SettingsCanvasPalette.hairline(scheme))
                 .frame(width: 1)
+                .ignoresSafeArea(.container, edges: .top)
             contentPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea(.container, edges: .top)
         }
-        .background(SettingsCanvasPalette.canvas(scheme))
+        .ignoresSafeArea(.container, edges: .top)
+        .background(SettingsCanvasPalette.canvas(scheme).ignoresSafeArea(.container, edges: .top))
         .frame(width: 880, height: 720)
     }
 
