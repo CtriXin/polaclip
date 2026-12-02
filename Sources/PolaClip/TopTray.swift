@@ -970,7 +970,6 @@ struct KindSwitcher: View {
         let current = Self.options[currentIndex]
         let isFiltered = model.kindFilter != nil
         let color = settings.accentTheme.color(for: scheme)
-        let triggerLabel = isFiltered ? current.1 : "类型"
         let fg: Color = isFiltered ? color : (hovering || isOpen ? Color.primary.opacity(0.86) : Color.secondary)
         let bgOpacity: Double = isFiltered
             ? (isOpen ? (scheme == .dark ? 0.20 : 0.14) : (hovering ? (scheme == .dark ? 0.14 : 0.10) : (scheme == .dark ? 0.10 : 0.06)))
@@ -981,17 +980,19 @@ struct KindSwitcher: View {
                 isOpen.toggle()
             }
         } label: {
-            HStack(spacing: 3.5) {
+            HStack(spacing: isFiltered ? 3.5 : 2.5) {
                 Image(systemName: current.2)
-                    .font(.system(size: 10.5, weight: isFiltered ? .semibold : .medium))
-                Text(triggerLabel)
-                    .font(.system(size: 11.5, weight: isFiltered ? .semibold : .medium))
+                    .font(.system(size: isFiltered ? 10.5 : 12, weight: isFiltered ? .semibold : .medium))
+                if isFiltered {
+                    Text(current.1)
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(size: 8, weight: .bold))
                     .rotationEffect(.degrees(isOpen ? 180 : 0))
             }
             .foregroundStyle(fg)
-            .padding(.horizontal, 6.5)
+            .padding(.horizontal, isFiltered ? 6.5 : 4.5)
             .padding(.vertical, 3)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
