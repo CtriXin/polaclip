@@ -12,6 +12,7 @@
 <p align="center">
   <a href="https://polaclip.evilsngx.ccwu.cc/?lang=en"><img src="https://img.shields.io/badge/Website-polaclip.evilsngx.ccwu.cc-E54826?style=flat-square" alt="Website"></a>
   <a href="https://github.com/CtriXin/polaclip/releases/latest"><img src="https://img.shields.io/github/v/release/CtriXin/polaclip?style=flat-square&color=10B981&label=Release" alt="Latest Release"></a>
+  <a href="https://github.com/CtriXin/polaclip/releases"><img src="https://img.shields.io/github/downloads/CtriXin/polaclip/total?style=flat-square&color=3B82F6&label=Downloads" alt="GitHub Downloads"></a>
   <a href="https://github.com/CtriXin/polaclip/stargazers"><img src="https://img.shields.io/github/stars/CtriXin/polaclip?style=flat-square&color=F59E0B&label=Stars" alt="GitHub Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-111318?style=flat-square" alt="MIT License"></a>
 </p>

@@ -1421,6 +1421,61 @@ $$("#primaryDl, .dl-row[data-os='mac'] .dl-btn, .dl-row[data-os='win'] .dl-btn, 
   }
 })();
 
+/* Zero-cookie channel attribution beacon (sends to /_e 204 on click only) */
+(function(){
+  function cleanTag(v,max){return String(v||"").toLowerCase().replace(/[^a-z0-9_-]/g,"").slice(0,max||24);}
+  function detectSrc(){
+    var q=new URLSearchParams(location.search);
+    var p=cleanTag(q.get("from")||q.get("utm_source")||q.get("ref"),24);
+    var c=cleanTag(q.get("c")||q.get("utm_campaign"),32);
+    if(p){
+      try{sessionStorage.setItem("polaclip_src",p);if(c)sessionStorage.setItem("polaclip_cmp",c);}catch(e){}
+      return {src:p,cmp:c};
+    }
+    try{
+      var saved=sessionStorage.getItem("polaclip_src");
+      if(saved) return {src:saved,cmp:sessionStorage.getItem("polaclip_cmp")||""};
+    }catch(e){}
+    var host="";
+    try{host=(document.referrer?new URL(document.referrer).hostname:"").toLowerCase();}catch(e){}
+    var src="direct";
+    if(!host||host===location.hostname){src="direct";}
+    else if(/(^|\.)(t\.co|x\.com|twitter\.com)$/.test(host)){src="x";}
+    else if(/(^|\.)(xiaohongshu\.com|xhslink\.com)$/.test(host)){src="xhs";}
+    else if(/(^|\.)github\.com$/.test(host)){src="github";}
+    else if(/(google\.|bing\.com|baidu\.com|duckduckgo\.com|sogou\.com|so\.com|yandex\.)/.test(host)){src="search";}
+    else{src="ref_"+cleanTag(host.replace(/^www\./,""),20);}
+    try{sessionStorage.setItem("polaclip_src",src);}catch(e){}
+    return {src:src,cmp:""};
+  }
+  var attr=detectSrc();
+  function ping(params){
+    params.src=attr.src;
+    if(attr.cmp) params.c=attr.cmp;
+    params.lang=lang;
+    var url="/_e?"+new URLSearchParams(params).toString();
+    try{
+      if(navigator.sendBeacon){navigator.sendBeacon(url);return;}
+    }catch(e){}
+    try{fetch(url,{method:"GET",keepalive:true,credentials:"omit"}).catch(function(){});}catch(e){}
+  }
+  document.addEventListener("click",function(ev){
+    var a=ev.target&&ev.target.closest?ev.target.closest("a[href]"):null;
+    if(!a) return;
+    var href=a.getAttribute("href")||"";
+    var row=a.closest(".dl-row");
+    if(a.id==="primaryDl"||a.classList.contains("dl-btn")||a.classList.contains("dl-mirror")){
+      var os=row?(row.getAttribute("data-os")||visitorOS):visitorOS;
+      var ch=/testflight\.apple\.com/.test(href)?"tf":(/\/downloads\//.test(href)?"mirror":"gh");
+      ping({a:"dl",os:os,ch:ch});
+    }else if(/testflight\.apple\.com/.test(href)){
+      ping({a:"dl",os:"ios",ch:"tf"});
+    }else if(/github\.com\/CtriXin\/polaclip/.test(href)){
+      ping({a:"gh"});
+    }
+  },true);
+})();
+
 applyLang();
 })();
 </script>
