@@ -197,33 +197,35 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 }
 
 enum SettingsTab: String, CaseIterable, Hashable, Identifiable {
-    case home, skills, edge, sync, pinboard, privacy, general
+    case home, skills, edge, sync, pinboard, privacy, general, about
     var id: String { rawValue }
     var title: String {
         switch self {
         case .home: return "首页"
         case .skills: return "能力"
-        case .edge: return "唤出与外观"
+        case .edge: return "外观与唤出"
         case .sync: return "多设备"
         case .pinboard: return "钉板"
-        case .privacy: return "隐私与安全"
+        case .privacy: return "隐私与排除"
         case .general: return "通用"
+        case .about: return "关于"
         }
     }
     var symbol: String {
         switch self {
         case .home: return "house"
         case .skills: return "square.grid.2x2"
-        case .edge: return "rectangle.tophalf.inset.filled"
+        case .edge: return "paintbrush"
         case .sync: return "wifi"
         case .pinboard: return "pin"
         case .privacy: return "lock.shield"
         case .general: return "gearshape"
+        case .about: return "info.circle"
         }
     }
 
     static let primarySidebarTabs: [SettingsTab] = [.home, .skills, .edge, .sync]
-    static let systemSidebarTabs: [SettingsTab] = [.pinboard, .privacy, .general]
+    static let systemSidebarTabs: [SettingsTab] = [.pinboard, .general, .about]
 }
 
 struct SettingsView: View {
@@ -412,8 +414,9 @@ struct SettingsView: View {
     }
 
     private func sidebarRow(_ tab: SettingsTab) -> some View {
-        let active = tabState.selected == tab && !isSearching
+        let active = (tabState.selected == tab || (tab == .general && tabState.selected == .privacy)) && !isSearching
         let hasNew = settings.hasUnreadUpdateBadges(for: tab)
+        let showUpdateDot = tab == .about && updater.hasUpdate
         return Button {
             searchQuery = ""
             tabState.selected = tab
@@ -427,7 +430,12 @@ struct SettingsView: View {
                     .font(.system(size: 13.5, weight: active ? .semibold : .medium))
                     .foregroundStyle(active ? SettingsCanvasPalette.ink(scheme) : SettingsCanvasPalette.muted(scheme))
                 Spacer()
-                if hasNew {
+                if showUpdateDot {
+                    Circle()
+                        .fill(Paper.vermilion)
+                        .frame(width: 6, height: 6)
+                        .help("有新版本可用")
+                } else if hasNew {
                     Circle()
                         .fill(Color(nsColor: .systemBlue))
                         .frame(width: 6, height: 6)
@@ -500,7 +508,7 @@ struct SettingsView: View {
                 case .skills:
                     SettingsSkillsTab(settings: settings)
                 case .general:
-                    GeneralTab(settings: settings, onRerunOnboarding: onRerunOnboarding, onShowWhatsNew: onShowWhatsNew, onShortcutChanged: onShortcutChanged)
+                    GeneralTab(settings: settings, sync: sync, initialSubTab: .shortcuts, onShortcutChanged: onShortcutChanged)
                 case .edge:
                     EdgeTriggerTab(settings: settings, edge: edge, onChanged: onEdgeChanged, onTestShutter: onTestShutter)
                 case .sync:
@@ -508,7 +516,9 @@ struct SettingsView: View {
                 case .pinboard:
                     PinboardTab(settings: settings, sync: sync)
                 case .privacy:
-                    PrivacyTab(settings: settings, sync: sync)
+                    GeneralTab(settings: settings, sync: sync, initialSubTab: .privacy, onShortcutChanged: onShortcutChanged)
+                case .about:
+                    AboutTab(settings: settings, onRerunOnboarding: onRerunOnboarding, onShowWhatsNew: onShowWhatsNew)
                 }
             }
         }
@@ -590,33 +600,32 @@ struct PolaSelectMenu<Option: Identifiable & Hashable>: View {
         } label: {
             HStack(spacing: 8) {
                 Text(title(selection))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(scheme == .dark ? Color.white.opacity(0.96) : Paper.inkLight)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                     .lineLimit(1)
                 Spacer(minLength: 6)
-                Image(systemName: "chevron.down")
+                Image(systemName: "chevron.right")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(hovering ? accent : Color.secondary.opacity(0.85))
+                    .foregroundStyle(hovering ? accent : SettingsCanvasPalette.muted(scheme))
             }
-            .padding(.horizontal, 10)
-            .frame(minWidth: minWidth, minHeight: 28, maxHeight: 28, alignment: .leading)
+            .padding(.horizontal, 12)
+            .frame(minWidth: minWidth, minHeight: 30, maxHeight: 30, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(scheme == .dark
-                          ? Color(.sRGB, red: 0x26 / 255, green: 0x28 / 255, blue: 0x2F / 255)
-                          : .white)
-                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.22 : 0.05), radius: 1.5, y: 0.75)
+                          ? Color.white.opacity(hovering ? 0.13 : 0.08)
+                          : Color(red: 0.945, green: 0.947, blue: 0.956))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
                         hovering || highContrast
-                            ? accent.opacity(highContrast ? 0.95 : 0.78)
-                            : Color.primary.opacity(scheme == .dark ? 0.16 : 0.14),
+                            ? accent.opacity(highContrast ? 0.90 : 0.45)
+                            : Color.clear,
                         lineWidth: highContrast ? 1.25 : 1
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .background(PolaMenuAnchorRepresentable(box: anchorBox))
@@ -635,28 +644,34 @@ struct PolaSettingsActionButton: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let accent = settings.accentTheme.color(for: scheme)
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
                     .font(.system(size: 11, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .medium))
             }
-            .foregroundStyle(disabled ? Color.secondary : settings.accentTheme.onAccentForeground(for: scheme))
-            .frame(minWidth: 62, minHeight: 28)
-            .padding(.horizontal, 8)
+            .foregroundStyle(disabled ? Color.secondary : SettingsCanvasPalette.ink(scheme))
+            .frame(minWidth: 62, minHeight: 30)
+            .padding(.horizontal, 11)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(disabled ? Color.primary.opacity(0.06) : accent)
+                Capsule()
+                    .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.white)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(disabled ? Color.primary.opacity(0.12) : accent.opacity(scheme == .dark ? 0.55 : 0.42), lineWidth: 1)
+                Capsule()
+                    .strokeBorder(
+                        disabled
+                            ? Color.primary.opacity(0.08)
+                            : (scheme == .dark ? Color.white.opacity(0.14) : Color(red: 0.87, green: 0.875, blue: 0.89)),
+                        lineWidth: 0.9
+                    )
             )
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
     }
 }
 
@@ -869,7 +884,7 @@ struct SettingsSearchResultsView: View {
                                         .disabled(key == .syncScreenshots && !sync.syncImages)
                                         .opacity(key == .syncScreenshots && !sync.syncImages ? 0.45 : 1)
                                 }
-                                Button("前往") {
+                                PolaCapsuleButton(title: "前往", style: .secondary) {
                                     if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
                                     onJumpToTab(item.tab, item.isAdvanced)
                                 }
@@ -944,21 +959,52 @@ struct SettingsSearchResultsView: View {
     }
 }
 
-// MARK: General
+// MARK: General (Shortcuts · Privacy & Exclusions · Cache)
+
+enum GeneralSubTab: String, CaseIterable, Identifiable {
+    case shortcuts, privacy, cache
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .shortcuts: return "快捷键与启动"
+        case .privacy: return "隐私与排除"
+        case .cache: return "临时缓存"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .shortcuts: return "command"
+        case .privacy: return "lock.shield"
+        case .cache: return "internaldrive"
+        }
+    }
+}
 
 struct GeneralTab: View {
     @ObservedObject var settings: PolaSettings
-    @ObservedObject private var updater = AppUpdater.shared
+    @ObservedObject var sync: CrossSync
     @ObservedObject private var store = ClipStore.shared
     @Environment(\.colorScheme) private var scheme
-    var onRerunOnboarding: () -> Void
-    var onShowWhatsNew: () -> Void = {}
     var onShortcutChanged: () -> Void
-    @State private var copiedVersion = false
+    @State private var subTab: GeneralSubTab
     @State private var clearedRecent = false
     @State private var cacheBytes: Int64 = 0
     @State private var cacheCleaned = false
     @State private var showClearRecentConfirm = false
+    @State private var newApp = ""
+    @State private var appDropTargeted = false
+
+    init(
+        settings: PolaSettings,
+        sync: CrossSync = CrossSync.shared,
+        initialSubTab: GeneralSubTab = .shortcuts,
+        onShortcutChanged: @escaping () -> Void
+    ) {
+        self.settings = settings
+        self.sync = sync
+        self._subTab = State(initialValue: initialSubTab)
+        self.onShortcutChanged = onShortcutChanged
+    }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
@@ -970,388 +1016,599 @@ struct GeneralTab: View {
 
     var generalContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PolaSettingsPageHeader(
-                title: "通用",
-                subtitle: "外观主题、全局快捷键、声音动效、缓存与软件更新"
+            HStack(alignment: .center, spacing: 12) {
+                PolaSettingsPageHeader(
+                    title: "通用",
+                    subtitle: "全局快捷键、开机启动、录屏隐私与本机临时缓存"
+                )
+                Spacer(minLength: 8)
+            }
+
+            PolaSegmentedPillTabs(
+                selection: $subTab,
+                options: GeneralSubTab.allCases,
+                title: \.title,
+                symbol: { $0.symbol }
             )
-            SettingsUpdateBanner(tab: .general, settings: settings)
 
-            // Island 1: Appearance & Startup
-            PolaSettingsSectionLabel(title: "外观与启动")
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                PolaSettingsRow(title: "主题模式") {
-                    Picker("主题模式", selection: $settings.appearance) {
-                        ForEach(AppAppearance.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 210)
-                }
-                PolaSettingsDivider()
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("主题色")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 86), spacing: 7), count: 3),
-                              spacing: 7) {
-                        ForEach(AccentTheme.allCases) { theme in
-                            let selected = settings.accentTheme == theme
-                            let swatchColor = theme.color(for: scheme)
-                            let fgColor = theme.onAccentForeground(for: scheme)
-                            Button {
-                                settings.accentTheme = theme
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Circle()
-                                        .fill(swatchColor)
-                                        .frame(width: 14, height: 14)
-                                        .overlay {
-                                            Circle()
-                                                .strokeBorder(selected ? fgColor.opacity(0.88) : Color.primary.opacity(0.14),
-                                                              lineWidth: selected ? 1.8 : 0.8)
-                                                .padding(selected ? -2.2 : 0)
-                                        }
-                                    Text(theme.displayName)
-                                        .font(.system(size: 11.2, weight: selected ? .bold : .medium))
-                                        .lineLimit(1)
-                                    Spacer(minLength: 0)
-                                    if selected {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 10, weight: .bold))
-                                    }
-                                }
-                                .foregroundStyle(selected ? fgColor : SettingsCanvasPalette.ink(scheme))
-                                .padding(.horizontal, 9)
-                                .frame(height: 30)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(selected ? swatchColor : SettingsCanvasPalette.tagFill(scheme))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(selected ? swatchColor : SettingsCanvasPalette.hairline(scheme),
-                                                      lineWidth: 0.85)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(title: "高对比度增强", subtitle: "即时作用于暗盒、侧边抽屉、悬浮预览与设置窗口") {
-                    PolaMinimalSwitch(isOn: $settings.highContrastMode)
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(title: "登录时启动 PolaClip", subtitle: "开机后安静驻留后台，随时滑边唤出") {
-                    PolaMinimalSwitch(isOn: Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0 }))
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(
-                    title: "隐藏菜单栏图标",
-                    subtitle: settings.hideMenuBarIcon
-                        ? "已隐藏：可随时通过暗盒右上角 ⚙ 或聚焦搜索重新打开设置"
-                        : "保持顶部状态栏图标，方便随时查看同步状态"
-                ) {
-                    PolaMinimalSwitch(isOn: $settings.hideMenuBarIcon)
-                }
-                PolaSettingsDivider()
-                HStack(spacing: 10) {
-                    Button("重新观看引导教程…", action: onRerunOnboarding)
-                    Spacer()
-                }
-            }
+            SettingsUpdateBanner(tab: subTab == .privacy ? .privacy : .general, settings: settings)
 
-            // Island 2: Shortcuts
-            PolaSettingsSectionLabel(title: "快捷键与原地唤出")
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardShortcut) {
-                        HStack(spacing: 6) {
-                            SettingsNewBadge(
-                                label: "必看",
-                                note: "点击右侧键帽框即可原地录制快捷键（支持组合键、双击 fn / ⌥、双修饰键与鼠标侧键）",
-                                onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut) }
-                            )
-                        }
-                    }
-
-                    ChatterflyShortcutRow(
-                        title: "打开 / 收起暗盒",
-                        subtitle: "全局组合键，随时唤出或收起暗盒（免辅助功能权限）",
-                        binding: Binding(
-                            get: { TriggerBinding.from(shortcut: settings.shortcut) },
-                            set: { newVal in
-                                if let s = newVal.asShortcut {
-                                    settings.shortcut = s
-                                }
-                            }
-                        ),
-                        allowNonCombo: false,
-                        allowClear: false,
-                        defaultResetBinding: .from(shortcut: .standard),
-                        quickPresets: [
-                            ("⌃ ⌥ P（默认）", .from(shortcut: .standard)),
-                            ("⌥ Space", .combo(keyCode: kVK_Space, modifiers: optionKey, key: "Space")),
-                            ("⌘ ⇧ V", .combo(keyCode: kVK_ANSI_V, modifiers: cmdKey | shiftKey, key: "V")),
-                        ],
-                        onChanged: {
-                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
-                            onShortcutChanged()
-                        }
-                    )
-
-                    PolaSettingsDivider()
-
-                    ChatterflyShortcutRow(
-                        title: "原地快捷唤出（大屏推荐）",
-                        subtitle: "支持双击 fn / 左⌥ / 右⌥ / ⌘ / ⌃、双修饰键（如 左⌥ + 左⌃）或鼠标侧键",
-                        binding: $settings.quickOpenBinding,
-                        allowNonCombo: true,
-                        allowClear: true,
-                        quickPresets: [
-                            ("双击 左 ⌥", .doubleTap(.leftOption)),
-                            ("双击 右 ⌥", .doubleTap(.rightOption)),
-                            ("双击 fn", .doubleTap(.fn)),
-                            ("左 ⌥ + 左 ⌃", .normalizedChord([.leftOption, .leftControl])),
-                            ("鼠标侧键 4（后退）", .mouseButton(.sideBack)),
-                            ("鼠标侧键 5（前进）", .mouseButton(.sideForward)),
-                            ("鼠标中键长按", .mouseButton(.middleLongPress)),
-                        ],
-                        onChanged: {
-                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
-                            onShortcutChanged()
-                        }
-                    )
-
-                    PolaSettingsDivider()
-
-                    ChatterflyShortcutRow(
-                        title: "一键截屏快门",
-                        subtitle: "无需先打开暗盒，随时随地直接框选截屏并自动入盒",
-                        binding: $settings.screenshotBinding,
-                        allowNonCombo: true,
-                        allowClear: true,
-                        quickPresets: [
-                            ("⌃ ⌥ S", .combo(keyCode: kVK_ANSI_S, modifiers: controlKey | optionKey, key: "S")),
-                            ("双击 右 ⇧", .doubleTap(.rightShift)),
-                            ("鼠标侧键 5（前进）", .mouseButton(.sideForward)),
-                        ],
-                        onChanged: {
-                            onShortcutChanged()
-                        }
-                    )
-                }
-                Text("抽屉内：⌘1–9 复制、←→ 选择、Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组、下拉底片查看密钥、Esc 收起。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-            }
-
-            // Island 3: Collection & Cache
-            PolaSettingsSectionLabel(title: "收集与临时缓存")
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                PolaSettingsRow(title: "记录剪贴板") {
-                    PolaMinimalSwitch(isOn: $settings.watchClipboard)
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(title: "收集新截图（系统截图文件夹）") {
-                    PolaMinimalSwitch(isOn: $settings.watchScreenshots)
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(title: "复制 Markdown 文本时默认去除标记") {
-                    PolaMinimalSwitch(isOn: $settings.stripMarkdownOnDefaultCopy)
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(
-                    title: "桌面便利贴复制后自动阅后即焚",
-                    subtitle: "多行便利贴复制一行燃毁一行，全部复制完自动销毁整张"
-                ) {
-                    PolaMinimalSwitch(isOn: $settings.stickyAutoBurnOnCopy)
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(
-                    title: "最近临时记录（当前 \(store.items.count) 项）",
-                    subtitle: "仅清空本机「最近」，不会删除「常用」「密钥」等常驻分组"
-                ) {
-                    Button(clearedRecent ? "已清空 ✓" : "清空最近记录", role: .destructive) {
-                        showClearRecentConfirm = true
-                    }
-                    .disabled(store.items.isEmpty && !clearedRecent)
-                }
-                .alert("清空「最近」全部 \(store.items.count) 项？", isPresented: $showClearRecentConfirm) {
-                    Button("取消", role: .cancel) {}
-                    Button("确认清空", role: .destructive) {
-                        store.clear()
-                        clearedRecent = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { clearedRecent = false }
-                    }
-                } message: {
-                    Text("仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。")
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(title: "临时缓存自动清理") {
-                    PolaSelectMenu(
-                        selection: Binding(
-                            get: { CacheRetentionOption(rawValue: settings.cacheRetentionDays) ?? .defaultOption },
-                            set: { settings.cacheRetentionDays = $0.rawValue }
-                        ),
-                        options: CacheRetentionOption.allCases,
-                        label: "临时缓存自动清理",
-                        title: \.label,
-                        minWidth: 148
-                    )
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(
-                    title: "当前临时缓存占用：\(CacheHealthManager.formattedSize(cacheBytes))（上限 80 MB）",
-                    subtitle: "自动清理超期或超限的临时图片与过期安装包；不影响常驻库与配对配置"
-                ) {
-                    Button(cacheCleaned ? "已清理 ✓" : "立即清理") {
-                        store.clear()
-                        let report = CacheHealthManager.clearAllTemporaryCaches()
-                        cacheBytes = report.remainingBytes
-                        cacheCleaned = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { cacheCleaned = false }
-                    }
-                }
-                .onAppear {
-                    cacheBytes = CacheHealthManager.totalCacheBytes()
-                }
-                if settings.advancedSettingsMode {
-                    PolaSettingsDivider()
-                    HistoryLimitControl(settings: settings)
-                    Text("所有内容只在内存与临时目录中，退出即清空。文字卡片右键可选「复制原文（含原格式）」「仅复制纯文字」「去 Markdown 标记复制」。")
-                        .font(.system(size: 11))
-                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            // Island 4: Feedback & Sound
-            PolaSettingsSectionLabel(title: "声音与动效")
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                PolaSettingsRow(title: "触发时播放轻提示音") {
-                    PolaMinimalSwitch(isOn: $settings.sound)
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(
-                    title: "系统 ⌘⇧4 截屏时不重复播放快门声",
-                    subtitle: "PolaClip 自带截屏会自动静音系统声只播徕卡/哈苏音；用系统自带截屏时开启此项可避免双响"
-                ) {
-                    PolaMinimalSwitch(isOn: $settings.mutePolaShutterOnSystemScreenshot)
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(title: "截图快门声") {
-                    HStack(spacing: 8) {
-                        PolaSelectMenu(selection: $settings.shutterSoundStyle,
-                                       options: ShutterSoundStyle.allCases,
-                                       label: "截图快门声",
-                                       title: \.title,
-                                       minWidth: 156)
-                        PolaSettingsActionButton(title: "试听", symbol: "speaker.wave.2",
-                                                action: { SoundEngine.shared.previewShutter() },
-                                                disabled: !settings.sound || settings.shutterSoundStyle == .none)
-                    }
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(title: "复制内容声") {
-                    HStack(spacing: 8) {
-                        PolaSelectMenu(selection: $settings.copySoundStyle,
-                                       options: CopySoundStyle.allCases,
-                                       label: "复制内容声",
-                                       title: \.title,
-                                       minWidth: 156)
-                        PolaSettingsActionButton(title: "试听", symbol: "speaker.wave.2",
-                                                action: { SoundEngine.shared.previewCopy() },
-                                                disabled: !settings.sound || settings.copySoundStyle == .none)
-                    }
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(title: "截屏出片动效", subtitle: ScreenshotAnimationStyle.detail) {
-                    HStack(spacing: 8) {
-                        PolaSelectMenu(selection: $settings.screenshotAnimationStyle,
-                                       options: ScreenshotAnimationStyle.allCases,
-                                       label: "截屏出片动效",
-                                       title: \.title,
-                                       minWidth: 156)
-                        PolaSettingsActionButton(title: "试看", symbol: "camera.aperture",
-                                                action: { NotificationCenter.default.post(name: .polaPreviewScreenshotAnimation, object: nil) },
-                                                disabled: settings.screenshotAnimationStyle == .off)
-                    }
-                }
-                if settings.advancedSettingsMode {
-                    PolaSettingsDivider()
-                    FeedbackModePicker(settings: settings)
-                }
-            }
-
-            if !settings.advancedSettingsMode {
-                PolaSettingsIsland(padding: 14, cornerRadius: 16) {
-                    ExpandAdvancedSectionCard(summary: "历史条数上限、详细反馈模式、应用标识等精细参数", settings: settings)
-                }
-            }
-
-            // Island 5: About
-            PolaSettingsSectionLabel(title: "关于 PolaClip")
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                PolaSettingsRow(title: "当前版本") {
-                    Text(AppIdentity.versionDisplay)
-                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                        .textSelection(.enabled)
-                }
-                if settings.advancedSettingsMode {
-                    PolaSettingsDivider()
-                    PolaSettingsRow(title: "同步协议") {
-                        Text("Protocol v3 · 端到端加密")
-                            .font(.system(size: 12))
-                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                    }
-                    PolaSettingsDivider()
-                    PolaSettingsRow(title: "应用标识") {
-                        Text(AppIdentity.bundleID)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                            .textSelection(.enabled)
-                    }
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(
-                    title: "自动静默下载更新",
-                    subtitle: "发现新版本后在后台自动断点续传预下载并验签，完成后顶栏提示「重启更新」，不打断当前工作"
-                ) {
-                    PolaMinimalSwitch(isOn: Binding(
-                        get: { settings.autoDownloadUpdates },
-                        set: { enabled in
-                            settings.autoDownloadUpdates = enabled
-                            updater.handleAutoDownloadPreferenceChanged(enabled: enabled)
-                        }
-                    ))
-                }
-                PolaSettingsDivider()
-                HStack(spacing: 10) {
-                    Button(updater.hasUpdate ? "发现新版本，查看更新…" : "检查更新…") {
-                        UpdateWindowController.shared.showUpdate(checkNow: !updater.hasUpdate)
-                    }
-                    Button("查看本版更新亮点…", action: onShowWhatsNew)
-                    Spacer()
-                    Button(copiedVersion ? "已复制版本信息 ✓" : "复制版本信息") {
-                        AppIdentity.pasteboard.clearContents()
-                        AppIdentity.pasteboard.setString(AppIdentity.aboutCopyText, forType: .string)
-                        copiedVersion = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copiedVersion = false }
-                    }
-                }
+            switch subTab {
+            case .shortcuts:
+                shortcutsAndStartupPane
+            case .privacy:
+                privacyAndExclusionsPane
+            case .cache:
+                cachePane
             }
         }
         .padding(.horizontal, 32)
         .padding(.top, 38)
         .padding(.bottom, 28)
     }
+
+    @ViewBuilder
+    private var shortcutsAndStartupPane: some View {
+        PolaSettingsSectionLabel(title: "快捷键与原地唤出")
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            VStack(alignment: .leading, spacing: 10) {
+                if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardShortcut) {
+                    HStack(spacing: 6) {
+                        SettingsNewBadge(
+                            label: "必看",
+                            note: "点击右侧键帽框即可原地录制快捷键（支持组合键、双击 fn / ⌥、双修饰键与鼠标侧键）",
+                            onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut) }
+                        )
+                    }
+                }
+
+                ChatterflyShortcutRow(
+                    title: "打开 / 收起暗盒",
+                    subtitle: "全局组合键，随时唤出或收起暗盒（免辅助功能权限）",
+                    binding: Binding(
+                        get: { TriggerBinding.from(shortcut: settings.shortcut) },
+                        set: { newVal in
+                            if let s = newVal.asShortcut {
+                                settings.shortcut = s
+                            }
+                        }
+                    ),
+                    allowNonCombo: false,
+                    allowClear: false,
+                    defaultResetBinding: .from(shortcut: .standard),
+                    quickPresets: [
+                        ("⌃ ⌥ P（默认）", .from(shortcut: .standard)),
+                        ("⌥ Space", .combo(keyCode: kVK_Space, modifiers: optionKey, key: "Space")),
+                        ("⌘ ⇧ V", .combo(keyCode: kVK_ANSI_V, modifiers: cmdKey | shiftKey, key: "V")),
+                    ],
+                    onChanged: {
+                        settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
+                        onShortcutChanged()
+                    }
+                )
+
+                PolaSettingsDivider()
+
+                ChatterflyShortcutRow(
+                    title: "原地快捷唤出（大屏推荐）",
+                    subtitle: "支持双击 fn / 左⌥ / 右⌥ / ⌘ / ⌃、双修饰键或鼠标侧键",
+                    binding: $settings.quickOpenBinding,
+                    allowNonCombo: true,
+                    allowClear: true,
+                    quickPresets: [
+                        ("双击 左 ⌥", .doubleTap(.leftOption)),
+                        ("双击 右 ⌥", .doubleTap(.rightOption)),
+                        ("双击 fn", .doubleTap(.fn)),
+                        ("左 ⌥ + 左 ⌃", .normalizedChord([.leftOption, .leftControl])),
+                        ("鼠标侧键 4（后退）", .mouseButton(.sideBack)),
+                        ("鼠标侧键 5（前进）", .mouseButton(.sideForward)),
+                        ("鼠标中键长按", .mouseButton(.middleLongPress)),
+                    ],
+                    onChanged: {
+                        settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
+                        onShortcutChanged()
+                    }
+                )
+
+                PolaSettingsDivider()
+
+                ChatterflyShortcutRow(
+                    title: "一键截屏快门",
+                    subtitle: "无需先打开暗盒，随时随地直接框选截屏并自动入盒",
+                    binding: $settings.screenshotBinding,
+                    allowNonCombo: true,
+                    allowClear: true,
+                    quickPresets: [
+                        ("⌃ ⌥ S", .combo(keyCode: kVK_ANSI_S, modifiers: controlKey | optionKey, key: "S")),
+                        ("双击 右 ⇧", .doubleTap(.rightShift)),
+                        ("鼠标侧键 5（前进）", .mouseButton(.sideForward)),
+                    ],
+                    onChanged: {
+                        onShortcutChanged()
+                    }
+                )
+            }
+            Text("暗盒内快捷键：⌘1–9 复制、←→ 选择、Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组、⌥ 翻看密钥、Esc 收起。")
+                .font(.system(size: 11))
+                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+        }
+
+        PolaSettingsSectionLabel(title: "系统与菜单栏")
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsRow(title: "登录时启动 PolaClip", subtitle: "开机后安静驻留后台，随时滑边唤出") {
+                PolaMinimalSwitch(isOn: Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0 }))
+            }
+            PolaSettingsDivider()
+            PolaSettingsRow(
+                title: "隐藏菜单栏图标",
+                subtitle: settings.hideMenuBarIcon
+                    ? "已隐藏：可随时通过暗盒右上角 ⚙ 或聚焦搜索重新打开设置"
+                    : "保持顶部状态栏图标，方便随时查看同步状态"
+            ) {
+                PolaMinimalSwitch(isOn: $settings.hideMenuBarIcon)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var privacyAndExclusionsPane: some View {
+        PolaSettingsSectionLabel(title: "隐私与防窥")
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 6) {
+                        Text("防投屏隐身")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                        if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardCaptureGuard) {
+                            SettingsNewBadge(
+                                label: "必看",
+                                note: "会议共享屏幕时保护隐私；用远控软件时请关闭",
+                                onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardCaptureGuard) }
+                            )
+                        }
+                    }
+                    Text("在录屏、投屏与远程桌面中隐藏窗口，可在顶部菜单栏一键开关（远控时请关闭）。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                PolaMinimalSwitch(isOn: Binding(
+                    get: { settings.hideFromScreenCapture },
+                    set: {
+                        settings.hideFromScreenCapture = $0
+                        settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardCaptureGuard)
+                    }
+                ))
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded {
+                settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardCaptureGuard)
+            })
+
+            PolaSettingsDivider()
+
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 6) {
+                        Text("同步密码与密钥到其他设备")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                        if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardSyncSecrets) {
+                            SettingsNewBadge(
+                                label: "必看",
+                                note: "密钥默认仅留本机避光保护，按需开启跨设备同步",
+                                onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets) }
+                            )
+                        }
+                    }
+                    Text("默认关闭：临时复制的密码与 API Key 仅留本机，不跨设备发送。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                }
+                Spacer(minLength: 8)
+                PolaMinimalSwitch(isOn: Binding(
+                    get: { settings.syncSecrets },
+                    set: {
+                        settings.syncSecrets = $0
+                        settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets)
+                    }
+                ))
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded {
+                settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets)
+            })
+
+            if settings.advancedSettingsMode {
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "链接卡片显示网站图标", subtitle: "自动拉取链接对应的站点 Favicon") {
+                    PolaMinimalSwitch(isOn: $settings.loadFavicons)
+                }
+            }
+        }
+
+        HStack {
+            PolaSettingsSectionLabel(title: "不记录这些 App")
+            Spacer()
+            Text("支持直接把 .app 拖入下方卡片")
+                .font(.system(size: 10.5))
+                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                .padding(.top, 4)
+        }
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            if settings.excludedApps.isEmpty {
+                Text("当前未排除任何应用；可把密码管理器等 .app 拖到这里或点击下方添加。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+            } else {
+                ForEach(Array(settings.excludedApps.enumerated()), id: \.element) { idx, bid in
+                    if idx > 0 { PolaSettingsDivider() }
+                    let info = ExcludedAppInfo.resolve(bundleID: bid)
+                    HStack(spacing: 10) {
+                        if let icon = info.icon {
+                            Image(nsImage: icon)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: 24, height: 24)
+                        } else {
+                            Image(systemName: "app.dashed")
+                                .font(.system(size: 16))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(info.name).font(.callout.weight(.medium))
+                            Text(bid).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(role: .destructive) { settings.excludedApps.removeAll { $0 == bid } } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("移出排除列表")
+                    }
+                }
+            }
+            PolaSettingsDivider()
+            HStack(spacing: 8) {
+                PolaCapsuleButton(title: "选择 App", symbol: "plus.app", style: .secondary) {
+                    pickExcludedApp()
+                }
+                TextField("", text: $newApp, prompt: Text("或拖入 .app / 手填 Bundle ID"))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(SettingsCanvasPalette.subtleSurface(scheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.9)
+                    )
+                    .labelsHidden()
+                PolaCapsuleButton(
+                    title: "添加",
+                    style: .primary,
+                    disabled: newApp.trimmingCharacters(in: .whitespaces).isEmpty
+                ) {
+                    let t = newApp.trimmingCharacters(in: .whitespaces)
+                    if !t.isEmpty && !settings.excludedApps.contains(t) { settings.excludedApps.append(t) }
+                    newApp = ""
+                }
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $appDropTargeted) { providers in
+            handleExcludedAppDrop(providers)
+        }
+        .overlay {
+            if appDropTargeted {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Paper.accent, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                    .allowsHitTesting(false)
+            }
+        }
+
+        if settings.advancedSettingsMode {
+            PolaSettingsSectionLabel(title: "已配对设备别名与屏蔽")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                Text(DeviceGroupRow.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                if sync.otherDevices.isEmpty && settings.blockedDevices.isEmpty {
+                    Text("连接同步后，这里会列出其他设备。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                }
+                ForEach(sync.otherDevices) { dev in
+                    DeviceGroupRow(settings: settings, key: dev.id, name: dev.name, platform: dev.sourcePlatform)
+                }
+                ForEach(settings.blockedDevices.filter { key in !sync.otherDevices.contains { $0.id == key } }, id: \.self) { key in
+                    HStack {
+                        Text(key).font(.system(.caption, design: .monospaced))
+                        Spacer()
+                        PolaCapsuleButton(title: "解除屏蔽", style: .secondary) {
+                            settings.blockedDevices.removeAll { $0 == key }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var cachePane: some View {
+        PolaSettingsSectionLabel(title: "最近记录与临时缓存")
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsRow(
+                title: "最近临时记录（当前 \(store.items.count) 项）",
+                subtitle: "仅清空本机「最近」，不影响「常用」「密钥」等常驻分组"
+            ) {
+                PolaCapsuleButton(
+                    title: clearedRecent ? "已清空 ✓" : "清空",
+                    style: .secondary,
+                    disabled: store.items.isEmpty && !clearedRecent
+                ) {
+                    showClearRecentConfirm = true
+                }
+            }
+            .alert("清空「最近」全部 \(store.items.count) 项？", isPresented: $showClearRecentConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("确认清空", role: .destructive) {
+                    store.clear()
+                    clearedRecent = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { clearedRecent = false }
+                }
+            } message: {
+                Text("仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。")
+            }
+
+            PolaSettingsDivider()
+
+            PolaSettingsRow(title: "临时缓存自动清理") {
+                PolaSelectMenu(
+                    selection: Binding(
+                        get: { CacheRetentionOption(rawValue: settings.cacheRetentionDays) ?? .defaultOption },
+                        set: { settings.cacheRetentionDays = $0.rawValue }
+                    ),
+                    options: CacheRetentionOption.allCases,
+                    label: "临时缓存自动清理",
+                    title: \.label,
+                    minWidth: 148
+                )
+            }
+
+            PolaSettingsDivider()
+
+            PolaSettingsRow(
+                title: "当前缓存占用：\(CacheHealthManager.formattedSize(cacheBytes))（上限 80 MB）",
+                subtitle: "清理超期临时图片与过期安装包；不影响常驻库与配对配置"
+            ) {
+                PolaCapsuleButton(title: cacheCleaned ? "已清理 ✓" : "立即清理", style: .secondary) {
+                    store.clear()
+                    let report = CacheHealthManager.clearAllTemporaryCaches()
+                    cacheBytes = report.remainingBytes
+                    cacheCleaned = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { cacheCleaned = false }
+                }
+            }
+            .onAppear {
+                cacheBytes = CacheHealthManager.totalCacheBytes()
+            }
+
+            if settings.advancedSettingsMode {
+                PolaSettingsDivider()
+                HistoryLimitControl(settings: settings)
+                Text("所有临时内容仅存于内存与临时缓存目录，不会上传云端。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+            }
+        }
+    }
+
+    private func pickExcludedApp() {
+        let panel = NSOpenPanel()
+        panel.title = "选择不记录剪贴板的 App"
+        panel.prompt = "添加到排除列表"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            if let bid = Bundle(url: url)?.bundleIdentifier, !bid.isEmpty, !settings.excludedApps.contains(bid) {
+                settings.excludedApps.append(bid)
+            }
+        }
+    }
+
+    private func handleExcludedAppDrop(_ providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            accepted = true
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let url: URL?
+                if let data = item as? Data {
+                    url = URL(dataRepresentation: data, relativeTo: nil)
+                } else if let direct = item as? URL {
+                    url = direct
+                } else {
+                    url = nil
+                }
+                guard let appURL = url, let bid = Bundle(url: appURL)?.bundleIdentifier, !bid.isEmpty else { return }
+                DispatchQueue.main.async {
+                    if !settings.excludedApps.contains(bid) {
+                        settings.excludedApps.append(bid)
+                    }
+                }
+            }
+        }
+        return accepted
+    }
 }
 
-// MARK: Edge trigger (live WYSIWYG)
+// MARK: About (Minimal Flagship Brand & Auto-Update Page)
+
+struct AboutTab: View {
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject var settings: PolaSettings
+    @ObservedObject private var updater = AppUpdater.shared
+    var onRerunOnboarding: () -> Void
+    var onShowWhatsNew: () -> Void
+    @State private var copiedVersion = false
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(spacing: 18) {
+                // Centered brand hero
+                VStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(Color(red: 0.094, green: 0.094, blue: 0.106))
+                            .frame(width: 68, height: 68)
+                            .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.18), radius: 14, y: 6)
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 36, height: 36)
+                        Circle()
+                            .fill(Paper.vermilion)
+                            .frame(width: 24, height: 24)
+                    }
+                    Text("PolaClip")
+                        .font(.system(size: 26, weight: .bold))
+                        .tracking(-0.6)
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                    Text("像拍立得一样，随手定格每一条灵感与截图")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                }
+                .padding(.top, 24)
+                .padding(.bottom, 10)
+
+                // Card 1: Version & Silent Resumable Auto-Update
+                PolaSettingsIsland(padding: 18, cornerRadius: 18) {
+                    HStack(spacing: 12) {
+                        Text("当前版本：\(AppIdentity.versionDisplay)")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                            .textSelection(.enabled)
+                        Spacer()
+                        PolaCapsuleButton(
+                            title: updater.hasUpdate ? "发现新版本，查看更新" : "检查并更新",
+                            style: updater.hasUpdate ? .primary : .subtle
+                        ) {
+                            UpdateWindowController.shared.showUpdate(checkNow: !updater.hasUpdate)
+                        }
+                    }
+
+                    PolaSettingsDivider()
+
+                    PolaSettingsRow(
+                        title: "有新版本时自动静默下载",
+                        subtitle: "后台断点续传预下载并校验签名，就绪后仅在顶栏提示「重启更新」"
+                    ) {
+                        PolaMinimalSwitch(isOn: Binding(
+                            get: { settings.autoDownloadUpdates },
+                            set: { enabled in
+                                settings.autoDownloadUpdates = enabled
+                                updater.handleAutoDownloadPreferenceChanged(enabled: enabled)
+                            }
+                        ))
+                    }
+
+                    PolaSettingsDivider()
+
+                    Button(action: onShowWhatsNew) {
+                        HStack {
+                            Text("查看本版更新亮点")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Card 2: Onboarding & Diagnostics
+                PolaSettingsIsland(padding: 18, cornerRadius: 18) {
+                    Button(action: onRerunOnboarding) {
+                        HStack {
+                            Text("重新观看新手引导")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    PolaSettingsDivider()
+
+                    PolaSettingsRow(title: "诊断与版本信息", subtitle: "反馈问题时可一键复制环境摘要") {
+                        PolaCapsuleButton(title: copiedVersion ? "已复制 ✓" : "复制", style: .secondary) {
+                            AppIdentity.pasteboard.clearContents()
+                            AppIdentity.pasteboard.setString(AppIdentity.aboutCopyText, forType: .string)
+                            copiedVersion = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copiedVersion = false }
+                        }
+                    }
+
+                    if settings.advancedSettingsMode {
+                        PolaSettingsDivider()
+                        PolaSettingsRow(title: "同步协议") {
+                            Text("Protocol v3 · 端到端加密")
+                                .font(.system(size: 12))
+                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        }
+                        PolaSettingsDivider()
+                        PolaSettingsRow(title: "应用标识") {
+                            Text(AppIdentity.bundleID)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 36)
+            .padding(.top, 38)
+            .padding(.bottom, 32)
+        }
+        .background(SettingsCanvasPalette.canvas(scheme))
+    }
+}
+
+// MARK: Appearance, Edge Trigger & Sound (外观与唤出)
+
+enum AppearanceEdgeSubTab: String, CaseIterable, Identifiable {
+    case style, trigger, sound
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .style: return "外观样式"
+        case .trigger: return "唤出方式"
+        case .sound: return "声音动效"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .style: return "paintbrush"
+        case .trigger: return "rectangle.tophalf.inset.filled"
+        case .sound: return "speaker.wave.2"
+        }
+    }
+}
 
 struct EdgeTriggerTab: View {
     @Environment(\.colorScheme) private var scheme
@@ -1359,6 +1616,8 @@ struct EdgeTriggerTab: View {
     let edge: EdgeTriggerController
     var onChanged: () -> Void
     var onTestShutter: () -> Void = {}
+    @State private var subTab: AppearanceEdgeSubTab = .style
+    @State private var showCornersCard = false
     @State private var showTopFineTune = false
     @State private var showOpticalDetail = false
 
@@ -1377,218 +1636,384 @@ struct EdgeTriggerTab: View {
     var edgeContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             PolaSettingsPageHeader(
-                title: "唤出与外观",
-                subtitle: "暗盒停靠边缘、相纸画框、实景触发条与屏幕四角快捷动作"
+                title: "外观与唤出",
+                subtitle: "主题相纸画框、暗盒边缘唤出与快门声音动效"
             )
+
+            PolaSegmentedPillTabs(
+                selection: $subTab,
+                options: AppearanceEdgeSubTab.allCases,
+                title: \.title,
+                symbol: { $0.symbol }
+            )
+
             SettingsUpdateBanner(tab: .edge, settings: settings)
 
-            // Island 1: Tray Appearance & Photo Paper Style
-            PolaSettingsSectionLabel(title: "暗盒外观与相纸")
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("暗盒停靠边缘")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                    PlacementVisualPicker(settings: settings, onChanged: onChanged)
-                }
-
-                if settings.placement == .top {
-                    PolaSettingsDivider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("暗盒功能栏位置")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                            Spacer()
-                            Text("分组切换与截屏快门所在的侧边")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                        }
-                        TrayGripSideVisualPicker(settings: settings)
-                    }
-
-                    PolaSettingsDivider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("顶边提示样式")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                            Spacer()
-                            Text("截图或复制入盒时的反馈形态")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                        }
-                        TopGlowVisualPicker(settings: settings, onChanged: onChanged)
-                    }
-                }
-
-                PolaSettingsDivider()
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("图片相纸画框")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                        Spacer()
-                        Text("自由切换暗盒中图片卡的装裱相纸风格")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                    }
-                    PhotoPaperStyleVisualPicker(settings: settings)
-                }
-            }
-
-            // Island 2: Interactive Mini Monitor & Edge Trigger Switches
-            PolaSettingsSectionLabel(title: "停靠位置与实景调试")
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                VStack(alignment: .leading, spacing: 10) {
-                    MiniMonitorView(settings: settings, edge: edge, onChanged: onChanged)
-                        .padding(.top, 2)
-                    HStack(spacing: 10) {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.14)) {
-                                settings.livePreview.toggle()
-                            }
-                            if !settings.livePreview {
-                                edge.setAdjusting(true, source: "tryEdge")
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) {
-                                    edge.setAdjusting(false, source: "tryEdge")
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: settings.livePreview ? "hand.point.up.left" : "ellipsis.circle.fill")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                Text(settings.livePreview ? "我来试试" : "试试中… 点此恢复")
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .help(settings.livePreview ? "暂时收起预览，把鼠标滑到屏幕边缘亲自试试唤出暗盒" : "已暂停常驻预览，点击恢复")
-                        Button {
-                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
-                            onTestShutter()
-                        } label: {
-                            Label("试演收片", systemImage: "rectangle.portrait.on.rectangle.portrait")
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                        }
-                        Button {
-                            if settings.placement == .top { settings.resetTopDefaults() } else { settings.resetEdgeDefaults() }
-                            onChanged()
-                        } label: {
-                            Label("恢复默认", systemImage: "arrow.counterclockwise")
-                                .lineLimit(1)
-                        }
-                    }
-                    .controlSize(.regular)
-                    .frame(maxWidth: .infinity)
-                    Text("点迷你屏的顶边或左右边切换位置，拖动橙条可调触发宽窄。")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                PolaSettingsDivider()
-                HStack(alignment: .center, spacing: 12) {
-                    HStack(spacing: 6) {
-                        Text("启用触发区域")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                        if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardEdgeTrigger) {
-                            SettingsNewBadge(
-                                label: "必看",
-                                note: "鼠标触碰屏幕边缘即可无感呼出暗盒",
-                                onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger) }
-                            )
-                        }
-                    }
-                    Spacer(minLength: 8)
-                    PolaMinimalSwitch(isOn: Binding(
-                        get: { settings.edgeEnabled },
-                        set: {
-                            settings.edgeEnabled = $0
-                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
-                            onChanged()
-                        }
-                    ))
-                }
-                .contentShape(Rectangle())
-                .simultaneousGesture(TapGesture().onEnded {
-                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
-                })
-
-                PolaSettingsDivider()
-                let dockInfo = SystemDockInspector.inspectDock()
-                PolaSettingsRow(
-                    title: "底边触发（自动避让 Dock）",
-                    subtitle: dockInfo.orientation == .bottom
-                        ? "已检测到系统 Dock 位于底部：仅在底边左右两侧空白区触发，自动避开中间 Dock 与四角，绝不误触。"
-                        : "已检测到系统 Dock 位于\(dockInfo.orientation.label)：屏幕底边正中可安全停留唤出暗盒。"
-                ) {
-                    PolaMinimalSwitch(isOn: Binding(
-                        get: { settings.bottomEdgeEnabled },
-                        set: { settings.bottomEdgeEnabled = $0; onChanged() }
-                    ))
-                }
-
-                if settings.advancedSettingsMode {
-                    PolaSettingsDivider()
-                    PolaSettingsRow(
-                        title: "实时联调预览（同时展示控制条与暗盒）",
-                        subtitle: settings.livePreview
-                            ? "此页打开时，真实屏幕的顶部 / 侧边控制条持续亮起，并在本窗口所在屏幕展开真实暗盒 / 侧边抽屉；拖动下方滑杆即时生效。"
-                            : "已关闭：仅在拖动滑杆时短暂点亮真实屏幕的控制条。"
-                    ) {
-                        PolaMinimalSwitch(isOn: $settings.livePreview)
-                    }
-                }
-            }
-
-            // Island 3: Screen Corners
-            PolaSettingsSectionLabel(title: "屏幕四角触发（自动避让系统触发角）")
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                SmartScreenCornersCard(settings: settings, onChanged: onChanged)
-            }
-
-            if settings.placement == .top {
-                traySection
-                if settings.advancedSettingsMode {
-                    topSection
-                }
-            } else if settings.advancedSettingsMode {
-                sideSection
-            }
-
-            if settings.advancedSettingsMode {
-                PolaSettingsSectionLabel(title: "手势说明")
-                PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        if settings.placement == .top {
-                            Text("光标一触到顶部正中带并放缓（<180pt/s）光带即刻亮起，停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后向下展开；快速斜穿、按着鼠标键、或刚点击过菜单栏（离开菜单栏前）都不会触发。")
-                            Text("拖着外部文件 / 图片移到顶部正中 0ms 探头接住。点击暗盒外 0ms 收起；向下离开 >28pt 0.22s 收起；点卡片复制 0.35s 收起（按住 ⇧ 或 📌 锁钉常驻）；Esc 立即收起。")
-                        } else if settings.sideTriggerBehavior == .hover {
-                            Text("贴边悬停：光标贴住侧边触发条并放缓（<160pt/s），光条即刻沿把手亮起，停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后展开；快速划过、按着鼠标键或离开触发区都会无声取消。")
-                            Text("点击抽屉外 0ms 收起；离开 >28pt 0.22s 收起；点卡片复制 0.35s 收起（按住 ⇧ 或 📌 锁钉常驻）；Esc 立即收起。")
-                        } else {
-                            Text("停留 ≥120ms 进入待命 → 向下拉 >12pt 出现拉链光条 → 累计下拉 ≥\(Int(settings.pullDistance))pt 且 ≥180ms 展开。")
-                            Text("反向 >20pt、横向移出 >24pt、猛甩 >900pt/s 或按下鼠标键会立即无声取消。拖着外部图片/文件靠近边缘会自动探出抽屉接住。")
-                        }
-                    }
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                PolaSettingsIsland(padding: 14, cornerRadius: 16) {
-                    ExpandAdvancedSectionCard(summary: "刘海发光形态、悬停毫秒数、微光线宽、多屏内边排除等精细参数", settings: settings)
-                }
+            switch subTab {
+            case .style:
+                stylePane
+            case .trigger:
+                triggerPane
+            case .sound:
+                soundPane
             }
         }
         .padding(.horizontal, 32)
         .padding(.top, 38)
         .padding(.bottom, 28)
+    }
+
+    @ViewBuilder
+    private var stylePane: some View {
+        // Island 1: Theme & Accent Color
+        PolaSettingsSectionLabel(title: "界面主题")
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsRow(title: "主题模式") {
+                PolaSegmentedPillTabs(
+                    selection: $settings.appearance,
+                    options: AppAppearance.allCases,
+                    title: \.label,
+                    compact: true
+                )
+            }
+            PolaSettingsDivider()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("主题色")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 86), spacing: 7), count: 3), spacing: 7) {
+                    ForEach(AccentTheme.allCases) { theme in
+                        let selected = settings.accentTheme == theme
+                        let swatchColor = theme.color(for: scheme)
+                        let fgColor = theme.onAccentForeground(for: scheme)
+                        Button {
+                            settings.accentTheme = theme
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(swatchColor)
+                                    .frame(width: 14, height: 14)
+                                    .overlay {
+                                        Circle()
+                                            .strokeBorder(selected ? fgColor.opacity(0.88) : Color.primary.opacity(0.14),
+                                                          lineWidth: selected ? 1.8 : 0.8)
+                                            .padding(selected ? -2.2 : 0)
+                                    }
+                                Text(theme.displayName)
+                                    .font(.system(size: 11.2, weight: selected ? .bold : .medium))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 10, weight: .bold))
+                                }
+                            }
+                            .foregroundStyle(selected ? fgColor : SettingsCanvasPalette.ink(scheme))
+                            .padding(.horizontal, 9)
+                            .frame(height: 30)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(selected ? swatchColor : SettingsCanvasPalette.tagFill(scheme))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(selected ? swatchColor : SettingsCanvasPalette.hairline(scheme),
+                                                  lineWidth: 0.85)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            if settings.advancedSettingsMode {
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "高对比度增强", subtitle: "即时作用于暗盒、侧边抽屉、悬浮预览与设置窗口") {
+                    PolaMinimalSwitch(isOn: $settings.highContrastMode)
+                }
+            }
+        }
+
+        // Island 2: Photo Paper Frame & Top Bar Style
+        PolaSettingsSectionLabel(title: "相纸画框与暗盒风格")
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("图片相纸画框")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                    Spacer()
+                    Text("暗盒中图片卡片的装裱风格")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                }
+                PhotoPaperStyleVisualPicker(settings: settings)
+            }
+
+            if settings.placement == .top {
+                PolaSettingsDivider()
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("顶边提示样式")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                        Spacer()
+                        Text("截图或复制入盒时的反馈形态")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    }
+                    TopGlowVisualPicker(settings: settings, onChanged: onChanged)
+                }
+
+                PolaSettingsDivider()
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("暗盒功能栏位置")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                        Spacer()
+                        Text("分组切换与截屏快门所在的侧边")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    }
+                    TrayGripSideVisualPicker(settings: settings)
+                }
+            }
+        }
+
+        if settings.placement == .top {
+            traySection
+        }
+    }
+
+    @ViewBuilder
+    private var triggerPane: some View {
+        PolaSettingsSectionLabel(title: "停靠边缘与实景调试")
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("暗盒停靠边缘")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                PlacementVisualPicker(settings: settings, onChanged: onChanged)
+            }
+
+            PolaSettingsDivider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                MiniMonitorView(settings: settings, edge: edge, onChanged: onChanged)
+                    .padding(.top, 2)
+                HStack(spacing: 10) {
+                    PolaCapsuleButton(
+                        title: settings.livePreview ? "我来试试" : "试试中… 点此恢复",
+                        symbol: settings.livePreview ? "hand.point.up.left" : "ellipsis.circle.fill",
+                        style: settings.livePreview ? .secondary : .primary,
+                        fullWidth: true
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            settings.livePreview.toggle()
+                        }
+                        if !settings.livePreview {
+                            edge.setAdjusting(true, source: "tryEdge")
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) {
+                                edge.setAdjusting(false, source: "tryEdge")
+                            }
+                        }
+                    }
+                    .help(settings.livePreview ? "暂时收起预览，把鼠标滑到屏幕边缘亲自试试唤出暗盒" : "已暂停常驻预览，点击恢复")
+
+                    PolaCapsuleButton(
+                        title: "试演收片",
+                        symbol: "rectangle.portrait.on.rectangle.portrait",
+                        style: .secondary,
+                        fullWidth: true
+                    ) {
+                        settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
+                        onTestShutter()
+                    }
+
+                    PolaCapsuleButton(title: "恢复默认", symbol: "arrow.counterclockwise", style: .subtle) {
+                        if settings.placement == .top { settings.resetTopDefaults() } else { settings.resetEdgeDefaults() }
+                        onChanged()
+                    }
+                }
+                Text("点迷你屏的顶边或左右边切换位置，拖动橙条可调触发宽窄。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+            }
+
+            PolaSettingsDivider()
+
+            HStack(alignment: .center, spacing: 12) {
+                HStack(spacing: 6) {
+                    Text("启用边缘触发")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                    if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardEdgeTrigger) {
+                        SettingsNewBadge(
+                            label: "必看",
+                            note: "鼠标触碰屏幕边缘即可无感呼出暗盒",
+                            onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger) }
+                        )
+                    }
+                }
+                Spacer(minLength: 8)
+                PolaMinimalSwitch(isOn: Binding(
+                    get: { settings.edgeEnabled },
+                    set: {
+                        settings.edgeEnabled = $0
+                        settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
+                        onChanged()
+                    }
+                ))
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded {
+                settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
+            })
+
+            PolaSettingsDivider()
+
+            let dockInfo = SystemDockInspector.inspectDock()
+            PolaSettingsRow(
+                title: "底边触发（自动避让 Dock）",
+                subtitle: dockInfo.orientation == .bottom
+                    ? "已自动避开底部 Dock 与四角，仅在左右空白区触发"
+                    : "Dock 位于\(dockInfo.orientation.label)，屏幕底边正中可安全触发"
+            ) {
+                PolaMinimalSwitch(isOn: Binding(
+                    get: { settings.bottomEdgeEnabled },
+                    set: { settings.bottomEdgeEnabled = $0; onChanged() }
+                ))
+            }
+
+            if settings.advancedSettingsMode {
+                PolaSettingsDivider()
+                PolaSettingsRow(
+                    title: "实时联调预览",
+                    subtitle: settings.livePreview ? "拖动滑杆时真实屏幕控制条与暗盒同步展示" : "仅拖动滑杆时短暂点亮控制条"
+                ) {
+                    PolaMinimalSwitch(isOn: $settings.livePreview)
+                }
+            }
+        }
+
+        // Collapsible Screen Corners (keeps standard view clean and scannable)
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            DisclosureGroup(isExpanded: $showCornersCard) {
+                SmartScreenCornersCard(settings: settings, onChanged: onChanged)
+                    .padding(.top, 10)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("屏幕四角触发")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                        Text("自动避让系统触发角，可按需配置移入角落唤出或截屏")
+                            .font(.system(size: 11))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    }
+                    Spacer()
+                    Text(showCornersCard ? "收起" : "展开配置")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                }
+            }
+        }
+
+        if settings.placement == .top && settings.advancedSettingsMode {
+            topSection
+        } else if settings.placement != .top && settings.advancedSettingsMode {
+            sideSection
+        }
+
+        if settings.advancedSettingsMode {
+            PolaSettingsSectionLabel(title: "手势说明")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                VStack(alignment: .leading, spacing: 5) {
+                    if settings.placement == .top {
+                        Text("光标一触到顶部正中带并放缓（<180pt/s）光带即刻亮起，停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后向下展开；快速斜穿或刚点击菜单栏不会误触。")
+                        Text("拖着文件/图片移到顶部 0ms 探头接住；点暗盒外 0ms 收起；Esc 立即收起。")
+                    } else if settings.sideTriggerBehavior == .hover {
+                        Text("贴边悬停：光标贴住侧边触发条并放缓（<160pt/s），停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后展开。")
+                        Text("点击抽屉外 0ms 收起；离开 >28pt 0.22s 收起；Esc 立即收起。")
+                    } else {
+                        Text("停留 ≥120ms 进入待命 → 向下拉 >12pt 出现拉链光条 → 累计下拉 ≥\(Int(settings.pullDistance))pt 展开。")
+                    }
+                }
+                .font(.system(size: 11.5))
+                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            PolaSettingsIsland(padding: 14, cornerRadius: 16) {
+                ExpandAdvancedSectionCard(summary: "刘海发光形态、悬停毫秒数、微光线宽、多屏内边排除等精细参数", settings: settings)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var soundPane: some View {
+        PolaSettingsSectionLabel(title: "交互音效与出片动效")
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsRow(title: "触发时播放轻提示音", subtitle: "截图快门、复制文字与操作反馈提示音") {
+                PolaMinimalSwitch(isOn: $settings.sound)
+            }
+
+            if settings.sound {
+                PolaSettingsDivider()
+                PolaSettingsRow(
+                    title: "系统 ⌘⇧4 截屏时不重复播放快门声",
+                    subtitle: "避免与系统自带截屏声叠加双响"
+                ) {
+                    PolaMinimalSwitch(isOn: $settings.mutePolaShutterOnSystemScreenshot)
+                }
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "截图快门声") {
+                    HStack(spacing: 8) {
+                        PolaSelectMenu(selection: $settings.shutterSoundStyle,
+                                       options: ShutterSoundStyle.allCases,
+                                       label: "截图快门声",
+                                       title: \.title,
+                                       minWidth: 156)
+                        PolaSettingsActionButton(title: "试听", symbol: "speaker.wave.2",
+                                                action: { SoundEngine.shared.previewShutter() },
+                                                disabled: settings.shutterSoundStyle == .none)
+                    }
+                }
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "复制内容声") {
+                    HStack(spacing: 8) {
+                        PolaSelectMenu(selection: $settings.copySoundStyle,
+                                       options: CopySoundStyle.allCases,
+                                       label: "复制内容声",
+                                       title: \.title,
+                                       minWidth: 156)
+                        PolaSettingsActionButton(title: "试听", symbol: "speaker.wave.2",
+                                                action: { SoundEngine.shared.previewCopy() },
+                                                disabled: settings.copySoundStyle == .none)
+                    }
+                }
+            }
+
+            PolaSettingsDivider()
+
+            PolaSettingsRow(title: "截屏出片动效", subtitle: ScreenshotAnimationStyle.detail) {
+                HStack(spacing: 8) {
+                    PolaSelectMenu(selection: $settings.screenshotAnimationStyle,
+                                   options: ScreenshotAnimationStyle.allCases,
+                                   label: "截屏出片动效",
+                                   title: \.title,
+                                   minWidth: 156)
+                    PolaSettingsActionButton(title: "试看", symbol: "camera.aperture",
+                                            action: { NotificationCenter.default.post(name: .polaPreviewScreenshotAnimation, object: nil) },
+                                            disabled: settings.screenshotAnimationStyle == .off)
+                }
+            }
+
+            if settings.advancedSettingsMode {
+                PolaSettingsDivider()
+                FeedbackModePicker(settings: settings)
+            }
+        }
     }
 
     private var topSection: some View {
@@ -1689,42 +2114,37 @@ struct EdgeTriggerTab: View {
                 FullWidthSliderRow(title: "暗盒宽度", value: "\(Int((settings.trayWidthRatio * 100).rounded()))% 屏宽") {
                     Slider(value: $settings.trayWidthRatio, in: TrayLayout.widthRatioRange)
                 } below: {
-                    HStack(spacing: 8) {
-                        ForEach(TrayLayout.widthPresets, id: \.ratio) { preset in
-                            let on = abs(settings.trayWidthRatio - preset.ratio) < 0.005
-                            Button {
-                                withAnimation(.spring(response: 0.3)) { settings.trayWidthRatio = preset.ratio }
-                            } label: {
-                                Text("\(preset.title) \(Int(preset.ratio * 100))%")
-                                    .font(.system(size: 11, weight: on ? .semibold : .regular))
-                                    .frame(minWidth: 72)
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(on ? Paper.accent : nil)
-                        }
-                        Spacer()
-                    }
-                }
-                PolaSettingsDivider()
-                PolaSettingsRow(title: "卡片尺寸") {
-                    Picker("", selection: $settings.cardSize) {
-                        ForEach(CardSizePreset.allCases) { preset in
-                            Text(preset.title).tag(preset)
+                HStack(spacing: 8) {
+                    ForEach(TrayLayout.widthPresets, id: \.ratio) { preset in
+                        let on = abs(settings.trayWidthRatio - preset.ratio) < 0.005
+                        PolaCapsuleButton(
+                            title: "\(preset.title) \(Int(preset.ratio * 100))%",
+                            style: on ? .primary : .subtle
+                        ) {
+                            withAnimation(.spring(response: 0.3)) { settings.trayWidthRatio = preset.ratio }
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 180)
-                }
-                PolaSettingsDivider()
-                HStack {
-                    let card = settings.cardSize.size
-                    Text("卡片 \(Int(card.width))×\(Int(card.height))pt · 暗盒高 \(Int(TrayLayout.height(card: settings.cardSize)))pt")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     Spacer()
-                    Button("恢复默认") { settings.resetTrayDefaults() }
                 }
+            }
+            PolaSettingsDivider()
+            PolaSettingsRow(title: "卡片尺寸") {
+                PolaSegmentedPillTabs(
+                    selection: $settings.cardSize,
+                    options: CardSizePreset.allCases,
+                    title: \.title,
+                    compact: true
+                )
+            }
+            PolaSettingsDivider()
+            HStack {
+                let card = settings.cardSize.size
+                Text("卡片 \(Int(card.width))×\(Int(card.height))pt · 暗盒高 \(Int(TrayLayout.height(card: settings.cardSize)))pt")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                Spacer()
+                PolaCapsuleButton(title: "恢复默认", style: .secondary) { settings.resetTrayDefaults() }
+            }
                 Text("迷你屏中朱红触发条下方的半透明轮廓就是展开后的暗盒；开启实时联调预览时，真实暗盒同步展开，拖动宽度或切换卡片尺寸即时缩放。")
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))

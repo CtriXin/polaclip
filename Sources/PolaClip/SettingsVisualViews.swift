@@ -368,6 +368,197 @@ struct PolaMinimalSwitch: View {
     }
 }
 
+/// Sculpted floating-capsule segmented tab bar (soft gray track + elevated white active pill).
+struct PolaSegmentedPillTabs<Option: Hashable & Identifiable>: View {
+    @Environment(\.colorScheme) private var scheme
+    @Binding var selection: Option
+    let options: [Option]
+    let title: (Option) -> String
+    var symbol: ((Option) -> String?)? = nil
+    var compact: Bool = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { opt in
+                let active = selection == opt
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                        selection = opt
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if let sym = symbol?(opt), !sym.isEmpty {
+                            Image(systemName: sym)
+                                .font(.system(size: compact ? 10.5 : 11.5, weight: active ? .semibold : .medium))
+                        }
+                        Text(title(opt))
+                            .font(.system(size: compact ? 11.5 : 12.5, weight: active ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(
+                        active
+                            ? SettingsCanvasPalette.ink(scheme)
+                            : SettingsCanvasPalette.muted(scheme)
+                    )
+                    .padding(.horizontal, compact ? 11 : 14)
+                    .padding(.vertical, compact ? 5 : 6.5)
+                    .background(
+                        Capsule()
+                            .fill(active ? (scheme == .dark ? Color.white.opacity(0.16) : Color.white) : Color.clear)
+                            .shadow(
+                                color: active ? Color.black.opacity(scheme == .dark ? 0.28 : 0.08) : .clear,
+                                radius: 4, y: 1.5
+                            )
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            Capsule()
+                .fill(scheme == .dark ? Color.white.opacity(0.07) : Color(red: 0.935, green: 0.937, blue: 0.945))
+        )
+        .fixedSize()
+    }
+}
+
+/// Sculpted capsule action button matching the calm matte studio language.
+struct PolaCapsuleButton: View {
+    enum Style {
+        case primary
+        case secondary
+        case subtle
+        case destructive
+    }
+
+    @Environment(\.colorScheme) private var scheme
+    let title: String
+    var symbol: String? = nil
+    var style: Style = .secondary
+    var fullWidth: Bool = false
+    var disabled: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let symbol, !symbol.isEmpty {
+                    Image(systemName: symbol)
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 12.5, weight: style == .primary ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(foregroundColor)
+            .padding(.horizontal, 15)
+            .frame(minHeight: 30)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .background(Capsule().fill(backgroundColor))
+            .overlay(
+                Capsule()
+                    .strokeBorder(borderColor, lineWidth: borderWidth)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
+    }
+
+    private var foregroundColor: Color {
+        switch style {
+        case .primary:
+            return scheme == .dark ? Color(red: 0.08, green: 0.08, blue: 0.09) : Color.white
+        case .secondary, .subtle:
+            return SettingsCanvasPalette.ink(scheme)
+        case .destructive:
+            return Paper.vermilion
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch style {
+        case .primary:
+            return scheme == .dark ? Color.white : Color(red: 0.094, green: 0.094, blue: 0.106)
+        case .secondary:
+            return scheme == .dark ? Color.white.opacity(0.08) : Color.white
+        case .subtle:
+            return scheme == .dark ? Color.white.opacity(0.10) : Color(red: 0.945, green: 0.947, blue: 0.955)
+        case .destructive:
+            return Paper.vermilion.opacity(scheme == .dark ? 0.18 : 0.10)
+        }
+    }
+
+    private var borderColor: Color {
+        switch style {
+        case .secondary:
+            return scheme == .dark ? Color.white.opacity(0.14) : Color(red: 0.87, green: 0.875, blue: 0.89)
+        case .destructive:
+            return Paper.vermilion.opacity(0.28)
+        case .primary, .subtle:
+            return .clear
+        }
+    }
+
+    private var borderWidth: CGFloat {
+        (style == .secondary || style == .destructive) ? 0.9 : 0
+    }
+}
+
+/// Crisp matte-black rounded-square multi-select checkbox.
+struct PolaCheckboxRow: View {
+    @Environment(\.colorScheme) private var scheme
+    let title: String
+    var subtitle: String? = nil
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.14)) { isOn.toggle() }
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(isOn
+                              ? (scheme == .dark ? Paper.vermilion : Color(red: 0.094, green: 0.094, blue: 0.106))
+                              : Color.clear)
+                        .frame(width: 17, height: 17)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(
+                            isOn ? Color.clear : SettingsCanvasPalette.ink(scheme).opacity(0.28),
+                            lineWidth: 1.2
+                        )
+                        .frame(width: 17, height: 17)
+                    if isOn {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .padding(.top, 1.5)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// Click-to-select visual card with a crisp top-right checkmark badge.
 struct PolaVisualChoiceCard<Preview: View>: View {
     @Environment(\.colorScheme) private var scheme
@@ -1249,12 +1440,25 @@ struct SettingsHomeTab: View {
         }
     }
 
+    @State private var walkthroughIndex: Int? = nil
+
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             pageContent
         }
         .background(homeAmbientBackground)
         .ignoresSafeArea(.container, edges: .top)
+        .sheet(isPresented: Binding(get: { walkthroughIndex != nil }, set: { if !$0 { walkthroughIndex = nil } })) {
+            PolaScenarioWalkthroughSheet(
+                initialIndex: walkthroughIndex ?? 0,
+                settings: settings,
+                onDismiss: { walkthroughIndex = nil },
+                onTryNow: {
+                    walkthroughIndex = nil
+                    onTestShutter()
+                }
+            )
+        }
     }
 
     var homeAmbientBackground: some View {
@@ -1440,28 +1644,35 @@ struct SettingsHomeTab: View {
             .padding(.top, 2)
 
             HStack(spacing: 16) {
-                scenarioCard(
-                    title: "拖成桌面便利贴",
-                    subtitle: "核对截图或账号密码时拖到桌面置顶，原地 OCR 识字，用完一键焚毁。",
-                    stageGradient: scheme == .dark
-                        ? [Color(red: 0.28, green: 0.16, blue: 0.14), Color(red: 0.16, green: 0.13, blue: 0.14)]
-                        : [Color(red: 0.99, green: 0.87, blue: 0.81), Color(red: 0.98, green: 0.93, blue: 0.88)]
-                ) {
-                    StickyBurnMiniPreview(autoBurn: settings.stickyAutoBurnOnCopy, showStatusHeader: false)
-                        .padding(.horizontal, 18)
-                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.35 : 0.10), radius: 12, y: 5)
+                Button { walkthroughIndex = 0 } label: {
+                    scenarioCard(
+                        title: "拖成桌面便利贴",
+                        subtitle: "核对截图或账号密码时拖到桌面置顶，原地 OCR 识字，用完一键焚毁。",
+                        stageGradient: scheme == .dark
+                            ? [Color(red: 0.28, green: 0.16, blue: 0.14), Color(red: 0.16, green: 0.13, blue: 0.14)]
+                            : [Color(red: 0.99, green: 0.87, blue: 0.81), Color(red: 0.98, green: 0.93, blue: 0.88)]
+                    ) {
+                        StickyBurnMiniPreview(autoBurn: settings.stickyAutoBurnOnCopy, showStatusHeader: false)
+                            .padding(.horizontal, 18)
+                            .shadow(color: Color.black.opacity(scheme == .dark ? 0.35 : 0.10), radius: 12, y: 5)
+                    }
                 }
-                scenarioCard(
-                    title: "发图前顺手标两笔",
-                    subtitle: "不打断默认截图流，悬停卡片点红笔即可框选、打码、拖移无底文字。",
-                    stageGradient: scheme == .dark
-                        ? [Color(red: 0.15, green: 0.18, blue: 0.24), Color(red: 0.12, green: 0.13, blue: 0.16)]
-                        : [Color(red: 0.84, green: 0.90, blue: 0.97), Color(red: 0.92, green: 0.94, blue: 0.98)]
-                ) {
-                    DarkroomAnnotatorMiniPreview(watchEnabled: settings.watchScreenshots, showStatusHeader: false)
-                        .padding(.horizontal, 18)
-                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.40 : 0.14), radius: 12, y: 5)
+                .buttonStyle(.plain)
+
+                Button { walkthroughIndex = 1 } label: {
+                    scenarioCard(
+                        title: "发图前顺手标两笔",
+                        subtitle: "不打断默认截图流，悬停卡片点红笔即可框选、打码、拖移无底文字。",
+                        stageGradient: scheme == .dark
+                            ? [Color(red: 0.15, green: 0.18, blue: 0.24), Color(red: 0.12, green: 0.13, blue: 0.16)]
+                            : [Color(red: 0.84, green: 0.90, blue: 0.97), Color(red: 0.92, green: 0.94, blue: 0.98)]
+                    ) {
+                        DarkroomAnnotatorMiniPreview(watchEnabled: settings.watchScreenshots, showStatusHeader: false)
+                            .padding(.horizontal, 18)
+                            .shadow(color: Color.black.opacity(scheme == .dark ? 0.40 : 0.14), radius: 12, y: 5)
+                    }
                 }
+                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 28)
@@ -1586,16 +1797,188 @@ struct SettingsHomeTab: View {
     }
 }
 
+// MARK: - Interactive Home Scenario Walkthrough Sheet
+
+struct PolaScenarioWalkthroughSheet: View {
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject var settings: PolaSettings
+    let onDismiss: () -> Void
+    let onTryNow: () -> Void
+    @State private var index: Int
+
+    init(initialIndex: Int, settings: PolaSettings, onDismiss: @escaping () -> Void, onTryNow: @escaping () -> Void) {
+        self._index = State(initialValue: min(max(initialIndex, 0), 2))
+        self.settings = settings
+        self.onDismiss = onDismiss
+        self.onTryNow = onTryNow
+    }
+
+    private struct ScenarioSlide {
+        let title: String
+        let lead: String
+        let bullets: [String]
+        let gradient: [Color]
+    }
+
+    private var slides: [ScenarioSlide] {
+        [
+            ScenarioSlide(
+                title: "拖成桌面便利贴",
+                lead: "把暗盒里的任意文字或截图直接拖到桌面松手，立刻变成置顶参考贴。",
+                bullets: [
+                    "多行账号密码可逐行点选复制，自动划掉已用行",
+                    "开启「复制即焚」后，复制完自动火焰消散不留痕",
+                    "图片便利贴支持原地 OCR 识字与拉伸自适应放大"
+                ],
+                gradient: scheme == .dark
+                    ? [Color(red: 0.28, green: 0.16, blue: 0.14), Color(red: 0.14, green: 0.12, blue: 0.14)]
+                    : [Color(red: 0.99, green: 0.86, blue: 0.80), Color(red: 0.97, green: 0.92, blue: 0.88)]
+            ),
+            ScenarioSlide(
+                title: "发图前顺手标两笔",
+                lead: "不打断系统默认截图流，悬停卡片点红笔立刻进入暗房轻标注。",
+                bullets: [
+                    "支持长方形、正方形、椭圆、正圆、45° 箭头与直线",
+                    "棋盘马赛克一键打码，无底文字支持拖移与缩放",
+                    "完成自动按原分辨率写入剪贴板，原图照样保留"
+                ],
+                gradient: scheme == .dark
+                    ? [Color(red: 0.14, green: 0.18, blue: 0.25), Color(red: 0.11, green: 0.12, blue: 0.16)]
+                    : [Color(red: 0.83, green: 0.90, blue: 0.98), Color(red: 0.92, green: 0.95, blue: 0.99)]
+            ),
+            ScenarioSlide(
+                title: "左图右炸 · 实时 OCR 分词",
+                lead: "点击图片「框选文字」，原图与分词炸词同步出现，一眼对照复制。",
+                bullets: [
+                    "按原图段落空行、缩进与 ↵ 换行符精准对应排版",
+                    "涂抹滑选任意中英文词块，悬停行同步高亮原图位置",
+                    "全离线本地识别，截图隐私绝不上传任何服务器"
+                ],
+                gradient: scheme == .dark
+                    ? [Color(red: 0.15, green: 0.22, blue: 0.20), Color(red: 0.11, green: 0.14, blue: 0.15)]
+                    : [Color(red: 0.84, green: 0.95, blue: 0.91), Color(red: 0.93, green: 0.97, blue: 0.96)]
+            ),
+        ]
+    }
+
+    var body: some View {
+        let slide = slides[index]
+        HStack(spacing: 0) {
+            // Left: studio visual preview stage
+            ZStack(alignment: .topLeading) {
+                LinearGradient(colors: slide.gradient, startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(
+                    colors: [Color.white.opacity(scheme == .dark ? 0.08 : 0.45), .clear],
+                    center: .topTrailing,
+                    startRadius: 10,
+                    endRadius: 240
+                )
+                VStack {
+                    Spacer()
+                    if index == 0 {
+                        StickyBurnMiniPreview(autoBurn: settings.stickyAutoBurnOnCopy, showStatusHeader: false)
+                            .padding(.horizontal, 28)
+                            .shadow(color: .black.opacity(0.14), radius: 18, y: 8)
+                    } else if index == 1 {
+                        DarkroomAnnotatorMiniPreview(watchEnabled: settings.watchScreenshots, showStatusHeader: false)
+                            .padding(.horizontal, 28)
+                            .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
+                    } else {
+                        SecretShieldMiniPreview(settings: settings)
+                            .padding(.horizontal, 24)
+                            .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
+                    }
+                    Spacer()
+                }
+                Button(action: onDismiss) {
+                    Circle()
+                        .fill(Color(red: 0.96, green: 0.37, blue: 0.34))
+                        .frame(width: 13, height: 13)
+                        .padding(14)
+                }
+                .buttonStyle(.plain)
+                .help("关闭演示")
+            }
+            .frame(width: 390)
+
+            // Right: clean editorial copy + jet-black capsule nav buttons
+            VStack(alignment: .leading, spacing: 14) {
+                Text("常用玩法 \(index + 1)/\(slides.count)")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                Text(slide.title)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                Text(slide.lead)
+                    .font(.system(size: 13))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(slide.bullets, id: \.self) { bullet in
+                        HStack(alignment: .top, spacing: 7) {
+                            Text("·")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(Paper.vermilion)
+                            Text(bullet)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(SettingsCanvasPalette.ink(scheme).opacity(0.84))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(.top, 4)
+
+                Spacer()
+
+                HStack(spacing: 10) {
+                    if index > 0 {
+                        PolaCapsuleButton(title: "上一个", style: .subtle, fullWidth: true) {
+                            withAnimation(.easeInOut(duration: 0.18)) { index -= 1 }
+                        }
+                    }
+                    if index < slides.count - 1 {
+                        PolaCapsuleButton(title: "下一个", style: .primary, fullWidth: true) {
+                            withAnimation(.easeInOut(duration: 0.18)) { index += 1 }
+                        }
+                    } else {
+                        PolaCapsuleButton(title: "试演收片", style: .primary, fullWidth: true) {
+                            onTryNow()
+                        }
+                    }
+                }
+            }
+            .padding(28)
+            .frame(width: 310)
+            .background(SettingsCanvasPalette.island(scheme))
+        }
+        .frame(width: 700, height: 420)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
 // MARK: - 2. Flagship Skills / Capabilities Tab (能力图鉴)
 
 struct SettingsSkillsTab: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var settings: PolaSettings
-    /// Tracks which skill preview illustrations are collapsed (default empty = all expanded for instant visual clarity).
-    @State private var collapsedIDs: Set<String> = []
+    /// Default all previews collapsed so all 5 capabilities fit cleanly in a single airy screen; click any card to expand.
+    @State private var expandedIDs: Set<String> = []
 
-    private static let allSkillIDs: Set<String> = ["sticky", "screenshot", "secret", "markdown"]
-    private var allCollapsed: Bool { collapsedIDs.isSuperset(of: Self.allSkillIDs) }
+    private static let allSkillIDs: Set<String> = ["sticky", "screenshot", "secret", "arrival", "markdown"]
+    private var anyExpanded: Bool { !expandedIDs.isEmpty }
+
+    private var arrivalMasterBinding: Binding<Bool> {
+        Binding(
+            get: { settings.flashOnLocalText || settings.flashOnLocalImage || settings.flashOnRemoteArrival },
+            set: { enabled in
+                settings.flashOnLocalText = enabled
+                settings.flashOnLocalImage = enabled
+                settings.flashOnRemoteArrival = enabled
+            }
+        )
+    }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
@@ -1605,29 +1988,26 @@ struct SettingsSkillsTab: View {
     }
 
     var pageContent: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .bottom) {
                 PolaSettingsPageHeader(
                     title: "能力",
-                    subtitle: "拨动开关即刻看到开与关的实际效果，熟悉后可一键折起图示"
+                    subtitle: "按需开启每一项玩法，点任意卡片的「展开详情」可看实时预览与细项"
                 )
                 Spacer(minLength: 8)
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        if allCollapsed {
-                            collapsedIDs.removeAll()
+                PolaCapsuleButton(
+                    title: anyExpanded ? "全部收起" : "展开全部预览",
+                    symbol: anyExpanded ? "chevron.up" : "chevron.down",
+                    style: .subtle
+                ) {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        if anyExpanded {
+                            expandedIDs.removeAll()
                         } else {
-                            collapsedIDs = Self.allSkillIDs
+                            expandedIDs = Self.allSkillIDs
                         }
                     }
-                } label: {
-                    Label(allCollapsed ? "展开全部图示" : "收起全部图示",
-                          systemImage: allCollapsed ? "chevron.down.circle" : "chevron.up.circle")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }
-                .buttonStyle(.plain)
-                .padding(.bottom, 4)
             }
 
             // Skill 1: Sticky Note & Auto-Burn
@@ -1636,7 +2016,7 @@ struct SettingsSkillsTab: View {
                 title: "桌面便利贴 · 复制后自动阅后即焚",
                 description: "拖出卡片变成置顶便利贴；开启后复制完自动火焰焚毁，关闭则继续留在桌面。",
                 tags: ["逐行复制", "分词炸词", "火焰焚毁"],
-                liveBadge: settings.stickyAutoBurnOnCopy ? "开启 · 自动焚毁" : "关闭 · 留在桌面",
+                liveBadge: settings.stickyAutoBurnOnCopy ? "复制即焚" : "手动焚毁",
                 isOn: $settings.stickyAutoBurnOnCopy
             ) {
                 StickyBurnMiniPreview(autoBurn: settings.stickyAutoBurnOnCopy)
@@ -1653,7 +2033,7 @@ struct SettingsSkillsTab: View {
                 title: "自动收集新截图 · OCR 炸词与暗房标注",
                 description: "系统截屏自动收入暗盒；支持左图右炸实时分词、圆/方红框、箭头、直线与棋盘打码。",
                 tags: ["自动收集", "OCR 左图右炸", "圆/方框选", "棋盘打码"],
-                liveBadge: settings.watchScreenshots ? "开启 · 秒入暗盒" : "关闭 · 仅手动截屏",
+                liveBadge: settings.watchScreenshots ? "秒入暗盒" : "仅手动截屏",
                 isOn: $settings.watchScreenshots
             ) {
                 DarkroomAnnotatorMiniPreview(watchEnabled: settings.watchScreenshots)
@@ -1664,25 +2044,81 @@ struct SettingsSkillsTab: View {
                     )
             }
 
-            // Skill 3: Password & Secret Shield
+            // Skill 3: Password & Secret Shield (with inline reveal duration when expanded)
             skillCard(
                 id: "secret",
                 title: "密码与密钥防窥盾",
-                description: "自动识别密码与 API Key 并打码遮挡，录屏共享时自动隐身。",
+                description: "自动识别密码与 API Key 并打码遮挡，按住 ⌥ 限时显影。",
                 tags: ["自动遮挡", "限时显影", "录屏隐身"],
-                liveBadge: settings.maskSecrets ? "开启 · 自动打码" : "关闭 · 明文直显",
+                liveBadge: settings.maskSecrets ? "自动打码" : "明文直显",
                 isOn: $settings.maskSecrets
             ) {
-                SecretShieldMiniPreview(settings: settings)
+                VStack(alignment: .leading, spacing: 12) {
+                    SecretShieldMiniPreview(settings: settings)
+                    PolaSettingsDivider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        PolaSettingsRow(title: "显影后保持时间") {
+                            PolaSegmentedPillTabs(
+                                selection: Binding(
+                                    get: { SecretRevealDuration(rawValue: settings.secretRevealSeconds) ?? SecretRevealDuration.allCases.first! },
+                                    set: { settings.secretRevealSeconds = $0.rawValue }
+                                ),
+                                options: SecretRevealDuration.allCases,
+                                title: \.label,
+                                compact: true
+                            )
+                        }
+                        Text("按住 ⌥ 显影密文；选「永久」后再次按住 ⌥ 可手动隐藏，关闭抽屉时始终恢复封存。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    }
+                }
             }
 
-            // Skill 4: Markdown Strip
+            // Skill 4: New Content Arrival Notifications (moved from Privacy into Capabilities!)
+            skillCard(
+                id: "arrival",
+                title: "新内容到达提示",
+                description: "复制文字、截图或收到跨设备内容时，在屏幕顶边轻闪或弹出极简胶囊提示。",
+                tags: ["复制反馈", "截图入盒", "跨端到达"],
+                liveBadge: arrivalMasterBinding.wrappedValue ? "已开启" : "静音无打扰",
+                isOn: arrivalMasterBinding
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    PolaCheckboxRow(title: "本机复制文字时提示", isOn: $settings.flashOnLocalText)
+                    PolaCheckboxRow(title: "本机截图或复制图片时提示", isOn: $settings.flashOnLocalImage)
+                    PolaCheckboxRow(title: "远端设备内容到达时提示", isOn: $settings.flashOnRemoteArrival)
+                    PolaSettingsDivider()
+                    PolaCheckboxRow(
+                        title: "提示胶囊中显示明文验证码",
+                        subtitle: "收到 4–8 位短信验证码时直接显示数字方便抄写",
+                        isOn: $settings.showPlaintextOTPInToast
+                    )
+                    PolaSettingsDivider()
+                    PolaSettingsRow(title: "提示显示在") {
+                        PolaSelectMenu(
+                            selection: $settings.feedbackScreenScope,
+                            options: FeedbackScreenScope.allCases,
+                            label: "提示显示在",
+                            title: \.label,
+                            minWidth: 200
+                        )
+                    }
+                }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(SettingsCanvasPalette.subtleSurface(scheme))
+                )
+            }
+
+            // Skill 5: Markdown Strip
             skillCard(
                 id: "markdown",
                 title: "Markdown 自动去格式",
                 description: "复制带星号、井号和反引号的文本时，粘贴出去自动变成干净纯文本。",
                 tags: ["纯文本粘贴", "聊天无乱码"],
-                liveBadge: settings.stripMarkdownOnDefaultCopy ? "开启 · 剥离符号" : "关闭 · 保留原符号",
+                liveBadge: settings.stripMarkdownOnDefaultCopy ? "自动剥离" : "保留原符号",
                 isOn: $settings.stripMarkdownOnDefaultCopy
             ) {
                 MarkdownStripMiniPreview(enabled: settings.stripMarkdownOnDefaultCopy)
@@ -1703,13 +2139,23 @@ struct SettingsSkillsTab: View {
         @ViewBuilder preview: () -> Preview
     ) -> some View {
         let previewView = preview()
-        let isCollapsed = collapsedIDs.contains(id)
-        return PolaSettingsIsland(padding: 18, cornerRadius: 18) {
+        let isExpanded = expandedIDs.contains(id)
+        return PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                    HStack(spacing: 7) {
+                        Text(title)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                        Text(liveBadge)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(isOn.wrappedValue ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule().fill(isOn.wrappedValue ? Paper.vermilion.opacity(0.10) : SettingsCanvasPalette.tagFill(scheme))
+                            )
+                    }
                     Text(description)
                         .font(.system(size: 11.5))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
@@ -1721,29 +2167,24 @@ struct SettingsSkillsTab: View {
                         }
                         if Preview.self != EmptyView.self {
                             Spacer(minLength: 4)
-                            if isCollapsed {
-                                Text(liveBadge)
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(isOn.wrappedValue ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
-                            }
                             Button {
                                 withAnimation(.easeInOut(duration: 0.16)) {
-                                    if isCollapsed {
-                                        collapsedIDs.remove(id)
+                                    if isExpanded {
+                                        expandedIDs.remove(id)
                                     } else {
-                                        collapsedIDs.insert(id)
+                                        expandedIDs.insert(id)
                                     }
                                 }
                             } label: {
                                 HStack(spacing: 3) {
-                                    Text(isCollapsed ? "展开图示" : "收起图示")
-                                    Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                                    Text(isExpanded ? "收起详情" : "展开详情")
+                                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                                         .font(.system(size: 8.5, weight: .semibold))
                                 }
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
                                 .background(Capsule().fill(SettingsCanvasPalette.tagFill(scheme)))
                             }
                             .buttonStyle(.plain)
@@ -1755,8 +2196,9 @@ struct SettingsSkillsTab: View {
                 PolaMinimalSwitch(isOn: isOn)
                     .padding(.top, 2)
             }
-            if Preview.self != EmptyView.self && !isCollapsed {
+            if Preview.self != EmptyView.self && isExpanded {
                 previewView
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
     }
