@@ -1013,6 +1013,8 @@ struct QuickAnnotatorView: View {
     @FocusState private var textFocused: Bool
     @State private var activeSelectionDrag: (id: UUID, mode: SelectionDragMode, snapshot: AnnotationItem, origBounds: CGRect, startNorm: CGPoint, pushedUndo: Bool)? = nil
     @State private var lastTextTapInfo: (id: UUID, at: Date)? = nil
+    /// Classic desktop-studio long-press flyout submenu for tools with bottom-right corner triangles (.pen / .arrow).
+    @State private var flyoutTool: AnnotationTool? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1133,34 +1135,143 @@ struct QuickAnnotatorView: View {
         case .select:
             helpCopy = "选择指针（快捷键 V · 点选标注拖拽移动、拖角点缩放、双击文字重编辑、⌫ 删除）"
         case .pen:
-            helpCopy = "画笔（快捷键 3 · 点击右侧「Shift 直线」或按住 Shift 键画直线 / 连线）"
+            helpCopy = "画笔（快捷键 3 · 长按或右键弹出「自由画笔 / 直线」子菜单，或按住 Shift 键）"
         case .arrow:
-            helpCopy = "箭头（快捷键 2 · 点击右侧「Shift 对齐」或按住 Shift 键吸附 0°/45°/90°）"
+            helpCopy = "箭头（快捷键 2 · 长按或右键弹出「自由箭头 / 45° 对齐」子菜单，或按住 Shift 键）"
         default:
             helpCopy = "\(t.title)（快捷键 \(t.shortcutHint)）"
         }
-        return Button {
-            model.selectToolFromToolbar(t)
-        } label: {
-            ZStack {
-                toolGlyph(for: t)
-                    .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
-                if hasShiftMode {
-                    ToolCornerIndicator()
-                        .foregroundStyle(active ? Color.white.opacity(0.82) : Color.white.opacity(0.36))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                        .padding(3)
-                }
+        let iconFace = ZStack {
+            toolGlyph(for: t)
+                .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
+            if hasShiftMode {
+                ToolCornerIndicator()
+                    .foregroundStyle(active ? Color.white.opacity(0.82) : Color.white.opacity(0.36))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(3)
             }
-            .frame(width: 30, height: 30)
+        }
+        .frame(width: 30, height: 30)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(active ? Paper.vermilion : Color.clear)
+        )
+        .contentShape(Rectangle())
+
+        return Group {
+            if hasShiftMode {
+                iconFace
+                    .onTapGesture {
+                        flyoutTool = nil
+                        model.selectToolFromToolbar(t)
+                    }
+                    .onLongPressGesture(minimumDuration: 0.28) {
+                        model.tool = t
+                        model.showToolOptionsPopover = false
+                        flyoutTool = t
+                    }
+                    .contextMenu {
+                        if t == .pen {
+                            Button {
+                                model.tool = .pen
+                                model.straightLineLocked = false
+                            } label: {
+                                Label("自由画笔", systemImage: "scribble.variable")
+                            }
+                            Button {
+                                model.tool = .pen
+                                model.straightLineLocked = true
+                            } label: {
+                                Label("直线 / 连线（Shift）", systemImage: "line.diagonal")
+                            }
+                        } else if t == .arrow {
+                            Button {
+                                model.tool = .arrow
+                                model.straightLineLocked = false
+                            } label: {
+                                Label("自由箭头", systemImage: "arrow.up.right")
+                            }
+                            Button {
+                                model.tool = .arrow
+                                model.straightLineLocked = true
+                            } label: {
+                                Label("45° 对齐箭头（Shift）", systemImage: "arrow.right")
+                            }
+                        }
+                    }
+                    .popover(
+                        isPresented: Binding(
+                            get: { flyoutTool == t },
+                            set: { open in if !open && flyoutTool == t { flyoutTool = nil } }
+                        ),
+                        arrowEdge: .bottom
+                    ) {
+                        toolSubmenuFlyout(for: t)
+                    }
+            } else {
+                Button {
+                    flyoutTool = nil
+                    model.selectToolFromToolbar(t)
+                } label: {
+                    iconFace
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .help(helpCopy)
+    }
+
+    private func toolSubmenuFlyout(for t: AnnotationTool) -> some View {
+        let isPen = (t == .pen)
+        let primaryTitle = isPen ? "自由画笔" : "自由箭头"
+        let primaryIcon = isPen ? "scribble.variable" : "arrow.up.right"
+        let primaryHint = isPen ? "3" : "2"
+        let altTitle = isPen ? "直线 / 连线" : "45° 对齐箭头"
+        let altIcon = isPen ? "line.diagonal" : "arrow.right"
+        let altActive = model.tool == t && model.straightLineLocked
+        let primaryActive = model.tool == t && !model.straightLineLocked
+
+        return VStack(alignment: .leading, spacing: 3) {
+            flyoutRow(icon: primaryIcon, title: primaryTitle, shortcut: primaryHint, selected: primaryActive) {
+                model.tool = t
+                model.straightLineLocked = false
+                flyoutTool = nil
+            }
+            flyoutRow(icon: altIcon, title: altTitle, shortcut: "Shift", selected: altActive) {
+                model.tool = t
+                model.straightLineLocked = true
+                flyoutTool = nil
+            }
+        }
+        .padding(6)
+        .frame(width: 176)
+        .background(Color(red: 0.14, green: 0.14, blue: 0.155))
+    }
+
+    private func flyoutRow(icon: String, title: String, shortcut: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 16)
+                    .foregroundStyle(selected ? .white : Color.white.opacity(0.78))
+                Text(title)
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? .white : Color.white.opacity(0.88))
+                Spacer(minLength: 6)
+                Text(shortcut)
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.white.opacity(0.45))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(active ? Paper.vermilion : Color.clear)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(selected ? Paper.vermilion : Color.white.opacity(0.05))
             )
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(helpCopy)
     }
 
     private var toolbar: some View {
