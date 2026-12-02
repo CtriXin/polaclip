@@ -8,8 +8,8 @@ enum TrayGripSide: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .leading: return "左侧（推荐 · 近首卡）"
-        case .trailing: return "右侧（经典）"
+        case .leading: return L10n.tr("左侧（推荐 · 近首卡）")
+        case .trailing: return L10n.tr("右侧（经典）")
         }
     }
 }
@@ -21,8 +21,8 @@ struct TrayGripSideVisualPicker: View {
     var body: some View {
         HStack(spacing: 10) {
             PolaVisualChoiceCard(
-                title: "功能栏在左侧（推荐）",
-                subtitle: "紧贴第 1 张卡片，切分组即点即用",
+                title: L10n.tr("功能栏在左侧（推荐）"),
+                subtitle: L10n.tr("紧贴第 1 张卡片，切分组即点即用"),
                 selected: settings.trayGripSide == .leading,
                 action: {
                     withAnimation(.easeInOut(duration: 0.16)) { settings.trayGripSide = .leading }
@@ -32,8 +32,8 @@ struct TrayGripSideVisualPicker: View {
             }
 
             PolaVisualChoiceCard(
-                title: "功能栏在右侧（经典）",
-                subtitle: "保留拍立得右手快门握持习惯",
+                title: L10n.tr("功能栏在右侧（经典）"),
+                subtitle: L10n.tr("保留拍立得右手快门握持习惯"),
                 selected: settings.trayGripSide == .trailing,
                 action: {
                     withAnimation(.easeInOut(duration: 0.16)) { settings.trayGripSide = .trailing }
@@ -684,10 +684,10 @@ struct TopGlowVisualPicker: View {
     }
 
     private let options: [Option] = [
-        Option(style: .island, title: "灵动岛", subtitle: "顶边弹出黑色胶囊，轻扫展开"),
-        Option(style: .notch, title: "经典刘海", subtitle: "贴合屏幕刘海边缘柔和亮起"),
-        Option(style: .bar, title: "极简光条", subtitle: "屏幕顶边一道暖光，零打扰"),
-        Option(style: .auto, title: "智能自动", subtitle: "刘海屏走刘海，外接屏走光条"),
+        Option(style: .island, title: L10n.tr("灵动岛"), subtitle: L10n.tr("顶边弹出黑色胶囊，轻扫展开")),
+        Option(style: .notch, title: L10n.tr("经典刘海"), subtitle: L10n.tr("贴合屏幕刘海边缘柔和亮起")),
+        Option(style: .bar, title: L10n.tr("极简光条"), subtitle: L10n.tr("屏幕顶边一道暖光，零打扰")),
+        Option(style: .auto, title: L10n.tr("智能自动"), subtitle: L10n.tr("刘海屏走刘海，外接屏走光条")),
     ]
 
     var body: some View {
@@ -764,7 +764,7 @@ private struct TopGlowMiniDesk: View {
                         .fill(Paper.vermilion)
                         .frame(width: 5.5, height: 5.5)
                         .shadow(color: Paper.vermilion.opacity(0.85), radius: 3)
-                    Text("已定格 · 截图")
+                    Text(L10n.tr("已定格 · 截图"))
                         .font(.system(size: 7.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.94))
                 }
@@ -854,10 +854,10 @@ struct PlacementVisualPicker: View {
     }
 
     private let options: [Option] = [
-        Option(choice: .top, title: "顶部正中", subtitle: "推荐 · 顺手滑入"),
-        Option(choice: .left, title: "屏幕左侧", subtitle: "适合宽屏多窗口"),
-        Option(choice: .right, title: "屏幕右侧", subtitle: "避开左侧导航栏"),
-        Option(choice: .both, title: "左右双侧", subtitle: "双边均可随手拉出"),
+        Option(choice: .top, title: L10n.tr("顶部正中"), subtitle: L10n.tr("推荐 · 顺手滑入")),
+        Option(choice: .left, title: L10n.tr("屏幕左侧"), subtitle: L10n.tr("适合宽屏多窗口")),
+        Option(choice: .right, title: L10n.tr("屏幕右侧"), subtitle: L10n.tr("避开左侧导航栏")),
+        Option(choice: .both, title: L10n.tr("左右双侧"), subtitle: L10n.tr("双边均可随手拉出")),
     ]
 
     var body: some View {
@@ -991,11 +991,11 @@ struct StickyBurnMiniPreview: View {
         VStack(alignment: .leading, spacing: 6) {
             if showStatusHeader {
                 HStack {
-                    Text(autoBurn ? "开启效果：复制完自动火焰焚毁" : "关闭效果：复制完保留在桌面")
+                    Text(autoBurn ? L10n.tr("开启效果：复制完自动火焰焚毁") : L10n.tr("关闭效果：复制完保留在桌面"))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(autoBurn ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
                     Spacer()
-                    Text(autoBurn ? "阅后即焚" : "保持置顶")
+                    Text(autoBurn ? L10n.tr("阅后即焚") : L10n.tr("保持置顶"))
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(autoBurn ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
                         .padding(.horizontal, 6)
@@ -1009,21 +1009,21 @@ struct StickyBurnMiniPreview: View {
                     Image(systemName: "pin.fill")
                         .font(.system(size: 7.5, weight: .bold))
                         .foregroundStyle(autoBurn ? Paper.vermilion : Color(red: 0.42, green: 0.44, blue: 0.48))
-                    Text("临时便利贴")
+                    Text(L10n.tr("临时便利贴"))
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(Color(red: 0.11, green: 0.11, blue: 0.12))
                     Spacer()
                     if autoBurn {
                         HStack(spacing: 2) {
                             Image(systemName: "flame.fill").font(.system(size: 7.5, weight: .bold))
-                            Text("复制即焚").font(.system(size: 8, weight: .bold))
+                            Text(L10n.tr("复制即焚")).font(.system(size: 8, weight: .bold))
                         }
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(Paper.vermilion))
                     } else {
-                        Text("常驻桌面")
+                        Text(L10n.tr("常驻桌面"))
                             .font(.system(size: 8, weight: .semibold))
                             .foregroundStyle(Color(red: 0.42, green: 0.44, blue: 0.48))
                             .padding(.horizontal, 5)
@@ -1059,7 +1059,7 @@ struct StickyBurnMiniPreview: View {
                 .strikethrough(burned, color: Paper.vermilion.opacity(0.65))
                 .lineLimit(1)
             Spacer()
-            Text(burned ? "已焚毁" : "复制")
+            Text(burned ? L10n.tr("已焚毁") : L10n.tr("复制"))
                 .font(.system(size: 8, weight: .semibold))
                 .foregroundStyle(burned ? Color(red: 0.55, green: 0.50, blue: 0.46) : Paper.vermilion)
         }
@@ -1083,12 +1083,12 @@ struct DarkroomAnnotatorMiniPreview: View {
                         Circle()
                             .fill(watchEnabled ? Color.green : Color.secondary.opacity(0.45))
                             .frame(width: 6, height: 6)
-                        Text(watchEnabled ? "开启效果：系统截图秒入暗盒，悬停可识字标注" : "关闭效果：暂停自动收录，仅手动截屏入盒")
+                        Text(watchEnabled ? L10n.tr("开启效果：系统截图秒入暗盒，悬停可识字标注") : L10n.tr("关闭效果：暂停自动收录，仅手动截屏入盒"))
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(watchEnabled ? SettingsCanvasPalette.ink(scheme) : SettingsCanvasPalette.muted(scheme))
                     }
                     Spacer()
-                    Text(watchEnabled ? "自动收录中" : "已暂停")
+                    Text(watchEnabled ? L10n.tr("自动收录中") : L10n.tr("已暂停"))
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(watchEnabled ? Color.green : SettingsCanvasPalette.muted(scheme))
                         .padding(.horizontal, 6)
@@ -1110,7 +1110,7 @@ struct DarkroomAnnotatorMiniPreview: View {
                             .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.08)))
                     }
                     Spacer()
-                    Text(watchEnabled ? "✓ 秒入暗盒" : "仅手动截屏")
+                    Text(watchEnabled ? L10n.tr("✓ 秒入暗盒") : L10n.tr("仅手动截屏"))
                         .font(.system(size: 7.5, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
@@ -1184,11 +1184,11 @@ struct MarkdownStripMiniPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(enabled ? "开启效果：粘贴出去自动剥离星号与井号" : "关闭效果：原样保留 Markdown 符号")
+                Text(enabled ? L10n.tr("开启效果：粘贴出去自动剥离星号与井号") : L10n.tr("关闭效果：原样保留 Markdown 符号"))
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(enabled ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
                 Spacer()
-                Text(enabled ? "已去格式" : "保留原符号")
+                Text(enabled ? L10n.tr("已去格式") : L10n.tr("保留原符号"))
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(enabled ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
                     .padding(.horizontal, 6)
@@ -1199,10 +1199,10 @@ struct MarkdownStripMiniPreview: View {
             HStack(spacing: 8) {
                 // Left: original copied Markdown
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("复制的原文")
+                    Text(L10n.tr("复制的原文"))
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                    Text(verbatim: "## **今日重点**\n- `npm run build`")
+                    Text(verbatim: L10n.tr("## **今日重点**\n- `npm run build`"))
                         .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(SettingsCanvasPalette.ink(scheme).opacity(0.82))
                         .lineSpacing(2.5)
@@ -1225,17 +1225,17 @@ struct MarkdownStripMiniPreview: View {
 
                 // Right: actual pasted result depending on switch state
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("粘贴出去")
+                    Text(L10n.tr("粘贴出去"))
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(enabled ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
                     if enabled {
-                        Text(verbatim: "今日重点\nnpm run build")
+                        Text(verbatim: L10n.tr("今日重点\nnpm run build"))
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             .lineSpacing(2.5)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text(verbatim: "## **今日重点**\n- `npm run build`")
+                        Text(verbatim: L10n.tr("## **今日重点**\n- `npm run build`"))
                             .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                             .lineSpacing(2.5)
@@ -1276,12 +1276,12 @@ struct SecretShieldMiniPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text("实时效果预览")
+                Text(L10n.tr("实时效果预览"))
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 Spacer()
                 if settings.maskSecrets {
-                    Text(previewRevealed ? "已显影 · 再点隐藏" : "点按卡片试看显影")
+                    Text(previewRevealed ? L10n.tr("已显影 · 再点隐藏") : L10n.tr("点按卡片试看显影"))
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Paper.vermilion)
                 }
@@ -1309,7 +1309,7 @@ struct SecretShieldMiniPreview: View {
                             Text(showingPlaintext ? "sk-proj-9a8f2c4e1b7d" : "sk-proj-••••••••••••")
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                            Text(settings.maskSecrets ? (previewRevealed ? "临时显影" : "已打码") : "明文直显")
+                            Text(settings.maskSecrets ? (previewRevealed ? L10n.tr("临时显影") : L10n.tr("已打码")) : L10n.tr("明文直显"))
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(settings.maskSecrets
                                                  ? Color(red: 0.82, green: 0.48, blue: 0.06)
@@ -1321,7 +1321,7 @@ struct SecretShieldMiniPreview: View {
                                                    ? Color(red: 0.98, green: 0.68, blue: 0.22).opacity(0.16)
                                                    : SettingsCanvasPalette.tagFill(scheme))
                                 )
-                            Text(settings.hideFromScreenCapture ? "录屏隐身" : "录屏可见")
+                            Text(settings.hideFromScreenCapture ? L10n.tr("录屏隐身") : L10n.tr("录屏可见"))
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(settings.hideFromScreenCapture ? Color.green : SettingsCanvasPalette.muted(scheme))
                                 .padding(.horizontal, 5)
@@ -1333,8 +1333,8 @@ struct SecretShieldMiniPreview: View {
                                 )
                         }
                         Text(settings.maskSecrets
-                             ? "下方拨动开关或点按此卡片，立刻查看密码遮挡与防投屏效果"
-                             : "自动遮挡已关闭：暗盒中将直接显示明文密码与 API Key")
+                             ? L10n.tr("下方拨动开关或点按此卡片，立刻查看密码遮挡与防投屏效果")
+                             : L10n.tr("自动遮挡已关闭：暗盒中将直接显示明文密码与 API Key"))
                             .font(.system(size: 10))
                             .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                             .lineLimit(1)
@@ -1369,9 +1369,9 @@ struct FeedbackModeVisualPicker: View {
     }
 
     private let options: [Option] = [
-        Option(mode: .breathOnly, title: "顶边微光呼吸", subtitle: "克制暖光一闪，零弹窗打扰"),
-        Option(mode: .capsule, title: "顶部提示胶囊", subtitle: "弹出精简胶囊显示来源与摘要"),
-        Option(mode: .silent, title: "完全静默", subtitle: "只悄悄入盒，不显示任何提示"),
+        Option(mode: .breathOnly, title: L10n.tr("顶边微光呼吸"), subtitle: L10n.tr("克制暖光一闪，零弹窗打扰")),
+        Option(mode: .capsule, title: L10n.tr("顶部提示胶囊"), subtitle: L10n.tr("弹出精简胶囊显示来源与摘要")),
+        Option(mode: .silent, title: L10n.tr("完全静默"), subtitle: L10n.tr("只悄悄入盒，不显示任何提示")),
     ]
 
     var body: some View {
@@ -1436,7 +1436,7 @@ private struct FeedbackModeMiniDesk: View {
             case .capsule:
                 HStack(spacing: 4) {
                     Circle().fill(Paper.vermilion).frame(width: 5, height: 5)
-                    Text("已复制 · 本机")
+                    Text(L10n.tr("已复制 · 本机"))
                         .font(.system(size: 7.5, weight: .semibold))
                         .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.14))
                 }
@@ -1482,10 +1482,10 @@ struct SettingsHomeTab: View {
 
     private var placementShortLabel: String {
         switch settings.placementChoice {
-        case .top: return "顶边滑入"
-        case .left: return "左侧滑入"
-        case .right: return "右侧滑入"
-        case .both: return "双侧滑入"
+        case .top: return L10n.tr("顶边滑入")
+        case .left: return L10n.tr("左侧滑入")
+        case .right: return L10n.tr("右侧滑入")
+        case .both: return L10n.tr("双侧滑入")
         }
     }
 
@@ -1604,7 +1604,7 @@ struct SettingsHomeTab: View {
                     .font(.system(size: 36, weight: .bold))
                     .tracking(-1.0)
                     .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                Text("像拍立得一样，随手定格每一条灵感与截图")
+                Text(L10n.tr("像拍立得一样，随手定格每一条灵感与截图"))
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(SettingsCanvasPalette.ink(scheme).opacity(scheme == .dark ? 0.68 : 0.62))
             }
@@ -1614,33 +1614,33 @@ struct SettingsHomeTab: View {
 
             // Live 4-column flagship KPI stats
             HStack(spacing: 10) {
-                statColumn(title: "暗盒记录", value: "\(store.items.count) 条")
-                statColumn(title: "截图定格", value: "\(imageCount) 张")
-                statColumn(title: "常驻钉板", value: "\(pinboard.items.count) 项")
-                statColumn(title: "在线设备", value: sync.isEnabled ? "\(sync.otherDevices.count + 1) 台" : "仅本机")
+                statColumn(title: L10n.tr("暗盒记录"), value: L10n.fmt("%@ 条", String(describing: store.items.count)))
+                statColumn(title: L10n.tr("截图定格"), value: L10n.fmt("%@ 张", String(describing: imageCount)))
+                statColumn(title: L10n.tr("常驻钉板"), value: L10n.fmt("%@ 项", String(describing: pinboard.items.count)))
+                statColumn(title: L10n.tr("在线设备"), value: sync.isEnabled ? L10n.fmt("%@ 台", String(describing: sync.otherDevices.count + 1)) : L10n.tr("仅本机"))
             }
             .padding(.vertical, 4)
 
             // 3 tall, spacious floating feature cards
             HStack(spacing: 14) {
                 quickActionCard(
-                    title: "唤出暗盒",
-                    subtitle: "滑向边缘或按快捷键",
+                    title: L10n.tr("唤出暗盒"),
+                    subtitle: L10n.tr("滑向边缘或按快捷键"),
                     pills: [placementShortLabel, settings.shortcut.display]
                 ) {
                     onJumpToTab(.edge)
                 }
                 quickActionCard(
-                    title: "桌面便利贴",
-                    subtitle: "把卡片拖出暗盒即置顶",
-                    pills: ["拖出松手", settings.stickyAutoBurnOnCopy ? "复制即焚" : "手动焚毁"]
+                    title: L10n.tr("桌面便利贴"),
+                    subtitle: L10n.tr("把卡片拖出暗盒即置顶"),
+                    pills: [L10n.tr("拖出松手"), settings.stickyAutoBurnOnCopy ? L10n.tr("复制即焚") : L10n.tr("手动焚毁")]
                 ) {
                     onJumpToTab(.skills)
                 }
                 quickActionCard(
-                    title: "截图与轻标注",
-                    subtitle: "截完秒入，悬停可标注",
-                    pills: [settings.watchScreenshots ? "自动收集" : "已暂停", "OCR"]
+                    title: L10n.tr("截图与轻标注"),
+                    subtitle: L10n.tr("截完秒入，悬停可标注"),
+                    pills: [settings.watchScreenshots ? L10n.tr("自动收集") : L10n.tr("已暂停"), "OCR"]
                 ) {
                     onJumpToTab(.skills)
                 }
@@ -1650,10 +1650,10 @@ struct SettingsHomeTab: View {
             PolaSettingsIsland(padding: 18, cornerRadius: 18) {
                 HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("自动记录剪贴板与新截图")
+                        Text(L10n.tr("自动记录剪贴板与新截图"))
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                        Text("在任意应用中复制文字、链接或系统截屏，自动安静收入暗盒")
+                        Text(L10n.tr("在任意应用中复制文字、链接或系统截屏，自动安静收入暗盒"))
                             .font(.system(size: 12.5))
                             .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     }
@@ -1672,7 +1672,7 @@ struct SettingsHomeTab: View {
 
             // Visual usage scenarios (editorial full-bleed studio cards)
             HStack {
-                Text("常用玩法")
+                Text(L10n.tr("常用玩法"))
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 Spacer()
@@ -1682,7 +1682,7 @@ struct SettingsHomeTab: View {
                     HStack(spacing: 5) {
                         Image(systemName: "play.circle.fill")
                             .font(.system(size: 12.5))
-                        Text("试演一次收纸效果")
+                        Text(L10n.tr("试演一次收纸效果"))
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundStyle(Paper.vermilion)
@@ -1695,8 +1695,8 @@ struct SettingsHomeTab: View {
             HStack(spacing: 16) {
                 Button { walkthroughIndex = 0 } label: {
                     scenarioCard(
-                        title: "拖成桌面便利贴",
-                        subtitle: "核对截图或账号密码时拖到桌面置顶，原地 OCR 识字，用完一键焚毁。",
+                        title: L10n.tr("拖成桌面便利贴"),
+                        subtitle: L10n.tr("核对截图或账号密码时拖到桌面置顶，原地 OCR 识字，用完一键焚毁。"),
                         stageGradient: scheme == .dark
                             ? [Color(red: 0.28, green: 0.16, blue: 0.14), Color(red: 0.16, green: 0.13, blue: 0.14)]
                             : [Color(red: 0.99, green: 0.87, blue: 0.81), Color(red: 0.98, green: 0.93, blue: 0.88)]
@@ -1710,8 +1710,8 @@ struct SettingsHomeTab: View {
 
                 Button { walkthroughIndex = 1 } label: {
                     scenarioCard(
-                        title: "发图前顺手标两笔",
-                        subtitle: "不打断默认截图流，悬停卡片点红笔即可框选、打码、拖移无底文字。",
+                        title: L10n.tr("发图前顺手标两笔"),
+                        subtitle: L10n.tr("不打断默认截图流，悬停卡片点红笔即可框选、打码、拖移无底文字。"),
                         stageGradient: scheme == .dark
                             ? [Color(red: 0.15, green: 0.18, blue: 0.24), Color(red: 0.12, green: 0.13, blue: 0.16)]
                             : [Color(red: 0.84, green: 0.90, blue: 0.97), Color(red: 0.92, green: 0.94, blue: 0.98)]
@@ -1872,36 +1872,36 @@ struct PolaScenarioWalkthroughSheet: View {
     private var slides: [ScenarioSlide] {
         [
             ScenarioSlide(
-                title: "拖成桌面便利贴",
-                lead: "把暗盒里的任意文字或截图直接拖到桌面松手，立刻变成置顶参考贴。",
+                title: L10n.tr("拖成桌面便利贴"),
+                lead: L10n.tr("把暗盒里的任意文字或截图直接拖到桌面松手，立刻变成置顶参考贴。"),
                 bullets: [
-                    "多行账号密码可逐行点选复制，自动划掉已用行",
-                    "开启「复制即焚」后，复制完自动火焰消散不留痕",
-                    "图片便利贴支持原地 OCR 识字与拉伸自适应放大"
+                    L10n.tr("多行账号密码可逐行点选复制，自动划掉已用行"),
+                    L10n.tr("开启「复制即焚」后，复制完自动火焰消散不留痕"),
+                    L10n.tr("图片便利贴支持原地 OCR 识字与拉伸自适应放大")
                 ],
                 gradient: scheme == .dark
                     ? [Color(red: 0.28, green: 0.16, blue: 0.14), Color(red: 0.14, green: 0.12, blue: 0.14)]
                     : [Color(red: 0.99, green: 0.86, blue: 0.80), Color(red: 0.97, green: 0.92, blue: 0.88)]
             ),
             ScenarioSlide(
-                title: "发图前顺手标两笔",
-                lead: "不打断系统默认截图流，悬停卡片点红笔立刻进入暗房轻标注。",
+                title: L10n.tr("发图前顺手标两笔"),
+                lead: L10n.tr("不打断系统默认截图流，悬停卡片点红笔立刻进入暗房轻标注。"),
                 bullets: [
-                    "支持长方形、正方形、椭圆、正圆、45° 箭头与直线",
-                    "棋盘马赛克一键打码，无底文字支持拖移与缩放",
-                    "完成自动按原分辨率写入剪贴板，原图照样保留"
+                    L10n.tr("支持长方形、正方形、椭圆、正圆、45° 箭头与直线"),
+                    L10n.tr("棋盘马赛克一键打码，无底文字支持拖移与缩放"),
+                    L10n.tr("完成自动按原分辨率写入剪贴板，原图照样保留")
                 ],
                 gradient: scheme == .dark
                     ? [Color(red: 0.14, green: 0.18, blue: 0.25), Color(red: 0.11, green: 0.12, blue: 0.16)]
                     : [Color(red: 0.83, green: 0.90, blue: 0.98), Color(red: 0.92, green: 0.95, blue: 0.99)]
             ),
             ScenarioSlide(
-                title: "左图右炸 · 实时 OCR 分词",
-                lead: "点击图片「框选文字」，原图与分词炸词同步出现，一眼对照复制。",
+                title: L10n.tr("左图右炸 · 实时 OCR 分词"),
+                lead: L10n.tr("点击图片「框选文字」，原图与分词炸词同步出现，一眼对照复制。"),
                 bullets: [
-                    "按原图段落空行、缩进与 ↵ 换行符精准对应排版",
-                    "涂抹滑选任意中英文词块，悬停行同步高亮原图位置",
-                    "全离线本地识别，截图隐私绝不上传任何服务器"
+                    L10n.tr("按原图段落空行、缩进与 ↵ 换行符精准对应排版"),
+                    L10n.tr("涂抹滑选任意中英文词块，悬停行同步高亮原图位置"),
+                    L10n.tr("全离线本地识别，截图隐私绝不上传任何服务器")
                 ],
                 gradient: scheme == .dark
                     ? [Color(red: 0.15, green: 0.22, blue: 0.20), Color(red: 0.11, green: 0.14, blue: 0.15)]
@@ -1946,13 +1946,13 @@ struct PolaScenarioWalkthroughSheet: View {
                         .padding(14)
                 }
                 .buttonStyle(.plain)
-                .help("关闭演示")
+                .help(L10n.tr("关闭演示"))
             }
             .frame(width: 390)
 
             // Right: clean editorial copy + jet-black capsule nav buttons
             VStack(alignment: .leading, spacing: 14) {
-                Text("常用玩法 \(index + 1)/\(slides.count)")
+                Text(L10n.fmt("常用玩法 %@/%@", String(describing: index + 1), String(describing: slides.count)))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 Text(slide.title)
@@ -1983,16 +1983,16 @@ struct PolaScenarioWalkthroughSheet: View {
 
                 HStack(spacing: 10) {
                     if index > 0 {
-                        PolaCapsuleButton(title: "上一个", style: .subtle, fullWidth: true) {
+                        PolaCapsuleButton(title: L10n.tr("上一个"), style: .subtle, fullWidth: true) {
                             withAnimation(.easeInOut(duration: 0.18)) { index -= 1 }
                         }
                     }
                     if index < slides.count - 1 {
-                        PolaCapsuleButton(title: "下一个", style: .primary, fullWidth: true) {
+                        PolaCapsuleButton(title: L10n.tr("下一个"), style: .primary, fullWidth: true) {
                             withAnimation(.easeInOut(duration: 0.18)) { index += 1 }
                         }
                     } else {
-                        PolaCapsuleButton(title: "试演收片", style: .primary, fullWidth: true) {
+                        PolaCapsuleButton(title: L10n.tr("试演收片"), style: .primary, fullWidth: true) {
                             onTryNow()
                         }
                     }
@@ -2040,12 +2040,12 @@ struct SettingsSkillsTab: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .bottom) {
                 PolaSettingsPageHeader(
-                    title: "能力",
-                    subtitle: "按需开启每一项玩法，点任意卡片的「展开详情」可看实时预览与细项"
+                    title: L10n.tr("能力"),
+                    subtitle: L10n.tr("按需开启每一项玩法，点任意卡片的「展开详情」可看实时预览与细项")
                 )
                 Spacer(minLength: 8)
                 PolaCapsuleButton(
-                    title: anyExpanded ? "全部收起" : "展开全部预览",
+                    title: anyExpanded ? L10n.tr("全部收起") : L10n.tr("展开全部预览"),
                     symbol: anyExpanded ? "chevron.up" : "chevron.down",
                     style: .subtle
                 ) {
@@ -2062,14 +2062,14 @@ struct SettingsSkillsTab: View {
             // Skill 1: Sticky Note & Auto-Burn
             skillCard(
                 id: "sticky",
-                title: "桌面便利贴 · 复制后自动阅后即焚",
+                title: L10n.tr("桌面便利贴 · 复制后自动阅后即焚"),
                 description: settings.effectiveStickyBurnAnimation
-                    ? "拖出卡片变成置顶便利贴；开启后复制完自动火焰焚毁，关闭则继续留在桌面。"
-                    : "拖出卡片变成置顶便利贴；开启后复制完自动极简收起（已关闭火焰动效），关闭则留在桌面。",
-                tags: ["逐行复制", "分词炸词", settings.effectiveStickyBurnAnimation ? "火焰焚毁" : "极简收起"],
+                    ? L10n.tr("拖出卡片变成置顶便利贴；开启后复制完自动火焰焚毁，关闭则继续留在桌面。")
+                    : L10n.tr("拖出卡片变成置顶便利贴；开启后复制完自动极简收起（已关闭火焰动效），关闭则留在桌面。"),
+                tags: [L10n.tr("逐行复制"), L10n.tr("分词炸词"), settings.effectiveStickyBurnAnimation ? L10n.tr("火焰焚毁") : L10n.tr("极简收起")],
                 liveBadge: settings.stickyAutoBurnOnCopy
-                    ? (settings.effectiveStickyBurnAnimation ? "复制即焚" : "复制即收")
-                    : (settings.effectiveStickyBurnAnimation ? "手动焚毁" : "手动关闭"),
+                    ? (settings.effectiveStickyBurnAnimation ? L10n.tr("复制即焚") : L10n.tr("复制即收"))
+                    : (settings.effectiveStickyBurnAnimation ? L10n.tr("手动焚毁") : L10n.tr("手动关闭")),
                 isOn: $settings.stickyAutoBurnOnCopy
             ) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -2081,8 +2081,8 @@ struct SettingsSkillsTab: View {
                         )
                     PolaSettingsDivider()
                     PolaSettingsRow(
-                        title: "销毁时播放火焰燃烧动效",
-                        subtitle: "关闭后仍保留自动或手动清理能力，视觉改为 0.15s 极简淡出消失"
+                        title: L10n.tr("销毁时播放火焰燃烧动效"),
+                        subtitle: L10n.tr("关闭后仍保留自动或手动清理能力，视觉改为 0.15s 极简淡出消失")
                     ) {
                         PolaMinimalSwitch(isOn: $settings.stickyBurnAnimationEnabled)
                     }
@@ -2094,10 +2094,10 @@ struct SettingsSkillsTab: View {
             // Skill 2: Screenshot Ingest + OCR & Darkroom Annotator
             skillCard(
                 id: "screenshot",
-                title: "自动收集新截图 · OCR 炸词与暗房标注",
-                description: "系统截屏自动收入暗盒；支持左图右炸实时分词、圆/方红框、箭头、直线与棋盘打码。",
-                tags: ["自动收集", "OCR 左图右炸", "圆/方框选", "棋盘打码"],
-                liveBadge: settings.watchScreenshots ? "秒入暗盒" : "仅手动截屏",
+                title: L10n.tr("自动收集新截图 · OCR 炸词与暗房标注"),
+                description: L10n.tr("系统截屏自动收入暗盒；支持左图右炸实时分词、圆/方红框、箭头、直线与棋盘打码。"),
+                tags: [L10n.tr("自动收集"), L10n.tr("OCR 左图右炸"), L10n.tr("圆/方框选"), L10n.tr("棋盘打码")],
+                liveBadge: settings.watchScreenshots ? L10n.tr("秒入暗盒") : L10n.tr("仅手动截屏"),
                 isOn: $settings.watchScreenshots
             ) {
                 DarkroomAnnotatorMiniPreview(watchEnabled: settings.watchScreenshots)
@@ -2111,17 +2111,17 @@ struct SettingsSkillsTab: View {
             // Skill 3: Password & Secret Shield (with inline reveal duration when expanded)
             skillCard(
                 id: "secret",
-                title: "密码与密钥防窥盾",
-                description: "自动识别密码与 API Key 并打码遮挡，按住 ⌥ 限时显影。",
-                tags: ["自动遮挡", "限时显影", "录屏隐身"],
-                liveBadge: settings.maskSecrets ? "自动打码" : "明文直显",
+                title: L10n.tr("密码与密钥防窥盾"),
+                description: L10n.tr("自动识别密码与 API Key 并打码遮挡，按住 ⌥ 限时显影。"),
+                tags: [L10n.tr("自动遮挡"), L10n.tr("限时显影"), L10n.tr("录屏隐身")],
+                liveBadge: settings.maskSecrets ? L10n.tr("自动打码") : L10n.tr("明文直显"),
                 isOn: $settings.maskSecrets
             ) {
                 VStack(alignment: .leading, spacing: 12) {
                     SecretShieldMiniPreview(settings: settings)
                     PolaSettingsDivider()
                     VStack(alignment: .leading, spacing: 6) {
-                        PolaSettingsRow(title: "显影后保持时间") {
+                        PolaSettingsRow(title: L10n.tr("显影后保持时间")) {
                             PolaSegmentedPillTabs(
                                 selection: Binding(
                                     get: { SecretRevealDuration(rawValue: settings.secretRevealSeconds) ?? SecretRevealDuration.allCases.first! },
@@ -2132,7 +2132,7 @@ struct SettingsSkillsTab: View {
                                 compact: true
                             )
                         }
-                        Text("按住 ⌥ 显影密文；选「永久」后再次按住 ⌥ 可手动隐藏，关闭抽屉时始终恢复封存。")
+                        Text(L10n.tr("按住 ⌥ 显影密文；选「永久」后再次按住 ⌥ 可手动隐藏，关闭抽屉时始终恢复封存。"))
                             .font(.system(size: 11))
                             .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     }
@@ -2142,28 +2142,28 @@ struct SettingsSkillsTab: View {
             // Skill 4: New Content Arrival Notifications (moved from Privacy into Capabilities!)
             skillCard(
                 id: "arrival",
-                title: "新内容到达提示",
-                description: "复制文字、截图或收到跨设备内容时，在屏幕顶边轻闪或弹出极简胶囊提示。",
-                tags: ["复制反馈", "截图入盒", "跨端到达"],
-                liveBadge: arrivalMasterBinding.wrappedValue ? "已开启" : "静音无打扰",
+                title: L10n.tr("新内容到达提示"),
+                description: L10n.tr("复制文字、截图或收到跨设备内容时，在屏幕顶边轻闪或弹出极简胶囊提示。"),
+                tags: [L10n.tr("复制反馈"), L10n.tr("截图入盒"), L10n.tr("跨端到达")],
+                liveBadge: arrivalMasterBinding.wrappedValue ? L10n.tr("已开启") : L10n.tr("静音无打扰"),
                 isOn: arrivalMasterBinding
             ) {
                 VStack(alignment: .leading, spacing: 10) {
-                    PolaCheckboxRow(title: "本机复制文字时提示", isOn: $settings.flashOnLocalText)
-                    PolaCheckboxRow(title: "本机截图或复制图片时提示", isOn: $settings.flashOnLocalImage)
-                    PolaCheckboxRow(title: "远端设备内容到达时提示", isOn: $settings.flashOnRemoteArrival)
+                    PolaCheckboxRow(title: L10n.tr("本机复制文字时提示"), isOn: $settings.flashOnLocalText)
+                    PolaCheckboxRow(title: L10n.tr("本机截图或复制图片时提示"), isOn: $settings.flashOnLocalImage)
+                    PolaCheckboxRow(title: L10n.tr("远端设备内容到达时提示"), isOn: $settings.flashOnRemoteArrival)
                     PolaSettingsDivider()
                     PolaCheckboxRow(
-                        title: "提示胶囊中显示明文验证码",
-                        subtitle: "收到 4–8 位短信验证码时直接显示数字方便抄写",
+                        title: L10n.tr("提示胶囊中显示明文验证码"),
+                        subtitle: L10n.tr("收到 4–8 位短信验证码时直接显示数字方便抄写"),
                         isOn: $settings.showPlaintextOTPInToast
                     )
                     PolaSettingsDivider()
-                    PolaSettingsRow(title: "提示显示在") {
+                    PolaSettingsRow(title: L10n.tr("提示显示在")) {
                         PolaSelectMenu(
                             selection: $settings.feedbackScreenScope,
                             options: FeedbackScreenScope.allCases,
-                            label: "提示显示在",
+                            label: L10n.tr("提示显示在"),
                             title: \.label,
                             minWidth: 200
                         )
@@ -2179,10 +2179,10 @@ struct SettingsSkillsTab: View {
             // Skill 5: Markdown Strip
             skillCard(
                 id: "markdown",
-                title: "Markdown 自动去格式",
-                description: "复制带星号、井号和反引号的文本时，粘贴出去自动变成干净纯文本。",
-                tags: ["纯文本粘贴", "聊天无乱码"],
-                liveBadge: settings.stripMarkdownOnDefaultCopy ? "自动剥离" : "保留原符号",
+                title: L10n.tr("Markdown 自动去格式"),
+                description: L10n.tr("复制带星号、井号和反引号的文本时，粘贴出去自动变成干净纯文本。"),
+                tags: [L10n.tr("纯文本粘贴"), L10n.tr("聊天无乱码")],
+                liveBadge: settings.stripMarkdownOnDefaultCopy ? L10n.tr("自动剥离") : L10n.tr("保留原符号"),
                 isOn: $settings.stripMarkdownOnDefaultCopy
             ) {
                 MarkdownStripMiniPreview(enabled: settings.stripMarkdownOnDefaultCopy)
@@ -2240,7 +2240,7 @@ struct SettingsSkillsTab: View {
                 if hasPreview {
                     Spacer(minLength: 4)
                     HStack(spacing: 4) {
-                        Text(isExpanded ? "收起详情" : "展开详情")
+                        Text(isExpanded ? L10n.tr("收起详情") : L10n.tr("展开详情"))
                             .fixedSize()
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8.5, weight: .semibold))
@@ -2611,11 +2611,11 @@ struct ScreenshotAnimationVisualSection: View {
     private var activeSubtitle: String {
         switch settings.screenshotAnimationStyle {
         case .dynamicIsland:
-            return "克制默认：仅在刘海/顶栏展示拍立得小图与朱红快门点（新安装首次截屏会自动体验一次幽灵快门）"
+            return L10n.tr("克制默认：仅在刘海/顶栏展示拍立得小图与朱红快门点（新安装首次截屏会自动体验一次幽灵快门）")
         case .ghostLens:
-            return "沉浸仪式：幽灵机身闪光 → 底部 3D 吐片 → 缩小划弧收进刘海"
+            return L10n.tr("沉浸仪式：幽灵机身闪光 → 底部 3D 吐片 → 缩小划弧收进刘海")
         case .off:
-            return "已关闭，截图静默收纳进暗盒（打开开关即可选择灵动岛或快门拍照动效）"
+            return L10n.tr("已关闭，截图静默收纳进暗盒（打开开关即可选择灵动岛或快门拍照动效）")
         }
     }
 
@@ -2623,7 +2623,7 @@ struct ScreenshotAnimationVisualSection: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2.5) {
-                    Text("截屏出片动效")
+                    Text(L10n.tr("截屏出片动效"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                     Text(activeSubtitle)
@@ -2634,7 +2634,7 @@ struct ScreenshotAnimationVisualSection: View {
                 Spacer(minLength: 8)
                 if isEnabled {
                     PolaSettingsActionButton(
-                        title: "试看",
+                        title: L10n.tr("试看"),
                         symbol: "camera.aperture",
                         action: {
                             NotificationCenter.default.post(name: .polaPreviewScreenshotAnimation, object: nil)
@@ -2647,8 +2647,8 @@ struct ScreenshotAnimationVisualSection: View {
             if isEnabled {
                 HStack(spacing: 10) {
                     PolaVisualChoiceCard(
-                        title: "灵动岛收片",
-                        subtitle: "克制推荐 · 仅显拍立得小图与小红点，轻巧不打扰",
+                        title: L10n.tr("灵动岛收片"),
+                        subtitle: L10n.tr("克制推荐 · 仅显拍立得小图与小红点，轻巧不打扰"),
                         selected: settings.screenshotAnimationStyle == .dynamicIsland,
                         action: {
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
@@ -2661,8 +2661,8 @@ struct ScreenshotAnimationVisualSection: View {
                     }
 
                     PolaVisualChoiceCard(
-                        title: "快门拍照动效",
-                        subtitle: "幽灵机身闪光吐片，缩小划弧直飞顶部刘海收片",
+                        title: L10n.tr("快门拍照动效"),
+                        subtitle: L10n.tr("幽灵机身闪光吐片，缩小划弧直飞顶部刘海收片"),
                         selected: settings.screenshotAnimationStyle == .ghostLens,
                         action: {
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {

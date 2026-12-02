@@ -13,21 +13,21 @@ enum OnboardingStep: Int, CaseIterable, Identifiable {
 
     var shortTitle: String {
         switch self {
-        case .permissions: return "权限"
-        case .triggerAndShutter: return "唤出与快门"
-        case .ocrBigBang: return "OCR 炸词"
-        case .floatingSticky: return "浮动便利贴"
-        case .pairing: return "跨设备配对"
+        case .permissions: return L10n.tr("权限")
+        case .triggerAndShutter: return L10n.tr("唤出与快门")
+        case .ocrBigBang: return L10n.tr("OCR 炸词")
+        case .floatingSticky: return L10n.tr("浮动便利贴")
+        case .pairing: return L10n.tr("跨设备配对")
         }
     }
 
     var fullTitle: String {
         switch self {
-        case .permissions: return "1 · 一键检查权限与环境"
-        case .triggerAndShutter: return "2 · 唤出暗盒与一键快门"
-        case .ocrBigBang: return "3 · 图片原位 OCR 框选 + 分词大爆炸"
-        case .floatingSticky: return "4 · 桌面浮动便利贴与逐行即焚"
-        case .pairing: return "5 · 跨设备扫码配对"
+        case .permissions: return L10n.tr("1 · 一键检查权限与环境")
+        case .triggerAndShutter: return L10n.tr("2 · 唤出暗盒与一键快门")
+        case .ocrBigBang: return L10n.tr("3 · 图片原位 OCR 框选 + 分词大爆炸")
+        case .floatingSticky: return L10n.tr("4 · 桌面浮动便利贴与逐行即焚")
+        case .pairing: return L10n.tr("5 · 跨设备扫码配对")
         }
     }
 }
@@ -62,25 +62,25 @@ enum GuideCatalog {
         GuideHighlight(
             id: "chatterfly-shortcuts",
             symbol: "keyboard",
-            title: "全新内联键帽快捷键与原地零距离唤出",
-            detail: "像 Chatterfly 一样点击键帽框原地录制：支持组合键、双击 fn / 左⌥ / 右⌥、双修饰键和弦、鼠标侧键 4/5 及一键截屏快捷键。",
-            tryActionTitle: "看引导",
+            title: L10n.tr("全新内联键帽快捷键与原地零距离唤出"),
+            detail: L10n.tr("像 Chatterfly 一样点击键帽框原地录制：支持组合键、双击 fn / 左⌥ / 右⌥、双修饰键和弦、鼠标侧键 4/5 及一键截屏快捷键。"),
+            tryActionTitle: L10n.tr("看引导"),
             targetStep: .triggerAndShutter
         ),
         GuideHighlight(
             id: "smart-corners-bottom",
             symbol: "rectangle.inset.filled.and.person.filled",
-            title: "智能防冲突屏幕四角 + 避让 Dock 底边触发",
-            detail: "自动读取 macOS 系统触发角并锁定避让已占用角落（绝不冲撞睡眠/锁屏），大屏 iMac 也能顺手从底边或四角秒唤暗盒。",
-            tryActionTitle: "试一下",
+            title: L10n.tr("智能防冲突屏幕四角 + 避让 Dock 底边触发"),
+            detail: L10n.tr("自动读取 macOS 系统触发角并锁定避让已占用角落（绝不冲撞睡眠/锁屏），大屏 iMac 也能顺手从底边或四角秒唤暗盒。"),
+            tryActionTitle: L10n.tr("试一下"),
             targetStep: .triggerAndShutter
         ),
         GuideHighlight(
             id: "cache-health",
             symbol: "internaldrive",
-            title: "缓存健康与按时间自动清理（防膨胀）",
-            detail: "支持 1/3/7/14/30 天自动过期与 80 MB 硬顶 LRU，设置页实时查看占用并一键清理，绝不触碰常驻库。",
-            tryActionTitle: "试一下",
+            title: L10n.tr("缓存健康与按时间自动清理（防膨胀）"),
+            detail: L10n.tr("支持 1/3/7/14/30 天自动过期与 80 MB 硬顶 LRU，设置页实时查看占用并一键清理，绝不触碰常驻库。"),
+            tryActionTitle: L10n.tr("试一下"),
             targetStep: .ocrBigBang
         ),
     ]
@@ -147,26 +147,26 @@ enum GuideSampleOCRCard {
     static let lines: [RegionLine] = [
         RegionLine(
             id: 0,
-            badge: "标题",
-            text: "PolaClip 拍立贴 · 会议与取餐备忘",
+            badge: L10n.tr("标题"),
+            text: L10n.tr("PolaClip 拍立贴 · 会议与取餐备忘"),
             normalizedRect: CGRect(x: 0.06, y: 0.14, width: 0.88, height: 0.16)
         ),
         RegionLine(
             id: 1,
-            badge: "取餐码",
-            text: "取餐验证码 849201 · 冰美式 Oat Latte",
+            badge: L10n.tr("取餐码"),
+            text: L10n.tr("取餐验证码 849201 · 冰美式 Oat Latte"),
             normalizedRect: CGRect(x: 0.06, y: 0.36, width: 0.88, height: 0.16)
         ),
         RegionLine(
             id: 2,
-            badge: "日程",
-            text: "下午 14:30 B302 会议室 Review 设计方案",
+            badge: L10n.tr("日程"),
+            text: L10n.tr("下午 14:30 B302 会议室 Review 设计方案"),
             normalizedRect: CGRect(x: 0.06, y: 0.58, width: 0.88, height: 0.16)
         ),
         RegionLine(
             id: 3,
-            badge: "链接",
-            text: "文档链接 https://polaclip.dev/wave5",
+            badge: L10n.tr("链接"),
+            text: L10n.tr("文档链接 https://polaclip.dev/wave5"),
             normalizedRect: CGRect(x: 0.06, y: 0.78, width: 0.88, height: 0.15)
         ),
     ]
@@ -196,10 +196,17 @@ enum GuideSampleOCRCard {
 /// Interactive sandboxed sticky-note model for Step 4 hands-on practice.
 struct GuideSampleStickyState: Equatable {
     enum Mode: String, CaseIterable, Identifiable {
-        case lines = "逐行"
-        case paragraph = "整段"
-        case explode = "分词"
+        case lines
+        case paragraph
+        case explode
         var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .lines: return L10n.tr("逐行")
+            case .paragraph: return L10n.tr("整段")
+            case .explode: return L10n.tr("分词")
+            }
+        }
     }
 
     struct LineItem: Identifiable, Equatable {
@@ -209,9 +216,9 @@ struct GuideSampleStickyState: Equatable {
     }
 
     static let defaultLines: [LineItem] = [
-        LineItem(id: 0, label: "取件码", value: "849201"),
-        LineItem(id: 1, label: "访客 Wi-Fi", value: "PolaStudio-5G"),
-        LineItem(id: 2, label: "会议室", value: "B302 · 14:30 Review 方案"),
+        LineItem(id: 0, label: L10n.tr("取件码"), value: "849201"),
+        LineItem(id: 1, label: L10n.tr("访客 Wi-Fi"), value: "PolaStudio-5G"),
+        LineItem(id: 2, label: L10n.tr("会议室"), value: L10n.tr("B302 · 14:30 Review 方案")),
     ]
 
     var mode: Mode = .lines

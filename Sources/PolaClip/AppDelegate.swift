@@ -105,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 kind: .text,
                 text: GuideSampleStickyState().fullParagraph,
                 imageURL: nil,
-                sender: ClipSender(name: "新手引导示例", id: nil, platform: "macos"),
+                sender: ClipSender(name: L10n.tr("新手引导示例"), id: nil, platform: "macos"),
                 isRemote: false,
                 contentHash: "guide-sample-sticky"
             )
@@ -139,6 +139,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] hide in self?.applyScreenCaptureProtection(hide) }
+            .store(in: &bag)
+        settings.$appLanguage
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.setUpMainMenu() }
             .store(in: &bag)
         Publishers.CombineLatest3(settings.$outboundSyncEnabled, settings.$pinSyncCommon, settings.$pinSyncSecrets)
             .dropFirst()
@@ -275,21 +281,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "PolaClip")
-        appMenu.addItem(NSMenuItem(title: "退出 PolaClip", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appMenu.addItem(NSMenuItem(title: L10n.tr("退出 PolaClip"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         appItem.submenu = appMenu
         main.addItem(appItem)
 
         let editItem = NSMenuItem()
-        let edit = NSMenu(title: "编辑")
-        edit.addItem(NSMenuItem(title: "撤销", action: Selector(("undo:")), keyEquivalent: "z"))
-        let redo = NSMenuItem(title: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+        let edit = NSMenu(title: L10n.tr("编辑"))
+        edit.addItem(NSMenuItem(title: L10n.tr("撤销"), action: Selector(("undo:")), keyEquivalent: "z"))
+        let redo = NSMenuItem(title: L10n.tr("重做"), action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(redo)
         edit.addItem(.separator())
-        edit.addItem(NSMenuItem(title: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
-        edit.addItem(NSMenuItem(title: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
-        edit.addItem(NSMenuItem(title: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
-        edit.addItem(NSMenuItem(title: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        edit.addItem(NSMenuItem(title: L10n.tr("剪切"), action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        edit.addItem(NSMenuItem(title: L10n.tr("拷贝"), action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        edit.addItem(NSMenuItem(title: L10n.tr("粘贴"), action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        edit.addItem(NSMenuItem(title: L10n.tr("全选"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
         editItem.submenu = edit
         main.addItem(editItem)
         NSApp.mainMenu = main
@@ -347,7 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setUpStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = MenuBarIcon.make()
-        statusItem.button?.toolTip = "PolaClip 拍立贴 \(AppIdentity.versionDisplay)"
+        statusItem.button?.toolTip = L10n.fmt("PolaClip 拍立贴 %@", String(describing: AppIdentity.versionDisplay))
         statusItem.isVisible = !settings.hideMenuBarIcon
         let menu = NSMenu()
         menu.delegate = self
@@ -381,53 +387,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let b = button.bounds
             dot.frame = CGRect(x: max(0, b.width - 8.5), y: max(0, b.height - 8.5), width: 6.5, height: 6.5)
             dot.isHidden = false
-            button.toolTip = "PolaClip 拍立贴 \(AppIdentity.versionDisplay) · 有新版本可更新"
+            button.toolTip = L10n.fmt("PolaClip 拍立贴 %@ · 有新版本可更新", String(describing: AppIdentity.versionDisplay))
         } else {
             statusUpdateBadgeLayer?.isHidden = true
-            button.toolTip = "PolaClip 拍立贴 \(AppIdentity.versionDisplay)"
+            button.toolTip = L10n.fmt("PolaClip 拍立贴 %@", String(describing: AppIdentity.versionDisplay))
         }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let open = NSMenuItem(title: "打开抽屉", action: #selector(openDrawer), keyEquivalent: settings.shortcut.key.lowercased())
+        let open = NSMenuItem(title: L10n.tr("打开抽屉"), action: #selector(openDrawer), keyEquivalent: settings.shortcut.key.lowercased())
         open.keyEquivalentModifierMask = settings.shortcut.menuModifiers
         open.target = self
         menu.addItem(open)
-        let pin = NSMenuItem(title: "锁钉抽屉", action: #selector(togglePin), keyEquivalent: "")
+        let pin = NSMenuItem(title: L10n.tr("锁钉抽屉"), action: #selector(togglePin), keyEquivalent: "")
         pin.state = drawer.model.pinned ? .on : .off
         pin.target = self
         menu.addItem(pin)
         menu.addItem(.separator())
-        let status = NSMenuItem(title: "同步：\(sync.state.label)\(sync.otherDevices.isEmpty ? "" : " · \(sync.otherDevices.count) 台在线")",
+        let status = NSMenuItem(title: L10n.fmt("同步：%@%@", String(describing: sync.state.label), String(describing: sync.otherDevices.isEmpty ? "" : L10n.fmt(" · %@ 台在线", sync.otherDevices.count))),
                                 action: nil, keyEquivalent: "")
         status.isEnabled = false
         menu.addItem(status)
-        let outbound = NSMenuItem(title: "将本机复制同步到其他设备", action: #selector(toggleOutboundSync), keyEquivalent: "")
+        let outbound = NSMenuItem(title: L10n.tr("将本机复制同步到其他设备"), action: #selector(toggleOutboundSync), keyEquivalent: "")
         outbound.state = settings.outboundSyncEnabled ? .on : .off
         outbound.target = self
         menu.addItem(outbound)
-        let clear = NSMenuItem(title: "清空抽屉（\(store.items.count)）", action: #selector(clearDrawer), keyEquivalent: "")
+        let clear = NSMenuItem(title: L10n.fmt("清空抽屉（%@）", String(describing: store.items.count)), action: #selector(clearDrawer), keyEquivalent: "")
         clear.target = self
         clear.isEnabled = !store.items.isEmpty
         menu.addItem(clear)
         menu.addItem(.separator())
-        let protect = NSMenuItem(title: "防投屏隐身（远程桌面时关闭）", action: #selector(toggleScreenCaptureProtection), keyEquivalent: "")
+        let protect = NSMenuItem(title: L10n.tr("防投屏隐身（远程桌面时关闭）"), action: #selector(toggleScreenCaptureProtection), keyEquivalent: "")
         protect.state = settings.hideFromScreenCapture ? .on : .off
         protect.target = self
         menu.addItem(protect)
-        for (title, sel) in [("设置…", #selector(openSettings)),
-                             ("重新观看引导教程…", #selector(openOnboarding)),
-                             ("本版更新说明…", #selector(openReleaseNotes))] {
-            let item = NSMenuItem(title: title, action: sel, keyEquivalent: title == "设置…" ? "," : "")
+        for (title, sel) in [(L10n.tr("设置…"), #selector(openSettings)),
+                             (L10n.tr("重新观看引导教程…"), #selector(openOnboarding)),
+                             (L10n.tr("本版更新说明…"), #selector(openReleaseNotes))] {
+            let item = NSMenuItem(title: title, action: sel, keyEquivalent: title == L10n.tr("设置…") ? "," : "")
             item.target = self
             menu.addItem(item)
         }
         let updateTitle: String
         if let info = AppUpdater.shared.currentInfo {
-            updateTitle = "↑ 发现新版本 v\(info.artifact.latestVersion) (Build \(info.artifact.latestBuild))…"
+            updateTitle = L10n.fmt("↑ 发现新版本 v%@ (Build %@)…", String(describing: info.artifact.latestVersion), String(describing: info.artifact.latestBuild))
         } else {
-            updateTitle = "检查更新…"
+            updateTitle = L10n.tr("检查更新…")
         }
         let checkUpdate = NSMenuItem(title: updateTitle, action: #selector(openUpdater), keyEquivalent: "")
         checkUpdate.target = self
@@ -436,7 +442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let ver = NSMenuItem(title: "PolaClip \(AppIdentity.versionDisplay)", action: nil, keyEquivalent: "")
         ver.isEnabled = false
         menu.addItem(ver)
-        let quit = NSMenuItem(title: "退出 PolaClip", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: L10n.tr("退出 PolaClip"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
     }
 
@@ -450,15 +456,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let count = store.items.count
         guard count > 0 else { return }
         let alert = NSAlert()
-        alert.messageText = "清空「最近」全部 \(count) 项？"
-        alert.informativeText = "仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。"
+        alert.messageText = L10n.fmt("清空「最近」全部 %@ 项？", String(describing: count))
+        alert.informativeText = L10n.tr("仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。")
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "确认清空")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: L10n.tr("确认清空"))
+        alert.addButton(withTitle: L10n.tr("取消"))
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn {
             store.clear()
-            toast.show(symbol: "trash", title: "已清空「最近」\(count) 项", detail: "常驻「常用」与「密钥」不受影响")
+            toast.show(symbol: "trash", title: L10n.fmt("已清空「最近」%@ 项", String(describing: count)), detail: L10n.tr("常驻「常用」与「密钥」不受影响"))
         }
     }
     @objc private func toggleOutboundSync() {
@@ -505,7 +511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }()
         monitor.rebuild()
         if !monitor.primaryHotKeyRegistered {
-            toast.show(symbol: "keyboard", title: "快捷键 \(settings.shortcut.display) 已被占用", detail: "可在设置 → 通用中更换")
+            toast.show(symbol: "keyboard", title: L10n.fmt("快捷键 %@ 已被占用", String(describing: settings.shortcut.display)), detail: L10n.tr("可在设置 → 通用中更换"))
         }
     }
 
@@ -552,7 +558,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let manager = TempSessionManager.shared
         manager.onIncomingText = { [weak self] text, name, platform in
             guard let self else { return }
-            let sender = ClipSender(name: "🤝 临时 · \(name)", id: nil, platform: platform)
+            let sender = ClipSender(name: L10n.fmt("🤝 临时 · %@", String(describing: name)), id: nil, platform: platform)
             let item = self.store.addText(text, sender: sender, isRemote: true)
             let normalized = ClipStore.normalizedTextForHash(text)
             if !normalized.isEmpty {
@@ -562,7 +568,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         manager.onIncomingImage = { [weak self] data, name, platform, mime in
             guard let self else { return }
-            let sender = ClipSender(name: "🤝 临时 · \(name)", id: nil, platform: platform)
+            let sender = ClipSender(name: L10n.fmt("🤝 临时 · %@", String(describing: name)), id: nil, platform: platform)
             let ext = mime.split(separator: "/").last.map(String.init) ?? "png"
             ClipboardWatcher.recordRemoteHash(ClipboardWatcher.sha256ImageHash(data))
             let item = self.store.addImage(data: data, sender: sender, isRemote: true, ext: ext)
@@ -646,7 +652,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         sync.startIfEnabled()
         if let notice = sync.upgradeNotice {
-            toast.show(symbol: "lock.shield", title: notice, detail: "旧的明文 / v2 配对已清除")
+            toast.show(symbol: "lock.shield", title: notice, detail: L10n.tr("旧的明文 / v2 配对已清除"))
         }
     }
 
@@ -706,14 +712,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func confirmAndImportPairing(_ raw: String) {
         switch CrossSync.checkPairingLink(raw) {
         case .legacy:
-            toast.show(symbol: "exclamationmark.triangle", title: "旧版配对码", detail: PairingConfirmationSummary.legacyNotice)
+            toast.show(symbol: "exclamationmark.triangle", title: L10n.tr("旧版配对码"), detail: PairingConfirmationSummary.legacyNotice)
             return
         case .invalid:
             return
         case .v3(let uri):
             guard let summary = PairingConfirmationSummary(raw: raw, alreadyConfigured: hasExistingPairing) else { return }
             guard PairingConfirmation.confirm(summary) else {
-                toast.show(symbol: "xmark.circle", title: "已取消配对", detail: nil)
+                toast.show(symbol: "xmark.circle", title: L10n.tr("已取消配对"), detail: nil)
                 return
             }
             sync.join(.uri(uri))

@@ -44,8 +44,8 @@ enum DemoSeed {
 
         var items = [
             ClipItem(kind: .image, text: nil, imageURL: photoURL, imageSize: photoPixelSize, sender: me,
-                     isRemote: false, sourceApp: "截图", contentHash: ClipStore.hash(png, kind: "image"), date: ago(1)),
-            ClipItem(kind: .text, text: checklist, imageURL: nil, sender: me, isRemote: false, sourceApp: "备忘录",
+                     isRemote: false, sourceApp: L10n.tr("截图"), contentHash: ClipStore.hash(png, kind: "image"), date: ago(1)),
+            ClipItem(kind: .text, text: checklist, imageURL: nil, sender: me, isRemote: false, sourceApp: L10n.tr("备忘录"),
                      contentHash: hash(checklist), date: ago(4)),
             ClipItem(kind: .secret, text: secretText, imageURL: nil, sender: me, isRemote: false,
                      contentHash: hash(secretText), date: ago(9), title: secretTitle,

@@ -397,11 +397,11 @@ private final class StickyDropDockNSView: NSView {
             .withAlphaComponent(isTargeted ? 0.28 : 0.18).cgColor
         let strokeColor = Paper.accentNS.withAlphaComponent(isTargeted ? 0.95 : 0.62).cgColor
         let titleText = isTargeted
-            ? "✨ 松手即贴 · 立即生成桌面置顶便利贴"
-            : "📌 拖到这里松手 · 贴成桌面置顶便利贴"
+            ? L10n.tr("✨ 松手即贴 · 立即生成桌面置顶便利贴")
+            : L10n.tr("📌 拖到这里松手 · 贴成桌面置顶便利贴")
         let subText = isTargeted
-            ? "置顶于所有窗口之上 · 支持自由拖动、右下角缩放与逐行阅后即焚"
-            : "贴到桌面自由拖动与缩放 · 继续往下拖则正常发送到微信 / T3 / 访达"
+            ? L10n.tr("置顶于所有窗口之上 · 支持自由拖动、右下角缩放与逐行阅后即焚")
+            : L10n.tr("贴到桌面自由拖动与缩放 · 继续往下拖则正常发送到微信 / T3 / 访达")
         let titleColor = isTargeted
             ? Paper.accentNS
             : (isDark ? NSColor.white.withAlphaComponent(0.94) : NSColor.labelColor)
@@ -526,9 +526,9 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
                 }
                 if burnAfter {
                     if PolaSettings.shared.effectiveStickyBurnAnimation {
-                        self?.onToast?("flame.fill", "已复制并阅后即焚", isSecret ? "原密码本仍安全留在「密钥」" : nil)
+                        self?.onToast?("flame.fill", L10n.tr("已复制并阅后即焚"), isSecret ? L10n.tr("原密码本仍安全留在「密钥」") : nil)
                     } else {
-                        self?.onToast?("checkmark.circle.fill", "已复制并自动关闭", isSecret ? "原密码本仍安全留在「密钥」" : nil)
+                        self?.onToast?("checkmark.circle.fill", L10n.tr("已复制并自动关闭"), isSecret ? L10n.tr("原密码本仍安全留在「密钥」") : nil)
                     }
                 }
             },
@@ -536,9 +536,9 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
                 ClipboardWatcher.copy(item)
                 if burnAfter {
                     if PolaSettings.shared.effectiveStickyBurnAnimation {
-                        self?.onToast?("flame.fill", "已复制图片并阅后即焚", nil)
+                        self?.onToast?("flame.fill", L10n.tr("已复制图片并阅后即焚"), nil)
                     } else {
-                        self?.onToast?("checkmark.circle.fill", "已复制图片并自动关闭", nil)
+                        self?.onToast?("checkmark.circle.fill", L10n.tr("已复制图片并自动关闭"), nil)
                     }
                 }
             },
@@ -554,6 +554,7 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .polaTint()
+        .polaLocalizedRoot()
 
         let hc = NSHostingController(rootView: view)
         hc.sizingOptions = []
@@ -1026,7 +1027,7 @@ struct FloatingStickyNoteView: View {
                 switch result {
                 case .success(let blocks):
                     if blocks.isEmpty {
-                        onToast("text.viewfinder", "未在图片中识别到文字", nil)
+                        onToast("text.viewfinder", L10n.tr("未在图片中识别到文字"), nil)
                     } else {
                         ocrBlocks = blocks
                         ocrSelectedBlockIndices.removeAll()
@@ -1036,7 +1037,7 @@ struct FloatingStickyNoteView: View {
                         }
                     }
                 case .failure:
-                    onToast("exclamationmark.triangle", "无法识别图片文字", nil)
+                    onToast("exclamationmark.triangle", L10n.tr("无法识别图片文字"), nil)
                 }
             }
         }
@@ -1073,10 +1074,10 @@ struct FloatingStickyNoteView: View {
 
     private var headerTitle: String {
         if let t = item.title, !t.isEmpty { return t }
-        if isSecret { return "临时密文便利贴" }
-        if item.kind == .image { return "置顶参考图" }
-        if item.kind == .link { return "置顶链接" }
-        return "临时便利贴"
+        if isSecret { return L10n.tr("临时密文便利贴") }
+        if item.kind == .image { return L10n.tr("置顶参考图") }
+        if item.kind == .link { return L10n.tr("置顶链接") }
+        return L10n.tr("临时便利贴")
     }
 
     private var cardFill: Color {
@@ -1251,7 +1252,7 @@ struct FloatingStickyNoteView: View {
             if item.kind == .image {
                 let copyingOCRText = ocrMode != .image && !ocrJoinedText.isEmpty
                 headerChip(
-                    copiedAll ? "已复制 ✓" : (copyingOCRText ? (ocrSelectedBlockIndices.isEmpty ? "复制文字" : "复制(\(ocrSelectedBlockIndices.count))") : "复制"),
+                    copiedAll ? L10n.tr("已复制 ✓") : (copyingOCRText ? (ocrSelectedBlockIndices.isEmpty ? L10n.tr("复制文字") : L10n.fmt("复制(%@)", String(describing: ocrSelectedBlockIndices.count))) : L10n.tr("复制")),
                     symbol: "doc.on.doc"
                 ) {
                     if copyingOCRText {
@@ -1270,7 +1271,7 @@ struct FloatingStickyNoteView: View {
                     }
                 }
             } else {
-                headerChip(copiedAll ? "已复制 ✓" : (lines.count > 1 ? "全部" : "复制"), symbol: "doc.on.doc") {
+                headerChip(copiedAll ? L10n.tr("已复制 ✓") : (lines.count > 1 ? L10n.tr("全部") : L10n.tr("复制")), symbol: "doc.on.doc") {
                     handleTextCopy(item.text ?? "", lineID: -1)
                 }
             }
@@ -1279,7 +1280,7 @@ struct FloatingStickyNoteView: View {
                 HStack(spacing: 2.5 * s) {
                     Image(systemName: fireStyle ? "flame.fill" : "xmark")
                         .font(.system(size: (fireStyle ? 10 : 9.2) * s, weight: .bold))
-                    Text(fireStyle ? "焚毁" : "关闭")
+                    Text(fireStyle ? L10n.tr("焚毁") : L10n.tr("关闭"))
                         .font(.system(size: 10 * s, weight: .bold))
                         .lineLimit(1)
                 }
@@ -1298,8 +1299,8 @@ struct FloatingStickyNoteView: View {
             }
             .buttonStyle(.plain)
             .help(fireStyle
-                  ? "阅后即焚：立即销毁这张临时便利贴（原内容保留在暗盒中）"
-                  : "关闭这张临时便利贴（原内容保留在暗盒中）")
+                  ? L10n.tr("阅后即焚：立即销毁这张临时便利贴（原内容保留在暗盒中）")
+                  : L10n.tr("关闭这张临时便利贴（原内容保留在暗盒中）"))
         }
         .padding(.horizontal, 11 * s)
         .padding(.vertical, 8 * s)
@@ -1366,7 +1367,7 @@ struct FloatingStickyNoteView: View {
                             .foregroundStyle(cardInk)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("复制")
+                        Text(L10n.tr("复制"))
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Paper.vermilion)
                             .padding(.horizontal, 7).padding(.vertical, 2.5)
@@ -1402,14 +1403,14 @@ struct FloatingStickyNoteView: View {
             if item.kind != .image {
                 HStack(spacing: 1) {
                     if lines.count > 1 {
-                        modeSegment("逐行", active: textMode == .lines) {
+                        modeSegment(L10n.tr("逐行"), active: textMode == .lines) {
                             withAnimation(.easeInOut(duration: 0.14)) { textMode = .lines }
                         }
                     }
-                    modeSegment("整段", active: textMode == .paragraph) {
+                    modeSegment(L10n.tr("整段"), active: textMode == .paragraph) {
                         withAnimation(.easeInOut(duration: 0.14)) { textMode = .paragraph }
                     }
-                    modeSegment("分词", active: textMode == .explode) {
+                    modeSegment(L10n.tr("分词"), active: textMode == .explode) {
                         withAnimation(.easeInOut(duration: 0.14)) { textMode = .explode }
                     }
                 }
@@ -1417,12 +1418,12 @@ struct FloatingStickyNoteView: View {
                 .background(Capsule().fill(Color.primary.opacity(0.06)))
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
                 .fixedSize()
-                .help("切换「逐行」单行卡片、「整段」自由划选、或「分词」涂抹炸词")
+                .help(L10n.tr("切换「逐行」单行卡片、「整段」自由划选、或「分词」涂抹炸词"))
             } else {
                 HStack(spacing: 4) {
                     if let onAnnotate {
-                        footerActionChip("标注", symbol: "pencil.tip", action: onAnnotate)
-                            .help("快速标注（红框 / 箭头 / 马赛克 / 文字）")
+                        footerActionChip(L10n.tr("标注"), symbol: "pencil.tip", action: onAnnotate)
+                            .help(L10n.tr("快速标注（红框 / 箭头 / 马赛克 / 文字）"))
                     }
                     if item.imageURL != nil {
                         footerActionChip(
@@ -1444,17 +1445,17 @@ struct FloatingStickyNoteView: View {
                     }
                     if !ocrBlocks.isEmpty {
                         HStack(spacing: 1) {
-                            modeSegment("原图", active: ocrMode == .image) {
+                            modeSegment(L10n.tr("原图"), active: ocrMode == .image) {
                                 withAnimation(.easeInOut(duration: 0.14)) { ocrMode = .image }
                             }
-                            modeSegment("框选", active: ocrMode == .overlay) {
+                            modeSegment(L10n.tr("框选"), active: ocrMode == .overlay) {
                                 withAnimation(.easeInOut(duration: 0.14)) { ocrMode = .overlay }
                             }
-                            modeSegment("分词", active: ocrMode == .explode) {
+                            modeSegment(L10n.tr("分词"), active: ocrMode == .explode) {
                                 selectedTokenIDs.removeAll()
                                 withAnimation(.easeInOut(duration: 0.14)) { ocrMode = .explode }
                             }
-                            modeSegment("整段", active: ocrMode == .paragraph) {
+                            modeSegment(L10n.tr("整段"), active: ocrMode == .paragraph) {
                                 withAnimation(.easeInOut(duration: 0.14)) { ocrMode = .paragraph }
                             }
                         }
@@ -1462,16 +1463,16 @@ struct FloatingStickyNoteView: View {
                         .background(Capsule().fill(Color.primary.opacity(0.06)))
                         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
                         .fixedSize()
-                        .help("原地切换：原图 / 图上点选文字框 / 分词炸词 / 整段划选")
+                        .help(L10n.tr("原地切换：原图 / 图上点选文字框 / 分词炸词 / 整段划选"))
                     } else if onOCR != nil || item.imageURL != nil {
-                        footerActionChip(ocrRecognizing ? "识别中…" : "OCR", symbol: "text.viewfinder") {
+                        footerActionChip(ocrRecognizing ? L10n.tr("识别中…") : "OCR", symbol: "text.viewfinder") {
                             runInPlaceImageOCR()
                         }
                         .disabled(ocrRecognizing)
-                        .help("原地识别图片文字，直接在便利贴内点选复制或分词炸词")
+                        .help(L10n.tr("原地识别图片文字，直接在便利贴内点选复制或分词炸词"))
                     }
                     if isSecret {
-                        Text("密文")
+                        Text(L10n.tr("密文"))
                             .font(.system(size: 8.5, weight: .semibold))
                             .foregroundStyle(cardSecondary)
                             .lineLimit(1)
@@ -1500,8 +1501,8 @@ struct FloatingStickyNoteView: View {
                             .padding(1 * s)
                     }
                     Text(localAutoBurn
-                         ? (isLineBurn ? "逐行即焚 · 剩 \(visibleLines.count) 项" : "复制即焚 · 开")
-                         : (isLineBurn ? "逐行即焚 · 关" : "复制即焚 · 关"))
+                         ? (isLineBurn ? L10n.fmt("逐行即焚 · 剩 %@ 项", String(describing: visibleLines.count)) : L10n.tr("复制即焚 · 开"))
+                         : (isLineBurn ? L10n.tr("逐行即焚 · 关") : L10n.tr("复制即焚 · 关")))
                         .font(.system(size: 8.5 * s, weight: localAutoBurn ? .semibold : .medium))
                         .lineLimit(1)
                 }
@@ -1513,7 +1514,7 @@ struct FloatingStickyNoteView: View {
                 .fixedSize()
             }
             .buttonStyle(.plain)
-            .help("点击切换（仅对当前便利贴生效）：开启后复制即销毁，关闭则保留原文")
+            .help(L10n.tr("点击切换（仅对当前便利贴生效）：开启后复制即销毁，关闭则保留原文"))
         }
         .padding(.horizontal, 10 * uiScale)
         .padding(.vertical, 5 * uiScale)
@@ -1726,7 +1727,7 @@ struct FloatingStickyNoteView: View {
                     if !Task.isCancelled { stickyImage = decoded }
                 }
             } else {
-                Text("图片已过期")
+                Text(L10n.tr("图片已过期"))
                     .font(.caption)
                     .foregroundStyle(cardSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1794,7 +1795,7 @@ struct FloatingStickyNoteView: View {
                                 copiedAll = true
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedAll = false }
                             } label: {
-                                Label("复制 (\(ocrSelectedBlockIndices.count))", systemImage: "doc.on.doc")
+                                Label(L10n.fmt("复制 (%@)", String(describing: ocrSelectedBlockIndices.count)), systemImage: "doc.on.doc")
                                     .font(.system(size: 9.5 * s, weight: .semibold))
                                     .foregroundStyle(Color.white)
                                     .padding(.horizontal, 8 * s)
@@ -1807,7 +1808,7 @@ struct FloatingStickyNoteView: View {
                                 selectedTokenIDs.removeAll()
                                 withAnimation(.easeInOut(duration: 0.14)) { ocrMode = .explode }
                             } label: {
-                                Label("炸词", systemImage: "sparkles")
+                                Label(L10n.tr("炸词"), systemImage: "sparkles")
                                     .font(.system(size: 9.5 * s, weight: .semibold))
                                     .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.14))
                                     .padding(.horizontal, 7.5 * s)
@@ -1908,12 +1909,12 @@ struct FloatingStickyNoteView: View {
             // Compact Big-Bang toolbar: granularity [字|词], 全选, 清空, 复制已选
             HStack(spacing: 6) {
                 HStack(spacing: 1) {
-                    modeSegment("字", active: explodeGranularity == .character) {
+                    modeSegment(L10n.tr("字"), active: explodeGranularity == .character) {
                         explodeGranularity = .character
                         selectedTokenIDs.removeAll()
                         tokenFrames.removeAll()
                     }
-                    modeSegment("词", active: explodeGranularity == .word) {
+                    modeSegment(L10n.tr("词"), active: explodeGranularity == .word) {
                         explodeGranularity = .word
                         selectedTokenIDs.removeAll()
                         tokenFrames.removeAll()
@@ -1921,12 +1922,12 @@ struct FloatingStickyNoteView: View {
                 }
                 .padding(1.5)
                 .background(Capsule().fill(Color.primary.opacity(0.06)))
-                .help("「字」：中文逐字、英文整词（涂抹选词）；「词」：智能中英文分词")
+                .help(L10n.tr("「字」：中文逐字、英文整词（涂抹选词）；「词」：智能中英文分词"))
 
                 Button {
                     selectedTokenIDs = Set(tokens.map(\.id))
                 } label: {
-                    Text("全选")
+                    Text(L10n.tr("全选"))
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(cardSecondary)
                         .padding(.horizontal, 6).padding(.vertical, 2.5)
@@ -1938,7 +1939,7 @@ struct FloatingStickyNoteView: View {
                     Button {
                         selectedTokenIDs.removeAll()
                     } label: {
-                        Text("清空")
+                        Text(L10n.tr("清空"))
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(cardSecondary)
                             .padding(.horizontal, 6).padding(.vertical, 2.5)
@@ -1956,7 +1957,7 @@ struct FloatingStickyNoteView: View {
                     copiedExploded = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedExploded = false }
                 } label: {
-                    Text(copiedExploded ? "已复制 ✓" : (selectedCount > 0 ? "复制已选 (\(selectedCount))" : "涂抹或点击选词"))
+                    Text(copiedExploded ? L10n.tr("已复制 ✓") : (selectedCount > 0 ? L10n.fmt("复制已选 (%@)", String(describing: selectedCount)) : L10n.tr("涂抹或点击选词")))
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(selectedCount > 0 || copiedExploded ? Color.white : cardSecondary)
                         .padding(.horizontal, 9)
@@ -2163,7 +2164,7 @@ struct FloatingStickyNoteView: View {
                         Button {
                             handleTextCopy(line.copyValue, lineID: line.id)
                         } label: {
-                            Text(isLineBurning ? "🔥" : (copiedLineID == line.id ? "✓" : "复制"))
+                            Text(isLineBurning ? "🔥" : (copiedLineID == line.id ? "✓" : L10n.tr("复制")))
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(copiedLineID == line.id ? Color.white : Paper.vermilion)
                                 .padding(.horizontal, 7).padding(.vertical, 2.5)

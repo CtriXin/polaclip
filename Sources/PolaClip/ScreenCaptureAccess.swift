@@ -82,10 +82,10 @@ enum GuideDockEdge: Equatable, CaseIterable {
 
     var shortInstruction: String {
         switch self {
-        case .bottom: return "按住上方图标往上拖进「系统设置」列表"
-        case .right: return "按住上方图标直接拖进左侧列表"
-        case .left: return "按住上方图标直接拖进右侧列表"
-        case .top: return "按住上方图标往下拖进「系统设置」列表"
+        case .bottom: return L10n.tr("按住上方图标往上拖进「系统设置」列表")
+        case .right: return L10n.tr("按住上方图标直接拖进左侧列表")
+        case .left: return L10n.tr("按住上方图标直接拖进右侧列表")
+        case .top: return L10n.tr("按住上方图标往下拖进「系统设置」列表")
         }
     }
 }
@@ -463,6 +463,7 @@ final class PermissionsCenterController: NSObject {
         )
         .frame(width: Self.panelSize.width, height: Self.panelSize.height)
         .polaTint()
+        .polaLocalizedRoot()
 
         let hc = NSHostingController(rootView: content)
         hc.sizingOptions = []
@@ -850,7 +851,7 @@ struct PermissionsCenterCardView: View {
             .buttonStyle(.plain)
             .padding(.leading, 14)
             .padding(.top, 14)
-            .help("关闭权限引导")
+            .help(L10n.tr("关闭权限引导"))
         }
         .padding(14)
         .onAppear { if enableAmbientPulse { pulse = true } }
@@ -881,7 +882,7 @@ struct PermissionsCenterCardView: View {
                             .foregroundStyle(Color.primary.opacity(0.42))
                     }
                     .buttonStyle(.plain)
-                    .help("打开对应系统设置页面")
+                    .help(L10n.tr("打开对应系统设置页面"))
                 }
                 Text(kind.subtitle)
                     .font(.system(size: 11.2))
@@ -896,7 +897,7 @@ struct PermissionsCenterCardView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "checkmark.circle")
                         .font(.system(size: 11.5, weight: .semibold))
-                    Text("已授权")
+                    Text(L10n.tr("已授权"))
                         .font(.system(size: 12, weight: .semibold))
                 }
                 .foregroundStyle(Color(red: 0.11, green: 0.56, blue: 0.25))
@@ -909,7 +910,7 @@ struct PermissionsCenterCardView: View {
                 Button {
                     onGrant(kind)
                 } label: {
-                    Text("去授权…")
+                    Text(L10n.tr("去授权…"))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.primary.opacity(0.84))
                         .padding(.horizontal, 12)
@@ -1003,7 +1004,7 @@ struct DraggableAppBundleTile: NSViewRepresentable {
             icon.draw(in: NSRect(x: ix, y: iy, width: dim, height: dim))
 
             if showDragCaption {
-                let label = "拖我" as NSString
+                let label = L10n.tr("拖我") as NSString
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: NSFont.systemFont(ofSize: 9.5, weight: .bold),
                     .foregroundColor: Paper.accentNS,

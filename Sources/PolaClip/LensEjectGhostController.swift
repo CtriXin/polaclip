@@ -299,17 +299,17 @@ private struct ShutterShowcaseBannerView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(accent)
             VStack(alignment: .leading, spacing: 2) {
-                Text("刚体验了「拍立得大快门」")
+                Text(L10n.tr("刚体验了「拍立得大快门」"))
                     .font(.system(size: 11.5, weight: .bold))
                     .foregroundStyle(.primary)
-                Text("之后默认用轻巧的「灵动岛收片」，设置页可随时切换")
+                Text(L10n.tr("之后默认用轻巧的「灵动岛收片」，设置页可随时切换"))
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
             Button(action: onKeepFull) {
-                Text("保留大快门")
+                Text(L10n.tr("保留大快门"))
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 9)
@@ -327,7 +327,7 @@ private struct ShutterShowcaseBannerView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help("关闭提示（后续保持默认灵动岛收片）")
+            .help(L10n.tr("关闭提示（后续保持默认灵动岛收片）"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)

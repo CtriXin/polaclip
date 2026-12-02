@@ -33,6 +33,7 @@ final class WhatsNewGuideController: NSObject, NSWindowDelegate {
             }
         )
         .polaTint()
+        .polaLocalizedRoot()
 
         let size = NSSize(width: 520, height: 456)
         if let w = window {
@@ -46,7 +47,7 @@ final class WhatsNewGuideController: NSObject, NSWindowDelegate {
                 backing: .buffered,
                 defer: false
             )
-            w.title = "PolaClip 本次更新亮点"
+            w.title = L10n.tr("PolaClip 本次更新亮点")
             w.isMovableByWindowBackground = true
             w.isReleasedWhenClosed = false
             w.sharingType = ScreenCaptureProtection.currentSharingType
@@ -87,7 +88,7 @@ private struct WhatsNewGuideView: View {
                 BrandMark().frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
-                        Text("本次更新亮点")
+                        Text(L10n.tr("本次更新亮点"))
                             .font(.system(size: 17, weight: .bold, design: .rounded))
                         Text("v\(version) · Build \(build)")
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
@@ -96,7 +97,7 @@ private struct WhatsNewGuideView: View {
                             .padding(.vertical, 2)
                             .background(Capsule().fill(Paper.accent.opacity(0.12)))
                     }
-                    Text("已为你准备好 3 项核心体验，点击「试一下」可直接上手体验。")
+                    Text(L10n.tr("已为你准备好 3 项核心体验，点击「试一下」可直接上手体验。"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -150,14 +151,14 @@ private struct WhatsNewGuideView: View {
             Divider()
 
             HStack(spacing: 12) {
-                Text("可随时在 设置 → 通用 中重看完整引导")
+                Text(L10n.tr("可随时在 设置 → 通用 中重看完整引导"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("跳过", action: onDismiss)
+                Button(L10n.tr("跳过"), action: onDismiss)
                     .buttonStyle(.borderless)
                     .keyboardShortcut(.cancelAction)
-                Button("知道了", action: onDismiss)
+                Button(L10n.tr("知道了"), action: onDismiss)
                     .buttonStyle(.borderedProminent)
                     .tint(Paper.accent)
                     .keyboardShortcut(.defaultAction)

@@ -21,10 +21,10 @@ enum PlacementChoice: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .top: return "顶部正中（推荐）"
-        case .left: return "左侧"
-        case .right: return "右侧"
-        case .both: return "双侧"
+        case .top: return L10n.tr("顶部正中（推荐）")
+        case .left: return L10n.tr("左侧")
+        case .right: return L10n.tr("右侧")
+        case .both: return L10n.tr("双侧")
         }
     }
 
@@ -63,7 +63,7 @@ enum HoverDwell {
     static let range: ClosedRange<Double> = 0.05...0.60
     static let defaultDelay: TimeInterval = 0.16
     static let step: Double = 0.01
-    static let presets: [(title: String, delay: TimeInterval)] = [("极速", 0.08), ("跟手", 0.16), ("稳妥", 0.35)]
+    static let presets: [(title: String, delay: TimeInterval)] = [(L10n.tr("极速"), 0.08), (L10n.tr("跟手"), 0.16), (L10n.tr("稳妥"), 0.35)]
     /// The light trail's level on the first tick inside the zone.
     static let trailStart: Double = 0.08
     /// The tracker runs at 60 fps while the pointer may be dwelling.
@@ -193,9 +193,9 @@ enum CardSizePreset: String, CaseIterable, Identifiable, Equatable {
 
     var title: String {
         switch self {
-        case .compact: return "小"
-        case .standard: return "中"
-        case .large: return "大"
+        case .compact: return L10n.tr("小")
+        case .standard: return L10n.tr("中")
+        case .large: return L10n.tr("大")
         }
     }
 
@@ -214,7 +214,7 @@ enum TrayLayout {
     static let defaultWidthRatio: Double = 0.72
     static let widthRatioRange: ClosedRange<Double> = 0.45...0.94
     /// 紧凑 / 标准 / 宽屏 quick presets.
-    static let widthPresets: [(title: String, ratio: Double)] = [("紧凑", 0.55), ("标准", 0.72), ("宽屏", 0.88)]
+    static let widthPresets: [(title: String, ratio: Double)] = [(L10n.tr("紧凑"), 0.55), (L10n.tr("标准"), 0.72), (L10n.tr("宽屏"), 0.88)]
     static let minWidth: CGFloat = 520
     static let sideMargin: CGFloat = 16
     static let topBarHeight: CGFloat = 44

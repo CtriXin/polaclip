@@ -33,7 +33,7 @@ struct LanHost: Identifiable, Equatable, Hashable {
     var port: Int
     var ipv4: [String]
 
-    var label: String { "\(name) · 局域网直连" }
+    var label: String { L10n.fmt("%@ · 局域网直连", String(describing: name)) }
 
     /// Where to reach it: IPv4 addresses first, then the `.local` name.
     var baseURLs: [String] {

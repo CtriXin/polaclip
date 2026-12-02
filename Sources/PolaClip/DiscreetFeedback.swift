@@ -22,9 +22,9 @@ enum SyncFeedbackMode: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .breathOnly: return "顶边微光呼吸（克制）"
-        case .capsule: return "微光 + 脱敏文字胶囊"
-        case .silent: return "完全静音"
+        case .breathOnly: return L10n.tr("顶边微光呼吸（克制）")
+        case .capsule: return L10n.tr("微光 + 脱敏文字胶囊")
+        case .silent: return L10n.tr("完全静音")
         }
     }
 
@@ -74,7 +74,7 @@ enum DiscreetFeedback {
     /// Nominal capsule width; long device names are shortened to fit.
     static let capsuleWidth: CGFloat = 180
 
-    static let localCaptureTitle = "已收入拍立贴"
+    static var localCaptureTitle: String { L10n.tr("已收入拍立贴") }
 
     /// Settings → 到达提示: which triggers may announce at all. One-time
     /// codes always get their (contentless) cue: the code is on the clipboard.
@@ -91,22 +91,22 @@ enum DiscreetFeedback {
     /// Device names are shortened so the capsule stays ~180 px wide.
     static func shortDeviceName(_ name: String, limit: Int = 12) -> String {
         let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = t.isEmpty ? "其它设备" : t
+        let base = t.isEmpty ? L10n.tr("其它设备") : t
         return base.count > limit ? String(base.prefix(limit - 1)) + "…" : base
     }
 
     static func remoteTitle(device: String, isImage: Bool) -> String {
-        "来自 \(shortDeviceName(device)) · " + (isImage ? "收到新照片" : "收到 1 项新内容")
+        L10n.fmt("来自 %@ · ", String(describing: shortDeviceName(device))) + (isImage ? L10n.tr("收到新照片") : L10n.tr("收到 1 项新内容"))
     }
 
     static func otpTitle(code: String, ttl: TimeInterval, showPlaintext: Bool) -> String {
         let secs = Int(ttl.rounded())
-        if showPlaintext { return "验证码 \(code) · \(secs)秒后自动清除" }
-        return "验证码已就绪 · \(secs)秒后自动清除"
+        if showPlaintext { return L10n.fmt("验证码 %@ · %@秒后自动清除", String(describing: code), String(describing: secs)) }
+        return L10n.fmt("验证码已就绪 · %@秒后自动清除", String(describing: secs))
     }
 
     static func otpDetail(device: String) -> String {
-        "来自 \(shortDeviceName(device)) · 按 ⌘V 直接粘贴"
+        L10n.fmt("来自 %@ · 按 ⌘V 直接粘贴", String(describing: shortDeviceName(device)))
     }
 
     /// The single decision point, free of AppKit so it can be tested.

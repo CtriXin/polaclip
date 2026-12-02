@@ -1133,7 +1133,7 @@ final class DrawerController {
                 ScreenCaptureAccess.openSystemSettings()
                 ScreenCapturePermissionGuideController.shared.present { [weak self] in
                     guard let self else { return }
-                    self.toast?("checkmark.circle.fill", "录屏权限已实时生效", "正在启动框选截屏…")
+                    self.toast?("checkmark.circle.fill", L10n.tr("录屏权限已实时生效"), L10n.tr("正在启动框选截屏…"))
                     self.launchInteractiveScreencapture(restoring: pinnedFrame)
                 }
                 return
@@ -1191,7 +1191,7 @@ final class DrawerController {
                         if pb === AppIdentity.pasteboard {
                             ClipboardWatcher.ownChangeCount = pb.changeCount
                         }
-                        self.toast?("camera.aperture", "截图已收入暗盒并复制到剪贴板", nil)
+                        self.toast?("camera.aperture", L10n.tr("截图已收入暗盒并复制到剪贴板"), nil)
                     } else {
                         self.restorePinnedTray(pinnedFrame)
                         if p.terminationStatus != 0 && !errText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1287,7 +1287,7 @@ final class DrawerController {
         ClipboardWatcher.copy(item, mode: effectiveMode)
         model.selectedID = item.id
         if item.isEffectiveSecret {
-            toast?("doc.on.doc", "已复制「\(item.title ?? "密钥")」· 60 秒后清除", nil)
+            toast?("doc.on.doc", L10n.fmt("已复制「%@」· 60 秒后清除", String(describing: item.title ?? L10n.tr("密钥"))), nil)
         }
         // ⇧ keeps the tray open for copying several cards in a row.
         policy.cardCopied(at: ProcessInfo.processInfo.systemUptime, keepOpen: NSEvent.modifierFlags.contains(.shift))
@@ -1307,7 +1307,7 @@ final class DrawerController {
             if texts.isEmpty { SoundEngine.shared.playCopyImage() }
             else { SoundEngine.shared.playCopyText() }
         }
-        toast?("doc.on.doc", "已批量复制 \(items.count) 项", nil)
+        toast?("doc.on.doc", L10n.fmt("已批量复制 %@ 项", String(describing: items.count)), nil)
         model.clearMultiSelect()
         policy.multiSelectActive = false
         policy.cardCopied(at: ProcessInfo.processInfo.systemUptime, keepOpen: false)
@@ -1348,7 +1348,7 @@ final class DrawerController {
                 pb.setData(png, forType: .png)
                 ClipboardWatcher.ownChangeCount = pb.changeCount
             }
-            self.toast?("pencil.tip", "已标注并复制到剪贴板", "原图保留在暗盒中")
+            self.toast?("pencil.tip", L10n.tr("已标注并复制到剪贴板"), L10n.tr("原图保留在暗盒中"))
         }, onToast: toast)
     }
 
@@ -1372,8 +1372,8 @@ final class DrawerController {
               !model.recognizingIDs.contains(id) else { return }
         model.recognizingIDs.insert(id)
         toast?("text.viewfinder",
-               asMarkdown ? "正在识别为 Markdown，稍后将直接复制到剪贴板" : "正在识别中，稍后将会直接复制到剪贴板中",
-               "离线识别中 · 复杂排版偶有误差，建议核对或用「框选文字」核查")
+               asMarkdown ? L10n.tr("正在识别为 Markdown，稍后将直接复制到剪贴板") : L10n.tr("正在识别中，稍后将会直接复制到剪贴板中"),
+               L10n.tr("离线识别中 · 复杂排版偶有误差，建议核对或用「框选文字」核查"))
         let completion: @Sendable (Result<String, Error>) -> Void = { [weak self] result in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -1381,22 +1381,22 @@ final class DrawerController {
                 switch result {
                 case .success(let text):
                     guard !text.isEmpty else {
-                        self.toast?("text.viewfinder", "未在图片中识别到文字", nil)
+                        self.toast?("text.viewfinder", L10n.tr("未在图片中识别到文字"), nil)
                         return
                     }
                     let isSecret = Secrets.isSecret(text)
                     Self.writeOCRText(text, concealed: isSecret)
                     let me = ClipSender(name: self.sync.deviceName, id: self.sync.deviceID, platform: "macos")
-                    let sourceLabel = asMarkdown ? "OCR · Markdown" : "OCR 识别"
+                    let sourceLabel = asMarkdown ? "OCR · Markdown" : L10n.tr("OCR 识别")
                     self.store.addText(text, sender: me, isRemote: false, sourceApp: sourceLabel)
                     if self.sync.isEnabled && self.settings.outboundSyncEnabled && (!isSecret || self.settings.syncSecrets) {
                         _ = self.sync.pushText(text)
                     }
                     let oneLine = text.replacingOccurrences(of: "\n", with: " ")
                     let snippet = oneLine.count > 36 ? String(oneLine.prefix(36)) + "…" : oneLine
-                    self.toast?("text.viewfinder", (asMarkdown ? "已识别为 Markdown 并复制（" : "已识别并复制文字（") + "\(text.count) 字）", snippet)
+                    self.toast?("text.viewfinder", (asMarkdown ? L10n.tr("已识别为 Markdown 并复制（") : L10n.tr("已识别并复制文字（")) + L10n.fmt("%@ 字）", String(describing: text.count)), snippet)
                 case .failure(let err):
-                    self.toast?("exclamationmark.triangle", "文字识别失败", err.localizedDescription)
+                    self.toast?("exclamationmark.triangle", L10n.tr("文字识别失败"), err.localizedDescription)
                 }
             }
         }
@@ -1411,7 +1411,7 @@ final class DrawerController {
         model.draggingItemID = nil
         model.dropTargetKey = nil
         guard sync.isEnabled else {
-            toast?("exclamationmark.triangle", "未开启跨设备同步", "在设置 → 跨设备同步 中开启")
+            toast?("exclamationmark.triangle", L10n.tr("未开启跨设备同步"), L10n.tr("在设置 → 跨设备同步 中开启"))
             return
         }
         let label = device.sourcePlatform.label(deviceName: device.name)
@@ -1424,7 +1424,7 @@ final class DrawerController {
             // failed send becomes the toast detail instead of a bare label.
             let reason = self.sync.lastActionMessage != noticeBefore ? self.sync.lastActionMessage : nil
             self.toast?(ok ? "paperplane.fill" : "xmark.octagon",
-                        ok ? "已定向发送到 \(label)" : (reason ?? "发送失败，已排队重试"), device.name)
+                        ok ? L10n.fmt("已定向发送到 %@", String(describing: label)) : (reason ?? L10n.tr("发送失败，已排队重试")), device.name)
         }
         switch item.kind {
         case .text, .link, .secret:
@@ -1432,7 +1432,7 @@ final class DrawerController {
         case .image:
             guard let url = item.imageURL else {
                 item.syncing = false
-                toast?("photo", "图片同步已关闭或图片过大", nil)
+                toast?("photo", L10n.tr("图片同步已关闭或图片过大"), nil)
                 return
             }
             DispatchQueue.global(qos: .userInitiated).async { [weak self, weak item] in
@@ -1442,7 +1442,7 @@ final class DrawerController {
                         guard let self, let item else { return }
                         guard let png, self.sync.pushImage(png, target: device, completion: done) else {
                             item.syncing = false
-                            self.toast?("photo", "图片同步已关闭或图片过大", nil)
+                            self.toast?("photo", L10n.tr("图片同步已关闭或图片过大"), nil)
                             return
                         }
                     }
@@ -1483,7 +1483,7 @@ final class DrawerController {
             guard let item = store.addImage(data: png, sender: sender, isRemote: false) else { return }
             pushNew(item, target: target)
         } else {
-            toast?("doc", "暂只支持图片与文字", name)
+            toast?("doc", L10n.tr("暂只支持图片与文字"), name)
         }
     }
 
@@ -1497,7 +1497,7 @@ final class DrawerController {
             // §4.7: oversize / quota sends record a fresh reason — show it
             // instead of silently dropping the sync while the card stays.
             guard !ok, let self, let reason = self.sync.lastActionMessage, reason != noticeBefore else { return }
-            self.toast?("exclamationmark.triangle", "未同步到其他设备", reason)
+            self.toast?("exclamationmark.triangle", L10n.tr("未同步到其他设备"), reason)
         }
         switch item.kind {
         case .image:

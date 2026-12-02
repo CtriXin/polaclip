@@ -25,7 +25,7 @@ enum SourcePlatform: String, CaseIterable {
         case .iphone: return "iPhone"
         case .android: return deviceName.lowercased().contains("fold") ? "Fold" : "Android"
         case .web: return "Web"
-        case .other: return deviceName.isEmpty ? "设备" : deviceName
+        case .other: return deviceName.isEmpty ? L10n.tr("设备") : deviceName
         }
     }
 

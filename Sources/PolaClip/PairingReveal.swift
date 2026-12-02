@@ -8,7 +8,7 @@ final class PairingRevealState: ObservableObject {
     static let shared = PairingRevealState()
     nonisolated static let lifetime: TimeInterval = 60
     static let maskedPin = "••• •••"
-    static let maskedPayload = "polaclip://••••••••（已隐藏，点「显示配对信息」查看）"
+    static var maskedPayload: String { L10n.tr("polaclip://••••••••（已隐藏，点「显示配对信息」查看）") }
 
     @Published private(set) var revealedUntil: Date?
     private var hideWork: DispatchWorkItem?
@@ -43,13 +43,13 @@ struct PairingRevealButton: View {
 
     var body: some View {
         if reveal.isRevealed {
-            Button("立即隐藏配对信息") { reveal.hide() }
+            Button(L10n.tr("立即隐藏配对信息")) { reveal.hide() }
                 .controlSize(.small)
         } else {
             Button {
                 reveal.reveal()
             } label: {
-                Label("显示配对信息（60 秒后自动隐藏）", systemImage: "eye")
+                Label(L10n.tr("显示配对信息（60 秒后自动隐藏）"), systemImage: "eye")
             }
             .controlSize(.small)
         }

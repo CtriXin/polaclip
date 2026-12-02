@@ -11,8 +11,8 @@ enum TokenGranularity: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .word: return "词"
-        case .character: return "字"
+        case .word: return L10n.tr("词")
+        case .character: return L10n.tr("字")
         }
     }
 }

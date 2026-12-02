@@ -313,7 +313,7 @@ struct TopTrayView: View {
                 RoundedRectangle(cornerRadius: 20)
                     .strokeBorder(Paper.accent, style: StrokeStyle(lineWidth: 2.5, dash: [7, 5]))
                     .padding(5)
-                    .overlay(Text("松手放入并同步到全部设备").font(.system(size: 12, weight: .semibold))
+                    .overlay(Text(L10n.tr("松手放入并同步到全部设备")).font(.system(size: 12, weight: .semibold))
                         .padding(8).background(.ultraThinMaterial, in: Capsule()))
                     .allowsHitTesting(false)
             }
@@ -425,7 +425,7 @@ struct TopTrayView: View {
             if model.shelf == .recent {
                 KindSwitcher(model: model, isOpen: $kindMenuOpen)
                     .anchorPreference(key: KindMenuAnchorPreferenceKey.self, value: .bounds) { $0 }
-                    .topBarHoverTooltip(title: "类型筛选", detail: "切换全部、文本、图片、链接或密钥")
+                    .topBarHoverTooltip(title: L10n.tr("类型筛选"), detail: L10n.tr("切换全部、文本、图片、链接或密钥"))
             }
             if model.shelf == .recent && !store.items.isEmpty {
                 Button { model.confirmClearRecent = true } label: {
@@ -436,11 +436,11 @@ struct TopTrayView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("清空「最近」全部 \(store.items.count) 项（二次确认，不影响常驻常用与密钥）")
-                .topBarHoverTooltip(title: "清空最近", detail: "清空临时记录，不影响常驻常用与密钥")
+                .accessibilityHint(L10n.fmt("清空「最近」全部 %@ 项（二次确认，不影响常驻常用与密钥）", String(describing: store.items.count)))
+                .topBarHoverTooltip(title: L10n.tr("清空最近"), detail: L10n.tr("清空临时记录，不影响常驻常用与密钥"))
             }
             TempSessionHeaderButton(iconSize: 12.5)
-                .topBarHoverTooltip(title: "临时互联", detail: "纯内存端到端临时会话，不影响永久同步组")
+                .topBarHoverTooltip(title: L10n.tr("临时互联"), detail: L10n.tr("纯内存端到端临时会话，不影响永久同步组"))
             let syncHasAlert: Bool = {
                 if case .error = sync.state { return true }
                 return !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty)
@@ -454,8 +454,8 @@ struct TopTrayView: View {
                 if let open = model.onOpenUpdater { open(checkNow) } else { UpdateWindowController.shared.showUpdate(checkNow: checkNow) }
             }
             .topBarHoverTooltip(
-                title: updater.topBarPillLabel == nil ? "检查更新" : "发现新版本",
-                detail: updater.topBarPillLabel == nil ? "当前已是最新版，点按检查" : "点按查看更新说明并一键升级"
+                title: updater.topBarPillLabel == nil ? L10n.tr("检查更新") : L10n.tr("发现新版本"),
+                detail: updater.topBarPillLabel == nil ? L10n.tr("当前已是最新版，点按检查") : L10n.tr("点按查看更新说明并一键升级")
             )
             Button { model.pinned.toggle(); model.onPinChanged?(model.pinned) } label: {
                 Image(systemName: model.pinned ? "pin.fill" : "pin")
@@ -464,10 +464,10 @@ struct TopTrayView: View {
                     .frame(width: 18, height: 18)
             }
             .buttonStyle(.plain)
-            .accessibilityHint(model.pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开，便于连续复制")
+            .accessibilityHint(model.pinned ? L10n.tr("已锁钉：暗盒常驻") : L10n.tr("锁钉：保持暗盒展开，便于连续复制"))
             .topBarHoverTooltip(
-                title: model.pinned ? "取消锁钉" : "锁钉常驻",
-                detail: model.pinned ? "移出后自动收起暗盒" : "保持暗盒展开，便于连续复制卡片"
+                title: model.pinned ? L10n.tr("取消锁钉") : L10n.tr("锁钉常驻"),
+                detail: model.pinned ? L10n.tr("移出后自动收起暗盒") : L10n.tr("保持暗盒展开，便于连续复制卡片")
             )
             Button { model.onOpenSettings?() } label: {
                 ZStack(alignment: .topTrailing) {
@@ -481,8 +481,8 @@ struct TopTrayView: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityHint(settings.unreadUpdateBadgeCount > 0 ? "设置（有 \(settings.unreadUpdateBadgeCount) 项新改动）" : "设置")
-            .topBarHoverTooltip(title: "偏好设置", detail: "管理跨设备同步、快捷键与隐私")
+            .accessibilityHint(settings.unreadUpdateBadgeCount > 0 ? L10n.fmt("设置（有 %@ 项新改动）", String(describing: settings.unreadUpdateBadgeCount)) : L10n.tr("设置"))
+            .topBarHoverTooltip(title: L10n.tr("偏好设置"), detail: L10n.tr("管理跨设备同步、快捷键与隐私"))
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
@@ -726,8 +726,8 @@ struct TopTrayView: View {
             }
             .overlay(alignment: .bottom) {
                 if model.multiSelectedIDs.isEmpty && !items.isEmpty {
-                    let sideWord = settings.trayGripSide == .leading ? "左侧" : "右侧"
-                    Text("⌘ 点击多选 · ⇧ 连选 · 拖出可贴桌面便利贴 · 拖到\(sideWord)分组可收藏")
+                    let sideWord = settings.trayGripSide == .leading ? L10n.tr("左侧") : L10n.tr("右侧")
+                    Text(L10n.fmt("⌘ 点击多选 · ⇧ 连选 · 拖出可贴桌面便利贴 · 拖到%@分组可收藏", String(describing: sideWord).lowercased()))
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(.tertiary)
                         .padding(.bottom, 3.5)
@@ -987,7 +987,7 @@ private struct BackToLatestTopBarPill: View {
                     Circle()
                         .fill(Paper.vermilion)
                         .frame(width: 5.5, height: 5.5)
-                    Text(unseenCount == 1 ? "1 条新内容" : "\(unseenCount) 条新内容")
+                    Text(unseenCount == 1 ? L10n.tr("1 条新内容") : L10n.fmt("%@ 条新内容", String(describing: unseenCount)))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Paper.vermilion)
                 }
@@ -1024,12 +1024,12 @@ private struct StripEdgeArrowsOverlay: View {
                 if edgeState.canPageBack {
                     HStack(spacing: 6) {
                         if edgeState.isDeepScrolled {
-                            TrayPageButton(systemName: "arrow.left.to.line", help: "一键回到最左侧（最新卡片）", prominent: prominent) {
+                            TrayPageButton(systemName: "arrow.left.to.line", help: L10n.tr("一键回到最左侧（最新卡片）"), prominent: prominent) {
                                 onBackToStart()
                             }
                             .transition(.opacity.combined(with: .scale(scale: 0.85)))
                         }
-                        TrayPageButton(systemName: "chevron.left", help: "向左翻页（鼠标滚轮也可左右滚动）", prominent: prominent) {
+                        TrayPageButton(systemName: "chevron.left", help: L10n.tr("向左翻页（鼠标滚轮也可左右滚动）"), prominent: prominent) {
                             onPage(-1)
                         }
                     }
@@ -1038,7 +1038,7 @@ private struct StripEdgeArrowsOverlay: View {
                 }
                 Spacer(minLength: 0)
                 if edgeState.canPageForward {
-                    TrayPageButton(systemName: "chevron.right", help: "向右翻页（鼠标滚轮也可左右滚动）", prominent: prominent) {
+                    TrayPageButton(systemName: "chevron.right", help: L10n.tr("向右翻页（鼠标滚轮也可左右滚动）"), prominent: prominent) {
                         onPage(1)
                     }
                     .padding(.trailing, 8)
@@ -1520,11 +1520,11 @@ struct KindSwitcher: View {
     }
 
     static let options: [(ClipKind?, String, String)] = [
-        (nil, "全部类型", "square.grid.2x2"),
-        (.image, "照片", "photo"),
-        (.text, "文字", "text.alignleft"),
-        (.link, "链接", "link"),
-        (.secret, "密钥", "key"),
+        (nil, L10n.tr("全部类型"), "square.grid.2x2"),
+        (.image, L10n.tr("照片"), "photo"),
+        (.text, L10n.tr("文字"), "text.alignleft"),
+        (.link, L10n.tr("链接"), "link"),
+        (.secret, L10n.tr("密钥"), "key"),
     ]
 
     var body: some View {
@@ -1565,7 +1565,7 @@ struct KindSwitcher: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .fixedSize()
-        .accessibilityHint("按类型分组查看")
+        .accessibilityHint(L10n.tr("按类型分组查看"))
     }
 }
 
@@ -3125,11 +3125,11 @@ struct CameraControlGrip: View {
             ZStack(alignment: .bottom) {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: rowSpacing) {
-                        shelfRow(.recent, label: "最近", symbol: "clock", color: Paper.vermilion, count: nil)
+                        shelfRow(.recent, label: L10n.tr("最近"), symbol: "clock", color: Paper.vermilion, count: nil)
                         ForEach(pinboard.groups) { g in
                             shelfRow(
                                 .group(g.name),
-                                label: g.name,
+                                label: L10n.pinGroup(g.name),
                                 symbol: g.isSecretGroup ? "key.fill" : (g.isBuiltIn ? "star.fill" : "tag.fill"),
                                 color: g.color,
                                 count: pinboard.count(in: g.name)
@@ -3139,7 +3139,7 @@ struct CameraControlGrip: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "plus")
                                     .font(.system(size: 9.5, weight: .semibold))
-                                Text("新建")
+                                Text(L10n.tr("新建"))
                                     .font(.system(size: 10.5, weight: .medium))
                             }
                             .foregroundStyle(.secondary)
@@ -3156,7 +3156,7 @@ struct CameraControlGrip: View {
                             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        .help("新建常驻分组（名称 + 颜色）")
+                        .help(L10n.tr("新建常驻分组（名称 + 颜色）"))
                     }
                     .padding(.horizontal, 8)
                     .padding(.top, 8)
@@ -3188,7 +3188,7 @@ struct CameraControlGrip: View {
         }
         .background(Color.primary.opacity(scheme == .dark ? 0.045 : 0.028))
         .contextMenu {
-            Button(settings.trayGripSide == .leading ? "将功能栏移到右侧（经典）" : "将功能栏移到左侧（推荐 · 近首卡）") {
+            Button(settings.trayGripSide == .leading ? L10n.tr("将功能栏移到右侧（经典）") : L10n.tr("将功能栏移到左侧（推荐 · 近首卡）")) {
                 withAnimation(.easeInOut(duration: 0.16)) {
                     settings.trayGripSide = settings.trayGripSide == .leading ? .trailing : .leading
                 }
@@ -3292,7 +3292,7 @@ struct CameraControlGrip: View {
                 }
                 .frame(width: shutterRingSize, height: shutterRingSize)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("截屏")
+                    Text(L10n.tr("快门"))
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(Color.primary.opacity(shutterHover ? 1.0 : 0.82))
                     Text(String(format: "%02d/%02d", itemCount, limit))
@@ -3307,6 +3307,6 @@ struct CameraControlGrip: View {
         .onHover { shutterHover = $0 }
         .animation(.spring(response: 0.2, dampingFraction: 0.65), value: shutterHover)
         .animation(.spring(response: 0.15, dampingFraction: 0.6), value: shutterPressed)
-        .help("快门截图：自动收起暗盒并呼出系统十字框选截屏，松手即入盒并同步")
+        .help(L10n.tr("快门截图：自动收起暗盒并呼出系统十字框选截屏，松手即入盒并同步"))
     }
 }

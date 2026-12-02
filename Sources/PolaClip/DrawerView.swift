@@ -166,22 +166,22 @@ final class DrawerModel: ObservableObject {
 
     func markNotSecret(_ item: ClipItem) {
         guard let text = item.text, PolaSettings.shared.markNotSecret(text) else {
-            onToast?("exclamationmark.triangle", "无法保存显示设置", nil)
+            onToast?("exclamationmark.triangle", L10n.tr("无法保存显示设置"), nil)
             return
         }
         if revealedID == item.id { revealedID = nil }
         objectWillChange.send()
-        onToast?("eye", "已解除密码隐藏，将显示原文", nil)
+        onToast?("eye", L10n.tr("已解除密码隐藏，将显示原文"), nil)
     }
 
     func markAsSecret(_ item: ClipItem) {
         guard let text = item.text, PolaSettings.shared.markAsSecret(text) else {
-            onToast?("exclamationmark.triangle", "无法保存密文设置", nil)
+            onToast?("exclamationmark.triangle", L10n.tr("无法保存密文设置"), nil)
             return
         }
         if revealedID == item.id { revealedID = nil }
         objectWillChange.send()
-        onToast?("key.fill", "已标记为密文（暗盒胶卷保护）", nil)
+        onToast?("key.fill", L10n.tr("已标记为密文（暗盒胶卷保护）"), nil)
     }
 
     func recognizeText(_ item: ClipItem) {
@@ -272,9 +272,9 @@ final class DrawerModel: ObservableObject {
         clearMultiSelect()
         let total = removedPinned + removedRecent
         if removedPinned > 0 && removedRecent == 0 {
-            onToast?("pin.slash", "已从常驻移出 \(total) 项", nil)
+            onToast?("pin.slash", L10n.fmt("已从常驻移出 %@ 项", String(describing: total)), nil)
         } else {
-            onToast?("trash", "已删除 \(total) 项", nil)
+            onToast?("trash", L10n.fmt("已删除 %@ 项", String(describing: total)), nil)
         }
     }
 
@@ -288,7 +288,7 @@ final class DrawerModel: ObservableObject {
         selectedID = nil
         hoveredID = nil
         revealedID = nil
-        onToast?("trash", "已清空「最近」\(count) 项", "常驻「常用」与「密钥」不受影响")
+        onToast?("trash", L10n.fmt("已清空「最近」%@ 项", String(describing: count)), L10n.tr("常驻「常用」与「密钥」不受影响"))
     }
 
     func inspectSecret(_ item: ClipItem) {
@@ -364,9 +364,9 @@ final class DrawerModel: ObservableObject {
     static func canPin(_ item: ClipItem) -> Bool { item.kind != .image && !(item.text ?? "").isEmpty }
 
     private var pinFailureNotice: String {
-        if pinboard.items.count >= PinSyncCore.maxItems { return "常驻条目已达上限 400" }
-        if pinboard.groups.filter({ !$0.isBuiltIn }).count >= PinSyncCore.maxGroups { return "自定义分组已达上限 12" }
-        return "无法收入常驻"
+        if pinboard.items.count >= PinSyncCore.maxItems { return L10n.tr("常驻条目已达上限 400") }
+        if pinboard.groups.filter({ !$0.isBuiltIn }).count >= PinSyncCore.maxGroups { return L10n.tr("自定义分组已达上限 12") }
+        return L10n.tr("无法收入常驻")
     }
 
     /// Drag onto a group tab: straight in immediately (even for 「密钥」, using a safe non-leaking
@@ -374,7 +374,7 @@ final class DrawerModel: ObservableObject {
     func pinDirect(_ item: ClipItem, group: String) {
         if item.isPinned {
             guard item.pinGroup != group else { return }
-            if pinboard.move(item.id, to: group) { onToast?("folder", "已移动到「\(group)」", item.title) }
+            if pinboard.move(item.id, to: group) { onToast?("folder", L10n.fmt("已移动到「%@」", String(describing: group)), item.title) }
             return
         }
         guard Self.canPin(item), let text = item.text else { return }
@@ -384,7 +384,7 @@ final class DrawerModel: ObservableObject {
             ? Pinboard.suggestedTitle(text: text, source: source, secret: true)
             : Pinboard.suggestedTitle(for: item)
         if let pinned = pinboard.pin(text: text, title: title, group: group, source: source) {
-            onToast?("pin.fill", "已收入常驻「\(group)」", title)
+            onToast?("pin.fill", L10n.fmt("已收入常驻「%@」", String(describing: group)), title)
             if isSec {
                 // Already safely persisted with a non-leaking remark; offer optional rename.
                 let clip = pinboard.clipItem(for: pinned)
@@ -399,7 +399,7 @@ final class DrawerModel: ObservableObject {
         let secret = pinboard.isSecret(text: text, group: group)
         let title = Pinboard.suggestedTitle(text: text, source: nil, secret: secret)
         if let pinned = pinboard.pin(text: text, title: title, group: group) {
-            onToast?("pin.fill", "已收入常驻「\(group)」", title)
+            onToast?("pin.fill", L10n.fmt("已收入常驻「%@」", String(describing: group)), title)
             if secret {
                 let clip = pinboard.clipItem(for: pinned)
                 pinPrompt = PinPrompt(mode: .rename, clip: clip, title: title, groupName: group, alreadyPinned: true)
@@ -435,14 +435,14 @@ final class DrawerModel: ObservableObject {
 
     func move(_ item: ClipItem, to group: String) {
         guard item.isPinned, pinboard.move(item.id, to: group) else { return }
-        onToast?("folder", "已移动到「\(group)」", item.title)
+        onToast?("folder", L10n.fmt("已移动到「%@」", String(describing: group)), item.title)
     }
 
     func unpin(_ item: ClipItem) {
         guard item.isPinned else { return }
         pinboard.remove(item.id)
         if selectedID == item.id { selectedID = nil }
-        onToast?("pin.slash", "已移出常驻", item.title)
+        onToast?("pin.slash", L10n.tr("已移出常驻"), item.title)
     }
 
     /// Return / 收入 in the prompt. Returns false (and keeps the prompt) when
@@ -455,41 +455,41 @@ final class DrawerModel: ObservableObject {
             guard let clip = p.clip, let text = clip.text else { return false }
             if pinboard.isSecret(text: text, group: p.groupName),
                Pinboard.cleanTitle(p.title) == text.trimmingCharacters(in: .whitespacesAndNewlines) {
-                p.error = "备注名不能等于密钥内容（备注名会明文显示）"
+                p.error = L10n.tr("备注名不能等于密钥内容（备注名会明文显示）")
                 pinPrompt = p
                 return false
             }
             guard pinboard.pin(text: text, title: p.title, group: p.groupName,
                                source: clip.isRemote ? clip.sender.name : clip.sourceApp) != nil else { p.error = pinFailureNotice; pinPrompt = p; return false }
-            onToast?("pin.fill", "已收入常驻「\(p.groupName)」", Pinboard.cleanTitle(p.title))
+            onToast?("pin.fill", L10n.fmt("已收入常驻「%@」", String(describing: p.groupName)), Pinboard.cleanTitle(p.title))
         case .newGroup:
             guard let g = pinboard.addGroup(name: p.newGroupName, color: p.color) else {
-                p.error = Pinboard.cleanName(p.newGroupName).isEmpty ? "请输入分组名" : "分组名已存在"
+                p.error = Pinboard.cleanName(p.newGroupName).isEmpty ? L10n.tr("请输入分组名") : L10n.tr("分组名已存在")
                 pinPrompt = p
                 return false
             }
             if let clip = p.clip, let text = clip.text {
                 pinboard.pin(text: text, title: p.title, group: g.name, source: clip.isRemote ? clip.sender.name : clip.sourceApp)
-                onToast?("pin.fill", "已新建「\(g.name)」并收入", Pinboard.cleanTitle(p.title))
+                onToast?("pin.fill", L10n.fmt("已新建「%@」并收入", String(describing: g.name)), Pinboard.cleanTitle(p.title))
             } else {
-                onToast?("folder.badge.plus", "已新建分组「\(g.name)」", nil)
+                onToast?("folder.badge.plus", L10n.fmt("已新建分组「%@」", String(describing: g.name)), nil)
             }
             shelf = .group(g.name)
         case .rename:
             guard let clip = p.clip, pinboard.rename(clip.id, title: p.title) else {
-                p.error = "标签不能为空"
+                p.error = L10n.tr("标签不能为空")
                 pinPrompt = p
                 return false
             }
         case .manual:
             guard !p.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                p.error = "请输入内容"
+                p.error = L10n.tr("请输入内容")
                 pinPrompt = p
                 return false
             }
             if pinboard.isSecret(text: p.text, group: p.groupName),
                Pinboard.cleanTitle(p.title) == p.text.trimmingCharacters(in: .whitespacesAndNewlines) {
-                p.error = "备注名不能等于密钥内容（备注名会明文显示）"
+                p.error = L10n.tr("备注名不能等于密钥内容（备注名会明文显示）")
                 pinPrompt = p
                 return false
             }
@@ -574,6 +574,7 @@ struct DrawerRootView: View {
             }
         }
         .polaTint()
+        .polaLocalizedRoot()
     }
 }
 
@@ -613,7 +614,7 @@ struct DrawerView: View {
                 RoundedRectangle(cornerRadius: 22)
                     .strokeBorder(Paper.accent, style: StrokeStyle(lineWidth: 2.5, dash: [7, 5]))
                     .padding(6)
-                    .overlay(Text("松手放入并同步到全部设备").font(.system(size: 12, weight: .semibold))
+                    .overlay(Text(L10n.tr("松手放入并同步到全部设备")).font(.system(size: 12, weight: .semibold))
                         .padding(8).background(.ultraThinMaterial, in: Capsule()))
                     .allowsHitTesting(false)
             }
@@ -676,7 +677,7 @@ struct DrawerView: View {
         HStack(spacing: 8) {
             BrandMark().frame(width: 18, height: 18)
             Text("PolaClip").font(.system(size: 13, weight: .bold, design: .rounded))
-            Text("拍立贴").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            Text(L10n.tr("拍立贴")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             Spacer()
             if model.shelf == .recent && !store.items.isEmpty {
                 Button { model.confirmClearRecent = true } label: {
@@ -686,11 +687,11 @@ struct DrawerView: View {
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
-                .help("清空「最近」全部 \(store.items.count) 项（二次确认，不影响常驻常用与密钥）")
-                .topBarHoverTooltip(title: "清空最近", detail: "清空临时记录，不影响常驻常用与密钥")
+                .help(L10n.fmt("清空「最近」全部 %@ 项（二次确认，不影响常驻常用与密钥）", String(describing: store.items.count)))
+                .topBarHoverTooltip(title: L10n.tr("清空最近"), detail: L10n.tr("清空临时记录，不影响常驻常用与密钥"))
             }
             TempSessionHeaderButton(iconSize: 12)
-                .topBarHoverTooltip(title: "临时互联", detail: "纯内存端到端临时会话，不影响永久同步组")
+                .topBarHoverTooltip(title: L10n.tr("临时互联"), detail: L10n.tr("纯内存端到端临时会话，不影响永久同步组"))
             let syncHasAlert: Bool = {
                 if case .error = sync.state { return true }
                 return !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty)
@@ -704,8 +705,8 @@ struct DrawerView: View {
                 if let open = model.onOpenUpdater { open(checkNow) } else { UpdateWindowController.shared.showUpdate(checkNow: checkNow) }
             }
             .topBarHoverTooltip(
-                title: updater.topBarPillLabel == nil ? "检查更新" : "发现新版本",
-                detail: updater.topBarPillLabel == nil ? "当前已是最新版，点按检查" : "点按查看更新说明并一键升级"
+                title: updater.topBarPillLabel == nil ? L10n.tr("检查更新") : L10n.tr("发现新版本"),
+                detail: updater.topBarPillLabel == nil ? L10n.tr("当前已是最新版，点按检查") : L10n.tr("点按查看更新说明并一键升级")
             )
             Button { model.pinned.toggle(); model.onPinChanged?(model.pinned) } label: {
                 Image(systemName: model.pinned ? "pin.fill" : "pin")
@@ -713,10 +714,10 @@ struct DrawerView: View {
                     .foregroundStyle(model.pinned ? Paper.accent : .secondary)
             }
             .buttonStyle(.plain)
-            .help(model.pinned ? "已锁钉：抽屉常驻" : "锁钉：保持抽屉展开")
+            .help(model.pinned ? L10n.tr("已锁钉：抽屉常驻") : L10n.tr("锁钉：保持抽屉展开"))
             .topBarHoverTooltip(
-                title: model.pinned ? "取消锁钉" : "锁钉常驻",
-                detail: model.pinned ? "移出后自动收起抽屉" : "保持抽屉展开，便于连续复制"
+                title: model.pinned ? L10n.tr("取消锁钉") : L10n.tr("锁钉常驻"),
+                detail: model.pinned ? L10n.tr("移出后自动收起抽屉") : L10n.tr("保持抽屉展开，便于连续复制")
             )
             Button { model.onOpenSettings?() } label: {
                 ZStack(alignment: .topTrailing) {
@@ -730,8 +731,8 @@ struct DrawerView: View {
                 }
             }
                 .buttonStyle(.plain)
-                .help(settings.unreadUpdateBadgeCount > 0 ? "设置（有 \(settings.unreadUpdateBadgeCount) 项新改动）" : "设置")
-                .topBarHoverTooltip(title: "偏好设置", detail: "管理跨设备同步、快捷键与隐私")
+                .help(settings.unreadUpdateBadgeCount > 0 ? L10n.fmt("设置（有 %@ 项新改动）", String(describing: settings.unreadUpdateBadgeCount)) : L10n.tr("设置"))
+                .topBarHoverTooltip(title: L10n.tr("偏好设置"), detail: L10n.tr("管理跨设备同步、快捷键与隐私"))
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
@@ -771,7 +772,7 @@ struct DrawerView: View {
     }
 
     private var footer: some View {
-        Text("⌘ 点击多选 · ⌘1–9 复制 · ↑↓ 选择 · Tab 切换分组 · ⌥ 翻看密钥 · Esc 收起")
+        Text(L10n.tr("⌘ 点击多选 · ⌘1–9 复制 · ↑↓ 选择 · Tab 切换分组 · ⌥ 翻看密钥 · Esc 收起"))
             .font(.system(size: 9.5, weight: .medium))
             .foregroundStyle(.tertiary)
             .padding(.vertical, 8)
@@ -783,8 +784,8 @@ struct EmptyDrawer: View {
     var body: some View {
         VStack(spacing: 8) {
             BrandMark().frame(width: 34, height: 34).opacity(0.85)
-            Text("还没有拍立贴").font(.system(size: 13, weight: .semibold))
-            Text("复制文字、截图，或把图片拖进来\n其它设备复制的内容也会出现在这里")
+            Text(L10n.tr("还没有拍立贴")).font(.system(size: 13, weight: .semibold))
+            Text(L10n.tr("复制文字、截图，或把图片拖进来\n其它设备复制的内容也会出现在这里"))
                 .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
     }
@@ -873,12 +874,12 @@ enum MultiItemDragBuilder {
         }
         let labelText: String
         if total > 1 {
-            labelText = "\(total) 项内容"
+            labelText = L10n.fmt("%@ 项内容", String(describing: total))
         } else {
-            let raw = (item.text ?? item.title ?? "内容")
+            let raw = (item.text ?? item.title ?? L10n.tr("内容"))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .replacingOccurrences(of: "\n", with: " ")
-            labelText = raw.count > 12 ? String(raw.prefix(11)) + "…" : (raw.isEmpty ? "1 项内容" : raw)
+            labelText = raw.count > 12 ? String(raw.prefix(11)) + "…" : (raw.isEmpty ? L10n.tr("1 项内容") : raw)
         }
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
@@ -906,7 +907,7 @@ struct BatchActionBar: View {
         let items = model.selectedItems(in: store)
         let isPinnedShelf = model.shelf != .recent
         HStack(spacing: 6) {
-            Text("已选 \(items.count) 项")
+            Text(L10n.fmt("已选 %@ 项", String(describing: items.count)))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.primary)
                 .fixedSize()
@@ -926,13 +927,13 @@ struct BatchActionBar: View {
                 }
             )
             .frame(width: 78, height: 22)
-            .help("按住拖出全部 \(items.count) 项到 T3 / 微信 / 访达（或直接拖任意已选卡片）；轻点可批量复制")
+            .help(L10n.fmt("按住拖出全部 %@ 项到 T3 / 微信 / 访达（或直接拖任意已选卡片）；轻点可批量复制", String(describing: items.count)))
             Button {
                 model.batchCopy(store: store)
             } label: {
                 HStack(spacing: 3.5) {
                     Image(systemName: "doc.on.doc")
-                    Text("复制")
+                    Text(L10n.tr("复制"))
                 }
                 .font(.system(size: 10.5, weight: .semibold))
                 .fixedSize()
@@ -941,13 +942,13 @@ struct BatchActionBar: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help("批量复制已选 \(items.count) 项 (Return)")
+            .help(L10n.fmt("批量复制已选 %@ 项 (Return)", String(describing: items.count)))
             Button {
                 model.batchDelete(store: store)
             } label: {
                 HStack(spacing: 3.5) {
                     Image(systemName: "trash")
-                    Text(isPinnedShelf ? "移出" : "删除")
+                    Text(isPinnedShelf ? L10n.tr("移出") : L10n.tr("删除"))
                 }
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(Color.red)
@@ -957,7 +958,7 @@ struct BatchActionBar: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help(isPinnedShelf ? "从常驻分组移出已选 \(items.count) 项 (⌫)" : "删除已选 \(items.count) 项 (⌫)")
+            .help(isPinnedShelf ? L10n.fmt("从常驻分组移出已选 %@ 项 (⌫)", String(describing: items.count)) : L10n.fmt("删除已选 %@ 项 (⌫)", String(describing: items.count)))
             Button {
                 model.clearMultiSelect()
             } label: {
@@ -968,7 +969,7 @@ struct BatchActionBar: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help("取消多选 (Esc)")
+            .help(L10n.tr("取消多选 (Esc)"))
         }
         .fixedSize()
         .padding(.horizontal, 10)
@@ -1019,7 +1020,7 @@ struct MultiDragHandle: NSViewRepresentable {
             let path = NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
             Paper.accentNS.setFill()
             path.fill()
-            let title = "拖出 \(items.count) 项" as NSString
+            let title = L10n.fmt("拖出 %@ 项", String(describing: items.count)) as NSString
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
                 .foregroundColor: NSColor.white,
@@ -1193,10 +1194,10 @@ struct SyncDot: View {
     }
 
     private var helpText: String {
-        if hasWarning { return "跨设备同步：有设备需要注意（可在设置中查看）" }
-        if case .connected = state, hasLan { return "跨设备同步：局域网高速直连" }
-        if case .connected = state { return "跨设备同步：端到端加密在线" }
-        return "跨设备同步：\(state.label)"
+        if hasWarning { return L10n.tr("跨设备同步：有设备需要注意（可在设置中查看）") }
+        if case .connected = state, hasLan { return L10n.tr("跨设备同步：局域网高速直连") }
+        if case .connected = state { return L10n.tr("跨设备同步：端到端加密在线") }
+        return L10n.fmt("跨设备同步：%@", String(describing: state.label))
     }
 }
 
@@ -1226,17 +1227,17 @@ struct DevicePortsBar: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                pill(key: nil, label: "全部", symbol: "square.stack", color: .secondary, device: nil)
+                pill(key: nil, label: L10n.tr("全部"), symbol: "square.stack", color: .secondary, device: nil)
                 ForEach(sync.otherDevices) { dev in
                     let label = Self.displayLabel(for: dev, aliases: settings.deviceAliases)
                     let did = dev.deviceID ?? ""
                     let warnText: String? = (!did.isEmpty && sync.relayReportedLeft.contains(did))
-                        ? "中继报告已退出"
-                        : ((!did.isEmpty && sync.incompatiblePinSyncPeers.contains(did)) ? "对方版本过旧，常驻条目未同步" : nil)
-                    let routeText = dev.isLanDirect ? "局域网直连" : "端到端加密在线"
+                        ? L10n.tr("中继报告已退出")
+                        : ((!did.isEmpty && sync.incompatiblePinSyncPeers.contains(did)) ? L10n.tr("对方版本过旧，常驻条目未同步") : nil)
+                    let routeText = dev.isLanDirect ? L10n.tr("局域网直连") : L10n.tr("端到端加密在线")
                     pill(key: dev.id, label: label,
                          symbol: dev.sourcePlatform.symbol, color: dev.sourcePlatform.sprocketColor, device: dev)
-                        .help("\(dev.name)（\(warnText ?? routeText)）· 点击筛选，拖卡片到这里定向发送")
+                        .help(L10n.fmt("%@（%@）· 点击筛选，拖卡片到这里定向发送", String(describing: dev.name), String(describing: warnText ?? routeText)))
                 }
                 if sync.otherDevices.isEmpty {
                     Button {
@@ -1249,7 +1250,7 @@ struct DevicePortsBar: View {
                         HStack(spacing: 4) {
                             Image(systemName: sync.isEnabled ? "qrcode" : "lock.shield")
                                 .font(.system(size: 10, weight: .semibold))
-                            Text(sync.isEnabled ? "添加设备" : "开启 E2EE 同步")
+                            Text(sync.isEnabled ? L10n.tr("添加设备") : L10n.tr("开启 E2EE 同步"))
                                 .font(.system(size: 10.5, weight: .medium))
                         }
                         .padding(.horizontal, 8)
@@ -1267,8 +1268,8 @@ struct DevicePortsBar: View {
                     }
                     .buttonStyle(.plain)
                     .help(sync.isEnabled
-                          ? "当前暂无其它在线设备 · 点按打开「跨设备同步」添加手机或电脑"
-                          : "内置局域网与 E2EE 跨网同步 · 点按 30 秒配对手机或其他电脑")
+                          ? L10n.tr("当前暂无其它在线设备 · 点按打开「跨设备同步」添加手机或电脑")
+                          : L10n.tr("内置局域网与 E2EE 跨网同步 · 点按 30 秒配对手机或其他电脑"))
                     .padding(.leading, 2)
                 }
             }
@@ -1428,7 +1429,7 @@ struct PreviewView: View {
             }
             HStack(spacing: 5) {
                 Image(systemName: item.sender.sourcePlatform.symbol)
-                Text(item.isRemote ? item.sender.name : (item.sourceApp ?? "本机"))
+                Text(item.isRemote ? item.sender.name : (item.sourceApp ?? L10n.tr("本机")))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Text("·")
@@ -1437,9 +1438,9 @@ struct PreviewView: View {
                     Text("· \(Int(item.imageSize.width))×\(Int(item.imageSize.height))")
                 }
                 // A secret's length is part of what it hides (A6).
-                if let t = item.text, item.kind != .image, !item.isEffectiveSecret || revealed { Text("· \(t.count) 字") }
+                if let t = item.text, item.kind != .image, !item.isEffectiveSecret || revealed { Text(L10n.fmt("· %@ 字", String(describing: t.count))) }
                 if item.looksLikeMarkdown {
-                    Text(model.isMarkdownStripped(for: item) ? "· 已去 MD" : "· MD")
+                    Text(model.isMarkdownStripped(for: item) ? L10n.tr("· 已去 MD") : L10n.tr("· MD"))
                         .foregroundStyle(Paper.accent)
                 }
                 Spacer(minLength: 4)
@@ -1450,7 +1451,7 @@ struct PreviewView: View {
                         HStack(spacing: 3) {
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
                                 .font(.system(size: 8.5, weight: .bold))
-                            Text("空格高清")
+                            Text(L10n.tr("空格高清"))
                         }
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -1459,7 +1460,7 @@ struct PreviewView: View {
                         .background(Capsule().fill(Color.primary.opacity(0.07)))
                     }
                     .buttonStyle(.plain)
-                    .help("按空格键或点此查看全分辨率高清大图")
+                    .help(L10n.tr("按空格键或点此查看全分辨率高清大图"))
                 }
             }
             .font(.system(size: 10, weight: .medium))
@@ -1519,20 +1520,20 @@ struct ClearRecentConfirmCard: View {
                 Image(systemName: "trash.fill")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(.red)
-                Text("清空「最近」全部 \(count) 项？")
+                Text(L10n.fmt("清空「最近」全部 %@ 项？", String(describing: count)))
                     .font(.system(size: 13.5, weight: .bold))
             }
-            Text("仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。")
+            Text(L10n.tr("仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Text("Esc 取消 · Return 确认")
+                Text(L10n.tr("Esc 取消 · Return 确认"))
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
                 Spacer()
-                Button("取消", action: onCancel)
-                Button("确认清空", role: .destructive, action: onConfirm)
+                Button(L10n.tr("取消"), action: onCancel)
+                Button(L10n.tr("确认清空"), role: .destructive, action: onConfirm)
                     .buttonStyle(.borderedProminent)
                     .tint(.red)
             }

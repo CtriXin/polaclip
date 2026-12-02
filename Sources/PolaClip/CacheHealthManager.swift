@@ -14,11 +14,11 @@ enum CacheRetentionOption: Int, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .oneDay: return "1 天"
-        case .threeDays: return "3 天"
-        case .sevenDays: return "7 天（默认）"
-        case .fourteenDays: return "14 天"
-        case .thirtyDays: return "30 天"
+        case .oneDay: return L10n.tr("1 天")
+        case .threeDays: return L10n.tr("3 天")
+        case .sevenDays: return L10n.tr("7 天（默认）")
+        case .fourteenDays: return L10n.tr("14 天")
+        case .thirtyDays: return L10n.tr("30 天")
         }
     }
 

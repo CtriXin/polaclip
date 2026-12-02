@@ -28,12 +28,12 @@ enum AccentTheme: String, CaseIterable, Identifiable, Hashable {
 
     var displayName: String {
         switch self {
-        case .leicaOrange: return "徕卡橙"
-        case .cobaltBlue: return "光学钴蓝"
-        case .forestFilm: return "胶片森绿"
-        case .amberGold: return "暗房琥珀"
-        case .burgundyRed: return "徕卡酒红"
-        case .graphiteInk: return "极简石墨"
+        case .leicaOrange: return L10n.tr("徕卡橙")
+        case .cobaltBlue: return L10n.tr("光学钴蓝")
+        case .forestFilm: return L10n.tr("胶片森绿")
+        case .amberGold: return L10n.tr("暗房琥珀")
+        case .burgundyRed: return L10n.tr("徕卡酒红")
+        case .graphiteInk: return L10n.tr("极简石墨")
         }
     }
 
@@ -91,13 +91,13 @@ enum ScreenshotAnimationStyle: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .dynamicIsland: return "灵动岛收片"
-        case .ghostLens: return "快门拍照动效"
-        case .off: return "关闭动效"
+        case .dynamicIsland: return L10n.tr("灵动岛收片")
+        case .ghostLens: return L10n.tr("快门拍照动效")
+        case .off: return L10n.tr("关闭动效")
         }
     }
 
-    static let detail = "未锁钉时：「灵动岛收片」会自动识别鼠标所在屏幕——有刘海或灵动岛时沿两侧展开，普通显示器则收紧为顶部精致小长条；「快门拍照动效」按真实暗盒比例覆盖原位。"
+    static var detail: String { L10n.tr("未锁钉时：「灵动岛收片」会自动识别鼠标所在屏幕——有刘海或灵动岛时沿两侧展开，普通显示器则收紧为顶部精致小长条；「快门拍照动效」按真实暗盒比例覆盖原位。") }
 }
 
 /// 图片卡片的相纸画框风格（参考徕卡画廊、暗房胶片、经典拍立得与柔彩相纸）。
@@ -112,19 +112,19 @@ enum PhotoPaperStyle: String, CaseIterable, Identifiable, Hashable {
 
     var title: String {
         switch self {
-        case .leicaWhite: return "徕卡画廊白"
-        case .darkroomFilm: return "暗房胶片黑"
-        case .vintagePolaroid: return "复古拍立得"
-        case .pastelDream: return "柔彩相纸"
+        case .leicaWhite: return L10n.tr("徕卡画廊白")
+        case .darkroomFilm: return L10n.tr("暗房胶片黑")
+        case .vintagePolaroid: return L10n.tr("复古拍立得")
+        case .pastelDream: return L10n.tr("柔彩相纸")
         }
     }
 
     var subtitle: String {
         switch self {
-        case .leicaWhite: return "纯白装裱 · 红标竖线"
-        case .darkroomFilm: return "哑光炭黑 · 胶片微孔"
-        case .vintagePolaroid: return "暖象牙纸 · 经典留白"
-        case .pastelDream: return "轻透淡虹 · 彩边相纸"
+        case .leicaWhite: return L10n.tr("纯白装裱 · 红标竖线")
+        case .darkroomFilm: return L10n.tr("哑光炭黑 · 胶片微孔")
+        case .vintagePolaroid: return L10n.tr("暖象牙纸 · 经典留白")
+        case .pastelDream: return L10n.tr("轻透淡虹 · 彩边相纸")
         }
     }
 }
@@ -833,10 +833,10 @@ enum SecretRevealDuration: Int, CaseIterable, Codable, Identifiable {
 
     var label: String {
         switch self {
-        case .three: return "3 秒"
-        case .five: return "5 秒"
-        case .seven: return "7 秒"
-        case .permanent: return "永久"
+        case .three: return L10n.tr("3 秒")
+        case .five: return L10n.tr("5 秒")
+        case .seven: return L10n.tr("7 秒")
+        case .permanent: return L10n.tr("永久")
         }
     }
 
@@ -871,8 +871,8 @@ enum FeedbackScreenScope: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .mouseScreen: return "当前鼠标所在屏"
-        case .allScreens: return "所有屏幕"
+        case .mouseScreen: return L10n.tr("当前鼠标所在屏")
+        case .allScreens: return L10n.tr("所有屏幕")
         }
     }
 
@@ -903,9 +903,9 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .system: return "跟随系统"
-        case .light: return "浅色"
-        case .dark: return "深色"
+        case .system: return L10n.tr("跟随系统")
+        case .light: return L10n.tr("浅色")
+        case .dark: return L10n.tr("深色")
         }
     }
 

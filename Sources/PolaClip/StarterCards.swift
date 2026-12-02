@@ -10,20 +10,15 @@ import Foundation
 @MainActor
 enum StarterCardSeeder {
 
-    static let sampleMarkdownCardText = """
-    ## Markdown 纯净复制体验
-    点一下这张卡片复制，再去聊天框 **⌘V 粘贴**——
-    PolaClip 会自动去掉 `**粗体**` 和 `## 标题` 等杂乱符号。
-    """
+    static var sampleMarkdownCardText: String {
+        L10n.tr("## Markdown 纯净复制体验\n点一下这张卡片复制，再去聊天框 **⌘V 粘贴**——\nPolaClip 会自动去掉 `**粗体**` 和 `## 标题` 等杂乱符号。")
+    }
 
     static let sampleSecretCardText = "POLACLIP_DEMO_KEY=sk-pola-demo-9f8e7d6c5b4a3210"
 
-    static let sampleStickyChecklistText = """
-    📌 把我拖出暗盒松手 → 秒变桌面置顶便利贴
-    ✨ 在便利贴里点任意一行，逐行复制自动划掉
-    🔥 底部打开「复制即焚」，用完自动火焰消散
-    💡 右键卡片可收入左侧「常用」常驻分组（重启不丢）
-    """
+    static var sampleStickyChecklistText: String {
+        L10n.tr("📌 把我拖出暗盒松手 → 秒变桌面置顶便利贴\n✨ 在便利贴里点任意一行，逐行复制自动划掉\n🔥 底部打开「复制即焚」，用完自动火焰消散\n💡 右键卡片可收入左侧「常用」常驻分组（重启不丢）")
+    }
 
     /// Pure, unit-testable guard ensuring starter cards are injected strictly on a genuine fresh install.
     static func shouldSeedFreshInstall(
@@ -67,17 +62,17 @@ enum StarterCardSeeder {
         // Persist immediately so a second launch or crash can never re-seed.
         settings.starterCardsSeeded = true
 
-        let sender = ClipSender(name: "新手体验", id: nil, platform: "macos")
+        let sender = ClipSender(name: L10n.tr("新手体验"), id: nil, platform: "macos")
         var added = 0
 
         // Insert from lowest priority to highest so the visual guide image sits first on the left of the tray.
-        if store.addText(sampleMarkdownCardText, sender: sender, isRemote: false, sourceApp: "上手引导") != nil {
+        if store.addText(sampleMarkdownCardText, sender: sender, isRemote: false, sourceApp: L10n.tr("上手引导")) != nil {
             added += 1
         }
-        if store.addText(sampleSecretCardText, sender: sender, isRemote: false, sourceApp: "防窥演示") != nil {
+        if store.addText(sampleSecretCardText, sender: sender, isRemote: false, sourceApp: L10n.tr("防窥演示")) != nil {
             added += 1
         }
-        if store.addText(sampleStickyChecklistText, sender: sender, isRemote: false, sourceApp: "便利贴体验") != nil {
+        if store.addText(sampleStickyChecklistText, sender: sender, isRemote: false, sourceApp: L10n.tr("便利贴体验")) != nil {
             added += 1
         }
         if let png = renderInteractiveGuideCardPNG(),
@@ -166,13 +161,13 @@ enum StarterCardSeeder {
             .font: NSFont.systemFont(ofSize: 38, weight: .bold),
             .foregroundColor: ink
         ]
-        ("欢迎来到 PolaClip 暗盒" as NSString).draw(at: CGPoint(x: 126, y: height - 108), withAttributes: titleAttr)
+        (L10n.tr("欢迎来到 PolaClip 暗盒") as NSString).draw(at: CGPoint(x: 126, y: height - 108), withAttributes: titleAttr)
 
         let subAttr: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 21, weight: .medium),
             .foregroundColor: muted
         ]
-        ("这张体验图支持直接标注、OCR 左图右炸分词与拖出置顶" as NSString).draw(at: CGPoint(x: 56, y: height - 156), withAttributes: subAttr)
+        (L10n.tr("这张体验图支持直接标注、OCR 左图右炸分词与拖出置顶") as NSString).draw(at: CGPoint(x: 56, y: height - 156), withAttributes: subAttr)
 
         // Main white floating studio card with 3 clear interactive steps
         let cardRect = CGRect(x: 56, y: 158, width: width - 112, height: 372)
@@ -199,9 +194,9 @@ enum StarterCardSeeder {
         ]
 
         let steps: [(String, String, String)] = [
-            ("1", "悬停点红笔图标 → 暗房轻标注", "试试给这张图画红框、正圆、45° 箭头或棋盘马赛克打码"),
-            ("2", "点「框选文字」 → 左图右炸 OCR", "原图与分词炸词同步展开，按原图换行涂抹选词复制"),
-            ("3", "拖出暗盒松手 → 桌面置顶便利贴", "核对参考图不挡窗，用完点「焚毁」一键火焰消散")
+            ("1", L10n.tr("悬停点红笔图标 → 暗房轻标注"), L10n.tr("试试给这张图画红框、正圆、45° 箭头或棋盘马赛克打码")),
+            ("2", L10n.tr("点「框选文字」 → 左图右炸 OCR"), L10n.tr("原图与分词炸词同步展开，按原图换行涂抹选词复制")),
+            ("3", L10n.tr("拖出暗盒松手 → 桌面置顶便利贴"), L10n.tr("核对参考图不挡窗，用完点「焚毁」一键火焰消散"))
         ]
 
         for (i, step) in steps.enumerated() {
@@ -225,7 +220,7 @@ enum StarterCardSeeder {
             .font: NSFont.monospacedSystemFont(ofSize: 22, weight: .semibold),
             .foregroundColor: ink
         ]
-        ("OCR 试选片段：PolaClip Studio 2026 · hello@polaclip.app" as NSString).draw(
+        (L10n.tr("OCR 试选片段：PolaClip Studio 2026 · hello@polaclip.app") as NSString).draw(
             at: CGPoint(x: 84, y: 79),
             withAttributes: codeAttr
         )

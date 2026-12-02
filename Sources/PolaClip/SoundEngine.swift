@@ -6,11 +6,11 @@ enum ShutterSoundStyle: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .leica: return "徕卡 M10 真实快门"
-        case .hasselblad: return "哈苏 500C 真实快门"
-        case .polaroid: return "拍立得快门出片"
-        case .classic: return "经典系统轻响（Tink）"
-        case .none: return "静音"
+        case .leica: return L10n.tr("徕卡 M10 真实快门")
+        case .hasselblad: return L10n.tr("哈苏 500C 真实快门")
+        case .polaroid: return L10n.tr("拍立得快门出片")
+        case .classic: return L10n.tr("经典系统轻响（Tink）")
+        case .none: return L10n.tr("静音")
         }
     }
 }
@@ -20,12 +20,12 @@ enum CopySoundStyle: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .systemChime: return "清脆录入音（噔-噔）"
-        case .softChime: return "轻柔木琴（噔-噔）"
-        case .paperPen: return "纸笔轻划"
-        case .stamp: return "拍立得盖章轻响"
-        case .classic: return "经典系统轻响（Tink）"
-        case .none: return "静音"
+        case .systemChime: return L10n.tr("清脆录入音（噔-噔）")
+        case .softChime: return L10n.tr("轻柔木琴（噔-噔）")
+        case .paperPen: return L10n.tr("纸笔轻划")
+        case .stamp: return L10n.tr("拍立得盖章轻响")
+        case .classic: return L10n.tr("经典系统轻响（Tink）")
+        case .none: return L10n.tr("静音")
         }
     }
 }

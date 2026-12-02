@@ -28,13 +28,13 @@ enum PinColor: String, CaseIterable, Codable, Identifiable {
 
     var title: String {
         switch self {
-        case .coral: return "珊瑚"
-        case .vermilion: return "朱红"
-        case .amber: return "琥珀"
-        case .cobalt: return "钴蓝"
-        case .emerald: return "翡翠"
-        case .violet: return "紫罗兰"
-        case .slate: return "石板"
+        case .coral: return L10n.tr("珊瑚")
+        case .vermilion: return L10n.tr("朱红")
+        case .amber: return L10n.tr("琥珀")
+        case .cobalt: return L10n.tr("钴蓝")
+        case .emerald: return L10n.tr("翡翠")
+        case .violet: return L10n.tr("紫罗兰")
+        case .slate: return L10n.tr("石板")
         }
     }
 
@@ -424,17 +424,17 @@ final class Pinboard: ObservableObject {
                 // build that can reach the key runs again.
                 log.error("pinboard key unavailable in this build; pinboard is read-only and empty")
                 isLocked = true
-                lockReason = "密钥不可用"; lockKind = .keyUnavailable
+                lockReason = L10n.tr("密钥不可用"); lockKind = .keyUnavailable
             } catch PinboardVault.VaultError.badKey {
                 isLocked = true
-                lockReason = "密钥不匹配"; lockKind = .keyMismatch
+                lockReason = L10n.tr("密钥不匹配"); lockKind = .keyMismatch
             } catch PinboardVault.VaultError.corrupt {
                 isLocked = true
-                lockReason = "常驻库损坏"; lockKind = .corrupt
+                lockReason = L10n.tr("常驻库损坏"); lockKind = .corrupt
             } catch {
                 log.error("pinboard unreadable, starting fresh: \(String(describing: error), privacy: .public)")
                 isLocked = true
-                lockReason = "读取失败"; lockKind = .io
+                lockReason = L10n.tr("读取失败"); lockKind = .io
             }
         }
         groups = snap?.groups ?? []
@@ -654,7 +654,7 @@ final class Pinboard: ObservableObject {
     }
 
     /// The default title of a secret entry: carries no part of the secret.
-    static let secretTitle = "密钥条目"
+    static var secretTitle: String { L10n.tr("密钥条目") }
 
     static func cleanTitle(_ s: String) -> String {
         let one = s.components(separatedBy: .newlines).first ?? ""
@@ -675,7 +675,7 @@ final class Pinboard: ObservableObject {
         }
         let first = trimmed.components(separatedBy: .newlines).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? trimmed
         let line = String(Secrets.mask(first).0.prefix(24))
-        if line.isEmpty { return source ?? "常驻条目" }
+        if line.isEmpty { return source ?? L10n.tr("常驻条目") }
         return cleanTitle(line)
     }
 
@@ -692,7 +692,7 @@ final class Pinboard: ObservableObject {
         if let hit = cache[p.id], hit.0 == p { return hit.1 }
         let kind: ClipKind = isSecret(p) ? .secret : ClipStore.classify(p.text)
         let clip = ClipItem(kind: kind == .secret ? .secret : kind, text: p.text, imageURL: nil,
-                            sender: ClipSender(name: "常驻", id: nil, platform: "macos"),
+                            sender: ClipSender(name: L10n.tr("常驻"), id: nil, platform: "macos"),
                             isRemote: false, sourceApp: p.source,
                             contentHash: ClipStore.hash(Data(p.text.utf8), kind: "pin"), date: p.createdAt,
                             id: p.id, title: p.title, pinGroup: p.groupName,

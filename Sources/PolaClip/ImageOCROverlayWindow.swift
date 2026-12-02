@@ -115,26 +115,26 @@ enum PolaCastQuickAction {
     }
 
     static func buttonTitle(installed: Bool = false, isSpeaking: Bool = false) -> String {
-        isSpeaking ? "⏹ 停止朗读" : "🔊 朗读"
+        isSpeaking ? L10n.tr("⏹ 停止朗读") : L10n.tr("🔊 朗读")
     }
 
     static func compactButtonLabel(installed: Bool = false, isSpeaking: Bool = false) -> (title: String, symbol: String) {
-        isSpeaking ? ("停止朗读", "stop.circle") : ("朗读", "speaker.wave.2")
+        isSpeaking ? (L10n.tr("停止朗读"), "stop.circle") : (L10n.tr("朗读"), "speaker.wave.2")
     }
 
     @MainActor
     static func speak(_ text: String, toast: ((String, String, String?) -> Void)? = nil) {
         if SystemSpeechSpeaker.shared.isSpeaking {
             SystemSpeechSpeaker.shared.stop()
-            toast?("speaker.slash", "已停止朗读", nil)
+            toast?("speaker.slash", L10n.tr("已停止朗读"), nil)
             return
         }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         if SystemSpeechSpeaker.shared.toggleSpeak(value, onFallbackToOffline: {
-            toast?("speaker.wave.2", "离线朗读中", "再次点击可停止")
+            toast?("speaker.wave.2", L10n.tr("离线朗读中"), L10n.tr("再次点击可停止"))
         }) {
-            toast?("speaker.wave.2", "正在朗读", "再次点击可停止")
+            toast?("speaker.wave.2", L10n.tr("正在朗读"), L10n.tr("再次点击可停止"))
         }
     }
 }
@@ -149,9 +149,9 @@ final class ImageOCROverlayWindow: NSObject, NSWindowDelegate {
         let model = ImageOCROverlayModel()
         let host = NSHostingController(rootView: ImageOCROverlayView(model: model, url: url, initialLoupeEnabled: initialLoupeEnabled, toast: toast) { [weak self] in
             self?.close()
-        }.polaTint())
+        }.polaTint().polaLocalizedRoot())
         let panel = self.panel ?? makePanel()
-        panel.title = initialLoupeEnabled ? "7×7 光学像素取色镜 · 框选识字" : "框选文字 · 实时炸词"
+        panel.title = initialLoupeEnabled ? L10n.tr("7×7 光学像素取色镜 · 框选识字") : L10n.tr("框选文字 · 实时炸词")
         panel.contentViewController = host
         panel.setContentSize(NSSize(width: 1040, height: 660))
         panel.center()
@@ -165,10 +165,10 @@ final class ImageOCROverlayWindow: NSObject, NSWindowDelegate {
                 switch result {
                 case .success(let blocks):
                     model.blocks = blocks
-                    model.errorMessage = blocks.isEmpty ? "未在图片中识别到文字" : nil
+                    model.errorMessage = blocks.isEmpty ? L10n.tr("未在图片中识别到文字") : nil
                 case .failure:
                     model.blocks = []
-                    model.errorMessage = "无法识别这张图片中的文字"
+                    model.errorMessage = L10n.tr("无法识别这张图片中的文字")
                 }
             }
         }
@@ -187,7 +187,7 @@ final class ImageOCROverlayWindow: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        panel.title = "框选文字 · 实时炸词"
+        panel.title = L10n.tr("框选文字 · 实时炸词")
         panel.isReleasedWhenClosed = false
         panel.level = .floating
         panel.hidesOnDeactivate = false
@@ -286,15 +286,15 @@ private struct ImageOCROverlayView: View {
             return "光学 7×7 取色镜已开启 · 移动准星取样，点击复制 Hex（按住 ⇧ 复制 RGB）"
         }
         if model.isLoading {
-            return "正在离线识别图上文字，右侧将同步展开分词…"
+            return L10n.tr("正在离线识别图上文字，右侧将同步展开分词…")
         }
         if model.blocks.isEmpty {
-            return model.errorMessage ?? "未在图片中识别到文字"
+            return model.errorMessage ?? L10n.tr("未在图片中识别到文字")
         }
         if selected.isEmpty {
-            return "左侧点选或拖框筛选区域 · 右侧已按原图换行实时炸开"
+            return L10n.tr("左侧点选或拖框筛选区域 · 右侧已按原图换行实时炸开")
         }
-        return "左侧已框选 \(selected.count) 处 · 右侧同步聚焦对应段落"
+        return L10n.fmt("左侧已框选 %@ 处 · 右侧同步聚焦对应段落", String(describing: selected.count))
     }
 
     private func pickLoupeColor(_ reading: OpticalLoupeReading) {
@@ -336,7 +336,7 @@ private struct ImageOCROverlayView: View {
     private func copySelection() {
         let text = selectedText
         guard !text.isEmpty else { return }
-        copyText(text, title: "已复制选区", subtitle: "\(selected.count) 处")
+        copyText(text, title: L10n.tr("已复制选区"), subtitle: L10n.fmt("%@ 处", String(describing: selected.count)))
     }
 
     private func pinToStickyNote() {
@@ -348,9 +348,9 @@ private struct ImageOCROverlayView: View {
             kind: .text,
             text: source,
             imageURL: nil,
-            sender: ClipSender(name: "OCR 框选", id: nil, platform: "macos"),
+            sender: ClipSender(name: L10n.tr("OCR 框选"), id: nil, platform: "macos"),
             isRemote: false,
-            sourceApp: "OCR 框选",
+            sourceApp: L10n.tr("OCR 框选"),
             contentHash: ClipStore.hash(Data(source.utf8), kind: "text")
         )
         _ = FloatingStickyNoteManager.shared.pin(item, initialMode: .explode)
@@ -381,14 +381,14 @@ private struct ImageOCROverlayView: View {
 
                 // Segmented Capsule mode switch matching the right Big-Bang [词 | 字] pill
                 HStack(spacing: 1) {
-                    headerModePill("框选", symbol: "rectangle.dashed", active: !loupeEnabled) {
+                    headerModePill(L10n.tr("框选"), symbol: "rectangle.dashed", active: !loupeEnabled) {
                         withAnimation(.easeInOut(duration: 0.14)) {
                             loupeEnabled = false
                             loupeCursor = nil
                             loupeReading = nil
                         }
                     }
-                    headerModePill("取色", symbol: "eyedropper", active: loupeEnabled) {
+                    headerModePill(L10n.tr("取色"), symbol: "eyedropper", active: loupeEnabled) {
                         withAnimation(.easeInOut(duration: 0.14)) {
                             loupeEnabled = true
                             marquee = nil
@@ -398,13 +398,13 @@ private struct ImageOCROverlayView: View {
                 }
                 .padding(2)
                 .background(Capsule().fill(Color.primary.opacity(0.07)))
-                .help("在「框选识字」与「7×7 光学像素取色镜（⌘I）」之间切换")
+                .help(L10n.tr("在「框选识字」与「7×7 光学像素取色镜（⌘I）」之间切换"))
 
                 if !model.blocks.isEmpty && !loupeEnabled {
                     Button {
                         selected = Set(model.blocks.indices)
                     } label: {
-                        Text("全选图区")
+                        Text(L10n.tr("全选图区"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 9)
@@ -418,7 +418,7 @@ private struct ImageOCROverlayView: View {
                         Button {
                             selected.removeAll()
                         } label: {
-                            Text("重置选区")
+                            Text(L10n.tr("重置选区"))
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 9)
@@ -468,7 +468,7 @@ private struct ImageOCROverlayView: View {
                         .scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if model.errorMessage == nil {
-                    ProgressView("正在加载图片…")
+                    ProgressView(L10n.tr("正在加载图片…"))
                         .tint(.white)
                         .foregroundStyle(.white.opacity(0.8))
                 }
@@ -513,7 +513,7 @@ private struct ImageOCROverlayView: View {
                     VStack {
                         HStack(spacing: 6) {
                             Button { copySelection() } label: {
-                                Label("复制框选 (\(selected.count))", systemImage: "doc.on.doc")
+                                Label(L10n.fmt("复制框选 (%@)", String(describing: selected.count)), systemImage: "doc.on.doc")
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(Color.white)
                                     .padding(.horizontal, 10)
@@ -530,7 +530,7 @@ private struct ImageOCROverlayView: View {
                                     .background(Circle().fill(Color.black.opacity(0.07)))
                             }
                             .buttonStyle(.plain)
-                            .help("取消框选，右侧恢复显示全部识别结果")
+                            .help(L10n.tr("取消框选，右侧恢复显示全部识别结果"))
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 5)
@@ -684,12 +684,12 @@ private struct ImageOCROverlayView: View {
             // Compact Big-Bang toolbar
             HStack(spacing: 6) {
                 HStack(spacing: 1) {
-                    granularityPill("词", active: granularity == .word) {
+                    granularityPill(L10n.tr("词"), active: granularity == .word) {
                         granularity = .word
                         selectedTokenIDs.removeAll()
                         tokenFrames.removeAll()
                     }
-                    granularityPill("字", active: granularity == .character) {
+                    granularityPill(L10n.tr("字"), active: granularity == .character) {
                         granularity = .character
                         selectedTokenIDs.removeAll()
                         tokenFrames.removeAll()
@@ -697,13 +697,13 @@ private struct ImageOCROverlayView: View {
                 }
                 .padding(2)
                 .background(Capsule().fill(Color.primary.opacity(0.07)))
-                .help("「词」：智能中英文分词；「字」：中文逐字、英文整词")
+                .help(L10n.tr("「词」：智能中英文分词；「字」：中文逐字、英文整词"))
 
                 if !tokens.isEmpty {
                     Button {
                         selectedTokenIDs = Set(tokens.map(\.id))
                     } label: {
-                        Text("全选")
+                        Text(L10n.tr("全选"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 7)
@@ -716,7 +716,7 @@ private struct ImageOCROverlayView: View {
                         Button {
                             selectedTokenIDs.removeAll()
                         } label: {
-                            Text("清空")
+                            Text(L10n.tr("清空"))
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 7)
@@ -733,14 +733,14 @@ private struct ImageOCROverlayView: View {
                     guard !copyPayload.isEmpty else { return }
                     copyText(
                         copyPayload,
-                        title: selectedCount > 0 ? "已复制已选词块" : (selected.isEmpty ? "已复制全部识别文字" : "已复制框选文字"),
-                        subtitle: selectedCount > 0 ? "\(selectedCount) 词" : "\(lines.count) 行"
+                        title: selectedCount > 0 ? L10n.tr("已复制已选词块") : (selected.isEmpty ? L10n.tr("已复制全部识别文字") : L10n.tr("已复制框选文字")),
+                        subtitle: selectedCount > 0 ? L10n.fmt("%@ 词", String(describing: selectedCount)) : L10n.fmt("%@ 行", String(describing: lines.count))
                     )
                     copiedBadge = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedBadge = false }
                 } label: {
                     Label(
-                        copiedBadge ? "已复制" : (selectedCount > 0 ? "复制已选 (\(selectedCount))" : (selected.isEmpty ? "复制全文" : "复制选区")),
+                        copiedBadge ? L10n.tr("已复制") : (selectedCount > 0 ? L10n.fmt("复制已选 (%@)", String(describing: selectedCount)) : (selected.isEmpty ? L10n.tr("复制全文") : L10n.tr("复制选区"))),
                         systemImage: copiedBadge ? "checkmark" : "doc.on.doc"
                     )
                     .font(.system(size: 11.5, weight: .semibold))
@@ -780,7 +780,7 @@ private struct ImageOCROverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(copyPayload.isEmpty)
-                .help("贴到桌面作为悬浮便利贴")
+                .help(L10n.tr("贴到桌面作为悬浮便利贴"))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
@@ -792,7 +792,7 @@ private struct ImageOCROverlayView: View {
                 VStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.regular)
-                    Text("正在离线识别并同步分词…")
+                    Text(L10n.tr("正在离线识别并同步分词…"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -802,7 +802,7 @@ private struct ImageOCROverlayView: View {
                     Image(systemName: "sparkles")
                         .font(.system(size: 22))
                         .foregroundStyle(.tertiary)
-                    Text(model.errorMessage ?? "未在图片中识别到文字")
+                    Text(model.errorMessage ?? L10n.tr("未在图片中识别到文字"))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -922,11 +922,11 @@ private struct ImageOCROverlayView: View {
 
                 // Whisper-quiet footer hint
                 HStack(spacing: 8) {
-                    Text(selected.isEmpty ? "共 \(lines.count) 行 · 涂抹或点击选词" : "已框选 \(lines.count) 行 · 涂抹或点击选词")
+                    Text(selected.isEmpty ? L10n.fmt("共 %@ 行 · 涂抹或点击选词", String(describing: lines.count)) : L10n.fmt("已框选 %@ 行 · 涂抹或点击选词", String(describing: lines.count)))
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.tertiary)
                     Spacer()
-                    Text("↵ 对应原图换行 · 悬停行高亮原图位置")
+                    Text(L10n.tr("↵ 对应原图换行 · 悬停行高亮原图位置"))
                         .font(.system(size: 10.5, weight: .regular))
                         .foregroundStyle(.tertiary)
                 }

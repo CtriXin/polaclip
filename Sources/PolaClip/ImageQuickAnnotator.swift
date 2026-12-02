@@ -15,12 +15,12 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .select: return "选择"
-        case .rect: return "红框"
-        case .arrow: return "箭头"
-        case .pen: return "画笔"
-        case .mosaic: return "马赛克"
-        case .text: return "文字"
+        case .select: return L10n.tr("选择")
+        case .rect: return L10n.tr("红框")
+        case .arrow: return L10n.tr("箭头")
+        case .pen: return L10n.tr("画笔")
+        case .mosaic: return L10n.tr("马赛克")
+        case .text: return L10n.tr("文字")
         }
     }
 
@@ -57,10 +57,10 @@ struct AnnotationColor: Equatable, Identifiable {
     var swiftUIColor: Color { Color(red: r, green: g, blue: b) }
     var cgColor: CGColor { NSColor(red: r, green: g, blue: b, alpha: 1.0).cgColor }
 
-    static let vermilion = AnnotationColor(id: "vermilion", name: "朱红", r: 0.90, g: 0.28, b: 0.18)
-    static let amber     = AnnotationColor(id: "amber",     name: "琥珀黄", r: 0.96, g: 0.65, b: 0.14)
-    static let azure     = AnnotationColor(id: "azure",     name: "湖蓝", r: 0.18, g: 0.53, b: 0.87)
-    static let white     = AnnotationColor(id: "white",     name: "纯白", r: 0.99, g: 0.99, b: 0.99)
+    static let vermilion = AnnotationColor(id: "vermilion", name: L10n.tr("朱红"), r: 0.90, g: 0.28, b: 0.18)
+    static let amber     = AnnotationColor(id: "amber",     name: L10n.tr("琥珀黄"), r: 0.96, g: 0.65, b: 0.14)
+    static let azure     = AnnotationColor(id: "azure",     name: L10n.tr("湖蓝"), r: 0.18, g: 0.53, b: 0.87)
+    static let white     = AnnotationColor(id: "white",     name: L10n.tr("纯白"), r: 0.99, g: 0.99, b: 0.99)
 
     static let presets: [AnnotationColor] = [.vermilion, .amber, .azure, .white]
 }
@@ -100,10 +100,10 @@ enum AnnotationShapeKind: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .rectangle: return "长方形"
-        case .square: return "正方形"
-        case .ellipse: return "椭圆"
-        case .circle: return "正圆"
+        case .rectangle: return L10n.tr("长方形")
+        case .square: return L10n.tr("正方形")
+        case .ellipse: return L10n.tr("椭圆")
+        case .circle: return L10n.tr("正圆")
         }
     }
 
@@ -923,7 +923,7 @@ final class ImageQuickAnnotatorWindow {
         guard let data = try? Data(contentsOf: url),
               let src = CGImageSourceCreateWithData(data as CFData, nil),
               let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
-            onToast?("exclamationmark.triangle", "无法打开图片标注", "图片文件可能已过期")
+            onToast?("exclamationmark.triangle", L10n.tr("无法打开图片标注"), L10n.tr("图片文件可能已过期"))
             return
         }
 
@@ -984,6 +984,7 @@ final class ImageQuickAnnotatorWindow {
             onCancel: cancel,
             onDone: finish
         )
+        .polaLocalizedRoot()
         p.contentView = NSHostingView(rootView: root)
         p.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -1225,15 +1226,15 @@ struct QuickAnnotatorView: View {
         let helpCopy: String
         switch t {
         case .select:
-            helpCopy = "选择指针（快捷键 V · 点选标注拖拽移动、拖角点缩放、双击文字重编辑、⌫ 删除）"
+            helpCopy = L10n.tr("选择指针（快捷键 V · 点选标注拖拽移动、拖角点缩放、双击文字重编辑、⌫ 删除）")
         case .rect:
-            helpCopy = "框选（快捷键 1 / O · 长按或右键切换「长方形 / 正方形 / 椭圆 / 正圆」，按住 Shift 可临时锁 1:1）"
+            helpCopy = L10n.tr("框选（快捷键 1 / O · 长按或右键切换「长方形 / 正方形 / 椭圆 / 正圆」，按住 Shift 可临时锁 1:1）")
         case .pen:
-            helpCopy = "画笔（快捷键 3 · 长按或右键弹出「自由画笔 / 直线」子菜单，或按住 Shift 键）"
+            helpCopy = L10n.tr("画笔（快捷键 3 · 长按或右键弹出「自由画笔 / 直线」子菜单，或按住 Shift 键）")
         case .arrow:
-            helpCopy = "箭头（快捷键 2 · 长按或右键弹出「自由箭头 / 45° 对齐」子菜单，或按住 Shift 键）"
+            helpCopy = L10n.tr("箭头（快捷键 2 · 长按或右键弹出「自由箭头 / 45° 对齐」子菜单，或按住 Shift 键）")
         default:
-            helpCopy = "\(t.title)（快捷键 \(t.shortcutHint)）"
+            helpCopy = L10n.fmt("%@（快捷键 %@）", String(describing: t.title), String(describing: t.shortcutHint))
         }
         let iconFace = ZStack {
             toolGlyph(for: t)
@@ -1289,26 +1290,26 @@ struct QuickAnnotatorView: View {
                                 model.tool = .pen
                                 model.straightLineLocked = false
                             } label: {
-                                Label("自由画笔", systemImage: "scribble.variable")
+                                Label(L10n.tr("自由画笔"), systemImage: "scribble.variable")
                             }
                             Button {
                                 model.tool = .pen
                                 model.straightLineLocked = true
                             } label: {
-                                Label("直线 / 连线（Shift）", systemImage: "line.diagonal")
+                                Label(L10n.tr("直线 / 连线（Shift）"), systemImage: "line.diagonal")
                             }
                         } else if t == .arrow {
                             Button {
                                 model.tool = .arrow
                                 model.straightLineLocked = false
                             } label: {
-                                Label("自由箭头", systemImage: "arrow.up.right")
+                                Label(L10n.tr("自由箭头"), systemImage: "arrow.up.right")
                             }
                             Button {
                                 model.tool = .arrow
                                 model.straightLineLocked = true
                             } label: {
-                                Label("45° 对齐箭头（Shift）", systemImage: "arrow.right")
+                                Label(L10n.tr("45° 对齐箭头（Shift）"), systemImage: "arrow.right")
                             }
                         }
                     }
@@ -1338,16 +1339,16 @@ struct QuickAnnotatorView: View {
     private func toolSubmenuFlyout(for t: AnnotationTool) -> some View {
         if t == .rect {
             VStack(alignment: .leading, spacing: 3) {
-                flyoutRow(icon: "rectangle", title: "长方形", shortcut: "1", selected: model.tool == .rect && model.shapeKind == .rectangle) {
+                flyoutRow(icon: "rectangle", title: L10n.tr("长方形"), shortcut: "1", selected: model.tool == .rect && model.shapeKind == .rectangle) {
                     model.tool = .rect; model.shapeKind = .rectangle; flyoutTool = nil
                 }
-                flyoutRow(icon: "square", title: "正方形（1:1）", shortcut: "Shift", selected: model.tool == .rect && model.shapeKind == .square) {
+                flyoutRow(icon: "square", title: L10n.tr("正方形（1:1）"), shortcut: "Shift", selected: model.tool == .rect && model.shapeKind == .square) {
                     model.tool = .rect; model.shapeKind = .square; flyoutTool = nil
                 }
-                flyoutRow(icon: "oval", title: "椭圆", shortcut: "1", selected: model.tool == .rect && model.shapeKind == .ellipse) {
+                flyoutRow(icon: "oval", title: L10n.tr("椭圆"), shortcut: "1", selected: model.tool == .rect && model.shapeKind == .ellipse) {
                     model.tool = .rect; model.shapeKind = .ellipse; flyoutTool = nil
                 }
-                flyoutRow(icon: "circle", title: "正圆（1:1）", shortcut: "O", selected: model.tool == .rect && model.shapeKind == .circle) {
+                flyoutRow(icon: "circle", title: L10n.tr("正圆（1:1）"), shortcut: "O", selected: model.tool == .rect && model.shapeKind == .circle) {
                     model.tool = .rect; model.shapeKind = .circle; flyoutTool = nil
                 }
             }
@@ -1356,10 +1357,10 @@ struct QuickAnnotatorView: View {
             .background(Color(red: 0.14, green: 0.14, blue: 0.155))
         } else {
             let isPen = (t == .pen)
-            let primaryTitle = isPen ? "自由画笔" : "自由箭头"
+            let primaryTitle = isPen ? L10n.tr("自由画笔") : L10n.tr("自由箭头")
             let primaryIcon = isPen ? "scribble.variable" : "arrow.up.right"
             let primaryHint = isPen ? "3" : "2"
-            let altTitle = isPen ? "直线 / 连线" : "45° 对齐箭头"
+            let altTitle = isPen ? L10n.tr("直线 / 连线") : L10n.tr("45° 对齐箭头")
             let altIcon = isPen ? "line.diagonal" : "arrow.right"
             let altActive = model.tool == t && model.straightLineLocked
             let primaryActive = model.tool == t && !model.straightLineLocked
@@ -1412,21 +1413,21 @@ struct QuickAnnotatorView: View {
         switch model.tool {
         case .select:
             return model.selectedItem == nil
-                ? "点选移动 · 拖角点缩放 · ⌫ 删除"
-                : "拖拽移动 · 拖右下角缩放 · ⌫ 删除"
+                ? L10n.tr("点选移动 · 拖角点缩放 · ⌫ 删除")
+                : L10n.tr("拖拽移动 · 拖右下角缩放 · ⌫ 删除")
         case .rect:
-            if model.isShiftPressed { return "已按住 Shift · 1:1 比例" }
-            return "\(model.shapeKind.title) · 再点或长按切换圆/方 · Shift 锁 1:1"
+            if model.isShiftPressed { return L10n.tr("已按住 Shift · 1:1 比例") }
+            return L10n.fmt("%@ · 再点或长按切换圆/方 · Shift 锁 1:1", String(describing: model.shapeKind.title))
         case .arrow:
-            if model.isShiftPressed { return "已按住 Shift · 45° 对齐" }
-            return model.straightLineLocked ? "45° 对齐箭头 · 再点图标切自由" : "再点或长按切对齐 · Shift 吸附 45°"
+            if model.isShiftPressed { return L10n.tr("已按住 Shift · 45° 对齐") }
+            return model.straightLineLocked ? L10n.tr("45° 对齐箭头 · 再点图标切自由") : L10n.tr("再点或长按切对齐 · Shift 吸附 45°")
         case .pen:
-            if model.isShiftPressed { return "已按住 Shift · 直线连线" }
-            return model.straightLineLocked ? "直线模式 · 再点图标切自由画笔" : "再点或长按切直线 · Shift 画直线"
+            if model.isShiftPressed { return L10n.tr("已按住 Shift · 直线连线") }
+            return model.straightLineLocked ? L10n.tr("直线模式 · 再点图标切自由画笔") : L10n.tr("再点或长按切直线 · Shift 画直线")
         case .mosaic:
-            return "拖选打码"
+            return L10n.tr("拖选打码")
         case .text:
-            return "点击画面输入 · 双击文字重编辑"
+            return L10n.tr("点击画面输入 · 双击文字重编辑")
         }
     }
 
@@ -1490,7 +1491,7 @@ struct QuickAnnotatorView: View {
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
-                .help(model.isTextStyleContext ? "展开/收起文字颜色、字号与底色设置" : "展开/收起颜色与线宽设置")
+                .help(model.isTextStyleContext ? L10n.tr("展开/收起文字颜色、字号与底色设置") : L10n.tr("展开/收起颜色与线宽设置"))
             }
 
             // Subtle, unobtrusive darkroom memo tip (vertically centered; empty area remains draggable)
@@ -1515,7 +1516,7 @@ struct QuickAnnotatorView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!model.canUndo)
-                .help("撤销（⌘Z）")
+                .help(L10n.tr("撤销（⌘Z）"))
 
                 if model.canUndo {
                     Button { model.clearAll() } label: {
@@ -1527,7 +1528,7 @@ struct QuickAnnotatorView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("清空全部标注")
+                    .help(L10n.tr("清空全部标注"))
                 }
 
                 Button(action: onCancel) {
@@ -1539,13 +1540,13 @@ struct QuickAnnotatorView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("取消（Esc）")
+                .help(L10n.tr("取消（Esc）"))
 
                 Button(action: onDone) {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark")
                             .font(.system(size: 10.5, weight: .bold))
-                        Text("完成")
+                        Text(L10n.tr("完成"))
                             .font(.system(size: 12, weight: .bold))
                             .lineLimit(1)
                     }
@@ -1557,7 +1558,7 @@ struct QuickAnnotatorView: View {
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
-                .help("原分辨率导出并复制到剪贴板、保留原图同步到暗盒（Enter）")
+                .help(L10n.tr("原分辨率导出并复制到剪贴板、保留原图同步到暗盒（Enter）"))
             }
             .fixedSize()
         }
@@ -1606,7 +1607,7 @@ struct QuickAnnotatorView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("减小字号")
+                    .help(L10n.tr("减小字号"))
 
                     Text("\(model.activeTextDisplayPointSize)")
                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
@@ -1622,7 +1623,7 @@ struct QuickAnnotatorView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("增大字号")
+                    .help(L10n.tr("增大字号"))
                 }
 
                 Rectangle()
@@ -1636,7 +1637,7 @@ struct QuickAnnotatorView: View {
                     HStack(spacing: 4) {
                         Image(systemName: hasBg ? "rectangle.fill" : "rectangle.dashed")
                             .font(.system(size: 10, weight: .semibold))
-                        Text(hasBg ? "胶囊底" : "仅文字")
+                        Text(hasBg ? L10n.tr("胶囊底") : L10n.tr("仅文字"))
                             .font(.system(size: 11, weight: .semibold))
                             .lineLimit(1)
                     }
@@ -1654,13 +1655,13 @@ struct QuickAnnotatorView: View {
                     .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help(hasBg ? "当前带深色底块，点击切换为「仅文字无底」" : "当前为仅文字无底，点击切换为「深色胶囊底」")
+                .help(hasBg ? L10n.tr("当前带深色底块，点击切换为「仅文字无底」") : L10n.tr("当前为仅文字无底，点击切换为「深色胶囊底」"))
             } else {
                 // Labeled stroke weights (细 / 中 / 粗)
                 HStack(spacing: 4) {
                     ForEach(AnnotationStrokeWidth.allCases) { w in
                         let selected = model.strokeWidth == w
-                        let label = w == .thin ? "细" : (w == .medium ? "中" : "粗")
+                        let label = w == .thin ? L10n.tr("细") : (w == .medium ? L10n.tr("中") : L10n.tr("粗"))
                         Button { model.applyStrokeWidth(w) } label: {
                             HStack(spacing: 4) {
                                 Circle()
@@ -1698,7 +1699,7 @@ struct QuickAnnotatorView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("收起样式条（在画布上开始绘制时也会自动收起）")
+            .help(L10n.tr("收起样式条（在画布上开始绘制时也会自动收起）"))
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 7)
@@ -1771,7 +1772,7 @@ struct QuickAnnotatorView: View {
                 let px = min(max(origin.x * canvasSize.width, 8), max(8, canvasSize.width - 186))
                 let py = min(max(origin.y * canvasSize.height, 8), max(8, canvasSize.height - 34))
                 let fontSize = ImageAnnotationRenderer.textFontSize(width: model.strokeWidth, fontScale: model.textFontScale, scale: previewScale)
-                TextField("输入标注文字，回车确认", text: $model.pendingTextDraft)
+                TextField(L10n.tr("输入标注文字，回车确认"), text: $model.pendingTextDraft)
                     .textFieldStyle(.plain)
                     .font(.system(size: min(max(fontSize, 13), 26), weight: .bold))
                     .foregroundStyle(model.color.swiftUIColor)

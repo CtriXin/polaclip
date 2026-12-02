@@ -71,7 +71,28 @@ enum L10n {
     /// The Chinese key is a printf-style template; the English table supplies the matching template.
     static func fmt(_ chineseTemplate: String, _ args: CVarArg...) -> String {
         let template = tr(chineseTemplate)
-        return String(format: template, locale: Locale(identifier: "en_US_POSIX"), arguments: args)
+        var out = ""
+        var argIndex = 0
+        var i = template.startIndex
+        while i < template.endIndex {
+            if template[i] == "%", template.index(after: i) < template.endIndex {
+                let n = template.index(after: i)
+                if template[n] == "@" {
+                    if argIndex < args.count { out += String(describing: args[argIndex]) }
+                    argIndex += 1
+                    i = template.index(after: n)
+                    continue
+                }
+                if template[n] == "%" {
+                    out.append("%")
+                    i = template.index(after: n)
+                    continue
+                }
+            }
+            out.append(template[i])
+            i = template.index(after: i)
+        }
+        return out
     }
 
     /// Display translation for canonical built-in pinboard group keys. The canonical

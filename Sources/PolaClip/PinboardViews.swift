@@ -15,14 +15,14 @@ struct ShelfTabs: View {
             row
             ScrollView(.horizontal, showsIndicators: false) { row }
         }
-        .help("Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组 · 把卡片拖到分组上即可收入常驻 · 右键卡片可收入或管理")
+        .help(L10n.tr("Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组 · 把卡片拖到分组上即可收入常驻 · 右键卡片可收入或管理"))
     }
 
     private var row: some View {
         HStack(spacing: 4) {
-            tab(.recent, label: "最近", symbol: "clock", color: Paper.accent, count: nil)
+            tab(.recent, label: L10n.tr("最近"), symbol: "clock", color: Paper.accent, count: nil)
             ForEach(pinboard.groups) { g in
-                tab(.group(g.name), label: g.name, symbol: g.isSecretGroup ? "key.fill" : (g.isBuiltIn ? "star.fill" : "tag.fill"),
+                tab(.group(g.name), label: L10n.pinGroup(g.name), symbol: g.isSecretGroup ? "key.fill" : (g.isBuiltIn ? "star.fill" : "tag.fill"),
                     color: g.color, count: pinboard.count(in: g.name))
             }
             Button { model.beginNewGroup() } label: {
@@ -34,7 +34,7 @@ struct ShelfTabs: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .help("新建常驻分组（名称 + 颜色）")
+            .help(L10n.tr("新建常驻分组（名称 + 颜色）"))
         }
         .padding(.vertical, 2)
         .fixedSize()
@@ -86,7 +86,7 @@ extension DrawerModel {
     func pinProviders(_ providers: [NSItemProvider], group: String) -> Bool {
         let texts = providers.filter { $0.canLoadObject(ofClass: NSString.self) && !$0.hasItemConformingToTypeIdentifier("public.file-url") }
         guard !texts.isEmpty else {
-            onToast?("doc", "常驻分组只收文字、链接与密钥", nil)
+            onToast?("doc", L10n.tr("常驻分组只收文字、链接与密钥"), nil)
             return false
         }
         for p in texts {
@@ -127,27 +127,27 @@ struct PinPromptView: View {
                 switch p.mode {
                 case .newGroup:
                     HStack(spacing: 8) {
-                        TextField("分组名（≤\(Pinboard.maxNameLength) 字）", text: bind(\.newGroupName, ""))
+                        TextField(L10n.fmt("分组名（≤%@ 字）", String(describing: Pinboard.maxNameLength)), text: bind(\.newGroupName, ""))
                             .textFieldStyle(.roundedBorder).focused($focus, equals: .name).frame(width: 170)
                         ColorChips(selection: bind(\.color, .amber))
                     }
                     if p.clip != nil {
-                        TextField("卡片标签", text: bind(\.title, "")).textFieldStyle(.roundedBorder).focused($focus, equals: .title)
+                        TextField(L10n.tr("卡片标签"), text: bind(\.title, "")).textFieldStyle(.roundedBorder).focused($focus, equals: .title)
                     }
                 case .manual:
                     HStack(spacing: 8) {
-                        TextField("标签（可留空自动生成）", text: bind(\.title, "")).textFieldStyle(.roundedBorder)
+                        TextField(L10n.tr("标签（可留空自动生成）"), text: bind(\.title, "")).textFieldStyle(.roundedBorder)
                             .focused($focus, equals: .title).frame(width: 190)
                         GroupChips(pinboard: pinboard, selection: bind(\.groupName, Pinboard.commonGroupName))
                     }
                     if p.groupName == Pinboard.secretGroupName {
-                        SecureField("密码 / Token（加密保存，复制带 Concealed 标记）", text: bind(\.text, ""))
+                        SecureField(L10n.tr("密码 / Token（加密保存，复制带 Concealed 标记）"), text: bind(\.text, ""))
                             .textFieldStyle(.roundedBorder).focused($focus, equals: .text)
                     } else {
-                        TextField("内容", text: bind(\.text, "")).textFieldStyle(.roundedBorder).focused($focus, equals: .text)
+                        TextField(L10n.tr("内容"), text: bind(\.text, "")).textFieldStyle(.roundedBorder).focused($focus, equals: .text)
                     }
                 case .pin, .rename:
-                    TextField("一眼能认出的标签", text: bind(\.title, ""))
+                    TextField(L10n.tr("一眼能认出的标签"), text: bind(\.title, ""))
                         .textFieldStyle(.roundedBorder).focused($focus, equals: .title)
                     if let clip = p.clip {
                         Text(preview(clip, group: p.groupName))
@@ -155,14 +155,14 @@ struct PinPromptView: View {
                     }
                 }
                 if isSecretPrompt(p) {
-                    Label("备注名会明文显示，请勿使用密钥本体", systemImage: "exclamationmark.triangle.fill")
+                    Label(L10n.tr("备注名会明文显示，请勿使用密钥本体"), systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.orange)
                 }
                 HStack {
-                    Text(p.alreadyPinned ? "已安全收入 · Return 保存备注 · Esc 保持默认" : "Return 确认 · Esc 取消")
+                    Text(p.alreadyPinned ? L10n.tr("已安全收入 · Return 保存备注 · Esc 保持默认") : L10n.tr("Return 确认 · Esc 取消"))
                         .font(.system(size: 10)).foregroundStyle(.secondary)
                     Spacer()
-                    Button(p.alreadyPinned ? "保持默认" : "取消") { model.pinPrompt = nil }
+                    Button(p.alreadyPinned ? L10n.tr("保持默认") : L10n.tr("取消")) { model.pinPrompt = nil }
                     Button(confirm(p)) { model.commitPrompt() }
                         .buttonStyle(.borderedProminent).tint(Paper.vermilion)
                 }
@@ -200,19 +200,19 @@ struct PinPromptView: View {
 
     private func heading(_ p: PinPrompt) -> String {
         switch p.mode {
-        case .pin: return "收入常驻分组 › \(p.groupName)"
-        case .newGroup: return p.clip == nil ? "新建常驻分组" : "新建分组并收入"
-        case .rename: return p.alreadyPinned ? "已收入「\(p.groupName)」· 可修改备注名" : "重命名标签"
-        case .manual: return "添加常驻条目"
+        case .pin: return L10n.fmt("收入常驻分组 › %@", String(describing: p.groupName))
+        case .newGroup: return p.clip == nil ? L10n.tr("新建常驻分组") : L10n.tr("新建分组并收入")
+        case .rename: return p.alreadyPinned ? L10n.fmt("已收入「%@」· 可修改备注名", String(describing: p.groupName)) : L10n.tr("重命名标签")
+        case .manual: return L10n.tr("添加常驻条目")
         }
     }
 
     private func confirm(_ p: PinPrompt) -> String {
         switch p.mode {
-        case .pin: return "收入"
-        case .newGroup: return "新建"
-        case .rename: return p.alreadyPinned ? "保存备注" : "保存"
-        case .manual: return "添加"
+        case .pin: return L10n.tr("收入")
+        case .newGroup: return L10n.tr("新建")
+        case .rename: return p.alreadyPinned ? L10n.tr("保存备注") : L10n.tr("保存")
+        case .manual: return L10n.tr("添加")
         }
     }
 
@@ -422,22 +422,22 @@ struct SecretInspectorOverlay: View {
                 Image(systemName: item.isEffectiveSecret ? "key.fill" : "doc.text.magnifyingglass")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Paper.vermilion)
-                Text(item.title ?? (item.isEffectiveSecret ? "临时明文检视" : "逐行查看"))
+                Text(item.title ?? (item.isEffectiveSecret ? L10n.tr("临时明文检视") : L10n.tr("逐行查看")))
                     .font(.system(size: 12.5, weight: .bold))
                     .lineLimit(1)
-                Text("复制不入「最近」")
+                Text(L10n.tr("复制不入「最近」"))
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(Paper.vermilion)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(Capsule().fill(Paper.vermilion.opacity(0.12)))
                 Spacer(minLength: 4)
                 if let otp = Secrets.extractOTP(item.text ?? "") {
-                    Button("复制验证码") { copyField(otp, lineID: -2) }
+                    Button(L10n.tr("复制验证码")) { copyField(otp, lineID: -2) }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
                         .tint(Paper.vermilion)
                 } else if let value = Secrets.extractSecretValue(item.text ?? "") {
-                    Button("仅复制密文") { copyField(value, lineID: -2) }
+                    Button(L10n.tr("仅复制密文")) { copyField(value, lineID: -2) }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
                         .tint(Paper.vermilion)
@@ -447,13 +447,13 @@ struct SecretInspectorOverlay: View {
                         model.markNotSecret(item)
                         model.closeSecretInspector()
                     } label: {
-                        Label("这不是密钥", systemImage: "eye")
+                        Label(L10n.tr("这不是密钥"), systemImage: "eye")
                             .font(.system(size: 11, weight: .semibold))
                     }
                     .controlSize(.small)
-                    .help("解除密文保护，转为普通文本卡片显示原文")
+                    .help(L10n.tr("解除密文保护，转为普通文本卡片显示原文"))
                 }
-                Button(copiedAll ? "已复制全部 ✓" : "复制全部") {
+                Button(copiedAll ? L10n.tr("已复制全部 ✓") : L10n.tr("复制全部")) {
                     copyField(item.text ?? "", lineID: -1)
                 }
                 .controlSize(.small)
@@ -466,7 +466,7 @@ struct SecretInspectorOverlay: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help("关闭并恢复密文封存 (Esc)")
+                .help(L10n.tr("关闭并恢复密文封存 (Esc)"))
             }
 
             Divider().opacity(0.6)
@@ -498,7 +498,7 @@ struct SecretInspectorOverlay: View {
                             Button {
                                 copyField(line.copyValue, lineID: line.id)
                             } label: {
-                                Text(copiedLineID == line.id ? "已复制 ✓" : (line.label != nil ? "复制值" : "复制"))
+                                Text(copiedLineID == line.id ? L10n.tr("已复制 ✓") : (line.label != nil ? L10n.tr("复制值") : L10n.tr("复制")))
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(copiedLineID == line.id ? Color.white : Paper.vermilion)
                                     .padding(.horizontal, 8).padding(.vertical, 3)
@@ -508,7 +508,7 @@ struct SecretInspectorOverlay: View {
                                     .fixedSize()
                             }
                             .buttonStyle(.plain)
-                            .help("单行隐身复制（不入「最近」，60 秒后自动清除剪贴板）")
+                            .help(L10n.tr("单行隐身复制（不入「最近」，60 秒后自动清除剪贴板）"))
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
@@ -522,11 +522,11 @@ struct SecretInspectorOverlay: View {
             .frame(maxHeight: 132)
 
             HStack {
-                Text("可鼠标划选任意局部字符 ⌘C · 关闭或 30 秒后自动恢复封存")
+                Text(L10n.tr("可鼠标划选任意局部字符 ⌘C · 关闭或 30 秒后自动恢复封存"))
                     .font(.system(size: 9.5))
                     .foregroundStyle(.tertiary)
                 Spacer()
-                Text("Esc 关闭")
+                Text(L10n.tr("Esc 关闭"))
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundStyle(.tertiary)
             }
@@ -605,9 +605,9 @@ struct AddPinnedCard: View {
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: "plus").font(.system(size: 18, weight: .semibold))
-            Text("添加常驻条目").font(.system(size: 11, weight: .semibold))
+            Text(L10n.tr("添加常驻条目")).font(.system(size: 11, weight: .semibold))
             if height > 110 {
-                Text("标题 + 文字 / 密码").font(.system(size: 9.5)).foregroundStyle(.tertiary)
+                Text(L10n.tr("标题 + 文字 / 密码")).font(.system(size: 9.5)).foregroundStyle(.tertiary)
             }
         }
         .foregroundStyle(hovering ? Paper.vermilion : .secondary)
@@ -618,7 +618,7 @@ struct AddPinnedCard: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(perform: action)
-        .help("手动添加一条常驻内容（标题 + 文本或密码）")
+        .help(L10n.tr("手动添加一条常驻内容（标题 + 文本或密码）"))
         .animation(.easeOut(duration: 0.15), value: hovering)
     }
 }
@@ -633,20 +633,20 @@ struct CardPinMenu: View {
         let pinboard = model.pinboard
         if model.multiSelectedIDs.count > 1 && model.multiSelectedIDs.contains(item.id) {
             let isPinnedShelf = model.shelf != .recent
-            Button("批量复制已选 \(model.multiSelectedIDs.count) 项") { model.batchCopy(store: ClipStore.shared) }
-            Button(isPinnedShelf ? "批量移出常驻 \(model.multiSelectedIDs.count) 项" : "批量删除已选 \(model.multiSelectedIDs.count) 项", role: .destructive) {
+            Button(L10n.fmt("批量复制已选 %@ 项", String(describing: model.multiSelectedIDs.count))) { model.batchCopy(store: ClipStore.shared) }
+            Button(isPinnedShelf ? L10n.fmt("批量移出常驻 %@ 项", String(describing: model.multiSelectedIDs.count)) : L10n.fmt("批量删除已选 %@ 项", String(describing: model.multiSelectedIDs.count)), role: .destructive) {
                 model.batchDelete(store: ClipStore.shared)
             }
-            Button("取消多选") { model.clearMultiSelect() }
+            Button(L10n.tr("取消多选")) { model.clearMultiSelect() }
             Divider()
         }
         if item.kind == .image {
-            Button("高清大图预览（空格）") { model.openHDPreview(item) }
-            Button("快速标注（红框 / 箭头 / 马赛克）") { model.annotateImage(item) }
-            Button("识别文字并复制（OCR）") { model.recognizeText(item) }
-            Button("框选文字") { model.recognizeBlocks(item) }
-            Button("7×7 光学像素取色镜") { model.openColorLoupe(item) }
-            Button("识别为 Markdown（离线排版）") { model.recognizeMarkdown(item) }
+            Button(L10n.tr("高清大图预览（空格）")) { model.openHDPreview(item) }
+            Button(L10n.tr("快速标注（红框 / 箭头 / 马赛克）")) { model.annotateImage(item) }
+            Button(L10n.tr("识别文字并复制（OCR）")) { model.recognizeText(item) }
+            Button(L10n.tr("框选文字")) { model.recognizeBlocks(item) }
+            Button(L10n.tr("7×7 光学像素取色镜")) { model.openColorLoupe(item) }
+            Button(L10n.tr("识别为 Markdown（离线排版）")) { model.recognizeMarkdown(item) }
             Divider()
         }
         if TempSessionManager.shared.isActive && !item.isPinned && !item.isEffectiveSecret {
@@ -656,33 +656,33 @@ struct CardPinMenu: View {
                         TempSessionManager.shared.sendImage(data, mime: "image/png", manual: true)
                     }
                 } label: {
-                    Label("发送到临时房间", systemImage: "person.2.wave.2")
+                    Label(L10n.tr("发送到临时房间"), systemImage: "person.2.wave.2")
                 }
             } else if let text = item.text, !text.isEmpty {
                 Button {
                     TempSessionManager.shared.sendText(text, manual: true)
                 } label: {
-                    Label("发送到临时房间", systemImage: "person.2.wave.2")
+                    Label(L10n.tr("发送到临时房间"), systemImage: "person.2.wave.2")
                 }
             }
             Divider()
         }
-        Button("贴到桌面置顶（便利贴）") { model.pinToDesktop(item) }
+        Button(L10n.tr("贴到桌面置顶（便利贴）")) { model.pinToDesktop(item) }
         if item.kind != .image, let txt = item.text, !txt.isEmpty,
            (item.isEffectiveSecret || txt.contains("\n")) {
-            Button("逐行查看与复制…") { model.inspectSecret(item) }
+            Button(L10n.tr("逐行查看与复制…")) { model.inspectSecret(item) }
         }
         Divider()
         if item.canMarkNotSecret {
-            Button("这不是密码（显示原文）") { model.markNotSecret(item) }
+            Button(L10n.tr("这不是密码（显示原文）")) { model.markNotSecret(item) }
             Divider()
         } else if item.canMarkAsSecret {
-            Button("标记为密文（隐藏原文）") { model.markAsSecret(item) }
+            Button(L10n.tr("标记为密文（隐藏原文）")) { model.markAsSecret(item) }
             Divider()
         }
         if item.isPinned {
-            Button("重命名标签…") { model.beginRename(item) }
-            Menu("移动到其他分组") {
+            Button(L10n.tr("重命名标签…")) { model.beginRename(item) }
+            Menu(L10n.tr("移动到其他分组")) {
                 ForEach(pinboard.groups.filter { $0.name != item.pinGroup }) { g in
                     Button(g.name) { model.move(item, to: g.name) }
                 }
@@ -690,31 +690,31 @@ struct CardPinMenu: View {
             if item.kind == .text {
                 TextCopyMenuItems(item: item, model: model)
             } else {
-                Button("复制原文") { model.copy(item) }
+                Button(L10n.tr("复制原文")) { model.copy(item) }
             }
             Divider()
-            Button("移出常驻", role: .destructive) { model.unpin(item) }
+            Button(L10n.tr("移出常驻"), role: .destructive) { model.unpin(item) }
         } else if DrawerModel.canPin(item) {
-            Menu("收入常驻分组") {
+            Menu(L10n.tr("收入常驻分组")) {
                 ForEach(pinboard.groups) { g in
                     Button(g.name) { model.beginPin(item, group: g.name) }
                 }
                 Divider()
-                Button("新建分组…") { model.beginNewGroup(pending: item) }
+                Button(L10n.tr("新建分组…")) { model.beginNewGroup(pending: item) }
             }
             if item.kind == .text {
                 TextCopyMenuItems(item: item, model: model)
             } else {
-                Button("复制") { model.copy(item) }
+                Button(L10n.tr("复制")) { model.copy(item) }
             }
         } else if item.kind == .text {
             TextCopyMenuItems(item: item, model: model)
         } else {
-            Button("复制") { model.copy(item) }
+            Button(L10n.tr("复制")) { model.copy(item) }
         }
         if !item.isPinned {
             Divider()
-            Button("删除", role: .destructive) { model.deleteItems([item], store: ClipStore.shared) }
+            Button(L10n.tr("删除"), role: .destructive) { model.deleteItems([item], store: ClipStore.shared) }
         }
     }
 }
@@ -727,11 +727,11 @@ struct TextCopyMenuItems: View {
 
     var body: some View {
         if item.hasRichText {
-            Button("复制原文（含原格式）") { model.copy(item, mode: .rich) }
+            Button(L10n.tr("复制原文（含原格式）")) { model.copy(item, mode: .rich) }
         }
-        Button("仅复制纯文字") { model.copy(item, mode: .plain) }
+        Button(L10n.tr("仅复制纯文字")) { model.copy(item, mode: .plain) }
         if item.looksLikeMarkdown {
-            Button("去 Markdown 标记复制（纯文本）") { model.copy(item, mode: .stripMarkdown) }
+            Button(L10n.tr("去 Markdown 标记复制（纯文本）")) { model.copy(item, mode: .stripMarkdown) }
         }
     }
 }
@@ -766,7 +766,7 @@ struct PinboardSettingsSection: View {
                     .foregroundStyle(.orange)
             }
         }
-        PolaSettingsSectionLabel(title: "分组与条目")
+        PolaSettingsSectionLabel(title: L10n.tr("分组与条目"))
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             ForEach(Array(pinboard.groups.enumerated()), id: \.element.id) { idx, g in
                 if idx > 0 {
@@ -776,7 +776,7 @@ struct PinboardSettingsSection: View {
                 if expanded.contains(g.name) {
                     let list = pinboard.items(in: g.name)
                     if list.isEmpty {
-                        Text("暂无条目")
+                        Text(L10n.tr("暂无条目"))
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                             .padding(.leading, 26)
@@ -794,25 +794,25 @@ struct PinboardSettingsSection: View {
                 PolaSettingsDivider()
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
-                        TextField("", text: $newName, prompt: Text("输入新分组名称"))
+                        TextField("", text: $newName, prompt: Text(L10n.tr("输入新分组名称")))
                             .textFieldStyle(.roundedBorder)
                             .labelsHidden()
                             .frame(width: 170)
                         ColorChips(selection: $newColor)
                         Spacer()
-                        Button("取消") {
+                        Button(L10n.tr("取消")) {
                             showNewGroup = false
                             newName = ""
                             groupError = nil
                         }
                         .controlSize(.small)
-                        Button("创建") {
+                        Button(L10n.tr("创建")) {
                             if pinboard.addGroup(name: newName, color: newColor) != nil {
                                 newName = ""
                                 groupError = nil
                                 showNewGroup = false
                             } else {
-                                groupError = pinboard.groups.filter { !$0.isBuiltIn }.count >= PinSyncCore.maxGroups ? "自定义分组已达上限 12" : (Pinboard.cleanName(newName).isEmpty ? "请输入名称" : "名称已存在")
+                                groupError = pinboard.groups.filter { !$0.isBuiltIn }.count >= PinSyncCore.maxGroups ? L10n.tr("自定义分组已达上限 12") : (Pinboard.cleanName(newName).isEmpty ? L10n.tr("请输入名称") : L10n.tr("名称已存在"))
                             }
                         }
                         .controlSize(.small)
@@ -836,38 +836,38 @@ struct PinboardSettingsSection: View {
                                 set: { addGroup = $0.id }
                             ),
                             options: groupOptions,
-                            label: "放入分组",
+                            label: L10n.tr("放入分组"),
                             title: \.id,
                             minWidth: 148
                         )
-                        TextField("", text: $addTitle, prompt: Text("备注名（可选）"))
+                        TextField("", text: $addTitle, prompt: Text(L10n.tr("备注名（可选）")))
                             .textFieldStyle(.roundedBorder)
                             .labelsHidden()
                     }
                     HStack(spacing: 8) {
                         if addGroup == Pinboard.secretGroupName {
-                            SecureField("", text: $addText, prompt: Text("密码或密钥内容"))
+                            SecureField("", text: $addText, prompt: Text(L10n.tr("密码或密钥内容")))
                                 .textFieldStyle(.roundedBorder)
                                 .labelsHidden()
                         } else {
-                            TextField("", text: $addText, prompt: Text("输入要收藏的文字或链接"))
+                            TextField("", text: $addText, prompt: Text(L10n.tr("输入要收藏的文字或链接")))
                                 .textFieldStyle(.roundedBorder)
                                 .labelsHidden()
                         }
-                        Button("取消") {
+                        Button(L10n.tr("取消")) {
                             showAddItem = false
                             addTitle = ""
                             addText = ""
                         }
                         .controlSize(.small)
-                        Button("添加") {
+                        Button(L10n.tr("添加")) {
                             if pinboard.pin(text: addText, title: addTitle, group: addGroup) != nil {
                                 addText = ""
                                 addTitle = ""
                                 expanded.insert(addGroup)
                                 showAddItem = false
                             } else {
-                                groupError = "常驻条目已达上限 400"
+                                groupError = L10n.tr("常驻条目已达上限 400")
                             }
                         }
                         .controlSize(.small)
@@ -888,23 +888,23 @@ struct PinboardSettingsSection: View {
                     showNewGroup.toggle()
                     groupError = nil
                 } label: {
-                    Label("新建分组", systemImage: "folder.badge.plus")
+                    Label(L10n.tr("新建分组"), systemImage: "folder.badge.plus")
                 }
                 Button {
                     showNewGroup = false
                     showAddItem.toggle()
                 } label: {
-                    Label("添加条目", systemImage: "plus")
+                    Label(L10n.tr("添加条目"), systemImage: "plus")
                 }
                 Spacer()
             }
             .controlSize(.small)
         }
-        .alert("删除收藏条目？", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
-            Button("删除", role: .destructive) { if let t = deleteTarget { pinboard.remove(t.id) }; deleteTarget = nil }
-            Button("取消", role: .cancel) { deleteTarget = nil }
+        .alert(L10n.tr("删除收藏条目？"), isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
+            Button(L10n.tr("删除"), role: .destructive) { if let t = deleteTarget { pinboard.remove(t.id) }; deleteTarget = nil }
+            Button(L10n.tr("取消"), role: .cancel) { deleteTarget = nil }
         } message: {
-            Text("「\(deleteTarget?.title ?? "")」将从本机移除，并同步删除到其他设备。")
+            Text(L10n.fmt("「%@」将从本机移除，并同步删除到其他设备。", String(describing: deleteTarget?.title ?? "")))
         }
         syncSection
         backupAndRetentionSection
@@ -914,15 +914,15 @@ struct PinboardSettingsSection: View {
     private var lockBanner: some View {
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             VStack(alignment: .leading, spacing: 8) {
-                Label("本机收藏库已锁定\(pinboard.lockReason.map { "：\($0)" } ?? "")", systemImage: "lock.trianglebadge.exclamationmark.fill")
+                Label(L10n.fmt("本机收藏库已锁定%@", String(describing: pinboard.lockReason.map { "：\($0)" } ?? "")), systemImage: "lock.trianglebadge.exclamationmark.fill")
                     .font(.callout.weight(.semibold)).foregroundStyle(.orange)
-                Text("现有文件保持原样、不会被覆盖。你可以重试、从自动备份恢复、导入备份文件或新建空库。")
+                Text(L10n.tr("现有文件保持原样、不会被覆盖。你可以重试、从自动备份恢复、导入备份文件或新建空库。"))
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 10) {
-                    Button("重试") { pinboard.retryUnlock() }
-                    Button("从备份恢复") { _ = pinboard.restoreLatestBackup() }
-                    Button("导入备份…") { importVault() }.disabled(vaultBusy)
-                    Button("新建空库") { pinboard.resetVault() }
+                    Button(L10n.tr("重试")) { pinboard.retryUnlock() }
+                    Button(L10n.tr("从备份恢复")) { _ = pinboard.restoreLatestBackup() }
+                    Button(L10n.tr("导入备份…")) { importVault() }.disabled(vaultBusy)
+                    Button(L10n.tr("新建空库")) { pinboard.resetVault() }
                 }
                 .controlSize(.small)
             }
@@ -934,14 +934,14 @@ struct PinboardSettingsSection: View {
     private func bulkDeleteBanner(_ gate: CrossSync.PinGate) -> some View {
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             VStack(alignment: .leading, spacing: 8) {
-                Label("「\(gate.senderName)」请求批量删除 \(gate.deletions) 条收藏",
+                Label(L10n.fmt("「%@」请求批量删除 %@ 条收藏", String(describing: gate.senderName), String(describing: gate.deletions)),
                       systemImage: "exclamationmark.shield.fill")
                     .font(.callout.weight(.semibold)).foregroundStyle(.orange)
-                Text("已暂时保留这些条目，确认是本人操作后再点「应用」。")
+                Text(L10n.tr("已暂时保留这些条目，确认是本人操作后再点「应用」。"))
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 10) {
-                    Button("应用") { sync.resolvePinGate(true) }.buttonStyle(.borderedProminent)
-                    Button("忽略并保留") { sync.resolvePinGate(false) }
+                    Button(L10n.tr("应用")) { sync.resolvePinGate(true) }.buttonStyle(.borderedProminent)
+                    Button(L10n.tr("忽略并保留")) { sync.resolvePinGate(false) }
                 }
                 .controlSize(.small)
             }
@@ -951,13 +951,13 @@ struct PinboardSettingsSection: View {
 
     private var syncSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PolaSettingsSectionLabel(title: "跨端同步")
+            PolaSettingsSectionLabel(title: L10n.tr("跨端同步"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                PolaSettingsRow(title: "同步「常用」与自定义分组", subtitle: "在已配对设备间保持常用文本与分组同步") {
+                PolaSettingsRow(title: L10n.tr("同步「常用」与自定义分组"), subtitle: L10n.tr("在已配对设备间保持常用文本与分组同步")) {
                     PolaMinimalSwitch(isOn: $settings.pinSyncCommon)
                 }
                 PolaSettingsDivider()
-                PolaSettingsRow(title: "同步「密钥」分组", subtitle: "端到端加密同步收藏的账号密码与 API Key") {
+                PolaSettingsRow(title: L10n.tr("同步「密钥」分组"), subtitle: L10n.tr("端到端加密同步收藏的账号密码与 API Key")) {
                     PolaMinimalSwitch(isOn: $settings.pinSyncSecrets)
                 }
             }
@@ -966,27 +966,27 @@ struct PinboardSettingsSection: View {
 
     private var backupAndRetentionSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PolaSettingsSectionLabel(title: "备份与清理")
+            PolaSettingsSectionLabel(title: L10n.tr("备份与清理"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                PolaSettingsRow(title: "保留策略") {
+                PolaSettingsRow(title: L10n.tr("保留策略")) {
                     PolaSelectMenu(
                         selection: Binding(
                             get: { PinRetentionChoice(rawValue: settings.pinRetention) ?? .keepAlways },
                             set: { settings.pinRetention = $0.rawValue }
                         ),
                         options: PinRetentionChoice.allCases,
-                        label: "保留策略",
+                        label: L10n.tr("保留策略"),
                         title: \.title,
                         minWidth: 172
                     )
                 }
                 PolaSettingsDivider()
-                PolaSettingsRow(title: "加密备份") {
+                PolaSettingsRow(title: L10n.tr("加密备份")) {
                     HStack(spacing: 8) {
-                        PolaCapsuleButton(title: "导出备份…", style: .subtle, disabled: vaultBusy) {
+                        PolaCapsuleButton(title: L10n.tr("导出备份…"), style: .subtle, disabled: vaultBusy) {
                             exportVault()
                         }
-                        PolaCapsuleButton(title: "导入备份…", style: .subtle, disabled: vaultBusy) {
+                        PolaCapsuleButton(title: L10n.tr("导入备份…"), style: .subtle, disabled: vaultBusy) {
                             importVault()
                         }
                     }
@@ -995,22 +995,22 @@ struct PinboardSettingsSection: View {
                     Text(vaultNotice).font(.caption).foregroundStyle(.secondary)
                 }
                 PolaSettingsDivider()
-                PolaSettingsRow(title: "清空本机数据") {
-                    PolaCapsuleButton(title: "清空收藏库…", style: .destructive) {
+                PolaSettingsRow(title: L10n.tr("清空本机数据")) {
+                    PolaCapsuleButton(title: L10n.tr("清空收藏库…"), style: .destructive) {
                         confirmWipe = true
                     }
                 }
             }
         }
-        .alert("清空本机收藏库？", isPresented: $confirmWipe) {
-            Button("清空", role: .destructive) {
+        .alert(L10n.tr("清空本机收藏库？"), isPresented: $confirmWipe) {
+            Button(L10n.tr("清空"), role: .destructive) {
                 pinboard.secureWipe()
                 settings.pinSyncCommon = false
                 settings.pinSyncSecrets = false
             }
-            Button("取消", role: .cancel) {}
+            Button(L10n.tr("取消"), role: .cancel) {}
         } message: {
-            Text("将永久删除本机所有收藏与备份文件，并关闭跨端收藏同步，且无法恢复。")
+            Text(L10n.tr("将永久删除本机所有收藏与备份文件，并关闭跨端收藏同步，且无法恢复。"))
         }
     }
 
@@ -1018,15 +1018,15 @@ struct PinboardSettingsSection: View {
 
     private func askPassphrase(confirm: Bool) -> String? {
         let a = NSAlert()
-        a.messageText = confirm ? "设置备份口令" : "输入备份口令"
-        if confirm { a.informativeText = "口令至少需要 \(PinSyncCore.vaultMinPassphraseLength) 个字符。" }
-        a.addButton(withTitle: "确定")
-        a.addButton(withTitle: "取消")
+        a.messageText = confirm ? L10n.tr("设置备份口令") : L10n.tr("输入备份口令")
+        if confirm { a.informativeText = L10n.fmt("口令至少需要 %@ 个字符。", String(describing: PinSyncCore.vaultMinPassphraseLength)) }
+        a.addButton(withTitle: L10n.tr("确定"))
+        a.addButton(withTitle: L10n.tr("取消"))
         let f = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        f.placeholderString = "口令"
+        f.placeholderString = L10n.tr("口令")
         let repeated = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
         if confirm {
-            repeated.placeholderString = "确认口令"
+            repeated.placeholderString = L10n.tr("确认口令")
             let fields = NSStackView(views: [f, repeated])
             fields.orientation = .vertical
             fields.alignment = .leading
@@ -1043,13 +1043,13 @@ struct PinboardSettingsSection: View {
         while a.runModal() == .alertFirstButtonReturn {
             let pass = f.stringValue
             if confirm, pass.count < PinSyncCore.vaultMinPassphraseLength {
-                a.informativeText = "口令至少需要 \(PinSyncCore.vaultMinPassphraseLength) 个字符，请重新输入。"
+                a.informativeText = L10n.fmt("口令至少需要 %@ 个字符，请重新输入。", String(describing: PinSyncCore.vaultMinPassphraseLength))
             } else if confirm, !pass.utf8.elementsEqual(repeated.stringValue.utf8) {
-                a.informativeText = "两次输入的口令不一致，请重新确认。"
+                a.informativeText = L10n.tr("两次输入的口令不一致，请重新确认。")
             } else if !pass.isEmpty {
                 return pass
             } else {
-                a.informativeText = "请输入备份口令。"
+                a.informativeText = L10n.tr("请输入备份口令。")
             }
         }
         return nil
@@ -1062,15 +1062,15 @@ struct PinboardSettingsSection: View {
         guard p.runModal() == .OK, let url = p.url,
               let pass = askPassphrase(confirm: true) else { return }
         vaultBusy = true
-        vaultNotice = "正在导出备份…"
+        vaultNotice = L10n.tr("正在导出备份…")
         Task { @MainActor in
             defer { vaultBusy = false }
             do {
                 let file = try await pinboard.exportVault(passphrase: pass)
                 try await PinSyncCore.runVaultWork { try file.write(to: url, options: .atomic) }
-                vaultNotice = "已导出加密备份"
+                vaultNotice = L10n.tr("已导出加密备份")
             } catch {
-                vaultNotice = "无法导出备份"
+                vaultNotice = L10n.tr("无法导出备份")
             }
         }
     }
@@ -1081,24 +1081,24 @@ struct PinboardSettingsSection: View {
         guard p.runModal() == .OK, let url = p.url,
               let pass = askPassphrase(confirm: false) else { return }
         vaultBusy = true
-        vaultNotice = "正在导入备份…"
+        vaultNotice = L10n.tr("正在导入备份…")
         Task { @MainActor in
             defer { vaultBusy = false }
             do {
                 try await pinboard.importVault(from: url, passphrase: pass)
-                vaultNotice = "已导入并合并"
+                vaultNotice = L10n.tr("已导入并合并")
             } catch PinSyncCore.VaultError.fileTooLarge {
-                vaultNotice = "备份文件超过 64 MB，无法导入"
+                vaultNotice = L10n.tr("备份文件超过 64 MB，无法导入")
             } catch PinSyncCore.VaultError.capacity {
-                vaultNotice = "导入后将超过收藏容量，备份未导入"
+                vaultNotice = L10n.tr("导入后将超过收藏容量，备份未导入")
             } catch PinSyncCore.VaultError.locked {
-                vaultNotice = "常驻库已锁定，备份未导入"
+                vaultNotice = L10n.tr("常驻库已锁定，备份未导入")
             } catch PinSyncCore.VaultError.bulkDelete {
-                vaultNotice = "导入触发批量删除保护，备份未导入"
+                vaultNotice = L10n.tr("导入触发批量删除保护，备份未导入")
             } catch PinSyncCore.VaultError.auth {
-                vaultNotice = "备份口令错误"
+                vaultNotice = L10n.tr("备份口令错误")
             } catch {
-                vaultNotice = "无法读取有效的备份文件"
+                vaultNotice = L10n.tr("无法读取有效的备份文件")
             }
         }
     }
@@ -1123,17 +1123,17 @@ struct PinboardSettingsSection: View {
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             if g.isBuiltIn {
                 Text(g.name)
-                Text("内置").font(.caption2).padding(.horizontal, 5).padding(.vertical, 1)
+                Text(L10n.tr("内置")).font(.caption2).padding(.horizontal, 5).padding(.vertical, 1)
                     .background(Capsule().fill(Color.primary.opacity(0.08)))
             } else {
                 GroupNameField(pinboard: pinboard, group: g)
             }
             Spacer()
-            Text("\(pinboard.count(in: g.name)) 条").font(.caption.monospaced()).foregroundStyle(.secondary)
+            Text(L10n.fmt("%@ 条", String(describing: pinboard.count(in: g.name)))).font(.caption.monospaced()).foregroundStyle(.secondary)
             if !g.isBuiltIn {
                 Button(role: .destructive) { pinboard.deleteGroup(g.id) } label: { Image(systemName: "trash") }
                     .buttonStyle(.borderless)
-                    .help("删除分组（其中条目移回「常用」）")
+                    .help(L10n.tr("删除分组（其中条目移回「常用」）"))
             }
         }
     }
@@ -1145,7 +1145,7 @@ private struct GroupNameField: View {
     @State private var text = ""
 
     var body: some View {
-        TextField("", text: $text, prompt: Text("分组名"))
+        TextField("", text: $text, prompt: Text(L10n.tr("分组名")))
             .textFieldStyle(.roundedBorder)
             .labelsHidden()
             .frame(width: 130)
@@ -1162,7 +1162,7 @@ private struct PinnedItemRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField("", text: $title, prompt: Text("标签"))
+            TextField("", text: $title, prompt: Text(L10n.tr("标签")))
                 .textFieldStyle(.roundedBorder)
                 .labelsHidden()
                 .frame(width: 150)
@@ -1171,7 +1171,7 @@ private struct PinnedItemRow: View {
             Text(pinboard.isSecret(item) ? Secrets.conceal(item.text) : Secrets.mask(item.text).0)
                 .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
             Spacer()
-            PolaCapsuleButton(title: "复制", style: .subtle) {
+            PolaCapsuleButton(title: L10n.tr("复制"), style: .subtle) {
                 ClipboardWatcher.copy(pinboard.clipItem(for: item))
             }
             PolaSelectMenu(
@@ -1180,7 +1180,7 @@ private struct PinnedItemRow: View {
                     set: { pinboard.move(item.id, to: $0.id) }
                 ),
                 options: pinboard.groups.map { PinGroupChoice(id: $0.name) },
-                label: "移动分组",
+                label: L10n.tr("移动分组"),
                 title: \.id,
                 minWidth: 96
             )
@@ -1199,9 +1199,9 @@ private enum PinRetentionChoice: Int, CaseIterable, Identifiable, Hashable {
     var id: Int { rawValue }
     var title: String {
         switch self {
-        case .keepAlways: return "始终保留（默认）"
-        case .clearOnLaunch: return "每次启动清空"
-        case .clearOnUpgrade: return "版本升级后清空"
+        case .keepAlways: return L10n.tr("始终保留（默认）")
+        case .clearOnLaunch: return L10n.tr("每次启动清空")
+        case .clearOnUpgrade: return L10n.tr("版本升级后清空")
         }
     }
 }

@@ -328,7 +328,7 @@ final class NotchShutterView: NSView {
                 .foregroundColor: NSColor.white.withAlphaComponent(0.9 * a),
                 .kern: 0.6,
             ]
-            let s = NSAttributedString(string: "已拍立贴", attributes: attrs)
+            let s = NSAttributedString(string: L10n.tr("已拍立贴"), attributes: attrs)
             let sz = s.size()
             s.draw(at: CGPoint(x: lip.midX - sz.width / 2, y: stripY - sz.height / 2))
         }

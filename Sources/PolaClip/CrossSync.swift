@@ -11,10 +11,10 @@ enum SyncRoute: String, Equatable {
 
     var label: String {
         switch self {
-        case .lanDirect: return "⚡ 局域网直连"
-        case .e2eeRelay: return "☁️ E2EE 加密中继"
-        case .lanHub: return "⚡ 局域网主机"
-        case .lanPreferred: return "⚡ 局域网优先 · ☁️ 中继兜底"
+        case .lanDirect: return L10n.tr("⚡ 局域网直连")
+        case .e2eeRelay: return L10n.tr("☁️ E2EE 加密中继")
+        case .lanHub: return L10n.tr("⚡ 局域网主机")
+        case .lanPreferred: return L10n.tr("⚡ 局域网优先 · ☁️ 中继兜底")
         }
     }
 }
@@ -54,9 +54,9 @@ final class CrossSync: ObservableObject {
 
         var label: String {
             switch self {
-            case .disabled: return "未开启"
-            case .connecting: return "连接中…"
-            case .connected: return "已连接"
+            case .disabled: return L10n.tr("未开启")
+            case .connecting: return L10n.tr("连接中…")
+            case .connected: return L10n.tr("已连接")
             case .error(let msg): return msg
             }
         }
@@ -369,8 +369,8 @@ final class CrossSync: ObservableObject {
 
     var relayStatusLine: String {
         if effectiveRelay.isEmpty { return RelayConfig.missingRelayNotice }
-        if group?.relayClosed == true { return "中继已关闭此组，跨网络同步不可用" }
-        return crossNetworkUnavailable ? "跨网络暂不可用" : "☁️ E2EE 加密中继"
+        if group?.relayClosed == true { return L10n.tr("中继已关闭此组，跨网络同步不可用") }
+        return crossNetworkUnavailable ? L10n.tr("跨网络暂不可用") : L10n.tr("☁️ E2EE 加密中继")
     }
 
     // MARK: Persistence
@@ -432,7 +432,7 @@ final class CrossSync: ObservableObject {
         guard !isDemoMock else { return }
         stop()
         guard isEnabled else { state = .disabled; return }
-        guard let g = group else { state = .error("尚未加入同步组"); return }
+        guard let g = group else { state = .error(L10n.tr("尚未加入同步组")); return }
         runGeneration += 1
         let gen = runGeneration
         state = .connecting
@@ -558,7 +558,7 @@ final class CrossSync: ObservableObject {
         do {
             let o = try await V3Endpoint.health(base: base, clock: clock)
             guard V3.int(o["protocol"]) == 3 else {
-                state = .error("中继版本过旧（需要 Protocol v3），请升级 polaclip-relay")
+                state = .error(L10n.tr("中继版本过旧（需要 Protocol v3），请升级 polaclip-relay"))
                 return false
             }
             var l = RelayLimits()
@@ -618,12 +618,12 @@ final class CrossSync: ObservableObject {
                         authFailures += 1
                         if authFailures <= 1 { continue }
                         clockSkewSenderID = nil
-                        clockSkewNotice = "本机时间与同步服务器相差约 \(max(1, abs(clock.offset) / 60)) 分钟，同步已暂停；请开启自动对时"
+                        clockSkewNotice = L10n.fmt("本机时间与同步服务器相差约 %@ 分钟，同步已暂停；请开启自动对时", String(describing: max(1, abs(clock.offset) / 60)))
                     }
                     if code == 401 {
                         authFailures += 1
-                        if authFailures >= 5 { state = .error("凭据无效"); lastActionMessage = "凭据无效，请重新配对"; return }
-                        state = .error("凭据无效")
+                        if authFailures >= 5 { state = .error(L10n.tr("凭据无效")); lastActionMessage = L10n.tr("凭据无效，请重新配对"); return }
+                        state = .error(L10n.tr("凭据无效"))
                         try? await Task.sleep(nanoseconds: UInt64(min(30 * pow(2, Double(authFailures - 1)), 1800) * 1e9))
                         continue
                     }
@@ -707,16 +707,16 @@ final class CrossSync: ObservableObject {
             case .roomClosed:
                 group?.relayClosed = true
                 persist()
-                lastActionMessage = "中继已关闭此组，跨网络同步不可用"
+                lastActionMessage = L10n.tr("中继已关闭此组，跨网络同步不可用")
                 crossNetworkUnavailable = true
                 return false
             case .wipeSelf(let reason):
                 if leavingRoom == g.roomID { return false }
                 let message: String
                 switch reason {
-                case "closed": message = "中继已关闭此组，需要重新配对"
-                case "left": message = "已退出同步组"
-                default: message = "已被移出该组，需要重新配对"
+                case "closed": message = L10n.tr("中继已关闭此组，需要重新配对")
+                case "left": message = L10n.tr("已退出同步组")
+                default: message = L10n.tr("已被移出该组，需要重新配对")
                 }
                 wipeGroup(message: message, wipeSecretPins: reason != "left" && reason != "closed")
                 return false
@@ -744,7 +744,7 @@ final class CrossSync: ObservableObject {
     func handleRevokedHTTP(status: Int, error: String?, deviceID: String) -> Bool {
         guard status == 403, error == "revoked", let g = group,
               g.deviceID == deviceID, !g.isOwner else { return false }
-        if leavingRoom != g.roomID { wipeGroup(message: "已被移出该组，需要重新配对") }
+        if leavingRoom != g.roomID { wipeGroup(message: L10n.tr("已被移出该组，需要重新配对")) }
         return true
     }
 
@@ -805,7 +805,7 @@ final class CrossSync: ObservableObject {
         guard let g = group, let ep = ep ?? controlEndpoint(g), let wrap = try? g.deviceKeys().wrap else { return }
         do {
             let r = try await ep.call("GET", "mailbox")
-            if r.status == 410 { lastActionMessage = "离线过久，需要重新配对"; state = .error("离线过久，需要重新配对"); return }
+            if r.status == 410 { lastActionMessage = L10n.tr("离线过久，需要重新配对"); state = .error(L10n.tr("离线过久，需要重新配对")); return }
             if handleRevokedHTTP(status: r.status, error: r.error, deviceID: ep.deviceID) { return }
             guard group?.roomID == g.roomID, group?.deviceID == g.deviceID else { return }
             guard r.status == 200, let arr = r.json?["messages"] as? [Any] else { return }
@@ -954,7 +954,7 @@ final class CrossSync: ObservableObject {
         if blockedDeviceIDs().contains(e.senderDeviceID) { return }
         guard !dedup.seen(kind: h.kind, sha256: h.sha256) else { return }               // §4.4
         let r = g.roster.first { $0.deviceID == e.senderDeviceID }
-        let sender = ClipSender(name: r?.name ?? "设备", id: e.senderDeviceID, platform: r?.platform)
+        let sender = ClipSender(name: r?.name ?? L10n.tr("设备"), id: e.senderDeviceID, platform: r?.platform)
         if via == .lanDirect { lastRoute = .lanDirect } else if lastRoute != .lanDirect { lastRoute = via }
         switch h.kind {
         case "otp":
@@ -975,9 +975,9 @@ final class CrossSync: ObservableObject {
         freshnessFailures[sender] = list
         logDiag("freshness failure from \(sender.prefix(6)) skew=\(skew)s")
         if list.count >= 2 {
-            let name = group?.name(of: sender) ?? "设备"
+            let name = group?.name(of: sender) ?? L10n.tr("设备")
             clockSkewSenderID = sender
-            clockSkewNotice = "“\(name)”的时间与本机相差约 \(max(1, skew.magnitude / 60)) 分钟，部分内容未同步；请开启两台设备的自动对时"
+            clockSkewNotice = L10n.fmt("“%@”的时间与本机相差约 %@ 分钟，部分内容未同步；请开启两台设备的自动对时", String(describing: name), String(describing: max(1, skew.magnitude / 60)))
         }
     }
 
@@ -1075,7 +1075,7 @@ final class CrossSync: ObservableObject {
     func send(kind: String, mime: String?, raw: Data, target: String?, ttl: Int = 0, lanOnly: Bool = false) async -> SendResult {
         guard let g = group else { return .failed }
         guard raw.count <= V3.maxRawBytes else {
-            lastActionMessage = (kind == "image" ? "图片" : "文本") + " \(Self.formatSize(raw.count))，超过同步上限 12 MB，未发送到其他设备"
+            lastActionMessage = (kind == "image" ? L10n.tr("图片") : L10n.tr("文本")) + L10n.fmt(" %@，超过同步上限 12 MB，未发送到其他设备", String(describing: Self.formatSize(raw.count)))
             return .tooLarge("max_raw")
         }
         let sha = V3.b64u(V3.sha256(raw))
@@ -1087,8 +1087,8 @@ final class CrossSync: ObservableObject {
         if relayAllowed, let l = relayLimits {
             let cap = kind == "image" ? l.maxImage : l.maxText
             if raw.count > cap {   // §4.7 pre-check: before encryption, no network, no truncation, no retry
-                let lanHint = lanPeers(target: target).isEmpty ? "" : "（同一 Wi-Fi 下可发送更大的图片：可选「仅发送给同一 Wi-Fi 的设备」）"
-                notifyQuota("precheck_" + kind, "\(kind == "image" ? "图片" : "文本") \(Self.formatSize(raw.count))，超过中继上限 \(Self.formatSize(cap))，未发送到其他设备。请在同一 Wi-Fi 下发送或自建中继" + lanHint)
+                let lanHint = lanPeers(target: target).isEmpty ? "" : L10n.tr("（同一 Wi-Fi 下可发送更大的图片：可选「仅发送给同一 Wi-Fi 的设备」）")
+                notifyQuota("precheck_" + kind, L10n.fmt("%@ %@，超过中继上限 %@，未发送到其他设备。请在同一 Wi-Fi 下发送或自建中继", String(describing: kind == "image" ? L10n.tr("图片") : L10n.tr("文本")), String(describing: Self.formatSize(raw.count)), String(describing: Self.formatSize(cap))) + lanHint)
                 return .tooLarge(kind)
             }
         }
@@ -1167,13 +1167,13 @@ final class CrossSync: ObservableObject {
     /// §11.1 user copy per `limit`.
     nonisolated static func quotaMessage(_ limit: String, limits: RelayLimits?) -> String {
         switch limit {
-        case "max_image_bytes": return "图片超过中继大小上限，请在同一 Wi-Fi 下发送或自建中继"
-        case "max_text_bytes": return "文本超过中继大小上限，请在同一 Wi-Fi 下发送或自建中继"
-        case "max_devices_per_room": return "该中继每个组最多 \(limits?.maxDevices ?? 0) 台设备，无法再添加"
-        case "max_clips_per_min": return "发送过于频繁，已暂停同步，请稍后再试"
-        case "max_bytes_per_day": return "今天的中继流量已用完，请在同一 Wi-Fi 下发送或自建中继；明天自动恢复"
-        case "rooms_per_ip_hour": return "此网络创建组过于频繁，请稍后再试"
-        default: return "中继拒绝了本次发送（超出使用限制）"
+        case "max_image_bytes": return L10n.tr("图片超过中继大小上限，请在同一 Wi-Fi 下发送或自建中继")
+        case "max_text_bytes": return L10n.tr("文本超过中继大小上限，请在同一 Wi-Fi 下发送或自建中继")
+        case "max_devices_per_room": return L10n.fmt("该中继每个组最多 %@ 台设备，无法再添加", String(describing: limits?.maxDevices ?? 0))
+        case "max_clips_per_min": return L10n.tr("发送过于频繁，已暂停同步，请稍后再试")
+        case "max_bytes_per_day": return L10n.tr("今天的中继流量已用完，请在同一 Wi-Fi 下发送或自建中继；明天自动恢复")
+        case "rooms_per_ip_hour": return L10n.tr("此网络创建组过于频繁，请稍后再试")
+        default: return L10n.tr("中继拒绝了本次发送（超出使用限制）")
         }
     }
 
@@ -1553,12 +1553,12 @@ final class CrossSync: ObservableObject {
         }
         if !limitDrops.isEmpty {
             pinLimitUnsyncedCount += limitDrops.count
-            pinLimitNotice = "已达上限，\(pinLimitUnsyncedCount) 条未同步"
+            pinLimitNotice = L10n.fmt("已达上限，%@ 条未同步", String(describing: pinLimitUnsyncedCount))
         }
         // Keep unsent local edits visible to the next proactive diff.
         if pinSentState == before { pinSentState = res.state }
         if res.triggered {
-            pinGate = PinGate(senderName: group?.name(of: sender) ?? "设备",
+            pinGate = PinGate(senderName: group?.name(of: sender) ?? L10n.tr("设备"),
                               live: res.live, deletions: res.deletions, quarantined: res.quarantined,
                               heldLiveItems: res.heldLiveItems,
                               heldFloorC: res.heldFloorC, heldFloorK: res.heldFloorK)
@@ -1646,7 +1646,7 @@ final class CrossSync: ObservableObject {
                              rosterRev: 1, roster: [V3.RosterEntry(deviceID: devID, name: Self.clean(deviceName), platform: "macos", role: "owner")],
                              ownerDeviceID: devID, relay: base, hub: "", ownerSecret: V3.random(32))
         if !base.isEmpty {
-            guard await refreshRelayHealth(base: base) else { return crossNetworkUnavailable ? .failed("无法连接中继") : .protocolMismatch }
+            guard await refreshRelayHealth(base: base) else { return crossNetworkUnavailable ? .failed(L10n.tr("无法连接中继")) : .protocolMismatch }
             guard let dk = try? g.deviceKeys(), let ok = try? g.ownerKeys() else { return .failed("keys") }
             var admin: Data?
             if let t = adminToken?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
@@ -1669,7 +1669,7 @@ final class CrossSync: ObservableObject {
         }
         g.relayClosed = false
         replaceGroup(g)
-        lastActionMessage = base.isEmpty ? "已创建局域网同步组" : "已创建同步组（E2EE 中继 + 局域网）"
+        lastActionMessage = base.isEmpty ? L10n.tr("已创建局域网同步组") : L10n.tr("已创建同步组（E2EE 中继 + 局域网）")
         return .ok
     }
 
@@ -1698,8 +1698,8 @@ final class CrossSync: ObservableObject {
     func openPairingWindow() async {
         guard let g = group else { return }
         if !g.isOwner && (g.relay.isEmpty || g.relayClosed) {
-            let ownerName = g.name(of: g.ownerDeviceID) ?? "组主机"
-            pairingWindow.message = "当前是纯局域网组，请在组主机（\(ownerName)）上点击「添加新设备」"
+            let ownerName = g.name(of: g.ownerDeviceID) ?? L10n.tr("组主机")
+            pairingWindow.message = L10n.fmt("当前是纯局域网组，请在组主机（%@）上点击「添加新设备」", String(describing: ownerName))
             return
         }
         if let l = relayLimits, l.maxDevices > 0, !g.relay.isEmpty, g.roster.count >= l.maxDevices {
@@ -1725,7 +1725,7 @@ final class CrossSync: ObservableObject {
                 pairingWindow.message = Self.quotaMessage(r?.quotaLimit ?? "", limits: relayLimits)
                 return
             } else if !g.isOwner && (r?.status == 404 || r?.status == 403) {
-                pairingWindow.message = "当前中继版本尚不支持成员直接邀请，请升级中继或在组主机上添加设备"
+                pairingWindow.message = L10n.tr("当前中继版本尚不支持成员直接邀请，请升级中继或在组主机上添加设备")
                 return
             } else {
                 logDiag("\(slotPath) → \(r?.status ?? 0)")
@@ -1735,7 +1735,7 @@ final class CrossSync: ObservableObject {
             uri = V3.PairURI(via: .lan, hub: lanListenURL, sid: sid, inviteToken: invite, exp: exp, name: Self.clean(deviceName)).string
         }
         guard !uri.isEmpty || (g.isOwner && !lanListenURL.isEmpty) else {
-            pairingWindow.message = "无法打开配对窗口，请检查网络连接"
+            pairingWindow.message = L10n.tr("无法打开配对窗口，请检查网络连接")
             return
         }
         var shareDisplay = ""
@@ -1785,8 +1785,8 @@ final class CrossSync: ObservableObject {
         pairingWindow.shortCode = ""
         pairingWindow.shareCodeDisplay = ""
         pairingWindow.sasConfirm = nil
-        if approvedSession == nil, pairingWindow.message?.hasPrefix("校验码一致") == true {
-            pairingWindow.message = "配对窗口已关闭，请重新点击「添加新设备」"
+        if approvedSession == nil, pairingWindow.message?.hasPrefix(L10n.tr("校验码一致")) == true {
+            pairingWindow.message = L10n.tr("配对窗口已关闭，请重新点击「添加新设备」")
         }
         if group?.isOwner == true { lanAdvertiser?.update(rt: lanDiscovery.ownTag, pairOpen: false) }
         pendingSlotDeleteTask?.cancel()
@@ -1827,7 +1827,7 @@ final class CrossSync: ObservableObject {
     /// The host types the joiner's 6 digits (§7.3).
     @discardableResult
     func enterSAS(_ input: String) async -> Bool {
-        guard V3.normalizeSAS(input) != nil else { pairingWindow.message = "请输入 6 位数字校验码"; return false }
+        guard V3.normalizeSAS(input) != nil else { pairingWindow.message = L10n.tr("请输入 6 位数字校验码"); return false }
         let r = pairBox.with { w -> V3PairWindow.SASResult in
             guard w != nil else { return .init(matched: nil, closed: true, remaining: 0) }
             return w!.enterSAS(input, now: Date())
@@ -1835,10 +1835,10 @@ final class CrossSync: ObservableObject {
         pairingWindow.remainingAttempts = r.remaining
         guard let sid = r.matched else {
             if r.closed {
-                pairingWindow.message = r.remaining == 0 ? "校验码连续 3 次不一致，已关闭配对；如非本人操作请检查网络" : "配对窗口已关闭"
+                pairingWindow.message = r.remaining == 0 ? L10n.tr("校验码连续 3 次不一致，已关闭配对；如非本人操作请检查网络") : L10n.tr("配对窗口已关闭")
                 finishPairingWindow()
             } else {
-                pairingWindow.message = "校验码不一致，还可再试 \(r.remaining) 次"
+                pairingWindow.message = L10n.fmt("校验码不一致，还可再试 %@ 次", String(describing: r.remaining))
             }
             return false
         }
@@ -1847,9 +1847,9 @@ final class CrossSync: ObservableObject {
         // Pause the 1s expiry timer immediately so the confirmation buttons never disappear while deciding.
         pairTimer?.invalidate()
         pairTimer = nil
-        let name = pairBox.read { $0?.sessions[sid]?.name } ?? "设备"
+        let name = pairBox.read { $0?.sessions[sid]?.name } ?? L10n.tr("设备")
         pairingWindow.sasConfirm = .init(sessionID: sid, deviceName: name)
-        pairingWindow.message = "校验码一致：是否允许「\(name)」加入？"
+        pairingWindow.message = L10n.fmt("校验码一致：是否允许「%@」加入？", String(describing: name))
         return true
     }
 
@@ -1861,7 +1861,7 @@ final class CrossSync: ObservableObject {
         pairingWindow.sasConfirm = nil
         guard allow else {
             pairBox.with { $0?.deny(sessionID: c.sessionID) }
-            pairingWindow.message = "已拒绝「\(c.deviceName)」"
+            pairingWindow.message = L10n.fmt("已拒绝「%@」", String(describing: c.deviceName))
             refreshPairingUI()
             return false
         }
@@ -1887,7 +1887,7 @@ final class CrossSync: ObservableObject {
             guard r?.status == 201 else {
                 pairBox.with { $0?.deny(sessionID: sessionID) }
                 pairingWindow.message = r?.isQuota == true ? Self.quotaMessage("max_devices_per_room", limits: relayLimits)
-                    : "添加设备失败（中继 HTTP \(r?.status ?? 0)）"
+                    : L10n.fmt("添加设备失败（中继 HTTP %@）", String(describing: r?.status ?? 0))
                 return false
             }
         }
@@ -1901,7 +1901,7 @@ final class CrossSync: ObservableObject {
         group = g
         // Audit #8: the new member is enrolled only once the state is durable.
         guard persist() else {
-            pairingWindow.message = "组状态保存失败"
+            pairingWindow.message = L10n.tr("组状态保存失败")
             logDiag("enroll persist failed")
             return false
         }
@@ -1928,7 +1928,7 @@ final class CrossSync: ObservableObject {
             let announce = Data("{\"v\":3,\"device_id\":\(V3.jsonString(id)),\"name\":\(V3.jsonString(s.name)),\"platform\":\(V3.jsonString(s.platform)),\"device_secret\":\(V3.jsonString(V3.b64u(secret))),\"created_at\":\(V3.jsonString(created))}".utf8)
             _ = await send(kind: "member_added", mime: nil, raw: announce, target: nil, ttl: 300)
         }
-        lastActionMessage = "已添加 \(s.name)"
+        lastActionMessage = L10n.fmt("已添加 %@", String(describing: s.name))
         rebuildOnline()
         return true
     }
@@ -2118,7 +2118,7 @@ final class CrossSync: ObservableObject {
     func resolvePairCode(base: String, code: String) async -> Result<String, Error> {
         guard let normBase = V3.normalizeBase(base),
               let url = URL(string: "\(normBase)/api/pair/code/\(code)") else {
-            return .failure(NSError(domain: "PolaClip.PairCode", code: 400, userInfo: [NSLocalizedDescriptionKey: "中继地址格式不正确"]))
+            return .failure(NSError(domain: "PolaClip.PairCode", code: 400, userInfo: [NSLocalizedDescriptionKey: L10n.tr("中继地址格式不正确")]))
         }
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.httpMethod = "GET"
@@ -2126,14 +2126,14 @@ final class CrossSync: ObservableObject {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if status == 429 {
-                return .failure(NSError(domain: "PolaClip.PairCode", code: 429, userInfo: [NSLocalizedDescriptionKey: "尝试过于频繁，请 1 分钟后再试"]))
+                return .failure(NSError(domain: "PolaClip.PairCode", code: 429, userInfo: [NSLocalizedDescriptionKey: L10n.tr("尝试过于频繁，请 1 分钟后再试")]))
             }
             guard status == 200, let obj = V3.parseObject(data), let uri = obj["pair_uri"] as? String else {
-                return .failure(NSError(domain: "PolaClip.PairCode", code: status, userInfo: [NSLocalizedDescriptionKey: "短码无效或已过期，请在邀请设备上确认 8 位短码"]))
+                return .failure(NSError(domain: "PolaClip.PairCode", code: status, userInfo: [NSLocalizedDescriptionKey: L10n.tr("短码无效或已过期，请在邀请设备上确认 8 位短码")]))
             }
             return .success(uri)
         } catch {
-            return .failure(NSError(domain: "PolaClip.PairCode", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法连接到 \(URL(string: normBase)?.host ?? normBase)：\(error.localizedDescription)"]))
+            return .failure(NSError(domain: "PolaClip.PairCode", code: -1, userInfo: [NSLocalizedDescriptionKey: L10n.fmt("无法连接到 %@：%@", String(describing: URL(string: normBase)?.host ?? normBase), String(describing: error.localizedDescription))]))
         }
     }
 
@@ -2152,8 +2152,8 @@ final class CrossSync: ObservableObject {
 
     @discardableResult
     func kick(deviceID id: String) async -> Bool {
-        guard let g0 = group, g0.isOwner else { lastActionMessage = "只有组主机可以断开设备"; return false }
-        guard id != g0.ownerDeviceID else { lastActionMessage = "不能断开组主机"; return false }
+        guard let g0 = group, g0.isOwner else { lastActionMessage = L10n.tr("只有组主机可以断开设备"); return false }
+        guard id != g0.ownerDeviceID else { lastActionMessage = L10n.tr("不能断开组主机"); return false }
         guard g0.activeMembers.contains(where: { $0.deviceID == id }) else { return false }
         return await rotate(kicking: id)
     }
@@ -2189,7 +2189,7 @@ final class CrossSync: ObservableObject {
             rotating = false
             processMemberLeaves()
         }
-        let name = id.flatMap { g.name(of: $0) } ?? "设备"
+        let name = id.flatMap { g.name(of: $0) } ?? L10n.tr("设备")
         let now = ISO8601DateFormatter().string(from: Date())
         if let id {
             if let i = g.members.firstIndex(where: { $0.deviceID == id }) { g.members[i].revokedAt = now }
@@ -2214,7 +2214,7 @@ final class CrossSync: ObservableObject {
                 r = try? await ep.call("POST", "epoch", body: Data("{\"next_epoch\":\(g.epoch),\"mailbox\":[\(batch)]}".utf8), owner: true)
             }
             guard r?.status == 200 else {
-                lastActionMessage = "断开 \(name) 失败（中继 HTTP \(r?.status ?? 0) \(r?.error ?? "")）"
+                lastActionMessage = L10n.fmt("断开 %@ 失败（中继 HTTP %@ %@）", String(describing: name), String(describing: r?.status ?? 0), String(describing: r?.error ?? ""))
                 logDiag("rotate → \(r?.status ?? 0) \(r?.error ?? "")")
                 return false
             }
@@ -2224,7 +2224,7 @@ final class CrossSync: ObservableObject {
         storeHubMailbox(msgs)
         // Audit #8: rotation is a success only when the new epoch survived.
         guard persist() else {
-            lastActionMessage = "组状态保存失败"
+            lastActionMessage = L10n.tr("组状态保存失败")
             logDiag("rotate persist failed")
             return false
         }
@@ -2234,7 +2234,7 @@ final class CrossSync: ObservableObject {
         if let ctx = hubContext(group!) { testHubOps.append("update"); hub?.update(context: ctx) }
         hub?.notifyMailbox(deviceIDs: msgs.map(\.deviceID), epoch: g.epoch, rosterRev: g.rosterRev)
         probeCache.removeAll()
-        lastActionMessage = left ? "\(name) 已退出，组密钥已轮换" : "已断开 \(name)，组密钥已轮换（epoch \(g.epoch)）"
+        lastActionMessage = left ? L10n.fmt("%@ 已退出，组密钥已轮换", String(describing: name)) : L10n.fmt("已断开 %@，组密钥已轮换（epoch %@）", String(describing: name), String(describing: g.epoch))
         resetPinTransport()
         if !g.relay.isEmpty { startStream(runGeneration) }   // reconnect with the new epoch's lan_hint
         rebuildOnline()
@@ -2251,7 +2251,7 @@ final class CrossSync: ObservableObject {
     func join(_ target: JoinTarget, completion: ((Bool, String) -> Void)? = nil) {
         joinTask?.cancel()
         joinerSAS = nil
-        joinStatus = "正在连接…"
+        joinStatus = L10n.tr("正在连接…")
         let name = Self.clean(deviceName)
         joinTask = Task { [weak self] in
             guard let self else { return }
@@ -2263,7 +2263,7 @@ final class CrossSync: ObservableObject {
                 let slot = V3.slotToken(inviteToken: u.inviteToken)
                 if u.via == .relay {
                     let health = await self.refreshRelayHealth(base: u.relay)
-                    guard health else { self.finishJoin(false, "无法连接中继或中继版本不是 v3", completion); return }
+                    guard health else { self.finishJoin(false, L10n.tr("无法连接中继或中继版本不是 v3"), completion); return }
                     transport = .init(pairBase: "\(u.relay)/r/\(u.room)/api/pair/\(V3.b64u(u.sid))", slotToken: slot,
                                       session: V3HTTP.session(for: u.relay, sse: false))
                 } else {
@@ -2277,12 +2277,12 @@ final class CrossSync: ObservableObject {
             case .failure(let o): self.finishJoin(false, Self.joinMessage(o), completion)
             case .success(let (sas, wait)):
                 self.joinerSAS = sas
-                self.joinStatus = "请在主机上输入校验码 \(V3.formatSAS(sas))"
+                self.joinStatus = L10n.fmt("请在主机上输入校验码 %@", String(describing: V3.formatSAS(sas)))
                 let outcome = await wait()
                 guard !Task.isCancelled else { return }
                 if case .granted(let g) = outcome {
                     self.adopt(grant: g)
-                    self.finishJoin(true, "已加入同步组", completion)
+                    self.finishJoin(true, L10n.tr("已加入同步组"), completion)
                 } else {
                     self.finishJoin(false, Self.joinMessage(outcome), completion)
                 }
@@ -2301,12 +2301,12 @@ final class CrossSync: ObservableObject {
 
     nonisolated static func joinMessage(_ o: V3Joiner.Outcome) -> String {
         switch o {
-        case .granted: return "已加入同步组"
-        case .denied: return "配对被拒绝，或校验码连续 3 次不一致"
-        case .expired: return "配对已超时，请在主机上重新打开「添加设备」"
-        case .quota: return "尝试次数已用完，请在电脑上重新打开添加窗口（局域网配对也可改用扫码）"
-        case .notFound: return "配对窗口未打开或已关闭"
-        case .failed(let s): return "配对失败：\(s)"
+        case .granted: return L10n.tr("已加入同步组")
+        case .denied: return L10n.tr("配对被拒绝，或校验码连续 3 次不一致")
+        case .expired: return L10n.tr("配对已超时，请在主机上重新打开「添加设备」")
+        case .quota: return L10n.tr("尝试次数已用完，请在电脑上重新打开添加窗口（局域网配对也可改用扫码）")
+        case .notFound: return L10n.tr("配对窗口未打开或已关闭")
+        case .failed(let s): return L10n.fmt("配对失败：%@", String(describing: s))
         }
     }
 
@@ -2341,7 +2341,7 @@ final class CrossSync: ObservableObject {
     func leaveGroup() async {
         guard leavingRoom == nil, let g = group else { return }
         if g.isOwner {
-            wipeGroup(message: "已解散此组，本机组数据已删除")
+            wipeGroup(message: L10n.tr("已解散此组，本机组数据已删除"))
             return
         }
         leavingRoom = g.roomID
@@ -2354,7 +2354,7 @@ final class CrossSync: ObservableObject {
             if let response = try? await ep.call("POST", "devices/leave", body: Data("{}".utf8)), response.status == 200 { notified = true }
         }
         guard group?.roomID == g.roomID else { return }
-        wipeGroup(message: notified ? "已退出同步并清除配对" : "未能通知 owner，请在 owner 设备上移除本设备", wipeSecretPins: false)
+        wipeGroup(message: notified ? L10n.tr("已退出同步并清除配对") : L10n.tr("未能通知 owner，请在 owner 设备上移除本设备"), wipeSecretPins: false)
     }
 
     // MARK: Copy helpers (§8.3)

@@ -15,10 +15,10 @@ enum TopGlowStyle: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .auto: return "自动"
-        case .notch: return "经典刘海"
-        case .island: return "灵动岛"
-        case .bar: return "顶部光条"
+        case .auto: return L10n.tr("自动")
+        case .notch: return L10n.tr("经典刘海")
+        case .island: return L10n.tr("灵动岛")
+        case .bar: return L10n.tr("顶部光条")
         }
     }
 
@@ -61,9 +61,9 @@ enum TopGlowShape: String, Equatable {
 
     var title: String {
         switch self {
-        case .notch: return "经典刘海"
-        case .island: return "灵动岛"
-        case .bar: return "顶部光条"
+        case .notch: return L10n.tr("经典刘海")
+        case .island: return L10n.tr("灵动岛")
+        case .bar: return L10n.tr("顶部光条")
         }
     }
 }
@@ -81,7 +81,7 @@ struct TopGlowTuning: Equatable {
     static let wingStep: Double = 2
     static let defaultWing: Double = 4
     /// 无翼 / 微翼 / 舒展 quick picks.
-    static let wingPresets: [(title: String, value: Double)] = [("无翼", 0), ("微翼", 4), ("舒展", 24)]
+    static let wingPresets: [(title: String, value: Double)] = [(L10n.tr("无翼"), 0), (L10n.tr("微翼"), 4), (L10n.tr("舒展"), 24)]
 
     static let barRange: ClosedRange<Double> = 80...360
     static let barStep: Double = 4

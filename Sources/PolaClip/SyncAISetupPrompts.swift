@@ -12,17 +12,17 @@ enum SyncAISetupPromptKind: String, CaseIterable, Identifiable {
 
     var buttonTitle: String {
         switch self {
-        case .vpsRelay: return "一键复制给 AI 部署 VPS (EN)"
-        case .tailscaleDirect: return "一键复制给 AI 配 Tailscale (EN)"
-        case .autoChoose: return "一键复制通用 AI 配置 Prompt (EN)"
+        case .vpsRelay: return L10n.tr("一键复制给 AI 部署 VPS (EN)")
+        case .tailscaleDirect: return L10n.tr("一键复制给 AI 配 Tailscale (EN)")
+        case .autoChoose: return L10n.tr("一键复制通用 AI 配置 Prompt (EN)")
         }
     }
 
     var shortLabel: String {
         switch self {
-        case .vpsRelay: return "VPS 私有中继"
-        case .tailscaleDirect: return "Tailscale 内网直连"
-        case .autoChoose: return "AI 智能选型（VPS / Tailscale）"
+        case .vpsRelay: return L10n.tr("VPS 私有中继")
+        case .tailscaleDirect: return L10n.tr("Tailscale 内网直连")
+        case .autoChoose: return L10n.tr("AI 智能选型（VPS / Tailscale）")
         }
     }
 }

@@ -330,7 +330,7 @@ struct PolaroidCardView: View {
                     .contentShape(Rectangle())
                     .padding(.top, effectiveSecret ? 4 : 9)
                     .padding(.leading, effectiveSecret ? 5 : 9)
-                    .help(isMultiSelected ? "取消勾选（按住 ⇧ 可连选）" : "勾选多选（不会收起暗盒，按住 ⇧ 可连选）")
+                    .help(isMultiSelected ? L10n.tr("取消勾选（按住 ⇧ 可连选）") : L10n.tr("勾选多选（不会收起暗盒，按住 ⇧ 可连选）"))
                 }
             }
             .overlay(alignment: .topTrailing) {
@@ -381,7 +381,7 @@ struct PolaroidCardView: View {
                                 .shadow(color: .black.opacity(0.28), radius: 2.5, x: 0, y: 0.5)
                         }
                         .buttonStyle(.plain)
-                        .help("快速标注（红框 / 箭头 / 马赛克 / 文字）")
+                        .help(L10n.tr("快速标注（红框 / 箭头 / 马赛克 / 文字）"))
                     }
                     .padding(.top, 11)
                     .padding(.trailing, 11)
@@ -536,9 +536,9 @@ struct PolaroidCardView: View {
     private var helpText: String {
         let n = index < 9 ? "⌘\(index + 1) · " : ""
         if item.isPinned {
-            return n + "「\(item.title ?? "")」· 点击复制 · ⌘ 点击多选 · 拖到其他分组标签移动 · 右键重命名 / 移动 / 移出常驻"
+            return n + L10n.fmt("「%@」· 点击复制 · ⌘ 点击多选 · 拖到其他分组标签移动 · 右键重命名 / 移动 / 移出常驻", String(describing: item.title ?? ""))
         }
-        return n + "点击复制 · ⌘ 点击多选（多选后可直接拖出多张）· 拖出到任意 App · 拖到分组标签收入常驻 · 向上拖到设备口定向发送"
+        return n + L10n.tr("点击复制 · ⌘ 点击多选（多选后可直接拖出多张）· 拖出到任意 App · 拖到分组标签收入常驻 · 向上拖到设备口定向发送")
     }
 
     /// The 常驻分组 colour, for pinned cards.
@@ -770,12 +770,12 @@ struct PolaroidCardView: View {
     }
 
     private var photoOriginShortLabel: String {
-        if !item.isRemote { return "本机" }
+        if !item.isRemote { return L10n.tr("本机") }
         return PolaSettings.shared.deviceAliases[item.sender.key] ?? item.sender.name
     }
 
     private var photoSourceLabel: String {
-        if !item.isRemote { return item.sourceApp ?? "本机" }
+        if !item.isRemote { return item.sourceApp ?? L10n.tr("本机") }
         return PolaSettings.shared.deviceAliases[item.sender.key] ?? item.sender.name
     }
 
@@ -837,7 +837,7 @@ struct PolaroidCardView: View {
                             Button {
                                 model.toggleMarkdownStrip(for: item)
                             } label: {
-                                Label(markdownStripped ? "已去 MD · 还原" : "去 MD 格式",
+                                Label(markdownStripped ? L10n.tr("已去 MD · 还原") : L10n.tr("去 MD 格式"),
                                       systemImage: markdownStripped ? "arrow.uturn.backward" : "sparkles")
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(markdownStripped ? Paper.accentForeground(for: scheme) : accent)
@@ -857,12 +857,12 @@ struct PolaroidCardView: View {
                             .buttonStyle(.plain)
                             .padding(.leading, 7)
                             .padding(.bottom, 6)
-                            .help(markdownStripped ? "还原 Markdown 原文" : "去除 Markdown 标记")
+                            .help(markdownStripped ? L10n.tr("还原 Markdown 原文") : L10n.tr("去除 Markdown 标记"))
                         } else if richMarkdownText != nil {
                             Button {
                                 model.toggleRichToMarkdown(for: item)
                             } label: {
-                                Label(convertedToMarkdown ? "已转 MD · 还原" : "转 MD 格式",
+                                Label(convertedToMarkdown ? L10n.tr("已转 MD · 还原") : L10n.tr("转 MD 格式"),
                                       systemImage: convertedToMarkdown ? "arrow.uturn.backward" : "doc.richtext")
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(convertedToMarkdown ? Paper.accentForeground(for: scheme) : accent)
@@ -882,12 +882,12 @@ struct PolaroidCardView: View {
                             .buttonStyle(.plain)
                             .padding(.leading, 7)
                             .padding(.bottom, 6)
-                            .help(convertedToMarkdown ? "还原原始文本" : "将富文本 / 表格高保真转为 Markdown")
+                            .help(convertedToMarkdown ? L10n.tr("还原原始文本") : L10n.tr("将富文本 / 表格高保真转为 Markdown"))
                         } else if let t = item.text, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Button {
                                 model.explodeText(item)
                             } label: {
-                                Label("分词炸开", systemImage: "sparkles")
+                                Label(L10n.tr("分词炸开"), systemImage: "sparkles")
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(accent)
                                     .padding(.horizontal, 9.5)
@@ -901,7 +901,7 @@ struct PolaroidCardView: View {
                             .buttonStyle(.plain)
                             .padding(.leading, 7)
                             .padding(.bottom, 6)
-                            .help("大爆炸分词选词：弹出悬浮小便利贴，涂抹或点选任意词块复制")
+                            .help(L10n.tr("大爆炸分词选词：弹出悬浮小便利贴，涂抹或点选任意词块复制"))
                         }
                     }
                 }
@@ -912,7 +912,7 @@ struct PolaroidCardView: View {
 
                 HStack(alignment: .center, spacing: 5) {
                     if let t = item.text {
-                        Text(((item.looksLikeMarkdown || convertedToMarkdown) ? "MD · " : "") + "\(t.count) 字")
+                        Text(((item.looksLikeMarkdown || convertedToMarkdown) ? "MD · " : "") + L10n.fmt("%@ 字", String(describing: t.count)))
                             .font(.system(size: 7.4, weight: .semibold, design: .monospaced))
                             .foregroundStyle(mutedText)
                             .lineLimit(1)
@@ -981,7 +981,7 @@ struct PolaroidCardView: View {
                     Image(systemName: "arrow.up.right")
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(tint)
-                    Text(item.title ?? (host.isEmpty ? "链接" : host))
+                    Text(item.title ?? (host.isEmpty ? L10n.tr("链接") : host))
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
                         .foregroundStyle(tint)
                         .lineLimit(1).truncationMode(.tail)
@@ -1021,7 +1021,7 @@ struct PolaroidCardView: View {
                         Button {
                             NSWorkspace.shared.open(url)
                         } label: {
-                            Label("打开链接", systemImage: "arrow.up.right")
+                            Label(L10n.tr("打开链接"), systemImage: "arrow.up.right")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 9.5)
@@ -1035,7 +1035,7 @@ struct PolaroidCardView: View {
                         .buttonStyle(.plain)
                         .padding(.leading, 7)
                         .padding(.bottom, 6)
-                        .help("在默认浏览器中打开链接（点击卡片主体则复制链接）")
+                        .help(L10n.tr("在默认浏览器中打开链接（点击卡片主体则复制链接）"))
                     }
                 }
 
@@ -1254,7 +1254,7 @@ struct PolaroidCardView: View {
 
     private var secretFrontBody: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(settings.secretRevealSeconds == 0 ? "已翻面 · 手动隐藏" : "已翻面 · \(settings.secretRevealSeconds) 秒后自动翻回", systemImage: "eye")
+            Label(settings.secretRevealSeconds == 0 ? L10n.tr("已翻面 · 手动隐藏") : L10n.fmt("已翻面 · %@ 秒后自动翻回", String(describing: settings.secretRevealSeconds)), systemImage: "eye")
                 .font(.system(size: 9, weight: .semibold)).foregroundStyle(Paper.vermilion)
             Text(revealed ? (item.text ?? "") : item.displayText)
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(ink)
@@ -1288,7 +1288,7 @@ struct PolaroidCardView: View {
                 ChinDashMark()
                 Spacer(minLength: 2)
                 if item.kind == .text || (item.kind == .secret && revealed), let t = item.text {
-                    Text("\(t.count) 字").font(.system(size: 7.5, weight: .medium, design: .monospaced)).foregroundStyle(ink.opacity(0.38))
+                    Text(L10n.fmt("%@ 字", String(describing: t.count))).font(.system(size: 7.5, weight: .medium, design: .monospaced)).foregroundStyle(ink.opacity(0.38))
                 } else if index < 9 {
                     Text("⌘\(index + 1)").font(.system(size: 7.5, weight: .semibold, design: .monospaced)).foregroundStyle(ink.opacity(0.34))
                 }
@@ -1300,7 +1300,7 @@ struct PolaroidCardView: View {
 
     private var deviceLabel: String {
         if let title = item.title { return title }
-        if !item.isRemote { return item.sourceApp ?? "本机" }
+        if !item.isRemote { return item.sourceApp ?? L10n.tr("本机") }
         return PolaSettings.shared.deviceAliases[item.sender.key] ?? item.sender.name
     }
 
@@ -1618,7 +1618,7 @@ struct SecretFilmCanisterCard: View {
                             Button {
                                 ClipboardWatcher.copyConcealedSecret(otp)
                             } label: {
-                                Text("复制验证码")
+                                Text(L10n.tr("复制验证码"))
                                     .font(.system(size: 7.5, weight: .bold))
                                     .lineLimit(1)
                                     .fixedSize()
@@ -1632,7 +1632,7 @@ struct SecretFilmCanisterCard: View {
                             Button {
                                 ClipboardWatcher.copyConcealedSecret(value)
                             } label: {
-                                Text("仅复制密文")
+                                Text(L10n.tr("仅复制密文"))
                                     .font(.system(size: 7.5, weight: .bold))
                                     .lineLimit(1)
                                     .fixedSize()
@@ -1648,7 +1648,7 @@ struct SecretFilmCanisterCard: View {
                                 HStack(spacing: 2) {
                                     Image(systemName: "eye")
                                         .font(.system(size: 7.5, weight: .bold))
-                                    Text("查看")
+                                    Text(L10n.tr("查看"))
                                         .font(.system(size: 7.5, weight: .semibold))
                                         .lineLimit(1)
                                         .fixedSize()
@@ -1659,10 +1659,10 @@ struct SecretFilmCanisterCard: View {
                             }
                             .buttonStyle(.plain)
                             .fixedSize()
-                            .help("临时展开逐行查看与复制（复制不进入「最近」，关闭即恢复隐藏）")
+                            .help(L10n.tr("临时展开逐行查看与复制（复制不进入「最近」，关闭即恢复隐藏）"))
                         } else if showNotSecret, let onNotSecret {
                             Button(action: onNotSecret) {
-                                Text("非密码")
+                                Text(L10n.tr("非密码"))
                                     .font(.system(size: 7.5, weight: .semibold))
                                     .lineLimit(1)
                                     .fixedSize()
@@ -1672,7 +1672,7 @@ struct SecretFilmCanisterCard: View {
                             }
                             .buttonStyle(.plain)
                             .fixedSize()
-                            .help("这不是密码：永久解除隐藏并显示原文")
+                            .help(L10n.tr("这不是密码：永久解除隐藏并显示原文"))
                         } else {
                             Text("35MM")
                                 .font(.system(size: 7.4, weight: .bold, design: .monospaced))
@@ -1686,7 +1686,7 @@ struct SecretFilmCanisterCard: View {
 
                     Spacer(minLength: 2)
 
-                    Text(title ?? "密钥底片")
+                    Text(title ?? L10n.tr("密钥底片"))
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(cream)
                         .lineLimit(1).truncationMode(.tail)
@@ -1696,7 +1696,7 @@ struct SecretFilmCanisterCard: View {
                     Spacer(minLength: 2)
 
                     HStack(spacing: 3) {
-                        Text("点击任意处复制")
+                        Text(L10n.tr("点击任意处复制"))
                             .font(.system(size: 7.3, weight: .medium))
                             .foregroundStyle(cream.opacity(0.48))
                         Spacer(minLength: 2)
@@ -1739,7 +1739,7 @@ struct SecretFilmCanisterCard: View {
                 if let dragPreviewItem {
                     DragCardThumbnailPreview(item: dragPreviewItem, scheme: scheme)
                 } else {
-                    Text(title ?? "密钥")
+                    Text(title ?? L10n.tr("密钥"))
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -1776,7 +1776,7 @@ struct SecretFilmCanisterCard: View {
             // Subtle bottom hint when wound
             VStack {
                 Spacer(minLength: 0)
-                Text("向下拉出底片显影")
+                Text(L10n.tr("向下拉出底片显影"))
                     .font(.system(size: 8, weight: .medium))
                     .foregroundStyle(cream.opacity(0.34))
                     .opacity(max(0, 1 - pullRatio * 1.6))
@@ -1811,7 +1811,7 @@ struct SecretFilmCanisterCard: View {
                 .padding(.horizontal, 4)
 
                 // Curved 35mm leader bottom pull-tab
-                Text(isPeeking ? "松手自动回卷" : "▾ 下拉显影")
+                Text(isPeeking ? L10n.tr("松手自动回卷") : L10n.tr("▾ 下拉显影"))
                     .font(.system(size: 7.8, weight: .bold, design: .monospaced))
                     .tracking(0.4)
                     .foregroundStyle(Color(red: 1.0, green: 0.79, blue: 0.48))
@@ -1907,7 +1907,7 @@ private struct DragCardThumbnailPreview: View {
                 Circle()
                     .fill(item.sender.sourcePlatform.sprocketColor)
                     .frame(width: 5, height: 5)
-                Text(item.kind == .image ? "图片" : (item.isEffectiveSecret ? "密钥" : "拍立贴"))
+                Text(item.kind == .image ? L10n.tr("图片") : (item.isEffectiveSecret ? L10n.tr("密钥") : L10n.tr("拍立贴")))
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

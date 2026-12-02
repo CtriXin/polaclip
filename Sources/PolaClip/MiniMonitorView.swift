@@ -59,7 +59,7 @@ struct MiniMonitorView: View {
             .onChanged { v in dragChanged(v) }
             .onEnded { v in dragEnded(v) })
         .onHover { inside in if inside { info = MiniScreenInfo.current() } }
-        .help("点击顶边 / 左边 / 右边切换模式；拖动朱红触发条调整位置，拖动两端把手调整宽度")
+        .help(L10n.tr("点击顶边 / 左边 / 右边切换模式；拖动朱红触发条调整位置，拖动两端把手调整宽度"))
         .frame(maxWidth: .infinity)
     }
 
@@ -189,7 +189,7 @@ struct MiniMonitorView: View {
         }
 
         // Mode label.
-        let label = Text(isTop ? "顶部正中 · 停留 \(Int(settings.hoverDwellDelay * 1000))ms · \(miniGlow.shape.title)" : "\(settings.side.title)拉链 · 下拉 \(Int(settings.pullDistance))pt")
+        let label = Text(isTop ? L10n.fmt("顶部正中 · 停留 %@ms · %@", String(describing: Int(settings.hoverDwellDelay * 1000)), String(describing: miniGlow.shape.title)) : L10n.fmt("%@拉链 · 下拉 %@pt", String(describing: settings.side.title), String(describing: Int(settings.pullDistance))))
             .font(.system(size: 10, weight: .semibold, design: .rounded)).foregroundColor(.white)
         g.draw(label, at: CGPoint(x: s.maxX - 8, y: s.maxY - 30), anchor: .trailing)
     }
@@ -291,7 +291,7 @@ struct MiniMonitorView: View {
             g.fill(corner, with: .color(settings.accentTheme.color(for: .light)))
             x += cw + gap
         }
-        let label = Text("暗盒 \(Int((settings.trayWidthRatio * 100).rounded()))% · \(settings.cardSize.title)卡")
+        let label = Text(L10n.fmt("暗盒 %@%% · %@卡", String(describing: Int((settings.trayWidthRatio * 100).rounded())), String(describing: settings.cardSize.title)))
             .font(.system(size: 9, weight: .semibold, design: .rounded)).foregroundColor(.white.opacity(0.9))
         g.draw(label, at: CGPoint(x: r.maxX - 6, y: r.maxY + 8), anchor: .trailing)
     }

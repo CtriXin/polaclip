@@ -95,16 +95,16 @@ struct Shortcut: Equatable {
 @MainActor
 func recordShortcut(current: Shortcut) -> Shortcut? {
     let alert = NSAlert()
-    alert.messageText = "按下新的快捷键"
-    alert.informativeText = "按住 ⌃、⌥ 或 ⌘ 再按一个键。它会打开 PolaClip 抽屉并可用键盘操作。"
+    alert.messageText = L10n.tr("按下新的快捷键")
+    alert.informativeText = L10n.tr("按住 ⌃、⌥ 或 ⌘ 再按一个键。它会打开 PolaClip 抽屉并可用键盘操作。")
     let label = NSTextField(labelWithString: current.display)
     label.font = .monospacedSystemFont(ofSize: 22, weight: .semibold)
     label.alignment = .center
     label.frame = NSRect(x: 0, y: 0, width: 260, height: 34)
     alert.accessoryView = label
-    alert.addButton(withTitle: "保存")
-    alert.addButton(withTitle: "取消")
-    alert.addButton(withTitle: "恢复 ⌃⌥P")
+    alert.addButton(withTitle: L10n.tr("保存"))
+    alert.addButton(withTitle: L10n.tr("取消"))
+    alert.addButton(withTitle: L10n.tr("恢复 ⌃⌥P"))
     var picked: Shortcut?
     let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
         guard let s = Shortcut(event: event) else { return event }

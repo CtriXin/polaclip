@@ -65,9 +65,9 @@ final class OnboardingController: NSObject, NSWindowDelegate {
             let w = NSWindow(contentRect: size,
                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             w.titlebarAppearsTransparent = true
-            w.title = "欢迎使用 PolaClip"
+            w.title = L10n.tr("欢迎使用 PolaClip")
             w.sharingType = ScreenCaptureProtection.currentSharingType
-            w.contentViewController = NSHostingController(rootView: root.polaTint())
+            w.contentViewController = NSHostingController(rootView: root.polaTint().polaLocalizedRoot())
             w.isReleasedWhenClosed = false
             w.delegate = self
             window = w
@@ -221,10 +221,10 @@ final class PracticeModel: ObservableObject {
 
     static func describe(_ r: EdgeZipperTrigger.CancelReason) -> String {
         switch r {
-        case .reversed: return "往回拉超过 20pt，已取消"
-        case .horizontalExit: return "横向移出超过 24pt，已取消"
-        case .fling: return "甩得太快（>900pt/s），已取消"
-        case .mouseDown: return "按下了鼠标键，已取消"
+        case .reversed: return L10n.tr("往回拉超过 20pt，已取消")
+        case .horizontalExit: return L10n.tr("横向移出超过 24pt，已取消")
+        case .fling: return L10n.tr("甩得太快（>900pt/s），已取消")
+        case .mouseDown: return L10n.tr("按下了鼠标键，已取消")
         }
     }
 }
@@ -246,8 +246,8 @@ struct OnboardingView: View {
                 HStack(spacing: 10) {
                     BrandMark().frame(width: 26, height: 26)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("PolaClip 拍立贴").font(.system(size: 18, weight: .bold, design: .rounded))
-                        Text(settings.placement == .top ? "在屏幕顶部正中唤出你的跨设备拍立得暗盒" : "从屏幕边缘拉开你的跨设备照片栏")
+                        Text(L10n.tr("PolaClip 拍立贴")).font(.system(size: 18, weight: .bold, design: .rounded))
+                        Text(settings.placement == .top ? L10n.tr("在屏幕顶部正中唤出你的跨设备拍立得暗盒") : L10n.tr("从屏幕边缘拉开你的跨设备照片栏"))
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -303,15 +303,15 @@ struct OnboardingView: View {
             Divider()
             HStack {
                 if nav.step > 0 {
-                    Button("上一步") {
+                    Button(L10n.tr("上一步")) {
                         withAnimation { nav.step -= 1 }
                     }
                 }
                 Spacer()
-                Button("跳过") { onDone() }
+                Button(L10n.tr("跳过")) { onDone() }
                     .buttonStyle(.borderless)
                     .keyboardShortcut(.cancelAction)
-                Button(nav.step == totalSteps - 1 ? "开始使用" : "下一步") {
+                Button(nav.step == totalSteps - 1 ? L10n.tr("开始使用") : L10n.tr("下一步")) {
                     if nav.step >= totalSteps - 1 {
                         onDone()
                     } else {
@@ -362,7 +362,7 @@ struct EnvironmentStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
-                Text("1 · 一键检查权限与环境").font(.system(size: 15, weight: .semibold))
+                Text(L10n.tr("1 · 一键检查权限与环境")).font(.system(size: 15, weight: .semibold))
                 Spacer()
                 Button {
                     PermissionsCenterController.shared.present(focus: nil)
@@ -370,7 +370,7 @@ struct EnvironmentStep: View {
                     HStack(spacing: 4) {
                         Image(systemName: "hand.draw")
                             .font(.system(size: 10.5, weight: .semibold))
-                        Text("并排拖拽管理权限…")
+                        Text(L10n.tr("并排拖拽管理权限…"))
                             .font(.system(size: 11.5, weight: .medium))
                     }
                     .foregroundStyle(Color.primary.opacity(0.8))
@@ -380,35 +380,35 @@ struct EnvironmentStep: View {
                 }
                 .buttonStyle(.plain)
             }
-            CheckRow(ok: accessibility, title: "辅助功能",
-                     detail: "可选。用于后续的回车直贴等增强功能；边缘触发、快捷键和复制都无需此权限。",
-                     action: accessibility ? nil : ("去授权", {
+            CheckRow(ok: accessibility, title: L10n.tr("辅助功能"),
+                     detail: L10n.tr("可选。用于后续的回车直贴等增强功能；边缘触发、快捷键和复制都无需此权限。"),
+                     action: accessibility ? nil : (L10n.tr("去授权"), {
                          let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
                          _ = AXIsProcessTrustedWithOptions(opts)
                          ScreenCaptureAccess.openAccessibilitySettings()
                          PermissionsCenterController.shared.present(focus: .accessibility)
                      }))
-            CheckRow(ok: screenCaptureOK, title: "录屏与截图权限",
-                     detail: "用于暗盒右侧红色「截屏快门」直接框选截屏与 OCR 识字，打开开关后实时生效、无需重启。",
-                     action: screenCaptureOK ? nil : ("去授权", {
+            CheckRow(ok: screenCaptureOK, title: L10n.tr("录屏与截图权限"),
+                     detail: L10n.tr("用于暗盒右侧红色「截屏快门」直接框选截屏与 OCR 识字，打开开关后实时生效、无需重启。"),
+                     action: screenCaptureOK ? nil : (L10n.tr("去授权"), {
                          _ = CGRequestScreenCaptureAccess()
                          ScreenCaptureAccess.openSystemSettings()
                          ScreenCapturePermissionGuideController.shared.present {
                              screenCaptureOK = true
                          }
                      }))
-            CheckRow(ok: screenshotsOK ?? false, title: "截图文件夹",
-                     detail: "读取 \(ScreenshotWatcher.screenshotFolder().path) 中的新截图，让它们自动上墙。",
-                     action: screenshotsOK == true ? nil : ("检查并授权", {
+            CheckRow(ok: screenshotsOK ?? false, title: L10n.tr("截图文件夹"),
+                     detail: L10n.fmt("读取 %@ 中的新截图，让它们自动上墙。", String(describing: ScreenshotWatcher.screenshotFolder().path)),
+                     action: screenshotsOK == true ? nil : (L10n.tr("检查并授权"), {
                          checkScreenshots()
                          if screenshotsOK != true,
                             let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
                              NSWorkspace.shared.open(url)
                          }
                      }))
-            CheckRow(ok: loginOn, title: "登录时启动",
-                     detail: "开机后边缘触发条就绪。",
-                     action: loginOn ? nil : ("开启", {
+            CheckRow(ok: loginOn, title: L10n.tr("登录时启动"),
+                     detail: L10n.tr("开机后边缘触发条就绪。"),
+                     action: loginOn ? nil : (L10n.tr("开启"), {
                          settings.launchAtLogin = true
                          loginOn = settings.launchAtLogin
                          if !loginOn,
@@ -417,7 +417,7 @@ struct EnvironmentStep: View {
                          }
                      }))
             Spacer(minLength: 4)
-            Text("快捷键 \(settings.shortcut.display) 随时打开暗盒。")
+            Text(L10n.fmt("快捷键 %@ 随时打开暗盒。", String(describing: settings.shortcut.display)))
                 .font(.caption).foregroundStyle(.secondary)
         }
         .onAppear {
@@ -489,19 +489,19 @@ private struct TriggerAndShutterStep: View {
                     .frame(width: 34, height: 34)
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Paper.accent.opacity(0.12)))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("一键截图 & 快门拍照动效")
+                    Text(L10n.tr("一键截图 & 快门拍照动效"))
                         .font(.system(size: 13, weight: .semibold))
-                    Text("打开暗盒点击右侧红色快门（或系统截图），即可伴随着真实机械快门声自动入盒。")
+                    Text(L10n.tr("打开暗盒点击右侧红色快门（或系统截图），即可伴随着真实机械快门声自动入盒。"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if shutterPlayedCount > 0 {
-                    Label("已体验", systemImage: "checkmark.circle.fill")
+                    Label(L10n.tr("已体验"), systemImage: "checkmark.circle.fill")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.green)
                 }
-                Button("试拍示例快门") {
+                Button(L10n.tr("试拍示例快门")) {
                     shutterPlayedCount += 1
                     onPreviewShutter()
                 }
@@ -529,19 +529,19 @@ struct PracticeStep: View {
         HStack(alignment: .top, spacing: 20) {
             topPad
             VStack(alignment: .leading, spacing: 9) {
-                Text("2 · 顶部正中唤出练习").font(.system(size: 15, weight: .semibold))
-                Text("把鼠标推到屏幕顶部正中，放慢停稳 \(Int(settings.hoverDwellDelay * 1000))ms，拍立得暗盒就会从刘海下方展开。")
+                Text(L10n.tr("2 · 顶部正中唤出练习")).font(.system(size: 15, weight: .semibold))
+                Text(L10n.fmt("把鼠标推到屏幕顶部正中，放慢停稳 %@ms，拍立得暗盒就会从刘海下方展开。", String(describing: Int(settings.hoverDwellDelay * 1000))))
                     .font(.system(size: 12)).foregroundStyle(.secondary)
-                StateChip(title: "停留 Dwelling \(Int(practice.topProgress * 100))%", on: [.dwelling, .triggered].contains(practice.topState))
-                StateChip(title: "展开 Triggered", on: practice.topState == .triggered)
-                Text("快速划过、按着鼠标键、刚点过菜单栏都不会误触；拖着文件到顶部正中会 0ms 打开接住。")
+                StateChip(title: L10n.fmt("停留 Dwelling %@%%", String(describing: Int(practice.topProgress * 100))), on: [.dwelling, .triggered].contains(practice.topState))
+                StateChip(title: L10n.tr("展开 Triggered"), on: practice.topState == .triggered)
+                Text(L10n.tr("快速划过、按着鼠标键、刚点过菜单栏都不会误触；拖着文件到顶部正中会 0ms 打开接住。"))
                     .font(.caption).foregroundStyle(.secondary)
                 if practice.successes > 0 {
-                    Label("成功 \(practice.successes) 次\(practice.realEdgeUsed ? "（含真实屏幕顶部）" : "")", systemImage: "checkmark.seal.fill")
+                    Label(L10n.fmt("成功 %@ 次%@", String(describing: practice.successes), String(describing: practice.realEdgeUsed ? L10n.tr("（含真实屏幕顶部）") : "")), systemImage: "checkmark.seal.fill")
                         .foregroundStyle(.green).font(.system(size: 12, weight: .semibold))
                 }
                 Spacer(minLength: 0)
-                Text("也可以直接在真实屏幕顶部正中试一次；侧边模式可在 设置 → 触发区域 切换。").font(.caption).foregroundStyle(.secondary)
+                Text(L10n.tr("也可以直接在真实屏幕顶部正中试一次；侧边模式可在 设置 → 触发区域 切换。")).font(.caption).foregroundStyle(.secondary)
             }
         }
         .onReceive(ticker) { _ in practice.tickTop() }
@@ -582,7 +582,7 @@ struct PracticeStep: View {
                     .offset(x: size.width / 2 - 110, y: PracticeModel.padMenuBar + 6)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
-            Text(practice.topState == .triggered ? "✓ 展开！" : "↑ 推到顶部正中停一下")
+            Text(practice.topState == .triggered ? L10n.tr("✓ 展开！") : L10n.tr("↑ 推到顶部正中停一下"))
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .foregroundStyle(practice.topState == .triggered ? .green : .secondary)
                 .frame(width: size.width)
@@ -605,20 +605,20 @@ struct PracticeStep: View {
         HStack(alignment: .top, spacing: 20) {
             pad
             VStack(alignment: .leading, spacing: 9) {
-                Text("2 · 拉链手势练习").font(.system(size: 15, weight: .semibold))
-                Text("把鼠标移到左边缘停一下，然后沿边缘慢慢向下拉，像拉开拉链。").font(.system(size: 12)).foregroundStyle(.secondary)
-                StateChip(title: "待命 Armed", on: [.armed, .pulling, .triggered].contains(practice.state))
-                StateChip(title: "拉动 Pulling \(Int(practice.progress * 100))%", on: [.pulling, .triggered].contains(practice.state))
-                StateChip(title: "展开 Triggered", on: practice.state == .triggered)
+                Text(L10n.tr("2 · 拉链手势练习")).font(.system(size: 15, weight: .semibold))
+                Text(L10n.tr("把鼠标移到左边缘停一下，然后沿边缘慢慢向下拉，像拉开拉链。")).font(.system(size: 12)).foregroundStyle(.secondary)
+                StateChip(title: L10n.tr("待命 Armed"), on: [.armed, .pulling, .triggered].contains(practice.state))
+                StateChip(title: L10n.fmt("拉动 Pulling %@%%", String(describing: Int(practice.progress * 100))), on: [.pulling, .triggered].contains(practice.state))
+                StateChip(title: L10n.tr("展开 Triggered"), on: practice.state == .triggered)
                 if let c = practice.lastCancel {
                     Text(c).font(.caption).foregroundStyle(.orange)
                 }
                 if practice.successes > 0 {
-                    Label("成功 \(practice.successes) 次\(practice.realEdgeUsed ? "（含真实屏幕边缘）" : "")", systemImage: "checkmark.seal.fill")
+                    Label(L10n.fmt("成功 %@ 次%@", String(describing: practice.successes), String(describing: practice.realEdgeUsed ? L10n.tr("（含真实屏幕边缘）") : "")), systemImage: "checkmark.seal.fill")
                         .foregroundStyle(.green).font(.system(size: 12, weight: .semibold))
                 }
                 Spacer(minLength: 0)
-                Text("也可以直接在真实屏幕\(settings.side.title)边缘试拉。").font(.caption).foregroundStyle(.secondary)
+                Text(L10n.fmt("也可以直接在真实屏幕%@边缘试拉。", String(describing: settings.side.title))).font(.caption).foregroundStyle(.secondary)
             }
         }
         .onReceive(ticker) { _ in practice.tick() }
@@ -646,7 +646,7 @@ struct PracticeStep: View {
                     .offset(x: 12, y: barTop + hit.height / 2)
                     .shadow(color: Paper.accent, radius: 6)
             }
-            Text(practice.state == .triggered ? "✓ 展开！" : "← 从这里往下拉")
+            Text(practice.state == .triggered ? L10n.tr("✓ 展开！") : L10n.tr("← 从这里往下拉"))
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .foregroundStyle(practice.state == .triggered ? .green : .secondary)
                 .offset(x: 40, y: size.height / 2 - 10)
@@ -744,12 +744,12 @@ private struct OCRBigBangPlaygroundStep: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(OnboardingStep.ocrBigBang.fullTitle)
                         .font(.system(size: 15, weight: .semibold))
-                    Text("在左侧拍立得示例图上拖出一个方框，右侧即刻炸开词块；点击或涂抹词块后点「复制选中词」。")
+                    Text(L10n.tr("在左侧拍立得示例图上拖出一个方框，右侧即刻炸开词块；点击或涂抹词块后点「复制选中词」。"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("看演示") {
+                Button(L10n.tr("看演示")) {
                     runDemoSequence()
                 }
                 .buttonStyle(.bordered)
@@ -765,12 +765,12 @@ private struct OCRBigBangPlaygroundStep: View {
 
             HStack(spacing: 10) {
                 if let copiedFeedback {
-                    Label("已复制「\(copiedFeedback)」· 体验闭环完成！", systemImage: "checkmark.seal.fill")
+                    Label(L10n.fmt("已复制「%@」· 体验闭环完成！", String(describing: copiedFeedback)), systemImage: "checkmark.seal.fill")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.green)
                         .lineLimit(1)
                 } else {
-                    Text("提示：示例图完全离线生成，不会污染你的真实剪贴板历史。")
+                    Text(L10n.tr("提示：示例图完全离线生成，不会污染你的真实剪贴板历史。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -867,7 +867,7 @@ private struct OCRBigBangPlaygroundStep: View {
                     .padding(.horizontal, 12)
 
                     HStack {
-                        Text(selectionRect == nil ? "↘ 按住拖动框选上方任意文字" : "✓ 已框选，可继续重框")
+                        Text(selectionRect == nil ? L10n.tr("↘ 按住拖动框选上方任意文字") : L10n.tr("✓ 已框选，可继续重框"))
                             .font(.system(size: 10.5, weight: .medium, design: .rounded))
                             .foregroundStyle(Color(red: 0.35, green: 0.32, blue: 0.30))
                         Spacer()
@@ -886,7 +886,7 @@ private struct OCRBigBangPlaygroundStep: View {
     private var explodedTokensPane: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("分词大爆炸", systemImage: "sparkles")
+                Label(L10n.tr("分词大爆炸"), systemImage: "sparkles")
                     .font(.system(size: 12.5, weight: .semibold))
                 Spacer()
                 PolaSegmentedPillTabs(
@@ -905,7 +905,7 @@ private struct OCRBigBangPlaygroundStep: View {
                     Image(systemName: "text.viewfinder")
                         .font(.system(size: 26))
                         .foregroundStyle(Paper.accent.opacity(0.65))
-                    Text("在左侧样图拖框，或点右上角「看演示」")
+                    Text(L10n.tr("在左侧样图拖框，或点右上角「看演示」"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -960,16 +960,16 @@ private struct OCRBigBangPlaygroundStep: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
 
                 HStack(spacing: 8) {
-                    Text(selectedIDs.isEmpty ? "点击或横向涂抹词块挑选" : "已选 \(selectedIDs.count) 块")
+                    Text(selectedIDs.isEmpty ? L10n.tr("点击或横向涂抹词块挑选") : L10n.fmt("已选 %@ 块", String(describing: selectedIDs.count)))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
                     if !selectedIDs.isEmpty {
-                        Button("清空") { selectedIDs.removeAll() }
+                        Button(L10n.tr("清空")) { selectedIDs.removeAll() }
                             .buttonStyle(.borderless)
                             .font(.caption)
                     }
-                    Button("复制选中词") {
+                    Button(L10n.tr("复制选中词")) {
                         copyPickedTokens()
                     }
                     .buttonStyle(.borderedProminent)
@@ -1040,13 +1040,13 @@ private struct StickyNotePlaygroundStep: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(OnboardingStep.floatingSticky.fullTitle)
                         .font(.system(size: 15, weight: .semibold))
-                    Text("将常用资料贴在桌面最前；支持随时切换「逐行｜整段｜分词」，逐行模式下点一下即复制并燃毁。")
+                    Text(L10n.tr("将常用资料贴在桌面最前；支持随时切换「逐行｜整段｜分词」，逐行模式下点一下即复制并燃毁。"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if !sticky.burnedIDs.isEmpty {
-                    Button("重置示例") {
+                    Button(L10n.tr("重置示例")) {
                         withAnimation(.spring(response: 0.25)) { sticky.reset() }
                     }
                     .buttonStyle(.bordered)
@@ -1057,14 +1057,14 @@ private struct StickyNotePlaygroundStep: View {
             // Embedded miniature Polaroid sticky card
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Label("📌 桌面置顶便利贴 · 试玩台", systemImage: "pin.fill")
+                    Label(L10n.tr("📌 桌面置顶便利贴 · 试玩台"), systemImage: "pin.fill")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Paper.accent)
                     Spacer()
                     PolaSegmentedPillTabs(
                         selection: $sticky.mode,
                         options: GuideSampleStickyState.Mode.allCases,
-                        title: \.rawValue,
+                        title: \.title,
                         compact: true
                     )
                 }
@@ -1089,11 +1089,11 @@ private struct StickyNotePlaygroundStep: View {
                                     .foregroundStyle(burned ? .secondary : .primary)
                                 Spacer()
                                 if burned {
-                                    Label("已复制即焚", systemImage: "flame.fill")
+                                    Label(L10n.tr("已复制即焚"), systemImage: "flame.fill")
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundStyle(.orange)
                                 } else {
-                                    Button("点我复制并即焚") {
+                                    Button(L10n.tr("点我复制并即焚")) {
                                         if let copied = sticky.copyAndBurn(lineID: item.id) {
                                             writeSilentlyToClipboard(copied)
                                         }
@@ -1120,8 +1120,8 @@ private struct StickyNotePlaygroundStep: View {
                             .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.05)))
                         HStack {
                             Spacer()
-                            Button("一键复制整段") {
-                                sticky.lastCopied = "整段内容"
+                            Button(L10n.tr("一键复制整段")) {
+                                sticky.lastCopied = L10n.tr("整段内容")
                                 writeSilentlyToClipboard(sticky.fullParagraph)
                             }
                             .buttonStyle(.borderedProminent)
@@ -1156,11 +1156,11 @@ private struct StickyNotePlaygroundStep: View {
                         .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.04)))
 
                         HStack {
-                            Text("点选任意词块即可快速拼词复制")
+                            Text(L10n.tr("点选任意词块即可快速拼词复制"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            Button("复制选中词") {
+                            Button(L10n.tr("复制选中词")) {
                                 let text = TextTokenizer.joinSelected(explodeTokens, selectedIDs: explodeSelected)
                                 guard !text.isEmpty else { return }
                                 sticky.lastCopied = text
@@ -1188,17 +1188,17 @@ private struct StickyNotePlaygroundStep: View {
 
             HStack {
                 if let last = sticky.lastCopied {
-                    Label("已复制：\(last)\(sticky.isAllBurned ? "（本张全部焚毁 ✓）" : "")", systemImage: "checkmark.circle.fill")
+                    Label(L10n.fmt("已复制：%@%@", String(describing: last), String(describing: sticky.isAllBurned ? L10n.tr("（本张全部焚毁 ✓）") : "")), systemImage: "checkmark.circle.fill")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.green)
                         .lineLimit(1)
                 } else {
-                    Text("提示：也可在暗盒里把卡片拖入下方虚线框贴成桌面置顶便利贴。")
+                    Text(L10n.tr("提示：也可在暗盒里把卡片拖入下方虚线框贴成桌面置顶便利贴。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(poppedRealSticky ? "已弹出桌面便利贴 ✓" : "弹出一张真实悬浮便利贴试玩") {
+                Button(poppedRealSticky ? L10n.tr("已弹出桌面便利贴 ✓") : L10n.tr("弹出一张真实悬浮便利贴试玩")) {
                     poppedRealSticky = true
                     onPinSampleSticky()
                 }
@@ -1224,7 +1224,7 @@ struct PairingStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(OnboardingStep.pairing.fullTitle).font(.system(size: 15, weight: .semibold))
-            Text("在设置 → 跨设备同步里一键创建 E2EE 同步组（默认内置公共中继，同 Wi-Fi 自动局域网 Hub 直连），点「添加新设备」核对 6 位校验码即可绑定多台设备。")
+            Text(L10n.tr("在设置 → 跨设备同步里一键创建 E2EE 同步组（默认内置公共中继，同 Wi-Fi 自动局域网 Hub 直连），点「添加新设备」核对 6 位校验码即可绑定多台设备。"))
                 .font(.system(size: 12)).foregroundStyle(.secondary)
             PairingCard(sync: sync)
             Spacer()

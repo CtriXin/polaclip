@@ -21,9 +21,9 @@ enum EdgeSideSetting: String, CaseIterable, Codable {
 
     var title: String {
         switch self {
-        case .left: return "左侧"
-        case .right: return "右侧"
-        case .both: return "双侧"
+        case .left: return L10n.tr("左侧")
+        case .right: return L10n.tr("右侧")
+        case .both: return L10n.tr("双侧")
         }
     }
 }
@@ -405,8 +405,8 @@ enum SideTriggerBehavior: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .zipper: return "贴边下拉（拉链）"
-        case .hover: return "贴边悬停"
+        case .zipper: return L10n.tr("贴边下拉（拉链）")
+        case .hover: return L10n.tr("贴边悬停")
         }
     }
 

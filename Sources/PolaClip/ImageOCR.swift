@@ -11,7 +11,7 @@ enum ImageOCR {
 
         var errorDescription: String? {
             switch self {
-            case .unreadableImage: return "无法读取图片文件"
+            case .unreadableImage: return L10n.tr("无法读取图片文件")
             }
         }
     }

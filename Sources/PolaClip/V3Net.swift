@@ -349,7 +349,7 @@ enum SecretFile {
 // MARK: - v2 → v3 clean migration (§15.3)
 
 enum V3Migration {
-    static let notice = "PolaClip 已升级为端到端加密，请重新配对"
+    static var notice: String { L10n.tr("PolaClip 已升级为端到端加密，请重新配对") }
     /// v2 / v2.1 secret files and preference keys.
     static let legacyFiles = ["token", "sync-token", "e2ee-key"]
     static let legacyDefaults = ["sync.hubURL", "sync.lastWorkingHub", "sync.e2eeRelay", "sync.e2eeRoomID", "sync.hostMode",

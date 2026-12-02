@@ -47,7 +47,7 @@ struct ChatterflyShortcutRow: View {
                                 .fill(Paper.accent)
                                 .frame(width: 6, height: 6)
                             if livePreviewCaps.isEmpty {
-                                Text(allowNonCombo ? "按键 / 双击 fn·⌥ / 鼠标侧键…" : "请按新组合键…")
+                                Text(allowNonCombo ? L10n.tr("按键 / 双击 fn·⌥ / 鼠标侧键…") : L10n.tr("请按新组合键…"))
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(Paper.accent)
                                     .lineLimit(1)
@@ -57,7 +57,7 @@ struct ChatterflyShortcutRow: View {
                                 }
                             }
                         } else if binding.isEmpty {
-                            Text("点击录制快捷键")
+                            Text(L10n.tr("点击录制快捷键"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.tertiary)
                                 .lineLimit(1)
@@ -84,7 +84,7 @@ struct ChatterflyShortcutRow: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering = $0 }
-                .help(recording ? "按 Esc 取消录制" : "点击原地录制快捷键")
+                .help(recording ? L10n.tr("按 Esc 取消录制") : L10n.tr("点击原地录制快捷键"))
 
                 if allowClear && !binding.isEmpty && !recording {
                     Button {
@@ -96,13 +96,13 @@ struct ChatterflyShortcutRow: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .help("清除快捷键")
+                    .help(L10n.tr("清除快捷键"))
                 }
 
                 if !quickPresets.isEmpty || defaultResetBinding != nil {
                     Menu {
                         if !quickPresets.isEmpty {
-                            Section("推荐快捷方式") {
+                            Section(L10n.tr("推荐快捷方式")) {
                                 ForEach(Array(quickPresets.enumerated()), id: \.offset) { _, preset in
                                     Button(preset.label) {
                                         stopRecording()
@@ -114,7 +114,7 @@ struct ChatterflyShortcutRow: View {
                         }
                         if let reset = defaultResetBinding {
                             Divider()
-                            Button("恢复默认（\(reset.displaySummary)）") {
+                            Button(L10n.fmt("恢复默认（%@）", String(describing: reset.displaySummary))) {
                                 stopRecording()
                                 binding = reset
                                 onChanged()
@@ -122,7 +122,7 @@ struct ChatterflyShortcutRow: View {
                         }
                         if allowClear && !binding.isEmpty {
                             Divider()
-                            Button("清除（关闭此快捷键）", role: .destructive) {
+                            Button(L10n.tr("清除（关闭此快捷键）"), role: .destructive) {
                                 stopRecording()
                                 binding = .none
                                 onChanged()
@@ -146,7 +146,7 @@ struct ChatterflyShortcutRow: View {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .frame(width: 22, height: 22)
-                    .help("快速选择预设")
+                    .help(L10n.tr("快速选择预设"))
                 }
             }
         }
@@ -278,12 +278,12 @@ struct SmartScreenCornersCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("自动检测 macOS 系统触发角，已占用角落默认锁定避让，绝不冲突。")
+                    Text(L10n.tr("自动检测 macOS 系统触发角，已占用角落默认锁定避让，绝不冲突。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("刷新系统状态") {
+                Button(L10n.tr("刷新系统状态")) {
                     systemCorners = SystemDockInspector.inspectHotCorners()
                 }
                 .buttonStyle(.borderless)
@@ -340,22 +340,22 @@ struct SmartScreenCornersCard: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(conflict ? .secondary : .primary)
                     Spacer()
-                    Text(conflict ? "已避让" : (enabled ? "已开启" : "空闲"))
+                    Text(conflict ? L10n.tr("已避让") : (enabled ? L10n.tr("已开启") : L10n.tr("空闲")))
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(conflict ? Color.orange : (enabled ? Paper.accent : Color.secondary))
                 }
                 if conflict, let name = info?.actionName {
-                    Text("系统已设为「\(name)」")
+                    Text(L10n.fmt("系统已设为「%@」", String(describing: name)))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 } else if info?.isModifierGuarded == true, let name = info?.actionName {
-                    Text("系统需按修饰键（\(name)），可安全共用")
+                    Text(L10n.fmt("系统需按修饰键（%@），可安全共用", String(describing: name)))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 } else {
-                    Text("停留 \(HoverDwell.label(settings.hoverDwellDelay)) 唤出暗盒")
+                    Text(L10n.fmt("停留 %@ 唤出暗盒", String(describing: HoverDwell.label(settings.hoverDwellDelay))))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

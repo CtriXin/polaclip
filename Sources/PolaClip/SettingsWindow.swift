@@ -188,7 +188,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                                     onEdgeChanged: { [weak self] in self?.onEdgeSettingsChanged?() },
                                     onTestShutter: { [weak self] in self?.onTestShutter?() })
             let w = Self.makeWindow(hide: settings.hideFromScreenCapture)
-            w.contentViewController = NSHostingController(rootView: root.polaTint())
+            w.contentViewController = NSHostingController(rootView: root.polaTint().polaLocalizedRoot())
             w.setContentSize(NSSize(width: 880, height: 720))
             w.layoutIfNeeded()
             w.isReleasedWhenClosed = false
@@ -253,14 +253,14 @@ enum SettingsTab: String, CaseIterable, Hashable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .home: return "首页"
-        case .skills: return "能力"
-        case .edge: return "外观与唤出"
-        case .sync: return "多设备"
-        case .pinboard: return "钉板"
-        case .privacy: return "隐私与排除"
-        case .general: return "通用"
-        case .about: return "关于"
+        case .home: return L10n.tr("首页")
+        case .skills: return L10n.tr("能力")
+        case .edge: return L10n.tr("外观与唤出")
+        case .sync: return L10n.tr("多设备")
+        case .pinboard: return L10n.tr("钉板")
+        case .privacy: return L10n.tr("隐私与排除")
+        case .general: return L10n.tr("通用")
+        case .about: return L10n.tr("关于")
         }
     }
     var symbol: String {
@@ -339,7 +339,7 @@ struct SettingsView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                TextField("搜索…", text: $searchQuery)
+                TextField(L10n.tr("搜索…"), text: $searchQuery)
                     .textFieldStyle(.plain)
                     .focusEffectDisabled()
                     .font(.system(size: 12))
@@ -350,7 +350,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .help("清空搜索")
+                    .help(L10n.tr("清空搜索"))
                 }
             }
             .padding(.horizontal, 10)
@@ -398,7 +398,7 @@ struct SettingsView: View {
                             Circle()
                                 .fill(Color(nsColor: .systemBlue))
                                 .frame(width: 6, height: 6)
-                            Text("\(settings.unreadUpdateBadgeCount) 项必看待看")
+                            Text(L10n.fmt("%@ 项必看待看", String(describing: settings.unreadUpdateBadgeCount)))
                                 .font(.system(size: 11, weight: .semibold))
                             Spacer()
                             Image(systemName: "chevron.right")
@@ -413,7 +413,7 @@ struct SettingsView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .help("点击查看尚未确认的必看/新增设置项")
+                    .help(L10n.tr("点击查看尚未确认的必看/新增设置项"))
                 }
 
                 UpdateHeaderPill(updater: updater) {
@@ -424,19 +424,19 @@ struct SettingsView: View {
                 PolaSegmentedPillTabs(
                     selection: $settings.advancedSettingsMode,
                     options: [false, true],
-                    title: { $0 ? "高级" : "常规" },
+                    title: { $0 ? L10n.tr("高级") : L10n.tr("常规") },
                     compact: true,
                     fullWidth: true
                 )
-                .help(settings.advancedSettingsMode ? "当前：高级设置（已展开全部精细参数）" : "当前：常规设置（仅显示常用项；点击「高级」展开全部参数）")
+                .help(settings.advancedSettingsMode ? L10n.tr("当前：高级设置（已展开全部精细参数）") : L10n.tr("当前：常规设置（仅显示常用项；点击「高级」展开全部参数）"))
 
                 HStack(spacing: 6) {
                     Circle()
                         .fill(Color.green)
                         .frame(width: 6.5, height: 6.5)
                     Text(sync.isEnabled && !sync.otherDevices.isEmpty
-                         ? "已连 \(sync.otherDevices.count) 台设备"
-                         : "本机运行中")
+                         ? L10n.fmt("已连 %@ 台设备", String(describing: sync.otherDevices.count))
+                         : L10n.tr("本机运行中"))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                         .lineLimit(1)
@@ -472,12 +472,12 @@ struct SettingsView: View {
                     Circle()
                         .fill(Paper.vermilion)
                         .frame(width: 6, height: 6)
-                        .help("有新版本可用")
+                        .help(L10n.tr("有新版本可用"))
                 } else if hasNew {
                     Circle()
                         .fill(Color(nsColor: .systemBlue))
                         .frame(width: 6, height: 6)
-                        .help("此页有新改动")
+                        .help(L10n.tr("此页有新改动"))
                 }
             }
             .padding(.horizontal, 12)
@@ -716,7 +716,7 @@ struct PolaSettingsActionButton: View {
 /// Crisp Tesla-style blue dot + "必看/新" badge shown next to unread settings.
 /// Clicking the badge itself marks ONLY that individual item as seen.
 struct SettingsNewBadge: View {
-    var label: String = "新"
+    var label: String = L10n.tr("新")
     var note: String? = nil
     var onAcknowledge: (() -> Void)? = nil
 
@@ -734,7 +734,7 @@ struct SettingsNewBadge: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { onAcknowledge?() }
-        .help((note ?? "点击此蓝点可标记为已了解") + (onAcknowledge != nil ? "（点按即可消点）" : ""))
+        .help((note ?? L10n.tr("点击此蓝点可标记为已了解")) + (onAcknowledge != nil ? L10n.tr("（点按即可消点）") : ""))
     }
 }
 
@@ -757,12 +757,12 @@ struct SettingsUpdateBanner: View {
                         Circle()
                             .fill(Color(nsColor: .systemBlue))
                             .frame(width: 7, height: 7)
-                        Text("本页待确认提示（\(items.count)）")
+                        Text(L10n.fmt("本页待确认提示（%@）", String(describing: items.count)))
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(Color(nsColor: .systemBlue))
                         Spacer()
                         if items.count > 1 {
-                            Button("本页全部已知") {
+                            Button(L10n.tr("本页全部已知")) {
                                 withAnimation(.easeInOut(duration: 0.16)) {
                                     settings.markTabBadgesSeen(tab)
                                 }
@@ -791,7 +791,7 @@ struct SettingsUpdateBanner: View {
                                 }
                             }
                             Spacer(minLength: 6)
-                            Button("已知") {
+                            Button(L10n.tr("已知")) {
                                 if let bid = item.badgeID {
                                     withAnimation(.easeInOut(duration: 0.16)) {
                                         settings.markUpdateBadgeSeen(bid)
@@ -831,7 +831,7 @@ struct ExpandAdvancedSectionCard: View {
                 } label: {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("更多高级参数已折叠")
+                            Text(L10n.tr("更多高级参数已折叠"))
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             Text(summary)
@@ -839,7 +839,7 @@ struct ExpandAdvancedSectionCard: View {
                                 .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                         }
                         Spacer()
-                        Text("展开高级设置")
+                        Text(L10n.tr("展开高级设置"))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             .padding(.horizontal, 11)
@@ -874,9 +874,9 @@ struct SettingsSearchResultsView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 26))
                     .foregroundStyle(.secondary.opacity(0.5))
-                Text("未找到与「\(query)」相关的设置项")
+                Text(L10n.fmt("未找到与「%@」相关的设置项", String(describing: query)))
                     .font(.headline)
-                Text("可尝试搜索：截图、图片、闪电、密钥、防投屏、快捷键、音效、微光")
+                Text(L10n.tr("可尝试搜索：截图、图片、闪电、密钥、防投屏、快捷键、音效、微光"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -885,8 +885,8 @@ struct SettingsSearchResultsView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
                     PolaSettingsPageHeader(
-                        title: "搜索结果",
-                        subtitle: "找到 \(results.count) 项与「\(query)」相关的设置"
+                        title: L10n.tr("搜索结果"),
+                        subtitle: L10n.fmt("找到 %@ 项与「%@」相关的设置", String(describing: results.count), String(describing: query))
                     )
                     PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                         ForEach(Array(results.enumerated()), id: \.element.id) { idx, item in
@@ -898,7 +898,7 @@ struct SettingsSearchResultsView: View {
                                     HStack(spacing: 6) {
                                         if settings.isUpdateBadgeUnread(item.badgeID ?? "") {
                                             SettingsNewBadge(
-                                                label: item.badgeLabel ?? "新",
+                                                label: item.badgeLabel ?? L10n.tr("新"),
                                                 note: item.changeNote,
                                                 onAcknowledge: {
                                                     if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
@@ -914,7 +914,7 @@ struct SettingsSearchResultsView: View {
                                             .padding(.vertical, 1.5)
                                             .background(Capsule().fill(Color.primary.opacity(0.06)))
                                         if item.isAdvanced {
-                                            Text("高级")
+                                            Text(L10n.tr("高级"))
                                                 .font(.system(size: 9.8, weight: .semibold))
                                                 .foregroundStyle(Paper.accent)
                                                 .padding(.horizontal, 5)
@@ -937,7 +937,7 @@ struct SettingsSearchResultsView: View {
                                         .disabled(key == .syncScreenshots && !sync.syncImages)
                                         .opacity(key == .syncScreenshots && !sync.syncImages ? 0.45 : 1)
                                 }
-                                PolaCapsuleButton(title: "前往", style: .secondary) {
+                                PolaCapsuleButton(title: L10n.tr("前往"), style: .secondary) {
                                     if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
                                     onJumpToTab(item.tab, item.isAdvanced)
                                 }
@@ -1025,9 +1025,9 @@ enum GeneralSubTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .shortcuts: return "快捷键与启动"
-        case .privacy: return "隐私与排除"
-        case .cache: return "临时缓存"
+        case .shortcuts: return L10n.tr("快捷键与启动")
+        case .privacy: return L10n.tr("隐私与排除")
+        case .cache: return L10n.tr("临时缓存")
         }
     }
     var symbol: String {
@@ -1077,8 +1077,8 @@ struct GeneralTab: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
                 PolaSettingsPageHeader(
-                    title: "通用",
-                    subtitle: "全局快捷键、开机启动、录屏隐私与本机临时缓存"
+                    title: L10n.tr("通用"),
+                    subtitle: L10n.tr("全局快捷键、开机启动、录屏隐私与本机临时缓存")
                 )
                 Spacer(minLength: 8)
             }
@@ -1108,22 +1108,22 @@ struct GeneralTab: View {
 
     @ViewBuilder
     private var shortcutsAndStartupPane: some View {
-        PolaSettingsSectionLabel(title: "快捷键与原地唤出")
+        PolaSettingsSectionLabel(title: L10n.tr("快捷键与原地唤出"))
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardShortcut) {
                     HStack(spacing: 6) {
                         SettingsNewBadge(
-                            label: "必看",
-                            note: "点击右侧键帽框即可原地录制快捷键（支持组合键、双击 fn / ⌥、双修饰键与鼠标侧键）",
+                            label: L10n.tr("必看"),
+                            note: L10n.tr("点击右侧键帽框即可原地录制快捷键（支持组合键、双击 fn / ⌥、双修饰键与鼠标侧键）"),
                             onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut) }
                         )
                     }
                 }
 
                 ChatterflyShortcutRow(
-                    title: "打开 / 收起暗盒",
-                    subtitle: "全局组合键，随时唤出或收起暗盒（免辅助功能权限）",
+                    title: L10n.tr("打开 / 收起暗盒"),
+                    subtitle: L10n.tr("全局组合键，随时唤出或收起暗盒（免辅助功能权限）"),
                     binding: Binding(
                         get: { TriggerBinding.from(shortcut: settings.shortcut) },
                         set: { newVal in
@@ -1136,7 +1136,7 @@ struct GeneralTab: View {
                     allowClear: false,
                     defaultResetBinding: .from(shortcut: .standard),
                     quickPresets: [
-                        ("⌃ ⌥ P（默认）", .from(shortcut: .standard)),
+                        (L10n.tr("⌃ ⌥ P（默认）"), .from(shortcut: .standard)),
                         ("⌥ Space", .combo(keyCode: kVK_Space, modifiers: optionKey, key: "Space")),
                         ("⌘ ⇧ V", .combo(keyCode: kVK_ANSI_V, modifiers: cmdKey | shiftKey, key: "V")),
                     ],
@@ -1149,19 +1149,19 @@ struct GeneralTab: View {
                 PolaSettingsDivider()
 
                 ChatterflyShortcutRow(
-                    title: "原地快捷唤出（大屏推荐）",
-                    subtitle: "支持双击 fn / 左⌥ / 右⌥ / ⌘ / ⌃、双修饰键或鼠标侧键",
+                    title: L10n.tr("原地快捷唤出（大屏推荐）"),
+                    subtitle: L10n.tr("支持双击 fn / 左⌥ / 右⌥ / ⌘ / ⌃、双修饰键或鼠标侧键"),
                     binding: $settings.quickOpenBinding,
                     allowNonCombo: true,
                     allowClear: true,
                     quickPresets: [
-                        ("双击 左 ⌥", .doubleTap(.leftOption)),
-                        ("双击 右 ⌥", .doubleTap(.rightOption)),
-                        ("双击 fn", .doubleTap(.fn)),
-                        ("左 ⌥ + 左 ⌃", .normalizedChord([.leftOption, .leftControl])),
-                        ("鼠标侧键 4（后退）", .mouseButton(.sideBack)),
-                        ("鼠标侧键 5（前进）", .mouseButton(.sideForward)),
-                        ("鼠标中键长按", .mouseButton(.middleLongPress)),
+                        (L10n.tr("双击 左 ⌥"), .doubleTap(.leftOption)),
+                        (L10n.tr("双击 右 ⌥"), .doubleTap(.rightOption)),
+                        (L10n.tr("双击 fn"), .doubleTap(.fn)),
+                        (L10n.tr("左 ⌥ + 左 ⌃"), .normalizedChord([.leftOption, .leftControl])),
+                        (L10n.tr("鼠标侧键 4（后退）"), .mouseButton(.sideBack)),
+                        (L10n.tr("鼠标侧键 5（前进）"), .mouseButton(.sideForward)),
+                        (L10n.tr("鼠标中键长按"), .mouseButton(.middleLongPress)),
                     ],
                     onChanged: {
                         settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
@@ -1172,47 +1172,47 @@ struct GeneralTab: View {
                 PolaSettingsDivider()
 
                 ChatterflyShortcutRow(
-                    title: "一键截屏快门",
-                    subtitle: "无需先打开暗盒，随时随地直接框选截屏并自动入盒",
+                    title: L10n.tr("一键截屏快门"),
+                    subtitle: L10n.tr("无需先打开暗盒，随时随地直接框选截屏并自动入盒"),
                     binding: $settings.screenshotBinding,
                     allowNonCombo: true,
                     allowClear: true,
                     quickPresets: [
                         ("⌃ ⌥ S", .combo(keyCode: kVK_ANSI_S, modifiers: controlKey | optionKey, key: "S")),
-                        ("双击 右 ⇧", .doubleTap(.rightShift)),
-                        ("鼠标侧键 5（前进）", .mouseButton(.sideForward)),
+                        (L10n.tr("双击 右 ⇧"), .doubleTap(.rightShift)),
+                        (L10n.tr("鼠标侧键 5（前进）"), .mouseButton(.sideForward)),
                     ],
                     onChanged: {
                         onShortcutChanged()
                     }
                 )
             }
-            Text("暗盒内快捷键：⌘1–9 复制、←→ 选择、Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组、⌥ 翻看密钥、Esc 收起。")
+            Text(L10n.tr("暗盒内快捷键：⌘1–9 复制、←→ 选择、Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组、⌥ 翻看密钥、Esc 收起。"))
                 .font(.system(size: 11))
                 .foregroundStyle(SettingsCanvasPalette.muted(scheme))
         }
 
-        PolaSettingsSectionLabel(title: "系统与菜单栏")
+        PolaSettingsSectionLabel(title: L10n.tr("系统与菜单栏"))
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-            PolaSettingsRow(title: "界面语言", subtitle: "切换后立即生效，无需重启") {
+            PolaSettingsRow(title: L10n.tr("界面语言"), subtitle: L10n.tr("切换后立即生效，无需重启")) {
                 PolaSelectMenu(
                     selection: $settings.appLanguage,
                     options: AppLanguage.allCases,
-                    label: "界面语言",
+                    label: L10n.tr("界面语言"),
                     title: \.nativeTitle,
                     minWidth: 148
                 )
             }
             PolaSettingsDivider()
-            PolaSettingsRow(title: "登录时启动 PolaClip", subtitle: "开机后安静驻留后台，随时滑边唤出") {
+            PolaSettingsRow(title: L10n.tr("登录时启动 PolaClip"), subtitle: L10n.tr("开机后安静驻留后台，随时滑边唤出")) {
                 PolaMinimalSwitch(isOn: Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0 }))
             }
             PolaSettingsDivider()
             PolaSettingsRow(
-                title: "隐藏菜单栏图标",
+                title: L10n.tr("隐藏菜单栏图标"),
                 subtitle: settings.hideMenuBarIcon
-                    ? "已隐藏：可随时通过暗盒右上角 ⚙ 或聚焦搜索重新打开设置"
-                    : "保持顶部状态栏图标，方便随时查看同步状态"
+                    ? L10n.tr("已隐藏：可随时通过暗盒右上角 ⚙ 或聚焦搜索重新打开设置")
+                    : L10n.tr("保持顶部状态栏图标，方便随时查看同步状态")
             ) {
                 PolaMinimalSwitch(isOn: $settings.hideMenuBarIcon)
             }
@@ -1230,23 +1230,23 @@ struct GeneralTab: View {
 
     @ViewBuilder
     private var privacyAndExclusionsPane: some View {
-        PolaSettingsSectionLabel(title: "隐私与防窥")
+        PolaSettingsSectionLabel(title: L10n.tr("隐私与防窥"))
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2.5) {
                     HStack(spacing: 6) {
-                        Text("防投屏隐身")
+                        Text(L10n.tr("防投屏隐身"))
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                         if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardCaptureGuard) {
                             SettingsNewBadge(
-                                label: "必看",
-                                note: "会议共享屏幕时保护隐私；用远控软件时请关闭",
+                                label: L10n.tr("必看"),
+                                note: L10n.tr("会议共享屏幕时保护隐私；用远控软件时请关闭"),
                                 onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardCaptureGuard) }
                             )
                         }
                     }
-                    Text("在录屏、投屏与远程桌面中隐藏窗口，可在顶部菜单栏一键开关（远控时请关闭）。")
+                    Text(L10n.tr("在录屏、投屏与远程桌面中隐藏窗口，可在顶部菜单栏一键开关（远控时请关闭）。"))
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                         .fixedSize(horizontal: false, vertical: true)
@@ -1270,18 +1270,18 @@ struct GeneralTab: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2.5) {
                     HStack(spacing: 6) {
-                        Text("同步密码与密钥到其他设备")
+                        Text(L10n.tr("同步密码与密钥到其他设备"))
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                         if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardSyncSecrets) {
                             SettingsNewBadge(
-                                label: "必看",
-                                note: "密钥默认仅留本机避光保护，按需开启跨设备同步",
+                                label: L10n.tr("必看"),
+                                note: L10n.tr("密钥默认仅留本机避光保护，按需开启跨设备同步"),
                                 onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets) }
                             )
                         }
                     }
-                    Text("默认关闭：临时复制的密码与 API Key 仅留本机，不跨设备发送。")
+                    Text(L10n.tr("默认关闭：临时复制的密码与 API Key 仅留本机，不跨设备发送。"))
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }
@@ -1301,23 +1301,23 @@ struct GeneralTab: View {
 
             if settings.advancedSettingsMode {
                 PolaSettingsDivider()
-                PolaSettingsRow(title: "链接卡片显示网站图标", subtitle: "自动拉取链接对应的站点 Favicon") {
+                PolaSettingsRow(title: L10n.tr("链接卡片显示网站图标"), subtitle: L10n.tr("自动拉取链接对应的站点 Favicon")) {
                     PolaMinimalSwitch(isOn: $settings.loadFavicons)
                 }
             }
         }
 
         HStack {
-            PolaSettingsSectionLabel(title: "不记录这些 App")
+            PolaSettingsSectionLabel(title: L10n.tr("不记录这些 App"))
             Spacer()
-            Text("支持直接把 .app 拖入下方卡片")
+            Text(L10n.tr("支持直接把 .app 拖入下方卡片"))
                 .font(.system(size: 10.5))
                 .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 .padding(.top, 4)
         }
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             if settings.excludedApps.isEmpty {
-                Text("当前未排除任何应用；可把密码管理器等 .app 拖到这里或点击下方添加。")
+                Text(L10n.tr("当前未排除任何应用；可把密码管理器等 .app 拖到这里或点击下方添加。"))
                     .font(.system(size: 11.5))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
             } else {
@@ -1345,16 +1345,16 @@ struct GeneralTab: View {
                             Image(systemName: "minus.circle")
                         }
                         .buttonStyle(.borderless)
-                        .help("移出排除列表")
+                        .help(L10n.tr("移出排除列表"))
                     }
                 }
             }
             PolaSettingsDivider()
             HStack(spacing: 8) {
-                PolaCapsuleButton(title: "选择 App", symbol: "plus.app", style: .secondary) {
+                PolaCapsuleButton(title: L10n.tr("选择 App"), symbol: "plus.app", style: .secondary) {
                     pickExcludedApp()
                 }
-                TextField("", text: $newApp, prompt: Text("或拖入 .app / 手填 Bundle ID"))
+                TextField("", text: $newApp, prompt: Text(L10n.tr("或拖入 .app / 手填 Bundle ID")))
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .padding(.horizontal, 10)
@@ -1369,7 +1369,7 @@ struct GeneralTab: View {
                     )
                     .labelsHidden()
                 PolaCapsuleButton(
-                    title: "添加",
+                    title: L10n.tr("添加"),
                     style: .primary,
                     disabled: newApp.trimmingCharacters(in: .whitespaces).isEmpty
                 ) {
@@ -1391,13 +1391,13 @@ struct GeneralTab: View {
         }
 
         if settings.advancedSettingsMode {
-            PolaSettingsSectionLabel(title: "已配对设备别名与屏蔽")
+            PolaSettingsSectionLabel(title: L10n.tr("已配对设备别名与屏蔽"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 Text(DeviceGroupRow.subtitle)
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 if sync.otherDevices.isEmpty && settings.blockedDevices.isEmpty {
-                    Text("连接同步后，这里会列出其他设备。")
+                    Text(L10n.tr("连接同步后，这里会列出其他设备。"))
                         .font(.system(size: 12))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }
@@ -1408,7 +1408,7 @@ struct GeneralTab: View {
                     HStack {
                         Text(key).font(.system(.caption, design: .monospaced))
                         Spacer()
-                        PolaCapsuleButton(title: "解除屏蔽", style: .secondary) {
+                        PolaCapsuleButton(title: L10n.tr("解除屏蔽"), style: .secondary) {
                             settings.blockedDevices.removeAll { $0 == key }
                         }
                     }
@@ -1419,41 +1419,41 @@ struct GeneralTab: View {
 
     @ViewBuilder
     private var cachePane: some View {
-        PolaSettingsSectionLabel(title: "最近记录与临时缓存")
+        PolaSettingsSectionLabel(title: L10n.tr("最近记录与临时缓存"))
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             PolaSettingsRow(
-                title: "最近临时记录（当前 \(store.items.count) 项）",
-                subtitle: "仅清空本机「最近」，不影响「常用」「密钥」等常驻分组"
+                title: L10n.fmt("最近临时记录（当前 %@ 项）", String(describing: store.items.count)),
+                subtitle: L10n.tr("仅清空本机「最近」，不影响「常用」「密钥」等常驻分组")
             ) {
                 PolaCapsuleButton(
-                    title: clearedRecent ? "已清空 ✓" : "清空",
+                    title: clearedRecent ? L10n.tr("已清空 ✓") : L10n.tr("清空"),
                     style: .secondary,
                     disabled: store.items.isEmpty && !clearedRecent
                 ) {
                     showClearRecentConfirm = true
                 }
             }
-            .alert("清空「最近」全部 \(store.items.count) 项？", isPresented: $showClearRecentConfirm) {
-                Button("取消", role: .cancel) {}
-                Button("确认清空", role: .destructive) {
+            .alert(L10n.fmt("清空「最近」全部 %@ 项？", String(describing: store.items.count)), isPresented: $showClearRecentConfirm) {
+                Button(L10n.tr("取消"), role: .cancel) {}
+                Button(L10n.tr("确认清空"), role: .destructive) {
                     store.clear()
                     clearedRecent = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { clearedRecent = false }
                 }
             } message: {
-                Text("仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。")
+                Text(L10n.tr("仅清空本机「最近」临时记录，常驻「常用」「密钥」与自定义分组不会受影响。"))
             }
 
             PolaSettingsDivider()
 
-            PolaSettingsRow(title: "临时缓存自动清理") {
+            PolaSettingsRow(title: L10n.tr("临时缓存自动清理")) {
                 PolaSelectMenu(
                     selection: Binding(
                         get: { CacheRetentionOption(rawValue: settings.cacheRetentionDays) ?? .defaultOption },
                         set: { settings.cacheRetentionDays = $0.rawValue }
                     ),
                     options: CacheRetentionOption.allCases,
-                    label: "临时缓存自动清理",
+                    label: L10n.tr("临时缓存自动清理"),
                     title: \.label,
                     minWidth: 148
                 )
@@ -1462,10 +1462,10 @@ struct GeneralTab: View {
             PolaSettingsDivider()
 
             PolaSettingsRow(
-                title: "当前缓存占用：\(CacheHealthManager.formattedSize(cacheBytes))（上限 80 MB）",
-                subtitle: "清理超期临时图片与过期安装包；不影响常驻库与配对配置"
+                title: L10n.fmt("当前缓存占用：%@（上限 80 MB）", String(describing: CacheHealthManager.formattedSize(cacheBytes))),
+                subtitle: L10n.tr("清理超期临时图片与过期安装包；不影响常驻库与配对配置")
             ) {
-                PolaCapsuleButton(title: cacheCleaned ? "已清理 ✓" : "立即清理", style: .secondary) {
+                PolaCapsuleButton(title: cacheCleaned ? L10n.tr("已清理 ✓") : L10n.tr("立即清理"), style: .secondary) {
                     store.clear()
                     let report = CacheHealthManager.clearAllTemporaryCaches()
                     cacheBytes = report.remainingBytes
@@ -1480,7 +1480,7 @@ struct GeneralTab: View {
             if settings.advancedSettingsMode {
                 PolaSettingsDivider()
                 HistoryLimitControl(settings: settings)
-                Text("所有临时内容仅存于内存与临时缓存目录，不会上传云端。")
+                Text(L10n.tr("所有临时内容仅存于内存与临时缓存目录，不会上传云端。"))
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
             }
@@ -1489,8 +1489,8 @@ struct GeneralTab: View {
 
     private func pickExcludedApp() {
         let panel = NSOpenPanel()
-        panel.title = "选择不记录剪贴板的 App"
-        panel.prompt = "添加到排除列表"
+        panel.title = L10n.tr("选择不记录剪贴板的 App")
+        panel.prompt = L10n.tr("添加到排除列表")
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
@@ -1560,7 +1560,7 @@ struct AboutTab: View {
                         .font(.system(size: 26, weight: .bold))
                         .tracking(-0.6)
                         .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                    Text("像拍立得一样，随手定格每一条灵感与截图")
+                    Text(L10n.tr("像拍立得一样，随手定格每一条灵感与截图"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }
@@ -1570,13 +1570,13 @@ struct AboutTab: View {
                 // Card 1: Version & Silent Resumable Auto-Update
                 PolaSettingsIsland(padding: 18, cornerRadius: 18) {
                     HStack(spacing: 12) {
-                        Text("当前版本：\(AppIdentity.versionDisplay)")
+                        Text(L10n.fmt("当前版本：%@", String(describing: AppIdentity.versionDisplay)))
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             .textSelection(.enabled)
                         Spacer()
                         PolaCapsuleButton(
-                            title: updater.hasUpdate ? "发现新版本，查看更新" : "检查并更新",
+                            title: updater.hasUpdate ? L10n.tr("发现新版本，查看更新") : L10n.tr("检查并更新"),
                             style: updater.hasUpdate ? .primary : .subtle
                         ) {
                             UpdateWindowController.shared.showUpdate(checkNow: !updater.hasUpdate)
@@ -1586,8 +1586,8 @@ struct AboutTab: View {
                     PolaSettingsDivider()
 
                     PolaSettingsRow(
-                        title: "有新版本时自动静默下载",
-                        subtitle: "后台断点续传预下载并校验签名，就绪后仅在顶栏提示「重启更新」"
+                        title: L10n.tr("有新版本时自动静默下载"),
+                        subtitle: L10n.tr("后台断点续传预下载并校验签名，就绪后仅在顶栏提示「重启更新」")
                     ) {
                         PolaMinimalSwitch(isOn: Binding(
                             get: { settings.autoDownloadUpdates },
@@ -1602,7 +1602,7 @@ struct AboutTab: View {
 
                     Button(action: onShowWhatsNew) {
                         HStack {
-                            Text("查看本版更新说明")
+                            Text(L10n.tr("查看本版更新说明"))
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             Spacer()
@@ -1619,7 +1619,7 @@ struct AboutTab: View {
                 PolaSettingsIsland(padding: 18, cornerRadius: 18) {
                     Button(action: onRerunOnboarding) {
                         HStack {
-                            Text("重新观看新手引导")
+                            Text(L10n.tr("重新观看新手引导"))
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             Spacer()
@@ -1633,8 +1633,8 @@ struct AboutTab: View {
 
                     PolaSettingsDivider()
 
-                    PolaSettingsRow(title: "诊断与版本信息", subtitle: "反馈问题时可一键复制环境摘要") {
-                        PolaCapsuleButton(title: copiedVersion ? "已复制 ✓" : "复制", style: .secondary) {
+                    PolaSettingsRow(title: L10n.tr("诊断与版本信息"), subtitle: L10n.tr("反馈问题时可一键复制环境摘要")) {
+                        PolaCapsuleButton(title: copiedVersion ? L10n.tr("已复制 ✓") : L10n.tr("复制"), style: .secondary) {
                             AppIdentity.pasteboard.clearContents()
                             AppIdentity.pasteboard.setString(AppIdentity.aboutCopyText, forType: .string)
                             copiedVersion = true
@@ -1644,13 +1644,13 @@ struct AboutTab: View {
 
                     if settings.advancedSettingsMode {
                         PolaSettingsDivider()
-                        PolaSettingsRow(title: "同步协议") {
-                            Text("Protocol v3 · 端到端加密")
+                        PolaSettingsRow(title: L10n.tr("同步协议")) {
+                            Text(L10n.tr("Protocol v3 · 端到端加密"))
                                 .font(.system(size: 12))
                                 .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                         }
                         PolaSettingsDivider()
-                        PolaSettingsRow(title: "应用标识") {
+                        PolaSettingsRow(title: L10n.tr("应用标识")) {
                             Text(AppIdentity.bundleID)
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(SettingsCanvasPalette.muted(scheme))
@@ -1674,9 +1674,9 @@ enum AppearanceEdgeSubTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .style: return "外观样式"
-        case .sound: return "动效与声音"
-        case .trigger: return "唤出方式"
+        case .style: return L10n.tr("外观样式")
+        case .sound: return L10n.tr("动效与声音")
+        case .trigger: return L10n.tr("唤出方式")
         }
     }
     var symbol: String {
@@ -1714,8 +1714,8 @@ struct EdgeTriggerTab: View {
     var edgeContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             PolaSettingsPageHeader(
-                title: "外观与唤出",
-                subtitle: "主题相纸画框、快门声音动效与暗盒边缘唤出"
+                title: L10n.tr("外观与唤出"),
+                subtitle: L10n.tr("主题相纸画框、快门声音动效与暗盒边缘唤出")
             )
 
             PolaSegmentedPillTabs(
@@ -1744,9 +1744,9 @@ struct EdgeTriggerTab: View {
     @ViewBuilder
     private var stylePane: some View {
         // Island 1: Theme & Accent Color
-        PolaSettingsSectionLabel(title: "界面主题")
+        PolaSettingsSectionLabel(title: L10n.tr("界面主题"))
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-            PolaSettingsRow(title: "主题模式") {
+            PolaSettingsRow(title: L10n.tr("主题模式")) {
                 PolaSegmentedPillTabs(
                     selection: $settings.appearance,
                     options: AppAppearance.allCases,
@@ -1756,7 +1756,7 @@ struct EdgeTriggerTab: View {
             }
             PolaSettingsDivider()
             VStack(alignment: .leading, spacing: 8) {
-                Text("主题色")
+                Text(L10n.tr("主题色"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 86), spacing: 7), count: 3), spacing: 7) {
@@ -1805,22 +1805,22 @@ struct EdgeTriggerTab: View {
             }
             if settings.advancedSettingsMode {
                 PolaSettingsDivider()
-                PolaSettingsRow(title: "高对比度增强", subtitle: "即时作用于暗盒、侧边抽屉、悬浮预览与设置窗口") {
+                PolaSettingsRow(title: L10n.tr("高对比度增强"), subtitle: L10n.tr("即时作用于暗盒、侧边抽屉、悬浮预览与设置窗口")) {
                     PolaMinimalSwitch(isOn: $settings.highContrastMode)
                 }
             }
         }
 
         // Island 2: Photo Paper Frame & Top Bar Style
-        PolaSettingsSectionLabel(title: "相纸画框与暗盒风格")
+        PolaSettingsSectionLabel(title: L10n.tr("相纸画框与暗盒风格"))
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("图片相纸画框")
+                    Text(L10n.tr("图片相纸画框"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                     Spacer()
-                    Text("暗盒中图片卡片的装裱风格")
+                    Text(L10n.tr("暗盒中图片卡片的装裱风格"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }
@@ -1831,11 +1831,11 @@ struct EdgeTriggerTab: View {
                 PolaSettingsDivider()
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("暗盒功能栏位置")
+                        Text(L10n.tr("暗盒功能栏位置"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                         Spacer()
-                        Text("分组切换与截屏快门所在的侧边")
+                        Text(L10n.tr("分组切换与截屏快门所在的侧边"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     }
@@ -1851,10 +1851,10 @@ struct EdgeTriggerTab: View {
 
     @ViewBuilder
     private var triggerPane: some View {
-        PolaSettingsSectionLabel(title: "停靠边缘与实景调试")
+        PolaSettingsSectionLabel(title: L10n.tr("停靠边缘与实景调试"))
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("暗盒停靠边缘")
+                Text(L10n.tr("暗盒停靠边缘"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                 PlacementVisualPicker(settings: settings, onChanged: onChanged)
@@ -1867,7 +1867,7 @@ struct EdgeTriggerTab: View {
                     .padding(.top, 2)
                 HStack(spacing: 10) {
                     PolaCapsuleButton(
-                        title: settings.livePreview ? "我来试试" : "试试中… 点此恢复",
+                        title: settings.livePreview ? L10n.tr("我来试试") : L10n.tr("试试中… 点此恢复"),
                         symbol: settings.livePreview ? "hand.point.up.left" : "ellipsis.circle.fill",
                         style: settings.livePreview ? .secondary : .primary,
                         fullWidth: true
@@ -1882,10 +1882,10 @@ struct EdgeTriggerTab: View {
                             }
                         }
                     }
-                    .help(settings.livePreview ? "暂时收起预览，把鼠标滑到屏幕边缘亲自试试唤出暗盒" : "已暂停常驻预览，点击恢复")
+                    .help(settings.livePreview ? L10n.tr("暂时收起预览，把鼠标滑到屏幕边缘亲自试试唤出暗盒") : L10n.tr("已暂停常驻预览，点击恢复"))
 
                     PolaCapsuleButton(
-                        title: "试演收片",
+                        title: L10n.tr("试演收片"),
                         symbol: "rectangle.portrait.on.rectangle.portrait",
                         style: .secondary,
                         fullWidth: true
@@ -1894,12 +1894,12 @@ struct EdgeTriggerTab: View {
                         onTestShutter()
                     }
 
-                    PolaCapsuleButton(title: "恢复默认", symbol: "arrow.counterclockwise", style: .subtle) {
+                    PolaCapsuleButton(title: L10n.tr("恢复默认"), symbol: "arrow.counterclockwise", style: .subtle) {
                         if settings.placement == .top { settings.resetTopDefaults() } else { settings.resetEdgeDefaults() }
                         onChanged()
                     }
                 }
-                Text("点迷你屏的顶边或左右边切换位置，拖动橙条可调触发宽窄。")
+                Text(L10n.tr("点迷你屏的顶边或左右边切换位置，拖动橙条可调触发宽窄。"))
                     .font(.system(size: 11.5))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
             }
@@ -1908,13 +1908,13 @@ struct EdgeTriggerTab: View {
 
             HStack(alignment: .center, spacing: 12) {
                 HStack(spacing: 6) {
-                    Text("启用边缘触发")
+                    Text(L10n.tr("启用边缘触发"))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                     if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardEdgeTrigger) {
                         SettingsNewBadge(
-                            label: "必看",
-                            note: "鼠标触碰屏幕边缘即可无感呼出暗盒",
+                            label: L10n.tr("必看"),
+                            note: L10n.tr("鼠标触碰屏幕边缘即可无感呼出暗盒"),
                             onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger) }
                         )
                     }
@@ -1938,10 +1938,10 @@ struct EdgeTriggerTab: View {
 
             let dockInfo = SystemDockInspector.inspectDock()
             PolaSettingsRow(
-                title: "底边触发（自动避让 Dock）",
+                title: L10n.tr("底边触发（自动避让 Dock）"),
                 subtitle: dockInfo.orientation == .bottom
-                    ? "已自动避开底部 Dock 与四角，仅在左右空白区触发"
-                    : "Dock 位于\(dockInfo.orientation.label)，屏幕底边正中可安全触发"
+                    ? L10n.tr("已自动避开底部 Dock 与四角，仅在左右空白区触发")
+                    : L10n.fmt("Dock 位于%@，屏幕底边正中可安全触发", String(describing: dockInfo.orientation.label))
             ) {
                 PolaMinimalSwitch(isOn: Binding(
                     get: { settings.bottomEdgeEnabled },
@@ -1952,8 +1952,8 @@ struct EdgeTriggerTab: View {
             if settings.advancedSettingsMode {
                 PolaSettingsDivider()
                 PolaSettingsRow(
-                    title: "实时联调预览",
-                    subtitle: settings.livePreview ? "拖动滑杆时真实屏幕控制条与暗盒同步展示" : "仅拖动滑杆时短暂点亮控制条"
+                    title: L10n.tr("实时联调预览"),
+                    subtitle: settings.livePreview ? L10n.tr("拖动滑杆时真实屏幕控制条与暗盒同步展示") : L10n.tr("仅拖动滑杆时短暂点亮控制条")
                 ) {
                     PolaMinimalSwitch(isOn: $settings.livePreview)
                 }
@@ -1969,15 +1969,15 @@ struct EdgeTriggerTab: View {
             ) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("屏幕四角触发")
+                        Text(L10n.tr("屏幕四角触发"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                        Text("自动避让系统触发角，可按需配置移入角落唤出或截屏")
+                        Text(L10n.tr("自动避让系统触发角，可按需配置移入角落唤出或截屏"))
                             .font(.system(size: 11))
                             .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     }
                     Spacer()
-                    Text(showCornersCard ? "收起" : "展开配置")
+                    Text(showCornersCard ? L10n.tr("收起") : L10n.tr("展开配置"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }
@@ -1993,17 +1993,17 @@ struct EdgeTriggerTab: View {
         }
 
         if settings.advancedSettingsMode {
-            PolaSettingsSectionLabel(title: "手势说明")
+            PolaSettingsSectionLabel(title: L10n.tr("手势说明"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 VStack(alignment: .leading, spacing: 5) {
                     if settings.placement == .top {
-                        Text("光标一触到顶部正中带并放缓（<180pt/s）光带即刻亮起，停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后向下展开；快速斜穿或刚点击菜单栏不会误触。")
-                        Text("拖着文件/图片移到顶部 0ms 探头接住；点暗盒外 0ms 收起；Esc 立即收起。")
+                        Text(L10n.fmt("光标一触到顶部正中带并放缓（<180pt/s）光带即刻亮起，停稳 %@ 后向下展开；快速斜穿或刚点击菜单栏不会误触。", String(describing: HoverDwell.label(settings.hoverDwellDelay))))
+                        Text(L10n.tr("拖着文件/图片移到顶部 0ms 探头接住；点暗盒外 0ms 收起；Esc 立即收起。"))
                     } else if settings.sideTriggerBehavior == .hover {
-                        Text("贴边悬停：光标贴住侧边触发条并放缓（<160pt/s），停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后展开。")
-                        Text("点击抽屉外 0ms 收起；离开 >28pt 0.22s 收起；Esc 立即收起。")
+                        Text(L10n.fmt("贴边悬停：光标贴住侧边触发条并放缓（<160pt/s），停稳 %@ 后展开。", String(describing: HoverDwell.label(settings.hoverDwellDelay))))
+                        Text(L10n.tr("点击抽屉外 0ms 收起；离开 >28pt 0.22s 收起；Esc 立即收起。"))
                     } else {
-                        Text("停留 ≥120ms 进入待命 → 向下拉 >12pt 出现拉链光条 → 累计下拉 ≥\(Int(settings.pullDistance))pt 展开。")
+                        Text(L10n.fmt("停留 ≥120ms 进入待命 → 向下拉 >12pt 出现拉链光条 → 累计下拉 ≥%@pt 展开。", String(describing: Int(settings.pullDistance))))
                     }
                 }
                 .font(.system(size: 11.5))
@@ -2012,7 +2012,7 @@ struct EdgeTriggerTab: View {
             }
         } else {
             PolaSettingsIsland(padding: 14, cornerRadius: 16) {
-                ExpandAdvancedSectionCard(summary: "刘海发光形态、悬停毫秒数、微光线宽、多屏内边排除等精细参数", settings: settings)
+                ExpandAdvancedSectionCard(summary: L10n.tr("刘海发光形态、悬停毫秒数、微光线宽、多屏内边排除等精细参数"), settings: settings)
             }
         }
     }
@@ -2022,42 +2022,42 @@ struct EdgeTriggerTab: View {
         MotionVisualChannelsSection(settings: settings, onChanged: onChanged)
 
         // Island 2: Shutter & Interaction Sounds (交互音效)
-        PolaSettingsSectionLabel(title: "交互音效")
+        PolaSettingsSectionLabel(title: L10n.tr("交互音效"))
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-            PolaSettingsRow(title: "触发时播放轻提示音", subtitle: "截图快门、复制文字与操作反馈提示音") {
+            PolaSettingsRow(title: L10n.tr("触发时播放轻提示音"), subtitle: L10n.tr("截图快门、复制文字与操作反馈提示音")) {
                 PolaMinimalSwitch(isOn: $settings.sound)
             }
 
             if settings.sound {
                 PolaSettingsDivider()
                 PolaSettingsRow(
-                    title: "系统 ⌘⇧4 截屏时不重复播放快门声",
-                    subtitle: "避免与系统自带截屏声叠加双响"
+                    title: L10n.tr("系统 ⌘⇧4 截屏时不重复播放快门声"),
+                    subtitle: L10n.tr("避免与系统自带截屏声叠加双响")
                 ) {
                     PolaMinimalSwitch(isOn: $settings.mutePolaShutterOnSystemScreenshot)
                 }
                 PolaSettingsDivider()
-                PolaSettingsRow(title: "截图快门声") {
+                PolaSettingsRow(title: L10n.tr("截图快门声")) {
                     HStack(spacing: 8) {
                         PolaSelectMenu(selection: $settings.shutterSoundStyle,
                                        options: ShutterSoundStyle.allCases,
-                                       label: "截图快门声",
+                                       label: L10n.tr("截图快门声"),
                                        title: \.title,
                                        minWidth: 156)
-                        PolaSettingsActionButton(title: "试听", symbol: "speaker.wave.2",
+                        PolaSettingsActionButton(title: L10n.tr("试听"), symbol: "speaker.wave.2",
                                                 action: { SoundEngine.shared.previewShutter() },
                                                 disabled: settings.shutterSoundStyle == .none)
                     }
                 }
                 PolaSettingsDivider()
-                PolaSettingsRow(title: "复制内容声") {
+                PolaSettingsRow(title: L10n.tr("复制内容声")) {
                     HStack(spacing: 8) {
                         PolaSelectMenu(selection: $settings.copySoundStyle,
                                        options: CopySoundStyle.allCases,
-                                       label: "复制内容声",
+                                       label: L10n.tr("复制内容声"),
                                        title: \.title,
                                        minWidth: 156)
-                        PolaSettingsActionButton(title: "试听", symbol: "speaker.wave.2",
+                        PolaSettingsActionButton(title: L10n.tr("试听"), symbol: "speaker.wave.2",
                                                 action: { SoundEngine.shared.previewCopy() },
                                                 disabled: settings.copySoundStyle == .none)
                     }
@@ -2076,22 +2076,22 @@ struct EdgeTriggerTab: View {
                 contentPadding: EdgeInsets(top: 0, leading: 16, bottom: 16, trailing: 16)
             ) {
                 HStack {
-                    Text("微调触发区域与手感")
+                    Text(L10n.tr("微调触发区域与手感"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                     Spacer()
-                    Text(showTopFineTune ? "收起" : "默认已调好，想微调再点开")
+                    Text(showTopFineTune ? L10n.tr("收起") : L10n.tr("默认已调好，想微调再点开"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }
             } content: {
                 VStack(alignment: .leading, spacing: 12) {
-                    liveSlider("水平位置", value: $settings.topCenter, range: TopTriggerConfig.centerRange,
+                    liveSlider(L10n.tr("水平位置"), value: $settings.topCenter, range: TopTriggerConfig.centerRange,
                                text: { let s = settings.topConfig.span; return "\(Int(s.left * 100))% – \(Int(s.right * 100))%" })
-                    liveSlider("触发宽度", value: $settings.topWidth, range: TopTriggerConfig.widthRange,
-                               text: { "\(Int(settings.topWidth * 100))% 屏宽" })
+                    liveSlider(L10n.tr("触发宽度"), value: $settings.topWidth, range: TopTriggerConfig.widthRange,
+                               text: { L10n.fmt("%@%% 屏宽", String(describing: Int(settings.topWidth * 100))) })
                     DwellControl(settings: settings, edge: edge, onChanged: onChanged)
-                    PolaSettingsRow(title: "顶边轻划也能展开", subtitle: "沿顶边横向轻划 ≥56pt") {
+                    PolaSettingsRow(title: L10n.tr("顶边轻划也能展开"), subtitle: L10n.tr("沿顶边横向轻划 ≥56pt")) {
                         PolaMinimalSwitch(isOn: Binding(get: { settings.topGlide }, set: { settings.topGlide = $0; onChanged() }))
                     }
 
@@ -2101,11 +2101,11 @@ struct EdgeTriggerTab: View {
                         contentPadding: EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0)
                     ) {
                         HStack {
-                            Text("进阶光带与外形精调")
+                            Text(L10n.tr("进阶光带与外形精调"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             Spacer()
-                            Text("刘海形态 / 光条长宽")
+                            Text(L10n.tr("刘海形态 / 光条长宽"))
                                 .font(.caption)
                                 .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                         }
@@ -2113,7 +2113,7 @@ struct EdgeTriggerTab: View {
                         VStack(alignment: .leading, spacing: 10) {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
-                                    Text("顶部发光形态")
+                                    Text(L10n.tr("顶部发光形态"))
                                         .font(.system(size: 12.5, weight: .medium))
                                     Spacer()
                                     PolaSegmentedPillTabs(
@@ -2131,7 +2131,7 @@ struct EdgeTriggerTab: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             if controls.showsWingLength {
-                                liveSlider("刘海两翼长度", value: $settings.notchWingLength, range: TopGlowTuning.wingRange,
+                                liveSlider(L10n.tr("刘海两翼长度"), value: $settings.notchWingLength, range: TopGlowTuning.wingRange,
                                            step: TopGlowTuning.wingStep, text: { "\(Int(settings.notchWingLength.rounded()))pt" }) {
                                     QuickPills(options: TopGlowTuning.wingPresets.map { ("\($0.title) \(Int($0.value))pt", $0.value) },
                                                isOn: { abs($0 - settings.notchWingLength) < 0.5 },
@@ -2139,11 +2139,11 @@ struct EdgeTriggerTab: View {
                                 }
                             }
                             if controls.showsBarLength {
-                                let barTitle = settings.topGlowStyle == .bar ? "顶部光条长度" : "外接屏光条长度"
+                                let barTitle = settings.topGlowStyle == .bar ? L10n.tr("顶部光条长度") : L10n.tr("外接屏光条长度")
                                 liveSlider(barTitle, value: $settings.externalBarLength, range: TopGlowTuning.barRange,
                                            step: TopGlowTuning.barStep, text: { "\(Int(settings.externalBarLength.rounded()))pt" })
                             }
-                            liveSlider("光带粗细", value: $settings.glowLineWidth, range: TopGlowTuning.lineWidthRange,
+                            liveSlider(L10n.tr("光带粗细"), value: $settings.glowLineWidth, range: TopGlowTuning.lineWidthRange,
                                        step: TopGlowTuning.lineWidthStep, text: { String(format: "%.1fpt", settings.glowLineWidth) })
                         }
                     }
@@ -2157,10 +2157,10 @@ struct EdgeTriggerTab: View {
         let screens = NSScreen.screens
         let parts = screens.enumerated().map { i, screen -> String in
             let g = TopGlowGeometry.resolve(style: settings.topGlowStyle, screen: screen)
-            let name = screens.count > 1 ? (screen.localizedName.isEmpty ? "屏幕 \(i + 1)" : screen.localizedName) : "当前屏幕"
-            return "\(name) → \(g.shape.title)\(g.isPhysical ? "（硬件）" : "")"
+            let name = screens.count > 1 ? (screen.localizedName.isEmpty ? L10n.fmt("屏幕 %@", String(describing: i + 1)) : screen.localizedName) : L10n.tr("当前屏幕")
+            return L10n.fmt("%@ → %@%@", String(describing: name), String(describing: g.shape.title), String(describing: g.isPhysical ? L10n.tr("（硬件）") : ""))
         }
-        let lead = settings.topGlowStyle == .auto ? "自动按每块屏幕的硬件选择：" : "已固定为\(settings.topGlowStyle.title)（可在任意屏幕预览）："
+        let lead = settings.topGlowStyle == .auto ? L10n.tr("自动按每块屏幕的硬件选择：") : L10n.fmt("已固定为%@（可在任意屏幕预览）：", String(describing: settings.topGlowStyle.title))
         return lead + parts.joined(separator: "；")
     }
 
@@ -2168,9 +2168,9 @@ struct EdgeTriggerTab: View {
     /// The mini monitor above previews both live.
     private var traySection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PolaSettingsSectionLabel(title: "暗盒尺寸")
+            PolaSettingsSectionLabel(title: L10n.tr("暗盒尺寸"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-                FullWidthSliderRow(title: "暗盒宽度", value: "\(Int((settings.trayWidthRatio * 100).rounded()))% 屏宽") {
+                FullWidthSliderRow(title: L10n.tr("暗盒宽度"), value: L10n.fmt("%@%% 屏宽", String(describing: Int((settings.trayWidthRatio * 100).rounded())))) {
                     Slider(value: $settings.trayWidthRatio, in: TrayLayout.widthRatioRange)
                 } below: {
                 HStack(spacing: 8) {
@@ -2187,7 +2187,7 @@ struct EdgeTriggerTab: View {
                 }
             }
             PolaSettingsDivider()
-            PolaSettingsRow(title: "卡片尺寸") {
+            PolaSettingsRow(title: L10n.tr("卡片尺寸")) {
                 PolaSegmentedPillTabs(
                     selection: $settings.cardSize,
                     options: CardSizePreset.allCases,
@@ -2198,13 +2198,13 @@ struct EdgeTriggerTab: View {
             PolaSettingsDivider()
             HStack {
                 let card = settings.cardSize.size
-                Text("卡片 \(Int(card.width))×\(Int(card.height))pt · 暗盒高 \(Int(TrayLayout.height(card: settings.cardSize)))pt")
+                Text(L10n.fmt("卡片 %@×%@pt · 暗盒高 %@pt", String(describing: Int(card.width)), String(describing: Int(card.height)), String(describing: Int(TrayLayout.height(card: settings.cardSize)))))
                     .font(.system(size: 11.5))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 Spacer()
-                PolaCapsuleButton(title: "恢复默认", style: .secondary) { settings.resetTrayDefaults() }
+                PolaCapsuleButton(title: L10n.tr("恢复默认"), style: .secondary) { settings.resetTrayDefaults() }
             }
-                Text("迷你屏中朱红触发条下方的半透明轮廓就是展开后的暗盒；开启实时联调预览时，真实暗盒同步展开，拖动宽度或切换卡片尺寸即时缩放。")
+                Text(L10n.tr("迷你屏中朱红触发条下方的半透明轮廓就是展开后的暗盒；开启实时联调预览时，真实暗盒同步展开，拖动宽度或切换卡片尺寸即时缩放。"))
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
@@ -2214,10 +2214,10 @@ struct EdgeTriggerTab: View {
 
     private var sideSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PolaSettingsSectionLabel(title: settings.sideTriggerBehavior == .hover ? "侧边悬停触发条" : "侧边拉链触发条")
+            PolaSettingsSectionLabel(title: settings.sideTriggerBehavior == .hover ? L10n.tr("侧边悬停触发条") : L10n.tr("侧边拉链触发条"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 if SideTriggerBehavior.isApplicable(to: settings.placementChoice) {
-                    PolaSettingsRow(title: "侧边触发方式") {
+                    PolaSettingsRow(title: L10n.tr("侧边触发方式")) {
                         PolaSegmentedPillTabs(
                             selection: Binding(
                                 get: { settings.sideTriggerBehavior },
@@ -2233,18 +2233,18 @@ struct EdgeTriggerTab: View {
                     }
                     PolaSettingsDivider()
                 }
-                PolaSettingsRow(title: "关闭多显示器之间的内侧边缘", subtitle: "防止鼠标跨屏移动时误触") {
+                PolaSettingsRow(title: L10n.tr("关闭多显示器之间的内侧边缘"), subtitle: L10n.tr("防止鼠标跨屏移动时误触")) {
                     PolaMinimalSwitch(isOn: Binding(get: { settings.excludeInnerEdges }, set: { settings.excludeInnerEdges = $0; onChanged() }))
                 }
                 PolaSettingsDivider()
-                liveSlider("垂直位置", value: $settings.verticalCenter, range: EdgeHandleConfig.verticalCenterRange,
+                liveSlider(L10n.tr("垂直位置"), value: $settings.verticalCenter, range: EdgeHandleConfig.verticalCenterRange,
                            text: { let s = settings.edgeConfig.span; return "\(Int(s.top * 100))% – \(Int(s.bottom * 100))%" })
-                liveSlider("触发条长度", value: $settings.handleLength, range: EdgeHandleConfig.handleLengthRange,
-                           text: { "\(Int(settings.handleLength * 100))% 屏高" })
-                liveSlider("命中宽度", value: $settings.hitWidth, range: EdgeHandleConfig.hitWidthRange, step: 1,
-                           text: { "视觉 \(Int(settings.edgeConfig.visualWidth))pt / 有效 \(Int(settings.hitWidth))pt" })
+                liveSlider(L10n.tr("触发条长度"), value: $settings.handleLength, range: EdgeHandleConfig.handleLengthRange,
+                           text: { L10n.fmt("%@%% 屏高", String(describing: Int(settings.handleLength * 100))) })
+                liveSlider(L10n.tr("命中宽度"), value: $settings.hitWidth, range: EdgeHandleConfig.hitWidthRange, step: 1,
+                           text: { L10n.fmt("视觉 %@pt / 有效 %@pt", String(describing: Int(settings.edgeConfig.visualWidth)), String(describing: Int(settings.hitWidth))) })
                 if settings.sideTriggerBehavior == .zipper {
-                    liveSlider("下拉距离（灵敏度）", value: $settings.pullDistance, range: EdgeHandleConfig.pullDistanceRange, step: 2,
+                    liveSlider(L10n.tr("下拉距离（灵敏度）"), value: $settings.pullDistance, range: EdgeHandleConfig.pullDistanceRange, step: 2,
                                text: { "\(Int(settings.pullDistance))pt" })
                 }
             }
@@ -2312,7 +2312,7 @@ struct SyncTab: View {
     }
 
     /// 隐私与中继说明: the E2EE blind-relay disclaimer (§16.2).
-    static let relayDisclaimer = "中继只转发端到端加密的密文：看不到剪贴内容、设备名或局域网地址，也无法判断两条内容是否相同；clip 只在中继内存中短暂停留。组密钥只保存在本机（Keychain），同一 Wi-Fi 下的设备优先局域网直连，不经中继。"
+    static var relayDisclaimer: String { L10n.tr("中继只转发端到端加密的密文：看不到剪贴内容、设备名或局域网地址，也无法判断两条内容是否相同；clip 只在中继内存中短暂停留。组密钥只保存在本机（Keychain），同一 Wi-Fi 下的设备优先局域网直连，不经中继。") }
 
     init(sync: CrossSync, settings: PolaSettings) {
         self.sync = sync
@@ -2331,7 +2331,7 @@ struct SyncTab: View {
     }
 
     private func relayHostLabel(_ raw: String) -> String {
-        guard !raw.isEmpty else { return "未配置" }
+        guard !raw.isEmpty else { return L10n.tr("未配置") }
         if let host = URL(string: raw)?.host, !host.isEmpty { return host }
         return raw
     }
@@ -2340,8 +2340,8 @@ struct SyncTab: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 PolaSettingsPageHeader(
-                    title: "多设备",
-                    subtitle: "端到端加密跨端同步、局域网直连、临时快传与设备管理"
+                    title: L10n.tr("多设备"),
+                    subtitle: L10n.tr("端到端加密跨端同步、局域网直连、临时快传与设备管理")
                 )
                 SettingsUpdateBanner(tab: .sync, settings: settings)
                 statusSection
@@ -2359,11 +2359,11 @@ struct SyncTab: View {
                 if sync.isPaired { devicesSection }
                 tempSessionSection
 
-                PolaSettingsSectionLabel(title: "同步偏好")
+                PolaSettingsSectionLabel(title: L10n.tr("同步偏好"))
                 PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                     if settings.advancedSettingsMode {
-                        PolaSettingsRow(title: "本机名称") {
-                            TextField("", text: $sync.deviceName, prompt: Text("输入本机设备名"))
+                        PolaSettingsRow(title: L10n.tr("本机名称")) {
+                            TextField("", text: $sync.deviceName, prompt: Text(L10n.tr("输入本机设备名")))
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 13))
                                 .multilineTextAlignment(.leading)
@@ -2381,29 +2381,29 @@ struct SyncTab: View {
                         }
                         PolaSettingsDivider()
                     }
-                    PolaSettingsRow(title: "将本机复制同步到其他设备", subtitle: "关闭后仍可接收远端内容，但不再主动上传本机剪贴板") {
+                    PolaSettingsRow(title: L10n.tr("将本机复制同步到其他设备"), subtitle: L10n.tr("关闭后仍可接收远端内容，但不再主动上传本机剪贴板")) {
                         PolaMinimalSwitch(isOn: $settings.outboundSyncEnabled)
                     }
                     if settings.advancedSettingsMode {
                         PolaSettingsDivider()
-                        PolaSettingsRow(title: "远端内容自动写入本机剪贴板", subtitle: "收到其他设备复制后可直接 ⌘V 粘贴") {
+                        PolaSettingsRow(title: L10n.tr("远端内容自动写入本机剪贴板"), subtitle: L10n.tr("收到其他设备复制后可直接 ⌘V 粘贴")) {
                             PolaMinimalSwitch(isOn: $settings.remoteAutoWriteClipboard)
                         }
                     }
                     PolaSettingsDivider()
-                    PolaSettingsRow(title: "同步图片", subtitle: "在同步组内端到端加密传输图片与相纸卡片") {
+                    PolaSettingsRow(title: L10n.tr("同步图片"), subtitle: L10n.tr("在同步组内端到端加密传输图片与相纸卡片")) {
                         PolaMinimalSwitch(isOn: $sync.syncImages)
                     }
                     PolaSettingsDivider()
                     HStack(alignment: .center, spacing: 12) {
                         HStack(spacing: 6) {
-                            Text("自动同步本机截图到其他设备")
+                            Text(L10n.tr("自动同步本机截图到其他设备"))
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.syncScreenshotsDefault) {
                                 SettingsNewBadge(
-                                    label: "新",
-                                    note: "电脑端现已默认开启截图自动同步，可随时关闭",
+                                    label: L10n.tr("新"),
+                                    note: L10n.tr("电脑端现已默认开启截图自动同步，可随时关闭"),
                                     onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.syncScreenshotsDefault) }
                                 )
                             }
@@ -2427,7 +2427,7 @@ struct SyncTab: View {
 
                 if settings.advancedSettingsMode {
                     advancedRelaySection
-                    PolaSettingsSectionLabel(title: "隐私与中继说明")
+                    PolaSettingsSectionLabel(title: L10n.tr("隐私与中继说明"))
                     PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "lock.shield").foregroundStyle(.secondary)
@@ -2439,7 +2439,7 @@ struct SyncTab: View {
                     }
                 } else {
                     PolaSettingsIsland(padding: 14, cornerRadius: 16) {
-                        ExpandAdvancedSectionCard(summary: "自定义私有中继、本机设备名、远端自动覆盖剪贴板等", settings: settings)
+                        ExpandAdvancedSectionCard(summary: L10n.tr("自定义私有中继、本机设备名、远端自动覆盖剪贴板等"), settings: settings)
                     }
                 }
             }
@@ -2466,20 +2466,20 @@ struct SyncTab: View {
             // The field only exists once the window opens; focus after layout.
             DispatchQueue.main.async { sasFocused = true }
         }
-        .alert("断开 \(confirmKick?.name ?? "")？", isPresented: Binding(get: { confirmKick != nil }, set: { if !$0 { confirmKick = nil } })) {
-            Button("断开并轮换组密钥", role: .destructive) {
+        .alert(L10n.fmt("断开 %@？", String(describing: confirmKick?.name ?? "")), isPresented: Binding(get: { confirmKick != nil }, set: { if !$0 { confirmKick = nil } })) {
+            Button(L10n.tr("断开并轮换组密钥"), role: .destructive) {
                 if let d = confirmKick { Task { await sync.kickDevice(d) } }
                 confirmKick = nil
             }
-            Button("取消", role: .cancel) { confirmKick = nil }
+            Button(L10n.tr("取消"), role: .cancel) { confirmKick = nil }
         } message: {
-            Text("该设备的凭据会被永久吊销，组密钥立即轮换；它之后无法再解密任何内容，需要重新配对才能加入。")
+            Text(L10n.tr("该设备的凭据会被永久吊销，组密钥立即轮换；它之后无法再解密任何内容，需要重新配对才能加入。"))
         }
-        .alert(sync.isOwner ? "解散此组？" : "退出同步？", isPresented: $confirmLeave) {
-            Button(sync.isOwner ? "解散并删除本机组数据" : "退出并删除本机密钥", role: .destructive) { sync.leaveSyncGroup() }
-            Button("取消", role: .cancel) {}
+        .alert(sync.isOwner ? L10n.tr("解散此组？") : L10n.tr("退出同步？"), isPresented: $confirmLeave) {
+            Button(sync.isOwner ? L10n.tr("解散并删除本机组数据") : L10n.tr("退出并删除本机密钥"), role: .destructive) { sync.leaveSyncGroup() }
+            Button(L10n.tr("取消"), role: .cancel) {}
         } message: {
-            Text(sync.isOwner ? "本机是组主机（内置局域网 Hub）：解散后无法再添加或断开设备，其它设备需要加入新的组。" : "本机的组密钥与凭据会被删除，需要重新配对才能加入。")
+            Text(sync.isOwner ? L10n.tr("本机是组主机（内置局域网 Hub）：解散后无法再添加或断开设备，其它设备需要加入新的组。") : L10n.tr("本机的组密钥与凭据会被删除，需要重新配对才能加入。"))
         }
     }
 
@@ -2503,11 +2503,11 @@ struct SyncTab: View {
                 if let g = sync.group {
                     // Paired capability pills: make E2EE, LAN Hub & relay domain unmistakable.
                     HStack(spacing: 6) {
-                        SyncBadge(icon: "lock.fill", text: "E2EE 端到端加密", tint: Paper.accent)
+                        SyncBadge(icon: "lock.fill", text: L10n.tr("E2EE 端到端加密"), tint: Paper.accent)
                         if g.relay.isEmpty || sync.lastRoute == .lanDirect || !sync.lanListenURL.isEmpty {
                             SyncBadge(
                                 icon: "bolt.fill",
-                                text: sync.lastRoute == .lanDirect ? "局域网 Hub 直连中" : (g.isOwner ? "本机局域网 Hub 已开启" : "支持局域网直连"),
+                                text: sync.lastRoute == .lanDirect ? L10n.tr("局域网 Hub 直连中") : (g.isOwner ? L10n.tr("本机局域网 Hub 已开启") : L10n.tr("支持局域网直连")),
                                 tint: .green
                             )
                         }
@@ -2526,7 +2526,7 @@ struct SyncTab: View {
                         Image(systemName: "lock.shield.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(.green)
-                        Text("全模式默认端到端加密（E2EE）· 推荐优先使用局域网直连、Tailscale 内网或自建中继")
+                        Text(L10n.tr("全模式默认端到端加密（E2EE）· 推荐优先使用局域网直连、Tailscale 内网或自建中继"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 0)
@@ -2534,7 +2534,7 @@ struct SyncTab: View {
                 }
 
                 ForEach([sync.upgradeNotice, sync.clockSkewNotice, sync.lastActionMessage].compactMap { $0 }, id: \.self) { msg in
-                    let isError = msg.contains("失败") || msg.contains("HTTP") || msg.contains("错误") || msg.contains("过旧") || msg.contains("口令")
+                    let isError = msg.contains(L10n.tr("失败")) || msg.contains("HTTP") || msg.contains(L10n.tr("错误")) || msg.contains(L10n.tr("过旧")) || msg.contains(L10n.tr("口令"))
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
                             .font(.system(size: 11))
@@ -2559,21 +2559,21 @@ struct SyncTab: View {
     }
 
     private var statusHeadline: String {
-        guard let g = sync.group else { return "跨设备 E2EE 同步（未绑定）" }
-        if !sync.isEnabled { return "同步已暂停" }
+        guard let g = sync.group else { return L10n.tr("跨设备 E2EE 同步（未绑定）") }
+        if !sync.isEnabled { return L10n.tr("同步已暂停") }
         if sync.state == .connected {
-            return g.relay.isEmpty ? "纯局域网 Hub · 已连接" : "E2EE 同步已连接"
+            return g.relay.isEmpty ? L10n.tr("纯局域网 Hub · 已连接") : L10n.tr("E2EE 同步已连接")
         }
         return sync.state.label
     }
 
     private var statusSubtitle: String {
         guard let g = sync.group else {
-            return "全模式默认端到端加密（Protocol v3）：在下方选一种方式，30 秒配通多台设备"
+            return L10n.tr("全模式默认端到端加密（Protocol v3）：在下方选一种方式，30 秒配通多台设备")
         }
         let others = sync.otherDevices.count
-        let role = g.isOwner ? "本机是组主机（内置局域网 Hub）" : "已加入「\(g.name(of: g.ownerDeviceID) ?? "主设备")」的同步组"
-        let onlineText = others > 0 ? " · \(others) 台其他设备在线" : " · 等待其它设备上线"
+        let role = g.isOwner ? L10n.tr("本机是组主机（内置局域网 Hub）") : L10n.fmt("已加入「%@」的同步组", String(describing: g.name(of: g.ownerDeviceID) ?? L10n.tr("主设备")))
+        let onlineText = others > 0 ? L10n.fmt(" · %@ 台其他设备在线", String(describing: others)) : L10n.tr(" · 等待其它设备上线")
         return role + onlineText
     }
 
@@ -2581,11 +2581,11 @@ struct SyncTab: View {
 
     private var setupCardsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PolaSettingsSectionLabel(title: "开启跨设备同步（三步引导）")
+            PolaSettingsSectionLabel(title: L10n.tr("开启跨设备同步（三步引导）"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 VStack(alignment: .leading, spacing: 12) {
                     // Step 1: Ask whether devices are on the same LAN or need cross-network sync
-                    StepLabel(number: "1", title: "你的设备通常在什么网络环境下同步？")
+                    StepLabel(number: "1", title: L10n.tr("你的设备通常在什么网络环境下同步？"))
 
                 HStack(alignment: .top, spacing: 10) {
                     Button {
@@ -2595,17 +2595,17 @@ struct SyncTab: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "wifi")
                                     .foregroundStyle(setupScenario == .lan ? Paper.accent : .secondary)
-                                Text("同一 Wi-Fi / 局域网")
+                                Text(L10n.tr("同一 Wi-Fi / 局域网"))
                                     .font(.callout.weight(.semibold))
                                     .foregroundStyle(.primary)
-                                Text("推荐")
+                                Text(L10n.tr("推荐"))
                                     .font(.system(size: 9.5, weight: .bold))
                                     .padding(.horizontal, 5).padding(.vertical, 1)
                                     .background(Capsule().fill(Paper.accent.opacity(0.16)))
                                     .foregroundStyle(Paper.accent)
                                 Spacer(minLength: 0)
                             }
-                            Text("零服务器、不限流量、极速直连；开一台主机，手机扫码或电脑点一下即可配对。")
+                            Text(L10n.tr("零服务器、不限流量、极速直连；开一台主机，手机扫码或电脑点一下即可配对。"))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -2630,12 +2630,12 @@ struct SyncTab: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "globe")
                                     .foregroundStyle(setupScenario == .crossNet ? Paper.accent : .secondary)
-                                Text("跨网络随时同步")
+                                Text(L10n.tr("跨网络随时同步"))
                                     .font(.callout.weight(.semibold))
                                     .foregroundStyle(.primary)
                                 Spacer(minLength: 0)
                             }
-                            Text("出门、公司、家里任意网络互通；支持 Tailscale 内网、自建服务器或官方体验中继。")
+                            Text(L10n.tr("出门、公司、家里任意网络互通；支持 Tailscale 内网、自建服务器或官方体验中继。"))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -2659,13 +2659,13 @@ struct SyncTab: View {
                 if setupScenario == .lan {
                     // Step 2 (LAN): 1-click host creation + clear owner hint + member join shortcut
                     VStack(alignment: .leading, spacing: 8) {
-                        StepLabel(number: "2", title: "开启本机局域网主机（建议用最常开机的主力电脑）")
-                        Text("开启后本机作为组主机（仅主机可添加/管理其他设备）。同 Wi-Fi 的 Mac 可在下方直接点击发现的主机，手机扫二维码即可加密入组。")
+                        StepLabel(number: "2", title: L10n.tr("开启本机局域网主机（建议用最常开机的主力电脑）"))
+                        Text(L10n.tr("开启后本机作为组主机（仅主机可添加/管理其他设备）。同 Wi-Fi 的 Mac 可在下方直接点击发现的主机，手机扫二维码即可加密入组。"))
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 10) {
                             PolaCapsuleButton(
-                                title: creatingMode == .lanOnly ? "开启中…" : "开启本机局域网主机",
+                                title: creatingMode == .lanOnly ? L10n.tr("开启中…") : L10n.tr("开启本机局域网主机"),
                                 symbol: creatingMode == .lanOnly ? "hourglass" : "wifi",
                                 style: .primary,
                                 disabled: creatingMode != nil
@@ -2674,7 +2674,7 @@ struct SyncTab: View {
                             }
 
                             PolaCapsuleButton(
-                                title: "本机是副机：从剪贴板导入链接",
+                                title: L10n.tr("本机是副机：从剪贴板导入链接"),
                                 style: .secondary,
                                 disabled: creatingMode != nil
                             ) {
@@ -2685,7 +2685,7 @@ struct SyncTab: View {
                 } else {
                     // Step 2 (Cross-Network): Built-in Official E2EE Relay upfront + AI-assisted Tailscale & Self-Hosted VPS
                     VStack(alignment: .leading, spacing: 10) {
-                        StepLabel(number: "2", title: "选择你的跨网络连接方式")
+                        StepLabel(number: "2", title: L10n.tr("选择你的跨网络连接方式"))
 
                         // Option 1 (Most accessible): Built-in Official E2EE Relay (zero config, scan & go)
                         VStack(alignment: .leading, spacing: 8) {
@@ -2694,10 +2694,10 @@ struct SyncTab: View {
                             } label: {
                                 HStack(spacing: 6) {
                                     Image(systemName: "bolt.shield.fill").foregroundStyle(Paper.accent)
-                                    Text("方式 1 · 官方内置 E2EE 体验中继（免配置 · 扫码即用）")
+                                    Text(L10n.tr("方式 1 · 官方内置 E2EE 体验中继（免配置 · 扫码即用）"))
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(.primary)
-                                    Text("最省心")
+                                    Text(L10n.tr("最省心"))
                                         .font(.system(size: 9.5, weight: .bold))
                                         .padding(.horizontal, 5).padding(.vertical, 1)
                                         .background(Capsule().fill(Paper.accent.opacity(0.16)))
@@ -2712,24 +2712,24 @@ struct SyncTab: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            Text("已内置好端到端加密中继，无需买服务器或配置任何东西；建组后手机扫码、电脑输 8 位短码即可跨网同步。")
+                            Text(L10n.tr("已内置好端到端加密中继，无需买服务器或配置任何东西；建组后手机扫码、电脑输 8 位短码即可跨网同步。"))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
 
                             if showPublicRelayTerms {
                                 VStack(alignment: .leading, spacing: 7) {
-                                    Text("1. 真·端到端加密：仅转发本机加密后的密文，服务器无法解密你的文字与图片；剪贴内容仅在内存中暂存最多 10 分钟、不写入硬盘。\n2. 免费体验配额：当前体验节点（\(relayHostLabel(sync.effectiveRelay))）单图 ≤ 5 MB、单组 ≤ 6 台、每日流量上限 200 MB；同 Wi-Fi 下仍会自动走局域网直连。\n3. 非永久免费承诺：官方公共中继为公益体验服务，不提供永久免费或高可用 SLA 承诺，未来用户增多时可能限流或转为自建。")
+                                    Text(L10n.fmt("1. 真·端到端加密：仅转发本机加密后的密文，服务器无法解密你的文字与图片；剪贴内容仅在内存中暂存最多 10 分钟、不写入硬盘。\n2. 免费体验配额：当前体验节点（%@）单图 ≤ 5 MB、单组 ≤ 6 台、每日流量上限 200 MB；同 Wi-Fi 下仍会自动走局域网直连。\n3. 非永久免费承诺：官方公共中继为公益体验服务，不提供永久免费或高可用 SLA 承诺，未来用户增多时可能限流或转为自建。", String(describing: relayHostLabel(sync.effectiveRelay))))
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                     PolaCheckboxRow(
-                                        title: "我已阅读并同意服务条款，了解官方体验中继的免费边界",
+                                        title: L10n.tr("我已阅读并同意服务条款，了解官方体验中继的免费边界"),
                                         isOn: $settings.acceptedPublicRelayTerms
                                     )
 
                                     HStack(spacing: 8) {
                                         PolaCapsuleButton(
-                                            title: creatingMode == .cloudE2EE ? "创建中…" : "同意条款并使用官方体验中继建组",
+                                            title: creatingMode == .cloudE2EE ? L10n.tr("创建中…") : L10n.tr("同意条款并使用官方体验中继建组"),
                                             symbol: creatingMode == .cloudE2EE ? "hourglass" : "bolt.shield",
                                             style: .primary,
                                             disabled: creatingMode != nil || !settings.acceptedPublicRelayTerms || sync.effectiveRelay.isEmpty
@@ -2755,16 +2755,16 @@ struct SyncTab: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(Paper.accent)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("想用自己的 VPS 或 Tailscale，但不想手动敲命令？")
+                                Text(L10n.tr("想用自己的 VPS 或 Tailscale，但不想手动敲命令？"))
                                     .font(.caption.weight(.semibold))
-                                Text("一键复制英文配置 Prompt，粘贴给你的 AI 助手（Claude / Codex / Cursor 等）即可自动部署并生成填入地址。")
+                                Text(L10n.tr("一键复制英文配置 Prompt，粘贴给你的 AI 助手（Claude / Codex / Cursor 等）即可自动部署并生成填入地址。"))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 4)
                             PolaCapsuleButton(
-                                title: copiedAIPromptKind == .autoChoose ? "已复制 Prompt ✓" : "复制通用 Prompt (EN)",
+                                title: copiedAIPromptKind == .autoChoose ? L10n.tr("已复制 Prompt ✓") : L10n.tr("复制通用 Prompt (EN)"),
                                 symbol: copiedAIPromptKind == .autoChoose ? "checkmark" : "sparkles",
                                 style: .secondary
                             ) {
@@ -2779,15 +2779,15 @@ struct SyncTab: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
                                 Image(systemName: "network").foregroundStyle(.green)
-                                Text("方式 2 · Tailscale / ZeroTier 虚拟内网（零服务器 · 无限流量）")
+                                Text(L10n.tr("方式 2 · Tailscale / ZeroTier 虚拟内网（零服务器 · 无限流量）"))
                                     .font(.caption.weight(.semibold))
                             }
-                            Text("开启纯局域网主机即可：在另一台已连入同一 Tailscale 网的设备上直接填本机 Tailscale 地址，全程端到端直连，不经任何第三方服务器。")
+                            Text(L10n.tr("开启纯局域网主机即可：在另一台已连入同一 Tailscale 网的设备上直接填本机 Tailscale 地址，全程端到端直连，不经任何第三方服务器。"))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 8) {
                                 PolaCapsuleButton(
-                                    title: "开启主机（用于 Tailscale / 内网直连）",
+                                    title: L10n.tr("开启主机（用于 Tailscale / 内网直连）"),
                                     style: .secondary,
                                     disabled: creatingMode != nil
                                 ) {
@@ -2795,13 +2795,13 @@ struct SyncTab: View {
                                 }
 
                                 PolaCapsuleButton(
-                                    title: copiedAIPromptKind == .tailscaleDirect ? "已复制英文 Prompt ✓" : "复制给 AI 配 Tailscale (EN)",
+                                    title: copiedAIPromptKind == .tailscaleDirect ? L10n.tr("已复制英文 Prompt ✓") : L10n.tr("复制给 AI 配 Tailscale (EN)"),
                                     symbol: copiedAIPromptKind == .tailscaleDirect ? "checkmark" : "sparkles",
                                     style: .secondary
                                 ) {
                                     copyAIPrompt(.tailscaleDirect)
                                 }
-                                .help("复制英文配置提示词，粘贴给你的 AI 助手自动检查/配置 Tailscale 与 8766 端口直连")
+                                .help(L10n.tr("复制英文配置提示词，粘贴给你的 AI 助手自动检查/配置 Tailscale 与 8766 端口直连"))
                             }
                         }
                         .padding(10)
@@ -2812,19 +2812,19 @@ struct SyncTab: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
                                 Image(systemName: "server.rack").foregroundStyle(Paper.accent)
-                                Text("方式 3 · 使用自己的云服务器自建私有中继（长期稳定 · 无公共配额限制）")
+                                Text(L10n.tr("方式 3 · 使用自己的云服务器自建私有中继（长期稳定 · 无公共配额限制）"))
                                     .font(.caption.weight(.semibold))
                                 Spacer()
                                 PolaCapsuleButton(
-                                    title: copiedAIPromptKind == .vpsRelay ? "已复制英文 Prompt ✓" : "复制给 AI 部署 VPS (EN)",
+                                    title: copiedAIPromptKind == .vpsRelay ? L10n.tr("已复制英文 Prompt ✓") : L10n.tr("复制给 AI 部署 VPS (EN)"),
                                     symbol: copiedAIPromptKind == .vpsRelay ? "checkmark" : "sparkles",
                                     style: .secondary
                                 ) {
                                     copyAIPrompt(.vpsRelay)
                                 }
-                                .help("复制完整英文部署 Prompt，粘贴给你的 AI 助手自动编译 polaclip-relay、配置 systemd 与 HTTPS/SSE 反代")
+                                .help(L10n.tr("复制完整英文部署 Prompt，粘贴给你的 AI 助手自动编译 polaclip-relay、配置 systemd 与 HTTPS/SSE 反代"))
                             }
-                            Text("单二进制零依赖，服务器仅转发密文无法解密。在你的 VPS 上运行一条命令即可部署（或点右上角复制英文 Prompt 交给 AI 自动完成）：")
+                            Text(L10n.tr("单二进制零依赖，服务器仅转发密文无法解密。在你的 VPS 上运行一条命令即可部署（或点右上角复制英文 Prompt 交给 AI 自动完成）："))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 6) {
@@ -2834,7 +2834,7 @@ struct SyncTab: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 Spacer()
-                                PolaCapsuleButton(title: copiedSelfHostCmd ? "已复制 ✓" : "复制命令", style: .subtle) {
+                                PolaCapsuleButton(title: copiedSelfHostCmd ? L10n.tr("已复制 ✓") : L10n.tr("复制命令"), style: .subtle) {
                                     AppIdentity.pasteboard.clearContents()
                                     AppIdentity.pasteboard.setString("polaclip-relay -profile private -admin-token-file ./admin.token -state-file ./state.json", forType: .string)
                                     ClipboardWatcher.ownChangeCount = AppIdentity.pasteboard.changeCount
@@ -2847,11 +2847,11 @@ struct SyncTab: View {
                             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.05)))
 
                             HStack(spacing: 8) {
-                                TextField("", text: $selfHostRelayInput, prompt: Text("填入你的中继地址，例如 https://relay.yourdomain.com"))
+                                TextField("", text: $selfHostRelayInput, prompt: Text(L10n.tr("填入你的中继地址，例如 https://relay.yourdomain.com")))
                                     .textFieldStyle(.roundedBorder)
                                     .labelsHidden()
                                 PolaCapsuleButton(
-                                    title: "用我的服务器建组",
+                                    title: L10n.tr("用我的服务器建组"),
                                     style: .primary,
                                     disabled: creatingMode != nil || selfHostRelayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 ) {
@@ -2862,7 +2862,7 @@ struct SyncTab: View {
                                 }
                             }
                             if settings.advancedSettingsMode || !selfHostRelayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                SecureField("私有中继管理口令（若中继启用 -rooms=token 请填写）", text: $adminToken)
+                                SecureField(L10n.tr("私有中继管理口令（若中继启用 -rooms=token 请填写）"), text: $adminToken)
                                     .textFieldStyle(.roundedBorder)
                             }
                         }
@@ -2908,14 +2908,14 @@ struct SyncTab: View {
                 sync.lastActionMessage = RelayConfig.missingRelayNotice
                 advancedRelayOpen = true
             case .adminRequired:
-                sync.lastActionMessage = "该私有中继需要填写管理口令才能建组（已在下方展开「高级设置」）"
+                sync.lastActionMessage = L10n.tr("该私有中继需要填写管理口令才能建组（已在下方展开「高级设置」）")
                 advancedRelayOpen = true
             case .quota:
                 break
             case .protocolMismatch:
-                sync.lastActionMessage = "中继版本过旧（需要 Protocol v3），请升级 polaclip-relay"
+                sync.lastActionMessage = L10n.tr("中继版本过旧（需要 Protocol v3），请升级 polaclip-relay")
             case .failed(let s):
-                sync.lastActionMessage = "建组失败：\(s)"
+                sync.lastActionMessage = L10n.fmt("建组失败：%@", String(describing: s))
             }
         }
     }
@@ -2924,21 +2924,21 @@ struct SyncTab: View {
 
     private var joinSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PolaSettingsSectionLabel(title: "加入附近局域网主机或粘贴链接")
+            PolaSettingsSectionLabel(title: L10n.tr("加入附近局域网主机或粘贴链接"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 if let sas = sync.joinerSAS {
                 VStack(spacing: 8) {
-                    Text("请在组主机（主力设备）上输入下方 6 位校验码")
+                    Text(L10n.tr("请在组主机（主力设备）上输入下方 6 位校验码"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     Text(V3.formatSAS(sas))
                         .font(.system(size: 36, weight: .bold, design: .monospaced))
                         .kerning(3)
                         .foregroundStyle(Paper.accent)
-                    Text("核对一致后主机会自动放行，本机随即完成加密绑定。")
+                    Text(L10n.tr("核对一致后主机会自动放行，本机随即完成加密绑定。"))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
-                    Button("取消配对") { sync.cancelJoin() }
+                    Button(L10n.tr("取消配对")) { sync.cancelJoin() }
                 }
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity)
@@ -2959,14 +2959,14 @@ struct SyncTab: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text("附近局域网主机（同一 Wi-Fi）").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Text(L10n.tr("附近局域网主机（同一 Wi-Fi）")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     if lan.isBrowsing { ProgressView().controlSize(.mini) }
                 }
                 let hosts = lan.hosts.filter(\.pairOpen)
                 if hosts.isEmpty {
                     Text(lan.isBrowsing
-                         ? "正在发现附近已点开「添加新设备」的 PolaClip 主机…"
-                         : "未在搜索附近主机")
+                         ? L10n.tr("正在发现附近已点开「添加新设备」的 PolaClip 主机…")
+                         : L10n.tr("未在搜索附近主机"))
                         .font(.caption).foregroundStyle(.tertiary)
                 } else {
                     ForEach(hosts) { host in
@@ -2974,11 +2974,11 @@ struct SyncTab: View {
                             Image(systemName: "desktopcomputer").foregroundStyle(Paper.accent)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(host.name).font(.callout.weight(.medium))
-                                Text("⚡ 局域网发现 · 配对窗口已开启").font(.caption2).foregroundStyle(.secondary)
+                                Text(L10n.tr("⚡ 局域网发现 · 配对窗口已开启")).font(.caption2).foregroundStyle(.secondary)
                             }
                             Spacer()
                             PolaCapsuleButton(
-                                title: "加入",
+                                title: L10n.tr("加入"),
                                 style: .primary,
                                 disabled: sync.joinerSAS != nil || host.baseURLs.isEmpty
                             ) {
@@ -2991,20 +2991,20 @@ struct SyncTab: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("万能加入框（8 位短码 / 自建地址#短码 / Tailscale 主机名 / 邀请链接）").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                Text(L10n.tr("万能加入框（8 位短码 / 自建地址#短码 / Tailscale 主机名 / 邀请链接）")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
-                    TextField("", text: $pasteCode, prompt: Text("如 7K3M-9X2Q · relay.me.com#7K3M-9X2Q · macmini-m4 · 完整链接"))
+                    TextField("", text: $pasteCode, prompt: Text(L10n.tr("如 7K3M-9X2Q · relay.me.com#7K3M-9X2Q · macmini-m4 · 完整链接")))
                         .textFieldStyle(.roundedBorder)
                         .labelsHidden()
                         .onSubmit { joinRaw(pasteCode) }
                     PolaCapsuleButton(
-                        title: "加入",
+                        title: L10n.tr("加入"),
                         style: .primary,
                         disabled: pasteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ) {
                         joinRaw(pasteCode)
                     }
-                    PolaCapsuleButton(title: "粘贴", style: .secondary) {
+                    PolaCapsuleButton(title: L10n.tr("粘贴"), style: .secondary) {
                         importFromClipboard()
                     }
                 }
@@ -3022,7 +3022,7 @@ struct SyncTab: View {
         let clip = AppIdentity.pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if clip.isEmpty {
             pasteIsError = true
-            pasteResult = "剪贴板里没有文字：请先在已入组设备点「添加新设备」获取 8 位短码或配对链接"
+            pasteResult = L10n.tr("剪贴板里没有文字：请先在已入组设备点「添加新设备」获取 8 位短码或配对链接")
             return
         }
         pasteCode = clip
@@ -3031,10 +3031,10 @@ struct SyncTab: View {
 
     private func joinLan(_ host: LanHost) {
         let alert = NSAlert()
-        alert.messageText = "加入「\(host.name)」的同步组？"
-        alert.informativeText = "主机名由局域网广播提供，未验证。确认后本机会显示 6 位校验码，请在该主机上输入它；只有输入正确才会加入。"
-        let ok = alert.addButton(withTitle: "确认并配对")
-        let cancel = alert.addButton(withTitle: "取消")
+        alert.messageText = L10n.fmt("加入「%@」的同步组？", String(describing: host.name))
+        alert.informativeText = L10n.tr("主机名由局域网广播提供，未验证。确认后本机会显示 6 位校验码，请在该主机上输入它；只有输入正确才会加入。")
+        let ok = alert.addButton(withTitle: L10n.tr("确认并配对"))
+        let cancel = alert.addButton(withTitle: L10n.tr("取消"))
         ok.keyEquivalent = ""
         cancel.keyEquivalent = "\r"
         alert.window.sharingType = PolaSettings.shared.windowSharingType
@@ -3051,12 +3051,12 @@ struct SyncTab: View {
             pasteResult = PairingConfirmationSummary.legacyNotice
         case .invalid:
             pasteIsError = true
-            pasteResult = "无法识别输入格式：可填 8 位短码（如 7K3M-9X2Q）、自建地址#短码、局域网/Tailscale 主机地址或 polaclip://v3/pair 链接"
+            pasteResult = L10n.tr("无法识别输入格式：可填 8 位短码（如 7K3M-9X2Q）、自建地址#短码、局域网/Tailscale 主机地址或 polaclip://v3/pair 链接")
         case .v3URI(let uriRaw):
             confirmAndJoinV3URI(uriRaw)
         case .shortCode(let relayBase, let code):
             pasteIsError = false
-            pasteResult = "正在向 \(relayHostLabel(relayBase)) 兑换 8 位短码…"
+            pasteResult = L10n.fmt("正在向 %@ 兑换 8 位短码…", String(describing: relayHostLabel(relayBase)))
             Task {
                 let res = await sync.resolvePairCode(base: relayBase, code: code)
                 switch res {
@@ -3070,16 +3070,16 @@ struct SyncTab: View {
             }
         case .lanHost(let baseURL, let hostName):
             let alert = NSAlert()
-            alert.messageText = "直连「\(hostName)」加入同步组？"
-            alert.informativeText = "将直接连接 \(baseURL)（局域网 / Tailscale 内网直连，不经公网中继）。确认后本机会显示 6 位校验码，请在对方设备上输入并放行。"
-            let ok = alert.addButton(withTitle: "连接并配对")
-            let cancel = alert.addButton(withTitle: "取消")
+            alert.messageText = L10n.fmt("直连「%@」加入同步组？", String(describing: hostName))
+            alert.informativeText = L10n.fmt("将直接连接 %@（局域网 / Tailscale 内网直连，不经公网中继）。确认后本机会显示 6 位校验码，请在对方设备上输入并放行。", String(describing: baseURL))
+            let ok = alert.addButton(withTitle: L10n.tr("连接并配对"))
+            let cancel = alert.addButton(withTitle: L10n.tr("取消"))
             ok.keyEquivalent = ""
             cancel.keyEquivalent = "\r"
             alert.window.sharingType = PolaSettings.shared.windowSharingType
             guard alert.runModal() == .alertFirstButtonReturn else {
                 pasteIsError = false
-                pasteResult = "已取消"
+                pasteResult = L10n.tr("已取消")
                 return
             }
             pasteCode = ""
@@ -3092,13 +3092,13 @@ struct SyncTab: View {
     private func confirmAndJoinV3URI(_ raw: String) {
         guard case .v3(let uri) = CrossSync.checkPairingLink(raw) else {
             pasteIsError = true
-            pasteResult = "兑换到的配对链接无效"
+            pasteResult = L10n.tr("兑换到的配对链接无效")
             return
         }
         guard let summary = PairingConfirmationSummary(raw: raw, alreadyConfigured: sync.isPaired),
               PairingConfirmation.confirm(summary) else {
             pasteIsError = false
-            pasteResult = "已取消"
+            pasteResult = L10n.tr("已取消")
             return
         }
         pasteCode = ""
@@ -3111,18 +3111,18 @@ struct SyncTab: View {
 
     private var tempSessionSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PolaSettingsSectionLabel(title: "临时互联（临时会话邀请）")
+            PolaSettingsSectionLabel(title: L10n.tr("临时互联（临时会话邀请）"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 if tempSession.isActive {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
                         Circle().fill(Color.green).frame(width: 8, height: 8)
-                        Text(tempSession.isHost ? "临时会话房间已开启" : "已加入临时会话房间")
+                        Text(tempSession.isHost ? L10n.tr("临时会话房间已开启") : L10n.tr("已加入临时会话房间"))
                             .font(.callout.weight(.semibold))
                         if let exp = tempSession.expiresAt {
                             TimelineView(.periodic(from: .now, by: 15)) { ctx in
                                 let mins = max(1, Int(ceil(exp.timeIntervalSince(ctx.date) / 60)))
-                                Text("剩余约 \(mins) 分钟")
+                                Text(L10n.fmt("剩余约 %@ 分钟", String(describing: mins)))
                                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                     .padding(.horizontal, 8).padding(.vertical, 2)
                                     .background(Capsule().fill(Color.green.opacity(0.14)))
@@ -3130,7 +3130,7 @@ struct SyncTab: View {
                             }
                         }
                         Spacer()
-                        Button(tempSession.isHost ? "结束房间" : "退出房间", role: .destructive) {
+                        Button(tempSession.isHost ? L10n.tr("结束房间") : L10n.tr("退出房间"), role: .destructive) {
                             Task { await tempSession.leaveOrClose() }
                         }
                     }
@@ -3148,7 +3148,7 @@ struct SyncTab: View {
                         }
 
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("6 位临时邀请码")
+                            Text(L10n.tr("6 位临时邀请码"))
                                 .font(.caption).foregroundStyle(.secondary)
                             HStack(spacing: 8) {
                                 Text(TempCrypto.formatCode(tempSession.code))
@@ -3157,9 +3157,9 @@ struct SyncTab: View {
                                 Button {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(TempCrypto.formatCode(tempSession.code), forType: .string)
-                                    flashTempCopied("已复制 6 位邀请码")
+                                    flashTempCopied(L10n.tr("已复制 6 位邀请码"))
                                 } label: {
-                                    Label("复制邀请码", systemImage: "doc.on.doc")
+                                    Label(L10n.tr("复制邀请码"), systemImage: "doc.on.doc")
                                 }
                                 .controlSize(.small)
                             }
@@ -3169,16 +3169,16 @@ struct SyncTab: View {
                                     Button {
                                         NSPasteboard.general.clearContents()
                                         NSPasteboard.general.setString(tempSession.inviteLink, forType: .string)
-                                        flashTempCopied("已复制临时邀请链接")
+                                        flashTempCopied(L10n.tr("已复制临时邀请链接"))
                                     } label: {
-                                        Label("复制邀请链接", systemImage: "link")
+                                        Label(L10n.tr("复制邀请链接"), systemImage: "link")
                                     }
                                     .controlSize(.small)
 
                                     Button {
                                         sendCurrentClipboardToTempSession()
                                     } label: {
-                                        Label("发当前剪贴板", systemImage: "paperplane")
+                                        Label(L10n.tr("发当前剪贴板"), systemImage: "paperplane")
                                     }
                                     .controlSize(.small)
                                 }
@@ -3200,7 +3200,7 @@ struct SyncTab: View {
                     if !tempSession.members.isEmpty {
                         Divider()
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("当前房间成员（\(tempSession.members.count)）")
+                            Text(L10n.fmt("当前房间成员（%@）", String(describing: tempSession.members.count)))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             ForEach(tempSession.members) { member in
@@ -3211,7 +3211,7 @@ struct SyncTab: View {
                                     Text(member.name)
                                         .font(.callout)
                                     if member.isHost {
-                                        Text("房主")
+                                        Text(L10n.tr("房主"))
                                             .font(.caption2.weight(.semibold))
                                             .padding(.horizontal, 6).padding(.vertical, 1)
                                             .background(Capsule().fill(Paper.accent.opacity(0.14)))
@@ -3228,8 +3228,8 @@ struct SyncTab: View {
 
                     PolaSettingsDivider()
                     PolaSettingsRow(
-                        title: "双向自动互传（自动拦截密钥与密码）",
-                        subtitle: "纯内存端到端加密：不影响永久同步组，也不会同步「常用」「密钥」常驻库；到期或退出后立即清空。"
+                        title: L10n.tr("双向自动互传（自动拦截密钥与密码）"),
+                        subtitle: L10n.tr("纯内存端到端加密：不影响永久同步组，也不会同步「常用」「密钥」常驻库；到期或退出后立即清空。")
                     ) {
                         PolaMinimalSwitch(isOn: $tempSession.autoBidirectional)
                     }
@@ -3237,7 +3237,7 @@ struct SyncTab: View {
                 .padding(.vertical, 4)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("无需退出或合并各自永久同步组，临时生成一个纯内存端到端加密会话房间，通过 6 位邀请码或二维码即可与同事 / 朋友跨设备互传文本与截图。")
+                    Text(L10n.tr("无需退出或合并各自永久同步组，临时生成一个纯内存端到端加密会话房间，通过 6 位邀请码或二维码即可与同事 / 朋友跨设备互传文本与截图。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -3246,12 +3246,12 @@ struct SyncTab: View {
                         PolaSegmentedPillTabs(
                             selection: $tempTTL,
                             options: [1800, 7200],
-                            title: { $0 == 1800 ? "30 分钟" : "2 小时" },
+                            title: { $0 == 1800 ? L10n.tr("30 分钟") : L10n.tr("2 小时") },
                             compact: true
                         )
 
                         PolaCapsuleButton(
-                            title: tempSession.isConnecting ? "正在创建…" : "发起临时会话邀请",
+                            title: tempSession.isConnecting ? L10n.tr("正在创建…") : L10n.tr("发起临时会话邀请"),
                             symbol: "person.2.wave.2.fill",
                             style: .primary,
                             disabled: tempSession.isConnecting
@@ -3265,7 +3265,7 @@ struct SyncTab: View {
                     Divider()
 
                     HStack(spacing: 8) {
-                        TextField("", text: $tempJoinInput, prompt: Text("输入 6 位临时邀请码（如 K7P-4M9）或粘贴 polaclip://temp 链接"))
+                        TextField("", text: $tempJoinInput, prompt: Text(L10n.tr("输入 6 位临时邀请码（如 K7P-4M9）或粘贴 polaclip://temp 链接")))
                             .textFieldStyle(.plain)
                             .font(.system(size: 13, design: .monospaced))
                             .padding(.horizontal, 10)
@@ -3279,13 +3279,13 @@ struct SyncTab: View {
                                     .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
                             )
 
-                        Button("粘贴") {
+                        Button(L10n.tr("粘贴")) {
                             if let str = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !str.isEmpty {
                                 tempJoinInput = str
                             }
                         }
 
-                        Button("加入") {
+                        Button(L10n.tr("加入")) {
                             joinTempSessionSmart(tempJoinInput)
                         }
                         .disabled(tempJoinInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tempSession.isConnecting)
@@ -3316,15 +3316,15 @@ struct SyncTab: View {
     private func sendCurrentClipboardToTempSession() {
         if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
             tempSession.sendText(text, manual: true)
-            flashTempCopied("已发送当前文本到临时房间")
+            flashTempCopied(L10n.tr("已发送当前文本到临时房间"))
         } else if let img = NSImage(pasteboard: .general),
                   let tiff = img.tiffRepresentation,
                   let rep = NSBitmapImageRep(data: tiff),
                   let png = rep.representation(using: .png, properties: [:]) {
             tempSession.sendImage(png, mime: "image/png", manual: true)
-            flashTempCopied("已发送当前图片到临时房间")
+            flashTempCopied(L10n.tr("已发送当前图片到临时房间"))
         } else {
-            flashTempCopied("当前剪贴板没有可发送的文本或图片")
+            flashTempCopied(L10n.tr("当前剪贴板没有可发送的文本或图片"))
         }
     }
 
@@ -3340,7 +3340,7 @@ struct SyncTab: View {
 
     private var addDeviceSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PolaSettingsSectionLabel(title: "绑定新设备")
+            PolaSettingsSectionLabel(title: L10n.tr("绑定新设备"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 let w = sync.pairingWindow
             // Always surface the allow/deny confirmation card at the very top whenever SAS matched,
@@ -3349,14 +3349,14 @@ struct SyncTab: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.shield.fill").foregroundStyle(.green)
-                        Text("校验码一致：是否允许「\(c.deviceName)」加入同步组？")
+                        Text(L10n.fmt("校验码一致：是否允许「%@」加入同步组？", String(describing: c.deviceName)))
                             .font(.callout.weight(.semibold))
                     }
-                    Text("仅当新设备上显示的 6 位数字与本机完全一致时才允许（倒计时已暂停等待你确认）。")
+                    Text(L10n.tr("仅当新设备上显示的 6 位数字与本机完全一致时才允许（倒计时已暂停等待你确认）。"))
                         .font(.caption).foregroundStyle(.secondary)
                     HStack(spacing: 10) {
                         PolaCapsuleButton(
-                            title: "允许「\(c.deviceName)」加入",
+                            title: L10n.fmt("允许「%@」加入", String(describing: c.deviceName)),
                             symbol: "checkmark.circle.fill",
                             style: .primary
                         ) {
@@ -3364,7 +3364,7 @@ struct SyncTab: View {
                         }
                         .keyboardShortcut(.defaultAction)
 
-                        PolaCapsuleButton(title: "拒绝", style: .destructive) {
+                        PolaCapsuleButton(title: L10n.tr("拒绝"), style: .destructive) {
                             Task { await sync.confirmSASMatch(false) }
                         }
                     }
@@ -3378,26 +3378,26 @@ struct SyncTab: View {
                     // Window live header + countdown
                     HStack(spacing: 8) {
                         Circle().fill(Paper.accent).frame(width: 8, height: 8)
-                        Text("配对窗口已开启").font(.callout.weight(.semibold))
+                        Text(L10n.tr("配对窗口已开启")).font(.callout.weight(.semibold))
                         TimelineView(.periodic(from: .now, by: 1)) { ctx in
                             let left = max(0, Int(exp.timeIntervalSince(ctx.date)))
-                            Text("剩余 \(left) 秒")
+                            Text(L10n.fmt("剩余 %@ 秒", String(describing: left)))
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 .padding(.horizontal, 8).padding(.vertical, 2)
                                 .background(Capsule().fill(Paper.accent.opacity(0.14)))
                                 .foregroundStyle(Paper.accent)
                         }
                         Spacer()
-                        Button("关闭窗口") { sync.closePairingWindow() }
+                        Button(L10n.tr("关闭窗口")) { sync.closePairingWindow() }
                     }
 
                     // Step 1: QR + Link + LAN discovery hint
                     VStack(alignment: .leading, spacing: 8) {
-                        StepLabel(number: "1", title: "在新设备上发起加入（同网电脑直接点附近主机，手机扫二维码）")
+                        StepLabel(number: "1", title: L10n.tr("在新设备上发起加入（同网电脑直接点附近主机，手机扫二维码）"))
                         if !w.inviteURI.isEmpty {
                             PairingCard(sync: sync)
                         } else {
-                            Text("同一 Wi-Fi 下的 Mac 可直接在「加入附近局域网主机」列表中点击本机，无需复制链接。")
+                            Text(L10n.tr("同一 Wi-Fi 下的 Mac 可直接在「加入附近局域网主机」列表中点击本机，无需复制链接。"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -3406,18 +3406,18 @@ struct SyncTab: View {
 
                     // Step 2: Enter 6-digit SAS shown on the new device
                     VStack(alignment: .leading, spacing: 8) {
-                        StepLabel(number: "2", title: "输入新设备上显示的 6 位校验码完成绑定")
+                        StepLabel(number: "2", title: L10n.tr("输入新设备上显示的 6 位校验码完成绑定"))
                         if !w.pending.isEmpty {
                             HStack(spacing: 6) {
                                 Image(systemName: "person.badge.clock.fill").foregroundStyle(Paper.accent)
-                                Text("等待核对：" + w.pending.joined(separator: "、"))
+                                Text(L10n.tr("等待核对：") + w.pending.joined(separator: "、"))
                                     .font(.caption.weight(.semibold))
                             }
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Paper.accent.opacity(0.12)))
                         }
                         HStack(spacing: 8) {
-                            TextField("", text: $sasInput, prompt: Text("输入 6 位数字，如 482 916"))
+                            TextField("", text: $sasInput, prompt: Text(L10n.tr("输入 6 位数字，如 482 916")))
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
                                 .labelsHidden()
@@ -3428,13 +3428,13 @@ struct SyncTab: View {
                                 }
                                 .onSubmit { submitSAS() }
                             PolaCapsuleButton(
-                                title: "核对校验码",
+                                title: L10n.tr("核对校验码"),
                                 style: .primary,
                                 disabled: V3.normalizeSAS(sasInput) == nil
                             ) {
                                 submitSAS()
                             }
-                            Text("剩余 \(w.remainingAttempts) 次")
+                            Text(L10n.fmt("剩余 %@ 次", String(describing: w.remainingAttempts)))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -3447,12 +3447,12 @@ struct SyncTab: View {
                 .padding(.vertical, 4)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("点下方按钮打开 2 分钟配对窗口：同一 Wi-Fi 下的电脑可直接自动发现本机免复制链接，手机扫码即可；核对新设备的 6 位校验码即加密入组。")
+                    Text(L10n.tr("点下方按钮打开 2 分钟配对窗口：同一 Wi-Fi 下的电脑可直接自动发现本机免复制链接，手机扫码即可；核对新设备的 6 位校验码即加密入组。"))
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 12) {
                         PolaCapsuleButton(
-                            title: "添加新设备",
+                            title: L10n.tr("添加新设备"),
                             symbol: "plus.circle.fill",
                             style: .primary
                         ) {
@@ -3465,7 +3465,7 @@ struct SyncTab: View {
                         Spacer()
 
                         if sync.isOwner {
-                            PolaCapsuleButton(title: "解散同步组", style: .destructive) {
+                            PolaCapsuleButton(title: L10n.tr("解散同步组"), style: .destructive) {
                                 confirmLeave = true
                             }
                         }
@@ -3497,7 +3497,7 @@ struct SyncTab: View {
 
     private var memberSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PolaSettingsSectionLabel(title: "已加入同步组")
+            PolaSettingsSectionLabel(title: L10n.tr("已加入同步组"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 if let g = sync.group {
                     HStack(spacing: 10) {
@@ -3505,18 +3505,18 @@ struct SyncTab: View {
                             .font(.system(size: 20))
                             .foregroundStyle(Paper.accent)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("组主机：\(g.name(of: g.ownerDeviceID) ?? "主设备")").font(.callout.weight(.semibold))
-                            Text("端到端加密密钥轮次 epoch \(g.epoch) · 名册 v\(g.rosterRev)")
+                            Text(L10n.fmt("组主机：%@", String(describing: g.name(of: g.ownerDeviceID) ?? L10n.tr("主设备")))).font(.callout.weight(.semibold))
+                            Text(L10n.fmt("端到端加密密钥轮次 epoch %@ · 名册 v%@", String(describing: g.epoch), String(describing: g.rosterRev)))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(role: .destructive) { confirmLeave = true } label: { Text("退出同步组") }
+                        Button(role: .destructive) { confirmLeave = true } label: { Text(L10n.tr("退出同步组")) }
                             .controlSize(.regular)
                     }
                     .padding(.vertical, 2)
                     Text(g.relay.isEmpty
-                         ? "纯局域网组需在组主机（\(g.name(of: g.ownerDeviceID) ?? "主设备")）上点击「添加新设备」。"
-                         : "已开启成员邀请权：即使组主机离线，本机也可直接点击下方「添加新设备」邀请你的其他电脑或手机。")
+                         ? L10n.fmt("纯局域网组需在组主机（%@）上点击「添加新设备」。", String(describing: g.name(of: g.ownerDeviceID) ?? L10n.tr("主设备")))
+                         : L10n.tr("已开启成员邀请权：即使组主机离线，本机也可直接点击下方「添加新设备」邀请你的其他电脑或手机。"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -3528,11 +3528,11 @@ struct SyncTab: View {
     private var devicesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                PolaSettingsSectionLabel(title: "组内设备（\(sync.group?.roster.count ?? 0)）")
+                PolaSettingsSectionLabel(title: L10n.fmt("组内设备（%@）", String(describing: sync.group?.roster.count ?? 0)))
                 if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.lanLightningStatus) {
                     SettingsNewBadge(
-                        label: "新",
-                        note: "局域网直连设备显示绿色闪电 ⚡，E2EE 为绿点，异常为黄点，离线为灰点",
+                        label: L10n.tr("新"),
+                        note: L10n.tr("局域网直连设备显示绿色闪电 ⚡，E2EE 为绿点，异常为黄点，离线为灰点"),
                         onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.lanLightningStatus) }
                     )
                 }
@@ -3562,22 +3562,22 @@ struct SyncTab: View {
                                     Circle()
                                         .fill(Color.orange)
                                         .frame(width: 7.5, height: 7.5)
-                                        .help(isReportedLeft ? "中继报告已退出" : "对方版本过旧，常驻条目未同步")
+                                        .help(isReportedLeft ? L10n.tr("中继报告已退出") : L10n.tr("对方版本过旧，常驻条目未同步"))
                                 } else if !isOnline {
                                     Circle()
                                         .fill(Color.secondary.opacity(0.35))
                                         .frame(width: 7, height: 7)
-                                        .help("离线")
+                                        .help(L10n.tr("离线"))
                                 } else if isLan {
                                     Image(systemName: "bolt.fill")
                                         .font(.system(size: 10, weight: .bold))
                                         .foregroundStyle(Color.green)
-                                        .help("局域网高速直连")
+                                        .help(L10n.tr("局域网高速直连"))
                                 } else {
                                     Circle()
                                         .fill(Color.green)
                                         .frame(width: 7, height: 7)
-                                        .help("端到端加密在线")
+                                        .help(L10n.tr("端到端加密在线"))
                                 }
                             }
                             .frame(width: 11)
@@ -3593,23 +3593,23 @@ struct SyncTab: View {
                                     .foregroundStyle(.secondary)
                             }
                             if r.role == "owner" {
-                                SyncBadge(icon: "crown.fill", text: "组主机 · Hub", tint: Paper.accent)
+                                SyncBadge(icon: "crown.fill", text: L10n.tr("组主机 · Hub"), tint: Paper.accent)
                             }
                             if isSelf {
-                                SyncBadge(icon: nil, text: "本机", tint: .secondary)
+                                SyncBadge(icon: nil, text: L10n.tr("本机"), tint: .secondary)
                             }
                             if sync.incompatiblePinSyncPeers.contains(r.deviceID) {
-                                SyncBadge(icon: nil, text: "对方版本过旧，常驻条目未同步", tint: .orange)
+                                SyncBadge(icon: nil, text: L10n.tr("对方版本过旧，常驻条目未同步"), tint: .orange)
                             }
                             if isLan {
-                                SyncBadge(icon: "bolt.fill", text: "局域网", tint: .green)
+                                SyncBadge(icon: "bolt.fill", text: L10n.tr("局域网"), tint: .green)
                             }
                             Spacer()
                             if g.isOwner && sync.relayReportedLeft.contains(r.deviceID) {
-                                SyncBadge(icon: nil, text: "中继报告已退出", tint: .orange)
-                                Button("移除") { Task { await sync.kick(deviceID: r.deviceID) } }
+                                SyncBadge(icon: nil, text: L10n.tr("中继报告已退出"), tint: .orange)
+                                Button(L10n.tr("移除")) { Task { await sync.kick(deviceID: r.deviceID) } }
                             } else if g.isOwner && r.role != "owner" {
-                                Button("断开") {
+                                Button(L10n.tr("断开")) {
                                     confirmKick = CrossSync.RemoteDevice(deviceID: r.deviceID, name: r.name, platform: r.platform)
                                 }
                             }
@@ -3645,10 +3645,10 @@ struct SyncTab: View {
                             .foregroundStyle(.secondary)
                             .rotationEffect(.degrees(advancedRelayOpen ? 90 : 0))
                             .frame(width: 12)
-                        Text("高级设置 · 中继服务器与自建私有中继")
+                        Text(L10n.tr("高级设置 · 中继服务器与自建私有中继"))
                             .foregroundStyle(.primary)
                         Spacer()
-                        Text(activeRelayURL.isEmpty ? "纯局域网" : relayHostLabel(activeRelayURL))
+                        Text(activeRelayURL.isEmpty ? L10n.tr("纯局域网") : relayHostLabel(activeRelayURL))
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
@@ -3661,9 +3661,9 @@ struct SyncTab: View {
                 if advancedRelayOpen {
                     VStack(alignment: .leading, spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("中继服务器地址").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            Text(L10n.tr("中继服务器地址")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                             HStack(spacing: 8) {
-                                TextField("", text: $sync.relayURL, prompt: Text("留空即使用默认：\(RelayConfig.defaultRelayURL)"))
+                                TextField("", text: $sync.relayURL, prompt: Text(L10n.fmt("留空即使用默认：%@", String(describing: RelayConfig.defaultRelayURL))))
                                     .textFieldStyle(.plain)
                                     .font(.system(size: 12.5))
                                     .padding(.horizontal, 9)
@@ -3678,13 +3678,13 @@ struct SyncTab: View {
                                     )
                                     .labelsHidden()
                                 if !customRelayTrimmed.isEmpty {
-                                    Button("恢复默认") { sync.relayURL = "" }
+                                    Button(L10n.tr("恢复默认")) { sync.relayURL = "" }
                                         .controlSize(.regular)
                                 }
                             }
                             HStack(spacing: 8) {
                                 PolaCapsuleButton(
-                                    title: copiedAIPromptKind == .vpsRelay ? "已复制 VPS Prompt ✓" : "复制给 AI 部署 VPS (EN)",
+                                    title: copiedAIPromptKind == .vpsRelay ? L10n.tr("已复制 VPS Prompt ✓") : L10n.tr("复制给 AI 部署 VPS (EN)"),
                                     symbol: copiedAIPromptKind == .vpsRelay ? "checkmark" : "sparkles",
                                     style: .secondary
                                 ) {
@@ -3692,7 +3692,7 @@ struct SyncTab: View {
                                 }
 
                                 PolaCapsuleButton(
-                                    title: copiedAIPromptKind == .tailscaleDirect ? "已复制 Tailscale Prompt ✓" : "复制给 AI 配 Tailscale (EN)",
+                                    title: copiedAIPromptKind == .tailscaleDirect ? L10n.tr("已复制 Tailscale Prompt ✓") : L10n.tr("复制给 AI 配 Tailscale (EN)"),
                                     symbol: copiedAIPromptKind == .tailscaleDirect ? "checkmark" : "network",
                                     style: .secondary
                                 ) {
@@ -3705,9 +3705,9 @@ struct SyncTab: View {
 
                         if !sync.isPaired {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("私有中继管理口令（仅自建 -profile private 需要）")
+                                Text(L10n.tr("私有中继管理口令（仅自建 -profile private 需要）"))
                                     .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                                SecureField("", text: $adminToken, prompt: Text("使用默认公共中继请留空"))
+                                SecureField("", text: $adminToken, prompt: Text(L10n.tr("使用默认公共中继请留空")))
                                     .textFieldStyle(.plain)
                                     .font(.system(size: 12.5))
                                     .padding(.horizontal, 9)
@@ -3725,10 +3725,10 @@ struct SyncTab: View {
                         }
 
                         if let g = sync.group {
-                            Text(g.relay.isEmpty ? "当前为纯局域网 Hub 组（不使用公网中继）" : "当前组绑定中继：\(g.relay) · \(sync.relayStatusLine)")
+                            Text(g.relay.isEmpty ? L10n.tr("当前为纯局域网 Hub 组（不使用公网中继）") : L10n.fmt("当前组绑定中继：%@ · %@", String(describing: g.relay), String(describing: sync.relayStatusLine)))
                                 .font(.caption).foregroundStyle(.secondary)
                         } else if let l = sync.relayLimits {
-                            Text("已探测中继：\(sync.effectiveRelay) · \(l.profile) 档（文本 ≤ \(CrossSync.formatSize(l.maxText)) · 图片 ≤ \(CrossSync.formatSize(l.maxImage))）")
+                            Text(L10n.fmt("已探测中继：%@ · %@ 档（文本 ≤ %@ · 图片 ≤ %@）", String(describing: sync.effectiveRelay), String(describing: l.profile), String(describing: CrossSync.formatSize(l.maxText)), String(describing: CrossSync.formatSize(l.maxImage))))
                                 .font(.caption).foregroundStyle(.secondary)
                         } else if sync.effectiveRelay.isEmpty {
                             Text(RelayConfig.missingRelayNotice).font(.caption).foregroundStyle(.orange)
@@ -3788,7 +3788,7 @@ struct PairingCard: View {
     var body: some View {
         let uri = sync.pairingWindow.inviteURI
         if uri.isEmpty {
-            Text(sync.isOwner ? "在设置 → 跨设备同步中点「添加新设备」后显示二维码" : "在组主机上打开「添加新设备」，然后扫描它显示的二维码")
+            Text(sync.isOwner ? L10n.tr("在设置 → 跨设备同步中点「添加新设备」后显示二维码") : L10n.tr("在组主机上打开「添加新设备」，然后扫描它显示的二维码"))
                 .font(.caption).foregroundStyle(.secondary)
         } else {
             HStack(alignment: .top, spacing: 14) {
@@ -3809,7 +3809,7 @@ struct PairingCard: View {
                                 Image(systemName: "eye.slash")
                                     .font(.system(size: 22))
                                     .foregroundStyle(Paper.inkLight.opacity(0.55))
-                                Text("已遮挡保护")
+                                Text(L10n.tr("已遮挡保护"))
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(Paper.inkLight.opacity(0.65))
                             }
@@ -3839,7 +3839,7 @@ struct PairingCard: View {
                     let shortDisplay = sync.pairingWindow.shareCodeDisplay
                     if !shortDisplay.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("另一台电脑直接输入短码（免复制长链接）")
+                            Text(L10n.tr("另一台电脑直接输入短码（免复制长链接）"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             HStack(spacing: 8) {
@@ -3851,7 +3851,7 @@ struct PairingCard: View {
                                 Button {
                                     CrossSync.copySensitivePairing(shortDisplay)
                                 } label: {
-                                    Label("复制短码", systemImage: "doc.on.doc")
+                                    Label(L10n.tr("复制短码"), systemImage: "doc.on.doc")
                                 }
                             }
                         }
@@ -3860,7 +3860,7 @@ struct PairingCard: View {
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Paper.accent.opacity(0.08)))
                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Paper.accent.opacity(0.28), lineWidth: 0.8))
                     }
-                    Text("手机扫左侧二维码 · 同 Wi-Fi 电脑点附近主机")
+                    Text(L10n.tr("手机扫左侧二维码 · 同 Wi-Fi 电脑点附近主机"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -3882,7 +3882,7 @@ struct PairingCard: View {
                         Button {
                             CrossSync.copySensitivePairing(uri)
                         } label: {
-                            Label("复制完整链接（60s 清除）", systemImage: "link")
+                            Label(L10n.tr("复制完整链接（60s 清除）"), systemImage: "link")
                         }
                         PairingRevealButton(reveal: reveal)
                     }
@@ -3905,8 +3905,8 @@ struct PinboardTab: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 PolaSettingsPageHeader(
-                    title: "钉板",
-                    subtitle: "管理常驻分组、密钥收藏、跨端同步与加密备份"
+                    title: L10n.tr("钉板"),
+                    subtitle: L10n.tr("管理常驻分组、密钥收藏、跨端同步与加密备份")
                 )
                 PinboardSettingsSection(pinboard: .shared, settings: settings, sync: sync)
             }
@@ -3936,22 +3936,22 @@ struct PrivacyTab: View {
     var privacyContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             PolaSettingsPageHeader(
-                title: "隐私与安全",
-                subtitle: "密码自动遮挡、录屏防窥保护与到达提醒方式"
+                title: L10n.tr("隐私与安全"),
+                subtitle: L10n.tr("密码自动遮挡、录屏防窥保护与到达提醒方式")
             )
             SettingsUpdateBanner(tab: .privacy, settings: settings)
 
             // Island 1: Core Privacy & Secret Shield
-            PolaSettingsSectionLabel(title: "密码与防窥保护")
+            PolaSettingsSectionLabel(title: L10n.tr("密码与防窥保护"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 SecretShieldMiniPreview(settings: settings)
 
-                PolaSettingsRow(title: "自动遮挡密码与密钥", subtitle: "自动识别密码、API Key 与私钥，默认打码显示") {
+                PolaSettingsRow(title: L10n.tr("自动遮挡密码与密钥"), subtitle: L10n.tr("自动识别密码、API Key 与私钥，默认打码显示")) {
                     PolaMinimalSwitch(isOn: $settings.maskSecrets)
                 }
                 PolaSettingsDivider()
                 VStack(alignment: .leading, spacing: 6) {
-                    PolaSettingsRow(title: "显影后保持时间") {
+                    PolaSettingsRow(title: L10n.tr("显影后保持时间")) {
                         PolaSegmentedPillTabs(
                             selection: Binding(
                                 get: { SecretRevealDuration(rawValue: settings.secretRevealSeconds) ?? SecretRevealDuration.allCases.first! },
@@ -3962,7 +3962,7 @@ struct PrivacyTab: View {
                             compact: true
                         )
                     }
-                    Text("按住 ⌥ 显影密文；选择「永久」后再次按住 ⌥ 可手动隐藏，关闭抽屉时始终恢复封存。")
+                    Text(L10n.tr("按住 ⌥ 显影密文；选择「永久」后再次按住 ⌥ 可手动隐藏，关闭抽屉时始终恢复封存。"))
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }
@@ -3970,18 +3970,18 @@ struct PrivacyTab: View {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2.5) {
                         HStack(spacing: 6) {
-                            Text("防投屏隐身")
+                            Text(L10n.tr("防投屏隐身"))
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardCaptureGuard) {
                                 SettingsNewBadge(
-                                    label: "必看",
-                                    note: "会议共享屏幕时保护隐私；用 UU 远程 / ToDesk 等远控请关闭",
+                                    label: L10n.tr("必看"),
+                                    note: L10n.tr("会议共享屏幕时保护隐私；用 UU 远程 / ToDesk 等远控请关闭"),
                                     onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardCaptureGuard) }
                                 )
                             }
                         }
-                        Text("在录屏、投屏与远程桌面中隐藏窗口，可在顶部菜单栏一键开关（远控时请关闭）。")
+                        Text(L10n.tr("在录屏、投屏与远程桌面中隐藏窗口，可在顶部菜单栏一键开关（远控时请关闭）。"))
                             .font(.system(size: 11))
                             .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                             .fixedSize(horizontal: false, vertical: true)
@@ -4003,18 +4003,18 @@ struct PrivacyTab: View {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2.5) {
                         HStack(spacing: 6) {
-                            Text("同步密码与密钥到其他设备")
+                            Text(L10n.tr("同步密码与密钥到其他设备"))
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardSyncSecrets) {
                                 SettingsNewBadge(
-                                    label: "必看",
-                                    note: "密钥默认仅留本机避光保护，按需开启跨设备同步",
+                                    label: L10n.tr("必看"),
+                                    note: L10n.tr("密钥默认仅留本机避光保护，按需开启跨设备同步"),
                                     onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardSyncSecrets) }
                                 )
                             }
                         }
-                        Text("默认关闭：密码与密钥仅留本机，避免误同步到其他终端")
+                        Text(L10n.tr("默认关闭：密码与密钥仅留本机，避免误同步到其他终端"))
                             .font(.system(size: 11))
                             .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     }
@@ -4033,48 +4033,48 @@ struct PrivacyTab: View {
                 })
                 PolaSettingsDivider()
                 PolaSettingsRow(
-                    title: "同步常驻「密钥」分组",
-                    subtitle: "同步「密钥」标签内收藏的密码底片，需发送与接收端均开启（与「钉板」页联动）"
+                    title: L10n.tr("同步常驻「密钥」分组"),
+                    subtitle: L10n.tr("同步「密钥」标签内收藏的密码底片，需发送与接收端均开启（与「钉板」页联动）")
                 ) {
                     PolaMinimalSwitch(isOn: $settings.pinSyncSecrets)
                 }
                 if settings.advancedSettingsMode {
                     PolaSettingsDivider()
-                    PolaSettingsRow(title: "链接卡片显示网站图标") {
+                    PolaSettingsRow(title: L10n.tr("链接卡片显示网站图标")) {
                         PolaMinimalSwitch(isOn: $settings.loadFavicons)
                     }
                 }
             }
 
             // Island 2: Arrival feedback
-            PolaSettingsSectionLabel(title: "到达提示")
+            PolaSettingsSectionLabel(title: L10n.tr("到达提示"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 FeedbackModePicker(settings: settings)
                 if settings.advancedSettingsMode {
                     if settings.syncFeedbackMode == .capsule {
                         PolaSettingsDivider()
-                        PolaSettingsRow(title: "提示胶囊中显示明文验证码") {
+                        PolaSettingsRow(title: L10n.tr("提示胶囊中显示明文验证码")) {
                             PolaMinimalSwitch(isOn: $settings.showPlaintextOTPInToast)
                         }
                     }
                     if settings.syncFeedbackMode != .silent {
                         PolaSettingsDivider()
-                        PolaSettingsRow(title: "本机复制文字时提示") {
+                        PolaSettingsRow(title: L10n.tr("本机复制文字时提示")) {
                             PolaMinimalSwitch(isOn: $settings.flashOnLocalText)
                         }
                         PolaSettingsDivider()
-                        PolaSettingsRow(title: "本机截图或复制图片时提示") {
+                        PolaSettingsRow(title: L10n.tr("本机截图或复制图片时提示")) {
                             PolaMinimalSwitch(isOn: $settings.flashOnLocalImage)
                         }
                         PolaSettingsDivider()
-                        PolaSettingsRow(title: "远端内容到达时提示") {
+                        PolaSettingsRow(title: L10n.tr("远端内容到达时提示")) {
                             PolaMinimalSwitch(isOn: $settings.flashOnRemoteArrival)
                         }
                         PolaSettingsDivider()
-                        PolaSettingsRow(title: "提示显示在") {
+                        PolaSettingsRow(title: L10n.tr("提示显示在")) {
                             PolaSelectMenu(selection: $settings.feedbackScreenScope,
                                            options: FeedbackScreenScope.allCases,
-                                           label: "提示显示在",
+                                           label: L10n.tr("提示显示在"),
                                            title: \.label,
                                            minWidth: 220)
                         }
@@ -4085,9 +4085,9 @@ struct PrivacyTab: View {
             if settings.advancedSettingsMode {
                 // Island 3: Excluded Apps
                 HStack {
-                    PolaSettingsSectionLabel(title: "不记录这些 App")
+                    PolaSettingsSectionLabel(title: L10n.tr("不记录这些 App"))
                     Spacer()
-                    Text("支持直接把 .app 拖入下方卡片")
+                    Text(L10n.tr("支持直接把 .app 拖入下方卡片"))
                         .font(.system(size: 10.5))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                         .padding(.top, 4)
@@ -4117,18 +4117,18 @@ struct PrivacyTab: View {
                             Spacer()
                             Button(role: .destructive) { settings.excludedApps.removeAll { $0 == bid } } label: { Image(systemName: "minus.circle") }
                                 .buttonStyle(.borderless)
-                                .help("移出排除列表")
+                                .help(L10n.tr("移出排除列表"))
                         }
                     }
                     HStack(spacing: 8) {
                         Button {
                             pickExcludedApp()
                         } label: {
-                            Label("选择 App…", systemImage: "plus.app")
+                            Label(L10n.tr("选择 App…"), systemImage: "plus.app")
                         }
                         .controlSize(.regular)
 
-                        TextField("", text: $newApp, prompt: Text("或拖入 .app / 手填 Bundle ID"))
+                        TextField("", text: $newApp, prompt: Text(L10n.tr("或拖入 .app / 手填 Bundle ID")))
                             .textFieldStyle(.plain)
                             .font(.system(size: 12.5))
                             .padding(.horizontal, 9)
@@ -4142,7 +4142,7 @@ struct PrivacyTab: View {
                                     .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.9)
                             )
                             .labelsHidden()
-                        Button("添加") {
+                        Button(L10n.tr("添加")) {
                             let t = newApp.trimmingCharacters(in: .whitespaces)
                             if !t.isEmpty && !settings.excludedApps.contains(t) { settings.excludedApps.append(t) }
                             newApp = ""
@@ -4162,13 +4162,13 @@ struct PrivacyTab: View {
                 }
 
                 // Island 4: Paired devices aliases/blocking
-                PolaSettingsSectionLabel(title: "已配对设备")
+                PolaSettingsSectionLabel(title: L10n.tr("已配对设备"))
                 PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                     Text(DeviceGroupRow.subtitle)
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     if sync.otherDevices.isEmpty && settings.blockedDevices.isEmpty {
-                        Text("连接同步后，这里会列出其他设备。")
+                        Text(L10n.tr("连接同步后，这里会列出其他设备。"))
                             .font(.system(size: 12))
                             .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     }
@@ -4179,13 +4179,13 @@ struct PrivacyTab: View {
                         HStack {
                             Text(key).font(.system(.caption, design: .monospaced))
                             Spacer()
-                            Button("解除屏蔽") { settings.blockedDevices.removeAll { $0 == key } }
+                            Button(L10n.tr("解除屏蔽")) { settings.blockedDevices.removeAll { $0 == key } }
                         }
                     }
                 }
             } else {
                 PolaSettingsIsland(padding: 14, cornerRadius: 16) {
-                    ExpandAdvancedSectionCard(summary: "3 项独立轻闪开关、明文验证码提示、Favicon、忽略 App 列表、设备别名与屏蔽", settings: settings)
+                    ExpandAdvancedSectionCard(summary: L10n.tr("3 项独立轻闪开关、明文验证码提示、Favicon、忽略 App 列表、设备别名与屏蔽"), settings: settings)
                 }
             }
         }
@@ -4196,8 +4196,8 @@ struct PrivacyTab: View {
 
     private func pickExcludedApp() {
         let panel = NSOpenPanel()
-        panel.title = "选择不记录剪贴板的 App"
-        panel.prompt = "添加到排除列表"
+        panel.title = L10n.tr("选择不记录剪贴板的 App")
+        panel.prompt = L10n.tr("添加到排除列表")
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
@@ -4241,11 +4241,11 @@ enum ExcludedAppInfo {
     private static let fallbackNames: [String: String] = [
         "com.agilebits.onepassword7": "1Password 7",
         "com.1password.1password": "1Password",
-        "com.apple.keychainaccess": "钥匙串访问",
+        "com.apple.keychainaccess": L10n.tr("钥匙串访问"),
         "com.bitwarden.desktop": "Bitwarden",
         "org.keepassxc.keepassxc": "KeePassXC",
         "com.dashlane.Dashlane": "Dashlane",
-        "com.apple.Passwords": "密码",
+        "com.apple.Passwords": L10n.tr("密码"),
     ]
 
     static func resolve(bundleID: String) -> (name: String, icon: NSImage?) {
@@ -4268,7 +4268,7 @@ struct DeviceGroupRow: View {
     let name: String
     let platform: SourcePlatform
 
-    static let subtitle = "为配对设备设置友好显示名（如把型号改为 Fold 8），或单独关闭接收某台设备的剪贴板。"
+    static var subtitle: String { L10n.tr("为配对设备设置友好显示名（如把型号改为 Fold 8），或单独关闭接收某台设备的剪贴板。") }
     static let aliasFieldWidth: CGFloat = 130
 
     var body: some View {
@@ -4285,11 +4285,11 @@ struct DeviceGroupRow: View {
                 set: { v in
                     let t = v.trimmingCharacters(in: .whitespaces)
                     settings.deviceAliases[key] = t.isEmpty ? nil : v
-                }), prompt: Text("备注名（可选）"))
+                }), prompt: Text(L10n.tr("备注名（可选）")))
                 .textFieldStyle(.roundedBorder)
                 .labelsHidden()
                 .frame(width: Self.aliasFieldWidth)
-            Text("接收").font(.callout).foregroundStyle(.secondary)
+            Text(L10n.tr("接收")).font(.callout).foregroundStyle(.secondary)
             PolaMinimalSwitch(isOn: Binding(
                 get: { !settings.blockedDevices.contains(key) },
                 set: { on in
@@ -4305,7 +4305,7 @@ struct FeedbackModePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("新内容到达提示")
+            Text(L10n.tr("新内容到达提示"))
                 .font(.system(size: 13, weight: .medium))
             FeedbackModeVisualPicker(settings: settings)
         }
@@ -4320,13 +4320,13 @@ struct HistoryLimitControl: View {
     @ObservedObject var settings: PolaSettings
 
     var body: some View {
-        FullWidthSliderRow(title: "抽屉保留上限", value: "\(settings.historyLimit) 张", pill: true) {
+        FullWidthSliderRow(title: L10n.tr("抽屉保留上限"), value: L10n.fmt("%@ 张", String(describing: settings.historyLimit)), pill: true) {
             Slider(value: Binding(get: { Double(settings.historyLimit) },
                                   set: { settings.historyLimit = HistoryLimit.clamp(Int($0.rounded())) }),
                    in: Double(HistoryLimit.range.lowerBound)...Double(HistoryLimit.range.upperBound),
                    step: Double(HistoryLimit.step))
         } below: {
-            QuickPills(options: HistoryLimit.presets.map { ("\($0) 张", Double($0)) },
+            QuickPills(options: HistoryLimit.presets.map { (L10n.fmt("%@ 张", String(describing: $0)), Double($0)) },
                        isOn: { Int($0) == settings.historyLimit },
                        pick: { v in withAnimation(.spring(response: 0.3)) { settings.historyLimit = Int(v) } })
         }
@@ -4341,7 +4341,7 @@ struct DwellControl: View {
     var onChanged: () -> Void
 
     var body: some View {
-        FullWidthSliderRow(title: "停留时长", value: HoverDwell.label(settings.hoverDwellDelay), pill: true) {
+        FullWidthSliderRow(title: L10n.tr("停留时长"), value: HoverDwell.label(settings.hoverDwellDelay), pill: true) {
             Slider(value: $settings.hoverDwellDelay, in: HoverDwell.range, step: HoverDwell.step) { editing in
                 edge.setAdjusting(editing, source: "slider")
             }
@@ -4350,7 +4350,7 @@ struct DwellControl: View {
             QuickPills(options: HoverDwell.presets.map { ("\($0.title) \(HoverDwell.label($0.delay))", $0.delay) },
                        isOn: { abs($0 - settings.hoverDwellDelay) < 0.005 },
                        pick: { v in settings.hoverDwellDelay = v; onChanged() })
-            Text("光带在光标触到触发区的第一帧即亮起（60fps），满格即展开。")
+            Text(L10n.tr("光带在光标触到触发区的第一帧即亮起（60fps），满格即展开。"))
                 .font(.caption).foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         }

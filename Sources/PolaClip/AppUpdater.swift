@@ -197,19 +197,19 @@ final class AppUpdater: ObservableObject {
     var topBarPillLabel: String? {
         switch state {
         case .available:
-            return "有更新"
+            return L10n.tr("有更新")
         case .downloading(_, let p, _, _):
             // Keep top bar calm during automatic background prefetch; show live % when user triggered it.
-            if isSilentBackgroundDownload { return "有更新" }
+            if isSilentBackgroundDownload { return L10n.tr("有更新") }
             return "\(Int((min(max(p, 0), 1) * 100).rounded()))%"
         case .verifying:
-            return isSilentBackgroundDownload ? "有更新" : "校验中"
+            return isSilentBackgroundDownload ? L10n.tr("有更新") : L10n.tr("校验中")
         case .readyToInstall:
-            return "重启更新"
+            return L10n.tr("重启更新")
         case .installing:
-            return "更新中"
+            return L10n.tr("更新中")
         case .error(_, let info) where info != nil:
-            return "有更新"
+            return L10n.tr("有更新")
         default:
             return nil
         }
@@ -491,7 +491,7 @@ final class AppUpdater: ObservableObject {
             let (data, resp) = try await URLSession.shared.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 if userInitiated {
-                    state = .error("检查更新失败（服务器响应异常），请稍后重试", info: previousInfo)
+                    state = .error(L10n.tr("检查更新失败（服务器响应异常），请稍后重试"), info: previousInfo)
                 }
                 return
             }
@@ -523,7 +523,7 @@ final class AppUpdater: ObservableObject {
                     // jump straight to verification / ready-to-install with 0 bytes downloaded.
                     if let cached = Self.existingCachedDMG(for: mac) {
                         isSilentBackgroundDownload = !userInitiated
-                        downloadStatusNote = "已命中本地更新缓存，免重复下载"
+                        downloadStatusNote = L10n.tr("已命中本地更新缓存，免重复下载")
                         await verifyDownloadedDMG(cached, info: info, silent: !userInitiated)
                         return
                     }
@@ -538,7 +538,7 @@ final class AppUpdater: ObservableObject {
             }
         } catch {
             if userInitiated {
-                state = .error("无法连接更新服务：\(error.localizedDescription)", info: previousInfo)
+                state = .error(L10n.fmt("无法连接更新服务：%@", String(describing: error.localizedDescription)), info: previousInfo)
             }
         }
     }
@@ -587,7 +587,7 @@ final class AppUpdater: ObservableObject {
         guard let info = currentInfo,
               let url = URL(string: info.artifact.url, relativeTo: Self.manifestURL)?.absoluteURL,
               url.scheme == "https" else {
-            if !silent { state = .error("无效的更新下载地址", info: currentInfo) }
+            if !silent { state = .error(L10n.tr("无效的更新下载地址"), info: currentInfo) }
             return
         }
 
@@ -603,7 +603,7 @@ final class AppUpdater: ObservableObject {
         if !silent { suppressedSilentSha256 = nil }
         cancelDownloadInternal()
         isSilentBackgroundDownload = silent
-        downloadStatusNote = silent ? "正在后台自动下载（支持断点续传）…" : nil
+        downloadStatusNote = silent ? L10n.tr("正在后台自动下载（支持断点续传）…") : nil
 
         let cacheRoot = Self.defaultUpdateCacheRoot()
         let cacheDir = Self.cacheDirectory(for: info.artifact, root: cacheRoot)
@@ -640,14 +640,14 @@ final class AppUpdater: ObservableObject {
                             let pct = total > 0 ? min(max(Double(p.downloadedBytes) / Double(total), 0), 1) : 0
                             if p.retrying {
                                 let mbDone = String(format: "%.1f MB", Double(p.downloadedBytes) / (1024 * 1024))
-                                self.downloadStatusNote = "网络波动，正在自动断点续传（第 \(p.attempt)/\(p.maxAttempts) 次，已保留 \(mbDone)）…"
+                                self.downloadStatusNote = L10n.fmt("网络波动，正在自动断点续传（第 %@/%@ 次，已保留 %@）…", String(describing: p.attempt), String(describing: p.maxAttempts), String(describing: mbDone))
                             } else if p.resumedBytes > 0 {
                                 self.downloadStatusNote = self.isSilentBackgroundDownload
-                                    ? "正在后台断点续传安装包…"
-                                    : "已从断点继续下载…"
+                                    ? L10n.tr("正在后台断点续传安装包…")
+                                    : L10n.tr("已从断点继续下载…")
                             } else {
                                 self.downloadStatusNote = self.isSilentBackgroundDownload
-                                    ? "正在后台自动下载（支持断点续传）…"
+                                    ? L10n.tr("正在后台自动下载（支持断点续传）…")
                                     : nil
                             }
                             self.state = .downloading(info, progress: pct, receivedBytes: p.downloadedBytes, totalBytes: total)
@@ -658,7 +658,7 @@ final class AppUpdater: ObservableObject {
                 await MainActor.run { [weak self] in
                     guard let self else { return }
                     self.activeDownloadTask = nil
-                    self.downloadStatusNote = result.resumedFromCache ? "已命中本地已校验缓存，免重复下载" : nil
+                    self.downloadStatusNote = result.resumedFromCache ? L10n.tr("已命中本地已校验缓存，免重复下载") : nil
                 }
                 await self?.verifyDownloadedDMG(result.fileURL, info: info, silent: silent)
             } catch is CancellationError {
@@ -682,7 +682,7 @@ final class AppUpdater: ObservableObject {
                         // Never pop alarming error alerts for background prefetch; `.part` stays on disk for next resume.
                         self.state = .available(info)
                     } else {
-                        self.state = .error("下载失败（断点进度已保留，重试将自动续传）：\(error.localizedDescription)", info: info)
+                        self.state = .error(L10n.fmt("下载失败（断点进度已保留，重试将自动续传）：%@", String(describing: error.localizedDescription)), info: info)
                     }
                 }
             }
@@ -750,7 +750,7 @@ final class AppUpdater: ObservableObject {
     func installAndRelaunch() {
         guard case .readyToInstall(let info, let dmgURL) = state else { return }
         guard FileManager.default.fileExists(atPath: dmgURL.path) else {
-            state = .error("安装包已失效，请重新下载", info: info)
+            state = .error(L10n.tr("安装包已失效，请重新下载"), info: info)
             return
         }
 
@@ -771,7 +771,7 @@ final class AppUpdater: ObservableObject {
         guard FileManager.default.isWritableFile(atPath: parentDir.path) else {
             // Fallback when /Applications isn't writable by this user: open the verified DMG.
             NSWorkspace.shared.open(dmgURL)
-            state = .error("当前账户对 \(parentDir.path) 无写入权限，已在访达中打开安装包，请手动拖入「应用程序」", info: info)
+            state = .error(L10n.fmt("当前账户对 %@ 无写入权限，已在访达中打开安装包，请手动拖入「应用程序」", String(describing: parentDir.path)), info: info)
             return
         }
 
@@ -790,7 +790,7 @@ final class AppUpdater: ObservableObject {
             }
         } catch {
             AppIdentity.defaults.removeObject(forKey: Self.pendingWhatsNewKey)
-            state = .error("无法启动更新程序：\(error.localizedDescription)", info: info)
+            state = .error(L10n.fmt("无法启动更新程序：%@", String(describing: error.localizedDescription)), info: info)
         }
     }
 
@@ -874,10 +874,10 @@ final class AppUpdater: ObservableObject {
 
         var errorDescription: String? {
             switch self {
-            case .checksumMismatch: return "安装包 SHA-256 校验未通过，已自动中止安装"
-            case .missingAppInDMG: return "安装包内未找到 PolaClip.app"
-            case .invalidSignature(let msg): return "签名校验未通过：\(msg)"
-            case .mountFailed: return "无法挂载下载的 DMG 映像"
+            case .checksumMismatch: return L10n.tr("安装包 SHA-256 校验未通过，已自动中止安装")
+            case .missingAppInDMG: return L10n.tr("安装包内未找到 PolaClip.app")
+            case .invalidSignature(let msg): return L10n.fmt("签名校验未通过：%@", String(describing: msg))
+            case .mountFailed: return L10n.tr("无法挂载下载的 DMG 映像")
             }
         }
     }
@@ -959,15 +959,15 @@ final class AppUpdater: ObservableObject {
         try verify.run()
         verify.waitUntilExit()
         guard verify.terminationStatus == 0 else {
-            throw UpdaterError.invalidSignature("应用签名损坏或未签名")
+            throw UpdaterError.invalidSignature(L10n.tr("应用签名损坏或未签名"))
         }
         let cand = codesignInfo(for: candidateApp)
         guard cand.identifier == AppIdentity.bundleID else {
-            throw UpdaterError.invalidSignature("Bundle ID 不匹配")
+            throw UpdaterError.invalidSignature(L10n.tr("Bundle ID 不匹配"))
         }
         let running = codesignInfo(for: runningApp)
         if let runningTeam = running.team, cand.team != runningTeam {
-            throw UpdaterError.invalidSignature("开发者团队签名不一致")
+            throw UpdaterError.invalidSignature(L10n.tr("开发者团队签名不一致"))
         }
     }
 }
@@ -1001,9 +1001,9 @@ enum ResumableFileDownloader {
 
         var errorDescription: String? {
             switch self {
-            case .badStatus(let code): return "服务器返回异常状态码 HTTP \(code)"
-            case .truncated(let got, let exp): return "连接提前结束（已收 \(got)/\(exp) 字节）"
-            case .checksumMismatch: return "安装包 SHA-256 校验未通过"
+            case .badStatus(let code): return L10n.fmt("服务器返回异常状态码 HTTP %@", String(describing: code))
+            case .truncated(let got, let exp): return L10n.fmt("连接提前结束（已收 %@/%@ 字节）", String(describing: got), String(describing: exp))
+            case .checksumMismatch: return L10n.tr("安装包 SHA-256 校验未通过")
             case .exhausted(let detail): return detail
             }
         }
@@ -1264,7 +1264,7 @@ enum ResumableFileDownloader {
             }
         }
 
-        throw DownloadError.exhausted(lastError?.localizedDescription ?? "网络连接中断")
+        throw DownloadError.exhausted(lastError?.localizedDescription ?? L10n.tr("网络连接中断"))
     }
 
     private static func fileSize(of url: URL) -> Int64 {
@@ -1304,7 +1304,7 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
                 break
             }
         }
-        present(title: "PolaClip 软件更新", size: NSSize(width: 580, height: 560)) {
+        present(title: L10n.tr("PolaClip 软件更新"), size: NSSize(width: 580, height: 560)) {
             AppUpdateSheetView(updater: AppUpdater.shared) { [weak self] in
                 self?.close()
             }
@@ -1318,7 +1318,7 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
         let size: NSSize = hasHighlights
             ? NSSize(width: 580, height: 580)
             : NSSize(width: 520, height: totalBullets <= 4 ? 360 : 480)
-        present(title: "PolaClip 本次更新", size: size) {
+        present(title: L10n.tr("PolaClip 本次更新"), size: size) {
             WhatsNewSheetView(pending: pending) { [weak self] in
                 self?.close()
             }
@@ -1348,6 +1348,7 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
             .frame(width: size.width, height: size.height)
             .controlSize(.regular)
             .polaTint()
+            .polaLocalizedRoot()
         let hc = NSHostingController(rootView: root)
         hc.sizingOptions = []
         if let existing = window {
@@ -1413,9 +1414,9 @@ struct UpdateHeaderPill: View {
 
     private var helpText: String {
         if let info = updater.currentInfo {
-            return "发现新版本 v\(info.artifact.latestVersion) (Build \(info.artifact.latestBuild))，点击查看更新内容与下载"
+            return L10n.fmt("发现新版本 v%@ (Build %@)，点击查看更新内容与下载", String(describing: info.artifact.latestVersion), String(describing: info.artifact.latestBuild))
         }
-        return "查看 PolaClip 更新"
+        return L10n.tr("查看 PolaClip 更新")
     }
 }
 
@@ -1440,7 +1441,7 @@ struct UpdateHeaderButton: View {
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
-            .accessibilityHint("已是最新版（当前 \(AppIdentity.versionDisplay)）· 点击检查更新")
+            .accessibilityHint(L10n.fmt("已是最新版（当前 %@）· 点击检查更新", String(describing: AppIdentity.versionDisplay)))
         }
     }
 }
@@ -1480,7 +1481,7 @@ private struct AppUpdateSheetView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if let info = updater.currentInfo {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("更新到 v\(info.artifact.latestVersion)")
+                        Text(L10n.fmt("更新到 v%@", String(describing: info.artifact.latestVersion)))
                             .font(.system(size: 16, weight: .bold))
                         Text("Build \(info.artifact.latestBuild)")
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -1488,13 +1489,13 @@ private struct AppUpdateSheetView: View {
                             .padding(.horizontal, 6).padding(.vertical, 1.5)
                             .background(Capsule().fill(Paper.vermilion.opacity(0.12)))
                     }
-                    Text("自 v\(info.currentVersion) (Build \(info.currentBuild)) 以来的更新内容")
+                    Text(L10n.fmt("自 v%@ (Build %@) 以来的更新内容", String(describing: info.currentVersion), String(describing: info.currentBuild)))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("PolaClip 软件更新")
+                    Text(L10n.tr("PolaClip 软件更新"))
                         .font(.system(size: 16, weight: .bold))
-                    Text("当前版本 \(AppIdentity.versionDisplay)")
+                    Text(L10n.fmt("当前版本 %@", String(describing: AppIdentity.versionDisplay)))
                         .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
@@ -1512,7 +1513,7 @@ private struct AppUpdateSheetView: View {
                 switch updater.state {
                 case .checking:
                     ProgressView()
-                    Text("正在检查最新版本…")
+                    Text(L10n.tr("正在检查最新版本…"))
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 case .upToDate:
@@ -1522,9 +1523,9 @@ private struct AppUpdateSheetView: View {
                                 .font(.system(size: 28))
                                 .foregroundStyle(.green)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("已是最新版本")
+                                Text(L10n.tr("已是最新版本"))
                                     .font(.system(size: 14.5, weight: .semibold))
-                                Text("当前运行 PolaClip \(AppIdentity.versionDisplay)")
+                                Text(L10n.fmt("当前运行 PolaClip %@", String(describing: AppIdentity.versionDisplay)))
                                     .font(.system(size: 11.5, design: .monospaced))
                                     .foregroundStyle(.secondary)
                             }
@@ -1552,7 +1553,7 @@ private struct AppUpdateSheetView: View {
                         .padding(.horizontal, 28)
                 default:
                     ProgressView()
-                    Text("准备检查更新…")
+                    Text(L10n.tr("准备检查更新…"))
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 }
@@ -1570,7 +1571,7 @@ private struct AppUpdateSheetView: View {
                         .tint(Paper.vermilion)
                     HStack {
                         let prefix = updater.downloadStatusNote
-                            ?? (updater.isSilentBackgroundDownload ? "正在后台静默下载（支持断点续传）…" : "正在下载安装包（支持断点续传）…")
+                            ?? (updater.isSilentBackgroundDownload ? L10n.tr("正在后台静默下载（支持断点续传）…") : L10n.tr("正在下载安装包（支持断点续传）…"))
                         Text("\(prefix) \(Self.formatMB(received)) / \(Self.formatMB(total))")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
@@ -1585,14 +1586,14 @@ private struct AppUpdateSheetView: View {
             } else if case .verifying = updater.state {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("正在校验 SHA-256 与 Apple Developer ID 签名…")
+                    Text(L10n.tr("正在校验 SHA-256 与 Apple Developer ID 签名…"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
             } else if case .installing = updater.state {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("正在替换应用并自动重启…")
+                    Text(L10n.tr("正在替换应用并自动重启…"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -1611,8 +1612,8 @@ private struct AppUpdateSheetView: View {
                         .padding(.top, 1)
                     Text(
                         recentCount > 0
-                            ? "提示：更新重启会清空本机「最近」临时记录（当前 \(recentCount) 项）；重要内容请先拖入左侧「常用 / 钉板」常驻保留，设置与多设备配对不受影响。"
-                            : "提示：更新重启仅清理临时缓存，「常用」「密钥」等常驻钉板、设置与多设备配对均不受影响。"
+                            ? L10n.fmt("提示：更新重启会清空本机「最近」临时记录（当前 %@ 项）；重要内容请先拖入左侧「常用 / 钉板」常驻保留，设置与多设备配对不受影响。", String(describing: recentCount))
+                            : L10n.tr("提示：更新重启仅清理临时缓存，「常用」「密钥」等常驻钉板、设置与多设备配对均不受影响。")
                     )
                     .font(.system(size: 11))
                     .foregroundStyle(recentCount > 0 ? Color.primary.opacity(0.86) : Color.secondary)
@@ -1633,43 +1634,43 @@ private struct AppUpdateSheetView: View {
                     Button {
                         Task { await updater.checkForUpdates(userInitiated: true) }
                     } label: {
-                        Label("重新检查", systemImage: "arrow.clockwise")
+                        Label(L10n.tr("重新检查"), systemImage: "arrow.clockwise")
                     }
-                    .help("重新拉取最新版本清单，若有更新可直接跳过旧版安装")
+                    .help(L10n.tr("重新拉取最新版本清单，若有更新可直接跳过旧版安装"))
                     Spacer()
-                    Button("稍后", action: onClose)
-                    Button("下载更新（\(Self.formatMB(info.artifact.sizeBytes))）") {
+                    Button(L10n.tr("稍后"), action: onClose)
+                    Button(L10n.fmt("下载更新（%@）", String(describing: Self.formatMB(info.artifact.sizeBytes)))) {
                         updater.startDownload()
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Paper.vermilion)
                 case .downloading:
                     Spacer()
-                    Button("取消下载") { updater.cancelDownload() }
+                    Button(L10n.tr("取消下载")) { updater.cancelDownload() }
                 case .verifying, .installing:
                     Spacer()
-                    Button("请稍候…") {}.disabled(true)
+                    Button(L10n.tr("请稍候…")) {}.disabled(true)
                 case .readyToInstall:
-                    Label("校验通过", systemImage: "checkmark.shield.fill")
+                    Label(L10n.tr("校验通过"), systemImage: "checkmark.shield.fill")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.green)
                     Button {
                         Task { await updater.checkForUpdates(userInitiated: true) }
                     } label: {
-                        Label("重新检查", systemImage: "arrow.clockwise")
+                        Label(L10n.tr("重新检查"), systemImage: "arrow.clockwise")
                     }
-                    .help("检查是否有比当前已下载版本更新的发布")
+                    .help(L10n.tr("检查是否有比当前已下载版本更新的发布"))
                     Spacer()
-                    Button("稍后", action: onClose)
-                    Button("立即更新并重启") {
+                    Button(L10n.tr("稍后"), action: onClose)
+                    Button(L10n.tr("立即更新并重启")) {
                         updater.installAndRelaunch()
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Paper.vermilion)
                 case .error(_, let info) where info != nil:
                     Spacer()
-                    Button("关闭", action: onClose)
-                    Button("重试下载") {
+                    Button(L10n.tr("关闭"), action: onClose)
+                    Button(L10n.tr("重试下载")) {
                         Task {
                             await updater.retryDownloadWithFreshManifest()
                         }
@@ -1678,10 +1679,10 @@ private struct AppUpdateSheetView: View {
                         .tint(Paper.vermilion)
                 default:
                     Spacer()
-                    Button("重新检查") {
+                    Button(L10n.tr("重新检查")) {
                         Task { await updater.checkForUpdates(userInitiated: true) }
                     }
-                    Button("关闭", action: onClose)
+                    Button(L10n.tr("关闭"), action: onClose)
                         .buttonStyle(.borderedProminent)
                         .tint(Paper.vermilion)
                 }
@@ -1737,7 +1738,7 @@ private struct WhatsNewSheetView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer()
-                Button("知道了", action: onClose)
+                Button(L10n.tr("知道了"), action: onClose)
                     .buttonStyle(.borderedProminent)
                     .tint(Paper.vermilion)
                     .keyboardShortcut(.defaultAction)
@@ -1818,7 +1819,7 @@ private struct ReleaseHighlightImageView: View {
             } else if !failed {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("正在加载更新预览图…")
+                    Text(L10n.tr("正在加载更新预览图…"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -1919,20 +1920,20 @@ struct ReleaseNotesListView: View {
                 highlightsSection
             }
             if !features.isEmpty {
-                section("新功能", count: features.count, items: features)
+                section(L10n.tr("新功能"), count: features.count, items: features)
             }
             if !improvements.isEmpty {
-                section("改进", count: improvements.count, items: improvements)
+                section(L10n.tr("改进"), count: improvements.count, items: improvements)
             }
             if !fixes.isEmpty {
-                section("修复", count: fixes.count, items: fixes)
+                section(L10n.tr("修复"), count: fixes.count, items: fixes)
             }
             if releases.isEmpty {
-                Text("暂时没有取到本版更新说明。")
+                Text(L10n.tr("暂时没有取到本版更新说明。"))
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
             } else if visualHighlights.isEmpty && features.isEmpty && improvements.isEmpty && fixes.isEmpty {
-                Text("包含体验优化与稳定性改进。")
+                Text(L10n.tr("包含体验优化与稳定性改进。"))
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
             }
@@ -1948,13 +1949,13 @@ struct ReleaseNotesListView: View {
                 Image(systemName: "photo.on.rectangle.angled")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Paper.vermilion)
-                Text("本次更新亮点")
+                Text(L10n.tr("本次更新亮点"))
                     .font(.system(size: 13, weight: .bold))
                 Text("\(visualHighlights.count)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("点击图片可放大")
+                Text(L10n.tr("点击图片可放大"))
                     .font(.system(size: 10.5))
                     .foregroundStyle(.tertiary)
             }
@@ -1968,7 +1969,7 @@ struct ReleaseNotesListView: View {
                         ReleaseHighlightImageView(urlString: h.imageUrl)
                     }
                     .buttonStyle(.plain)
-                    .help("点击查看大图")
+                    .help(L10n.tr("点击查看大图"))
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .center, spacing: 6) {

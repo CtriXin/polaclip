@@ -47,14 +47,14 @@ enum ModifierKeyChoice: String, Codable, CaseIterable, Identifiable, Hashable {
     var keycapLabel: String {
         switch self {
         case .fn: return "fn"
-        case .leftOption: return "左 ⌥"
-        case .rightOption: return "右 ⌥"
-        case .leftCommand: return "左 ⌘"
-        case .rightCommand: return "右 ⌘"
-        case .leftControl: return "左 ⌃"
-        case .rightControl: return "右 ⌃"
-        case .leftShift: return "左 ⇧"
-        case .rightShift: return "右 ⇧"
+        case .leftOption: return L10n.tr("左 ⌥")
+        case .rightOption: return L10n.tr("右 ⌥")
+        case .leftCommand: return L10n.tr("左 ⌘")
+        case .rightCommand: return L10n.tr("右 ⌘")
+        case .leftControl: return L10n.tr("左 ⌃")
+        case .rightControl: return L10n.tr("右 ⌃")
+        case .leftShift: return L10n.tr("左 ⇧")
+        case .rightShift: return L10n.tr("右 ⇧")
         }
     }
 
@@ -96,9 +96,9 @@ enum MouseTriggerButton: String, Codable, CaseIterable, Identifiable, Hashable {
 
     var keycapLabel: String {
         switch self {
-        case .sideBack: return "鼠标侧键 4"
-        case .sideForward: return "鼠标侧键 5"
-        case .middleLongPress: return "中键长按"
+        case .sideBack: return L10n.tr("鼠标侧键 4")
+        case .sideForward: return L10n.tr("鼠标侧键 5")
+        case .middleLongPress: return L10n.tr("中键长按")
         }
     }
 
@@ -139,7 +139,7 @@ enum TriggerBinding: Codable, Equatable {
             caps.append(key)
             return caps
         case .doubleTap(let mod):
-            return ["双击", mod.keycapLabel]
+            return [L10n.tr("双击"), mod.keycapLabel]
         case .modifierChord(let mods):
             return mods.sorted(by: { $0.sortRank < $1.sortRank }).map(\.keycapLabel)
         case .mouseButton(let btn):
@@ -149,7 +149,7 @@ enum TriggerBinding: Codable, Equatable {
 
     var displaySummary: String {
         let caps = keycaps
-        return caps.isEmpty ? "未设置" : caps.joined(separator: " ")
+        return caps.isEmpty ? L10n.tr("未设置") : caps.joined(separator: " ")
     }
 
     var asShortcut: Shortcut? {
@@ -311,10 +311,10 @@ enum ScreenCorner: String, CaseIterable, Identifiable, Codable, Hashable {
 
     var title: String {
         switch self {
-        case .topLeft: return "左上角"
-        case .topRight: return "右上角"
-        case .bottomLeft: return "左下角"
-        case .bottomRight: return "右下角"
+        case .topLeft: return L10n.tr("左上角")
+        case .topRight: return L10n.tr("右上角")
+        case .bottomLeft: return L10n.tr("左下角")
+        case .bottomRight: return L10n.tr("右下角")
         }
     }
 
@@ -342,9 +342,9 @@ enum DockOrientation: String, Equatable {
 
     var label: String {
         switch self {
-        case .bottom: return "底部"
-        case .left: return "左侧"
-        case .right: return "右侧"
+        case .bottom: return L10n.tr("底部")
+        case .left: return L10n.tr("左侧")
+        case .right: return L10n.tr("右侧")
         }
     }
 }
@@ -365,17 +365,17 @@ struct SystemHotCornerInfo: Equatable {
 enum SystemDockInspector {
     static func actionName(for code: Int) -> String? {
         switch code {
-        case 2: return "调度中心"
-        case 3: return "应用程序窗口"
-        case 4: return "桌面"
-        case 5: return "启动屏幕保护程序"
-        case 6: return "停用屏幕保护程序"
-        case 10: return "显示器睡眠"
-        case 11: return "启动台"
-        case 12: return "通知中心"
-        case 13: return "锁定屏幕"
-        case 14: return "快速备忘录"
-        default: return code > 1 ? "系统触发角" : nil
+        case 2: return L10n.tr("调度中心")
+        case 3: return L10n.tr("应用程序窗口")
+        case 4: return L10n.tr("桌面")
+        case 5: return L10n.tr("启动屏幕保护程序")
+        case 6: return L10n.tr("停用屏幕保护程序")
+        case 10: return L10n.tr("显示器睡眠")
+        case 11: return L10n.tr("启动台")
+        case 12: return L10n.tr("通知中心")
+        case 13: return L10n.tr("锁定屏幕")
+        case 14: return L10n.tr("快速备忘录")
+        default: return code > 1 ? L10n.tr("系统触发角") : nil
         }
     }
 

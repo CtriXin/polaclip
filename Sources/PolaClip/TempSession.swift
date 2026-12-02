@@ -162,7 +162,7 @@ final class TempSessionManager: ObservableObject {
 
     func sendText(_ text: String, manual: Bool) {
         guard manual || autoBidirectional, manual || !Secrets.isSecret(text) else {
-            statusMessage = "检测到敏感内容，自动互传已拦截"
+            statusMessage = L10n.tr("检测到敏感内容，自动互传已拦截")
             return
         }
         Task { await sendClipAsync(kind: "text", inner: ["kind": "text", "text": text, "mime": "", "data_b64": "", "sha256": sha256(Data(text.utf8))], manual: manual) }
@@ -197,12 +197,12 @@ final class TempSessionManager: ObservableObject {
             let response = try await request("POST", "/api/temp/create", body: body)
             guard response.status == 200, let object = V3.parseObject(response.body) else { throw V3.Failure.format }
             applySession(object, roomKey: roomKey, host: true)
-            statusMessage = "临时房间已创建"
+            statusMessage = L10n.tr("临时房间已创建")
             isConnecting = false
             startEvents()
         } catch {
             isConnecting = false
-            lastError = "创建临时房间失败"
+            lastError = L10n.tr("创建临时房间失败")
             clearState()
         }
     }
@@ -210,7 +210,7 @@ final class TempSessionManager: ObservableObject {
     private func joinByCodeAsync(_ rawCode: String) async {
         guard !isActive else { return }
         let normalized = TempCrypto.normalizeCode(rawCode)
-        guard normalized.count == 6 else { lastError = "请输入 6 位临时互联代码"; return }
+        guard normalized.count == 6 else { lastError = L10n.tr("请输入 6 位临时互联代码"); return }
         isConnecting = true
         lastError = nil
         relay = preferredRelay()
@@ -221,19 +221,19 @@ final class TempSessionManager: ObservableObject {
             let response = try await request("POST", "/api/temp/code/\(normalized)/join", body: body)
             guard response.status == 200, let object = V3.parseObject(response.body) else { throw V3.Failure.format }
             applySession(object, roomKey: nil, host: false)
-            statusMessage = "已加入，等待房主发送密钥"
+            statusMessage = L10n.tr("已加入，等待房主发送密钥")
             isConnecting = false
             startEvents()
         } catch {
             isConnecting = false
-            lastError = "加入临时房间失败"
+            lastError = L10n.tr("加入临时房间失败")
             clearState()
         }
     }
 
     private func joinByLinkAsync(_ link: String) async {
         guard !isActive, let invite = TempCrypto.parseInviteLink(link) else {
-            lastError = "临时互联链接无效"
+            lastError = L10n.tr("临时互联链接无效")
             return
         }
         isConnecting = true
@@ -249,7 +249,7 @@ final class TempSessionManager: ObservableObject {
             startEvents()
         } catch {
             isConnecting = false
-            lastError = "加入临时链接失败"
+            lastError = L10n.tr("加入临时链接失败")
             clearState()
         }
     }
@@ -282,7 +282,7 @@ final class TempSessionManager: ObservableObject {
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     if status == 404 || status == 401 || status == 403 {
                         self.clearState()
-                        self.statusMessage = "临时房间已结束或失效"
+                        self.statusMessage = L10n.tr("临时房间已结束或失效")
                         return
                     }
                     guard status == 200 else { throw V3.Failure.format }
@@ -294,7 +294,7 @@ final class TempSessionManager: ObservableObject {
                     }
                 } catch {
                     if Task.isCancelled || !self.isActive { return }
-                    self.statusMessage = "临时互联重连中…"
+                    self.statusMessage = L10n.tr("临时互联重连中…")
                 }
                 if Task.isCancelled || !self.isActive { return }
                 try? await Task.sleep(nanoseconds: UInt64(backoff * 1_000_000_000))
@@ -356,7 +356,7 @@ final class TempSessionManager: ObservableObject {
         self.roomKey = roomKey
         hasRoomKey = true
         inviteLink = TempCrypto.buildInviteLink(relay: relay, sessionID: sessionID, roomKey: roomKey)
-        statusMessage = "临时房间密钥已就绪"
+        statusMessage = L10n.tr("临时房间密钥已就绪")
     }
 
     private func sendClipAsync(kind: String, inner: [String: Any], manual: Bool) async {
@@ -377,7 +377,7 @@ final class TempSessionManager: ObservableObject {
                                                    sessionID: sessionID, senderID: senderID, metaKind: metaKind),
               let payload = try? JSONSerialization.jsonObject(with: inner) as? [String: Any],
               let hash = payload["sha256"] as? String else { return }
-        let senderName = object["sender_name"] as? String ?? "临时设备"
+        let senderName = object["sender_name"] as? String ?? L10n.tr("临时设备")
         let platform = object["sender_platform"] as? String ?? ""
         if metaKind == "text", let text = payload["text"] as? String, sha256(Data(text.utf8)) == hash {
             onIncomingText?(text, senderName, platform)
@@ -472,7 +472,7 @@ struct TempSessionHeaderButton: View {
                 HStack(spacing: 4) {
                     Image(systemName: "person.2.wave.2.fill")
                         .font(.system(size: 11, weight: .semibold))
-                    Text("\(TempCrypto.formatCode(manager.code)) · \(max(1, manager.members.count))人")
+                    Text(L10n.fmt("%@ · %@人", String(describing: TempCrypto.formatCode(manager.code)), String(describing: max(1, manager.members.count))))
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                 }
                 .foregroundStyle(Color(red: 0.08, green: 0.56, blue: 0.30))
@@ -492,7 +492,7 @@ struct TempSessionHeaderButton: View {
         .popover(isPresented: $showPopover, arrowEdge: .bottom) {
             TempSessionPopover()
         }
-        .accessibilityHint(manager.isActive ? "临时互联进行中（\(TempCrypto.formatCode(manager.code))）" : "临时互联（临时会话房间）")
+        .accessibilityHint(manager.isActive ? L10n.fmt("临时互联进行中（%@）", String(describing: TempCrypto.formatCode(manager.code))) : L10n.tr("临时互联（临时会话房间）"))
     }
 }
 
@@ -559,10 +559,10 @@ struct TempSessionPopover: View {
                         .foregroundStyle(manager.isActive ? Color(red: 0.10, green: 0.64, blue: 0.34) : Paper.accent)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("临时互联")
+                    Text(L10n.tr("临时互联"))
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(ink)
-                    Text("纯内存 E2EE · 不影响永久同步组")
+                    Text(L10n.tr("纯内存 E2EE · 不影响永久同步组"))
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(muted)
                 }
@@ -615,13 +615,13 @@ struct TempSessionPopover: View {
             // Card 1: Create ephemeral room
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Text("有效期")
+                    Text(L10n.tr("有效期"))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(muted)
                     Spacer()
                     HStack(spacing: 3) {
-                        durationPill("30 分钟", value: 1800)
-                        durationPill("2 小时", value: 7200)
+                        durationPill(L10n.tr("30 分钟"), value: 1800)
+                        durationPill(L10n.tr("2 小时"), value: 7200)
                     }
                     .padding(2)
                     .background(
@@ -636,7 +636,7 @@ struct TempSessionPopover: View {
                     HStack(spacing: 6) {
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: 12.5, weight: .bold))
-                        Text(manager.isConnecting ? "正在创建房间…" : "发起临时房间")
+                        Text(manager.isConnecting ? L10n.tr("正在创建房间…") : L10n.tr("发起临时房间"))
                             .font(.system(size: 13, weight: .bold))
                     }
                     .foregroundStyle(.white)
@@ -658,7 +658,7 @@ struct TempSessionPopover: View {
             // Divider with label
             HStack(spacing: 8) {
                 Rectangle().fill(borderSubtle).frame(height: 1)
-                Text("或加入他人房间")
+                Text(L10n.tr("或加入他人房间"))
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(muted)
                 Rectangle().fill(borderSubtle).frame(height: 1)
@@ -669,7 +669,7 @@ struct TempSessionPopover: View {
                 TextField(
                     "",
                     text: $joinInput,
-                    prompt: Text("输入 6 位码（如 K7P-4M9）或粘贴链接")
+                    prompt: Text(L10n.tr("输入 6 位码（如 K7P-4M9）或粘贴链接"))
                         .foregroundStyle(muted.opacity(0.75))
                 )
                 .textFieldStyle(.plain)
@@ -691,7 +691,7 @@ struct TempSessionPopover: View {
                         HStack(spacing: 4) {
                             Image(systemName: "doc.on.clipboard")
                                 .font(.system(size: 11, weight: .semibold))
-                            Text("粘贴")
+                            Text(L10n.tr("粘贴"))
                                 .font(.system(size: 12, weight: .semibold))
                         }
                         .foregroundStyle(ink)
@@ -709,7 +709,7 @@ struct TempSessionPopover: View {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.right.circle.fill")
                                 .font(.system(size: 12, weight: .bold))
-                            Text("加入房间")
+                            Text(L10n.tr("加入房间"))
                                 .font(.system(size: 12.5, weight: .bold))
                         }
                         .foregroundStyle(canJoin ? secondaryActionFg : muted)
@@ -736,7 +736,7 @@ struct TempSessionPopover: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("6 位临时邀请码")
+                        Text(L10n.tr("6 位临时邀请码"))
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(muted)
                         Text(TempCrypto.formatCode(manager.code))
@@ -748,9 +748,9 @@ struct TempSessionPopover: View {
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(TempCrypto.formatCode(manager.code), forType: .string)
-                        flash("已复制 6 位邀请码")
+                        flash(L10n.tr("已复制 6 位邀请码"))
                     } label: {
-                        Label("复制码", systemImage: "doc.on.doc")
+                        Label(L10n.tr("复制码"), systemImage: "doc.on.doc")
                             .font(.system(size: 11.5, weight: .bold))
                             .foregroundStyle(secondaryActionFg)
                             .padding(.horizontal, 10)
@@ -775,9 +775,9 @@ struct TempSessionPopover: View {
                             Button {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(manager.inviteLink, forType: .string)
-                                flash("已复制邀请链接")
+                                flash(L10n.tr("已复制邀请链接"))
                             } label: {
-                                Label("复制邀请链接", systemImage: "link")
+                                Label(L10n.tr("复制邀请链接"), systemImage: "link")
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(ink)
                                     .frame(maxWidth: .infinity)
@@ -790,7 +790,7 @@ struct TempSessionPopover: View {
                             Button {
                                 sendClipboard()
                             } label: {
-                                Label("发当前剪贴板", systemImage: "paperplane.fill")
+                                Label(L10n.tr("发当前剪贴板"), systemImage: "paperplane.fill")
                                     .font(.system(size: 11.5, weight: .bold))
                                     .foregroundStyle(.white)
                                     .frame(maxWidth: .infinity)
@@ -816,7 +816,7 @@ struct TempSessionPopover: View {
             // Members & auto toggle card
             VStack(alignment: .leading, spacing: 8) {
                 if !manager.members.isEmpty {
-                    Text("在线成员（\(manager.members.count)）")
+                    Text(L10n.fmt("在线成员（%@）", String(describing: manager.members.count)))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(muted)
                     ForEach(manager.members) { member in
@@ -829,7 +829,7 @@ struct TempSessionPopover: View {
                                 .foregroundStyle(ink)
                                 .lineLimit(1)
                             if member.isHost {
-                                Text("房主")
+                                Text(L10n.tr("房主"))
                                     .font(.system(size: 9.5, weight: .bold))
                                     .foregroundStyle(Paper.accent)
                                     .padding(.horizontal, 5)
@@ -847,10 +847,10 @@ struct TempSessionPopover: View {
 
                 Toggle(isOn: $manager.autoBidirectional) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("双向自动互传")
+                        Text(L10n.tr("双向自动互传"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(ink)
-                        Text("自动拦截密码与密钥，不碰常驻库")
+                        Text(L10n.tr("自动拦截密码与密钥，不碰常驻库"))
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(muted)
                     }
@@ -866,7 +866,7 @@ struct TempSessionPopover: View {
             Button {
                 Task { await manager.leaveOrClose() }
             } label: {
-                Text(manager.isHost ? "结束临时房间" : "退出临时房间")
+                Text(manager.isHost ? L10n.tr("结束临时房间") : L10n.tr("退出临时房间"))
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Color(red: 0.85, green: 0.18, blue: 0.16))
                     .frame(maxWidth: .infinity)
@@ -915,15 +915,15 @@ struct TempSessionPopover: View {
     private func sendClipboard() {
         if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
             manager.sendText(text, manual: true)
-            flash("已发送文本到临时房间")
+            flash(L10n.tr("已发送文本到临时房间"))
         } else if let img = NSImage(pasteboard: .general),
                   let tiff = img.tiffRepresentation,
                   let rep = NSBitmapImageRep(data: tiff),
                   let png = rep.representation(using: .png, properties: [:]) {
             manager.sendImage(png, mime: "image/png", manual: true)
-            flash("已发送图片到临时房间")
+            flash(L10n.tr("已发送图片到临时房间"))
         } else {
-            flash("剪贴板暂无可发送内容")
+            flash(L10n.tr("剪贴板暂无可发送内容"))
         }
     }
 
