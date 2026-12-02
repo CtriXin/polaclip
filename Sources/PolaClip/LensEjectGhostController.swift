@@ -497,15 +497,36 @@ private struct LensEjectStage: View {
                 let developHaze = max(0.0, 0.42 * (1 - Double(feed) * 0.45) * (1 - Double(standUp) * 0.96))
 
                 // Smooth linear appearance & linear dissolve strictly all the way to opacity = 0.0 (by t = 0.80s, before 840ms dismiss)
+                // Spatial opacity hierarchy (right -> left): lens right edge (~0.02, nearly invisible) -> lens core (~0.28)
+                // -> flash & shoulder (~0.62) -> emerging Polaroid print (~0.90, focal star)!
                 let printLinearIn = min(1.0, max(0.0, (t - 0.09) / 0.08))
                 let linearFadeOut = 1.0 - min(1.0, max(0.0, (t - 0.54) / 0.26))
                 let cameraEntryDrop = CGFloat((1.0 - linearFadeIn) * -5.0)
-                let ghostCameraOpacity = linearFadeIn * linearFadeOut * 0.50
-                let ghostPrintOpacity = printLinearIn * linearFadeOut * 0.86
+                let ghostCameraOpacity = linearFadeIn * linearFadeOut * 0.64
+                let ghostPrintOpacity = printLinearIn * linearFadeOut * 0.90
+
+                // Compute normalized horizontal stops across `bodySize.width` for the right-to-left ghost fade mask
+                let bw = max(1, bodySize.width)
+                let flashStop = min(0.82, max(0.10, Double(optics.flashCenter.x / bw)))
+                let lensCenterStop = min(0.95, max(flashStop + 0.06, Double(optics.lensCenter.x / bw)))
+                let lensRightStop = min(1.0, max(lensCenterStop + 0.03, Double((optics.lensCenter.x + optics.lensDiam * 0.48) / bw)))
 
                 ZStack {
                     PolaroidBodyEtch(itemCount: 0, limit: 0, flashPulse: isFlashing, showSpec: false)
                         .frame(width: bodySize.width, height: bodySize.height)
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white.opacity(1.0), location: 0.0),
+                                    .init(color: .white.opacity(0.96), location: flashStop),
+                                    .init(color: .white.opacity(0.42), location: lensCenterStop),
+                                    .init(color: .white.opacity(0.04), location: lensRightStop),
+                                    .init(color: .white.opacity(0.0), location: 1.0)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
                         .position(x: bodyOriginX + bodySize.width / 2,
                                   y: TrayLayout.topBarHeight + bodySize.height / 2 + cameraEntryDrop)
                         .opacity(ghostCameraOpacity)
