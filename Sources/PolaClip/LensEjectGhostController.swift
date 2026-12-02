@@ -145,7 +145,7 @@ final class LensEjectGhostController {
         panel.setFrame(frame, display: true)
         panel.orderFrontRegardless()
         dismissTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(isIsland ? 920 : 1080)) }
+            do { try await Task.sleep(for: .milliseconds(isIsland ? 920 : 750)) }
             catch { return }
             self?.cancel()
         }
@@ -324,7 +324,7 @@ private struct LensEjectStage: View {
         .accessibilityHidden(true)
         .task(id: cue.id) {
             startedAt = Date()
-            try? await Task.sleep(for: .milliseconds(island ? 920 : 1080))
+            try? await Task.sleep(for: .milliseconds(island ? 920 : 750))
         }
     }
 
@@ -442,16 +442,15 @@ private struct LensEjectStage: View {
             .shadow(color: settings.accentTheme.color(for: .dark).opacity(0.28 + 0.52 * glow), radius: 1.5 + 3.5 * glow)
     }
 
-    /// 60fps 4-beat full-camera 3D film-ejection showcase (`快门拍照动效`):
-    /// 1. 0.00s..0.14s: Zero-delay Fresnel xenon flash + subtle iris shutter wink.
-    /// 2. 0.11s..0.44s: Polaroid print feeds smoothly OUT of the bottom horizontal ejection slot in 3D perspective
-    ///                  (tilted horizontally ~76° along the X-axis as if sliding out toward the viewer in Z-depth).
-    /// 3. 0.42s..0.72s: Print lifts upright (76° -> 0°, face-forward!), clears its milky developing haze,
-    ///                  and glides smoothly leftward toward the tray's first card slot.
-    /// 4. 0.72s..1.05s: Clean confirmation hold, then ghost camera & print dissolve effortlessly.
+    /// Crisp 0.72s 60fps ethereal 3D film-ejection showcase (`快门拍照动效`):
+    /// 1. 0.00s..0.09s: Whisper-light ghost camera appears (~0.52 opacity), instant Fresnel flash + subtle iris wink.
+    /// 2. 0.06s..0.28s: Polaroid print feeds swiftly OUT of the bottom horizontal slit in 3D perspective (76° -> 58°).
+    /// 3. 0.26s..0.48s: Print lifts upright face-forward (58° -> 0°), clears developing haze, and glides a short
+    ///                  intimate hop right beside the camera shoulder (never crossing the whole screen).
+    /// 4. 0.48s..0.72s: Brief confirmation pause, then ghost camera & print dissolve away effortlessly.
     private var trayStage: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
-            let t = min(1.06, max(0, context.date.timeIntervalSince(startedAt)))
+            let t = min(0.74, max(0, context.date.timeIntervalSince(startedAt)))
             GeometryReader { geometry in
                 let trayHeight = max(1, geometry.size.height - extraBottomPad)
                 let bodyWidth = max(1, geometry.size.width - TopTrayView.gripWidth - 0.75)
@@ -464,57 +463,59 @@ private struct LensEjectStage: View {
                     x: bodyOriginX + optics.slotCenter.x,
                     y: TrayLayout.topBarHeight + optics.slotCenter.y
                 )
-                let slotTargetX = bodyOriginX + 22 + cardSize.width / 2
+                // Short intimate landing right beside the camera's left shoulder (doesn't fly across the entire display)
+                let minLeftX = bodyOriginX + 22 + cardSize.width / 2
+                let besideCameraX = bodyOriginX + optics.flashLeftX - cardSize.width * 0.56 - 26
+                let slotTargetX = max(minLeftX, besideCameraX)
                 let slotTargetY = TrayLayout.topBarHeight + TrayLayout.stripTopPadding + cardSize.height / 2
 
-                // Beat 1: Fresnel flash + iris shutter wink
-                let isFlashing = t <= 0.15
+                // Beat 1: Snappy Fresnel flash + iris shutter wink
+                let isFlashing = t <= 0.10
 
-                // Beat 2 (0.11..0.44s): Emerging horizontally out of the bottom slit (3D Z/X feed)
-                let feed = easeOutCubic((t - 0.11) / 0.33)
-                // Beat 3 (0.42..0.74s): Rotating upright face-forward + gliding to Slot #1
-                let standUp = easeInOutCubic((t - 0.42) / 0.30)
-                let glide = easeOutCubic((t - 0.46) / 0.30)
+                // Beat 2 (0.06..0.28s): Swift 3D emergence out of the bottom slit
+                let feed = easeOutCubic((t - 0.06) / 0.22)
+                // Beat 3 (0.26..0.48s): Agile upright flip face-forward + short glide beside camera
+                let standUp = easeInOutCubic((t - 0.26) / 0.22)
+                let glide = easeOutCubic((t - 0.28) / 0.22)
 
-                // Slot glow pulse while film feeds out
-                let slotGlow = smoothStep((t - 0.10) / 0.08) * (1 - smoothStep((t - 0.42) / 0.14))
+                // Soft slit glow pulse while film feeds out
+                let slotGlow = smoothStep((t - 0.05) / 0.06) * (1 - smoothStep((t - 0.26) / 0.10))
 
-                // 3D X-axis pitch: emerges flat at 76° -> tilts slightly to 62° as paper protrudes -> stands fully upright 0°
-                let pitchX: Double = (76.0 - 14.0 * Double(feed)) * Double(1 - standUp)
-                // Gentle Y-axis bank during leftward glide
-                let bankY: Double = -9.0 * sin(.pi * Double(glide))
+                // 3D X-axis pitch: emerges flat at 76° -> 58° -> stands upright 0° face-forward
+                let pitchX: Double = (76.0 - 18.0 * Double(feed)) * Double(1 - standUp)
+                let bankY: Double = -7.5 * sin(.pi * Double(glide))
 
-                // Position: starts tucked at slot lip, slides out & slightly downward in 3D perspective, then rises & glides to Slot #1
-                let emergeY = slotPt.y + 4 + 26 * feed
+                let emergeY = slotPt.y + 4 + 24 * feed
                 let posX = slotPt.x + (slotTargetX - slotPt.x) * glide
                 let posY = emergeY + (slotTargetY - emergeY) * standUp
 
-                // Scale: begins sized to match the ejection slit width, then expands smoothly to full Polaroid print scale
                 let slitFitScale = min(0.76, max(0.50, (optics.slotWidth * 0.84) / max(1, cardSize.width)))
-                let scale = slitFitScale + (1.0 - slitFitScale) * (0.32 * feed + 0.68 * standUp)
+                let scale = slitFitScale + (1.0 - slitFitScale) * (0.34 * feed + 0.66 * standUp)
 
-                // Developing Polaroid milky haze clears smoothly as it stands face-forward
-                let developHaze = max(0.0, 0.46 * (1 - Double(feed) * 0.42) * (1 - Double(standUp) * 0.96))
+                let developHaze = max(0.0, 0.42 * (1 - Double(feed) * 0.45) * (1 - Double(standUp) * 0.96))
 
-                // Fade-in cleanly at slot emergence, gentle dissolve at end
-                let printFadeIn = smoothStep((t - 0.11) / 0.07)
-                let wholeFade = 1 - smoothStep((t - 0.84) / 0.21)
+                // Ethereal "若隐若现" ghost presence: gentle quick fade-in, translucent peak, silky dissolve
+                let cameraFadeIn = smoothStep(t / 0.07)
+                let printFadeIn = smoothStep((t - 0.06) / 0.05)
+                let wholeFade = 1 - smoothStep((t - 0.56) / 0.17)
+                let ghostCameraOpacity = Double(cameraFadeIn * wholeFade) * 0.50
+                let ghostPrintOpacity = Double(printFadeIn * wholeFade) * 0.86
 
                 ZStack {
                     PolaroidBodyEtch(itemCount: 0, limit: 0, flashPulse: isFlashing, showSpec: false)
                         .frame(width: bodySize.width, height: bodySize.height)
                         .position(x: bodyOriginX + bodySize.width / 2,
                                   y: TrayLayout.topBarHeight + bodySize.height / 2)
-                        .opacity(wholeFade)
+                        .opacity(ghostCameraOpacity)
 
-                    // Subtle warm slit lip glow as photo feeds out of the horizontal slot
+                    // Whisper-subtle slit lip glow while photo emerges
                     Capsule()
-                        .fill(Paper.accent.opacity(0.45 * Double(slotGlow)))
-                        .frame(width: optics.slotWidth * 0.86, height: 3.5)
-                        .blur(radius: 3.5)
+                        .fill(Paper.accent.opacity(0.32 * Double(slotGlow)))
+                        .frame(width: optics.slotWidth * 0.84, height: 3.0)
+                        .blur(radius: 3.0)
                         .position(slotPt)
 
-                    if t >= 0.105 {
+                    if t >= 0.055 {
                         LensEjectPrint(imageURL: cue.imageURL, size: cardSize, rounded: true, border: 7)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -525,13 +526,12 @@ private struct LensEjectStage: View {
                             .rotation3DEffect(.degrees(bankY), axis: (x: 0, y: 1, z: 0), anchor: .center, perspective: 0.58)
                             .scaleEffect(scale)
                             .shadow(
-                                color: .black.opacity(0.24 * Double(printFadeIn * wholeFade)),
-                                radius: 6 + 10 * standUp,
-                                y: 3 + 7 * standUp
+                                color: .black.opacity(0.18 * ghostPrintOpacity),
+                                radius: 5 + 8 * standUp,
+                                y: 2 + 5 * standUp
                             )
-                            .opacity(Double(printFadeIn * wholeFade))
+                            .opacity(ghostPrintOpacity)
                             .position(x: posX, y: posY)
-                            // Clip above the slit lip during initial emergence so the photo physically feeds OUT of the slot!
                             .mask {
                                 if standUp < 0.05 {
                                     VStack(spacing: 0) {
