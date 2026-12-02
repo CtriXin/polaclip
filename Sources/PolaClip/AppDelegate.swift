@@ -65,13 +65,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toast.topAnchor = { [weak self] in self?.edge.topAnchor }
         drawer.toast = { [weak self] symbol, title, detail in self?.toast.show(symbol: symbol, title: title, detail: detail) }
         drawer.onOpenSettings = { [weak self] in
-            // Settings opens centred on the display the tray is on.
-            let screen = self?.drawer.screen
+            // Settings opens centred on the screen currently under the mouse (fallback: drawer's screen).
+            let screen = WindowPlacement.screenUnderMouse() ?? self?.drawer.screen
             self?.drawer.close()
             self?.settingsWindow.show(screen: screen)
         }
         drawer.onOpenSyncSettings = { [weak self] in
-            let screen = self?.drawer.screen
+            let screen = WindowPlacement.screenUnderMouse() ?? self?.drawer.screen
             self?.drawer.close()
             self?.settingsWindow.show(tab: .sync, screen: screen)
         }

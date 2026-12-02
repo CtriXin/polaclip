@@ -369,17 +369,18 @@ struct PolaMinimalSwitch: View {
 }
 
 /// Sculpted floating-capsule segmented tab bar (soft gray track + elevated white active pill).
-struct PolaSegmentedPillTabs<Option: Hashable & Identifiable>: View {
+struct PolaSegmentedPillTabs<Option: Hashable>: View {
     @Environment(\.colorScheme) private var scheme
     @Binding var selection: Option
     let options: [Option]
     let title: (Option) -> String
     var symbol: ((Option) -> String?)? = nil
     var compact: Bool = false
+    var fullWidth: Bool = false
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options) { opt in
+        let track = HStack(spacing: 2) {
+            ForEach(options, id: \.self) { opt in
                 let active = selection == opt
                 Button {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
@@ -400,6 +401,7 @@ struct PolaSegmentedPillTabs<Option: Hashable & Identifiable>: View {
                             ? SettingsCanvasPalette.ink(scheme)
                             : SettingsCanvasPalette.muted(scheme)
                     )
+                    .frame(maxWidth: fullWidth ? .infinity : nil)
                     .padding(.horizontal, compact ? 11 : 14)
                     .padding(.vertical, compact ? 5 : 6.5)
                     .background(
@@ -420,7 +422,54 @@ struct PolaSegmentedPillTabs<Option: Hashable & Identifiable>: View {
             Capsule()
                 .fill(scheme == .dark ? Color.white.opacity(0.07) : Color(red: 0.935, green: 0.937, blue: 0.945))
         )
-        .fixedSize()
+
+        if fullWidth {
+            track.frame(maxWidth: .infinity)
+        } else {
+            track.fixedSize()
+        }
+    }
+}
+
+/// Full-row clickable collapsible section replacing native macOS DisclosureGroup
+/// (where only the tiny leading chevron responds to clicks).
+struct PolaDisclosureSection<Header: View, Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    @Binding var isExpanded: Bool
+    var headerPadding: EdgeInsets = EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
+    var contentPadding: EdgeInsets = EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0)
+    @ViewBuilder let header: () -> Header
+    @ViewBuilder let content: () -> Content
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(isHovered ? SettingsCanvasPalette.ink(scheme) : SettingsCanvasPalette.muted(scheme))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 12, height: 12)
+                    header()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(headerPadding)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+
+            if isExpanded {
+                content()
+                    .padding(contentPadding)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
     }
 }
 
@@ -2139,64 +2188,74 @@ struct SettingsSkillsTab: View {
         @ViewBuilder preview: () -> Preview
     ) -> some View {
         let previewView = preview()
+        let hasPreview = Preview.self != EmptyView.self
         let isExpanded = expandedIDs.contains(id)
+        let toggleExpanded: () -> Void = {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                if isExpanded {
+                    expandedIDs.remove(id)
+                } else {
+                    expandedIDs.insert(id)
+                }
+            }
+        }
+        let headerBody = VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                Text(liveBadge)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isOn.wrappedValue ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule().fill(isOn.wrappedValue ? Paper.vermilion.opacity(0.10) : SettingsCanvasPalette.tagFill(scheme))
+                    )
+            }
+            Text(description)
+                .font(.system(size: 11.5))
+                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                ForEach(tags, id: \.self) { tag in
+                    PolaSettingsSceneTag(text: tag)
+                }
+                if hasPreview {
+                    Spacer(minLength: 4)
+                    HStack(spacing: 3) {
+                        Text(isExpanded ? "收起详情" : "展开详情")
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                    }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(Capsule().fill(SettingsCanvasPalette.tagFill(scheme)))
+                }
+            }
+            .padding(.top, 3)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+
         return PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 7) {
-                        Text(title)
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                        Text(liveBadge)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(isOn.wrappedValue ? Paper.vermilion : SettingsCanvasPalette.muted(scheme))
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule().fill(isOn.wrappedValue ? Paper.vermilion.opacity(0.10) : SettingsCanvasPalette.tagFill(scheme))
-                            )
+                if hasPreview {
+                    Button(action: toggleExpanded) {
+                        headerBody
                     }
-                    Text(description)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 6) {
-                        ForEach(tags, id: \.self) { tag in
-                            PolaSettingsSceneTag(text: tag)
-                        }
-                        if Preview.self != EmptyView.self {
-                            Spacer(minLength: 4)
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.16)) {
-                                    if isExpanded {
-                                        expandedIDs.remove(id)
-                                    } else {
-                                        expandedIDs.insert(id)
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Text(isExpanded ? "收起详情" : "展开详情")
-                                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                }
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3.5)
-                                .background(Capsule().fill(SettingsCanvasPalette.tagFill(scheme)))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.top, 3)
+                    .buttonStyle(.plain)
+                } else {
+                    headerBody
                 }
                 Spacer(minLength: 4)
                 PolaMinimalSwitch(isOn: isOn)
                     .padding(.top, 2)
             }
-            if Preview.self != EmptyView.self && isExpanded {
+            if hasPreview && isExpanded {
                 previewView
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }

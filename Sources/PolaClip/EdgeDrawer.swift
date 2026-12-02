@@ -100,7 +100,7 @@ final class DrawerController {
     /// Current screen frame and layout when the drawer/tray is visible (including pinned),
     /// used by Settings to open cleanly below the pinned top tray instead of being covered.
     var visibleFrameInfo: (frame: NSRect, layout: DrawerLayout, side: EdgeSide)? {
-        guard isOpen, panel.isVisible else { return nil }
+        guard isOpen, !closing, panel.isVisible else { return nil }
         return (panel.frame, model.layout, model.side)
     }
     private var closing = false

@@ -189,6 +189,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                                     onTestShutter: { [weak self] in self?.onTestShutter?() })
             let w = Self.makeWindow(hide: settings.hideFromScreenCapture)
             w.contentViewController = NSHostingController(rootView: root.polaTint())
+            w.setContentSize(NSSize(width: 880, height: 720))
+            w.layoutIfNeeded()
             w.isReleasedWhenClosed = false
             w.delegate = self
             window = w
@@ -402,19 +404,13 @@ struct SettingsView: View {
                     UpdateWindowController.shared.showUpdate(checkNow: false)
                 }
 
-                // Subtle Basic / Advanced toggle tucked cleanly in footer
-                HStack(spacing: 2) {
-                    modeFooterPill("常规", active: !settings.advancedSettingsMode) {
-                        withAnimation(.easeInOut(duration: 0.16)) { settings.advancedSettingsMode = false }
-                    }
-                    modeFooterPill("高级", active: settings.advancedSettingsMode) {
-                        withAnimation(.easeInOut(duration: 0.16)) { settings.advancedSettingsMode = true }
-                    }
-                }
-                .padding(2)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045))
+                // Subtle Basic / Advanced toggle tucked cleanly in footer — matches top floating-capsule tabs
+                PolaSegmentedPillTabs(
+                    selection: $settings.advancedSettingsMode,
+                    options: [false, true],
+                    title: { $0 ? "高级" : "常规" },
+                    compact: true,
+                    fullWidth: true
                 )
                 .help(settings.advancedSettingsMode ? "当前：高级设置（已展开全部精细参数）" : "当前：常规设置（仅显示常用项；点击「高级」展开全部参数）")
 
@@ -805,28 +801,43 @@ struct SettingsUpdateBanner: View {
 
 /// Compact 1-click prompt at the bottom of a Basic-mode tab to expand Advanced settings.
 struct ExpandAdvancedSectionCard: View {
+    @Environment(\.colorScheme) private var scheme
     let summary: String
     @ObservedObject var settings: PolaSettings
 
     var body: some View {
         if !settings.advancedSettingsMode {
             Section {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("更多高级参数已折叠")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Text(summary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        settings.advancedSettingsMode = true
                     }
-                    Spacer()
-                    Button("展开高级设置") {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            settings.advancedSettingsMode = true
+                } label: {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("更多高级参数已折叠")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                            Text(summary)
+                                .font(.caption)
+                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                         }
+                        Spacer()
+                        Text("展开高级设置")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule()
+                                    .fill(scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+                            )
                     }
+                    .padding(.vertical, 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .padding(.vertical, 2)
+                .buttonStyle(.plain)
             }
         }
     }
@@ -1922,12 +1933,13 @@ struct EdgeTriggerTab: View {
             }
         }
 
-        // Collapsible Screen Corners (keeps standard view clean and scannable)
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-            DisclosureGroup(isExpanded: $showCornersCard) {
-                SmartScreenCornersCard(settings: settings, onChanged: onChanged)
-                    .padding(.top, 10)
-            } label: {
+        // Collapsible Screen Corners (full-row clickable header)
+        PolaSettingsIsland(padding: 0, cornerRadius: 18) {
+            PolaDisclosureSection(
+                isExpanded: $showCornersCard,
+                headerPadding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16),
+                contentPadding: EdgeInsets(top: 0, leading: 16, bottom: 16, trailing: 16)
+            ) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("屏幕四角触发")
@@ -1942,6 +1954,8 @@ struct EdgeTriggerTab: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }
+            } content: {
+                SmartScreenCornersCard(settings: settings, onChanged: onChanged)
             }
         }
 
@@ -2045,8 +2059,22 @@ struct EdgeTriggerTab: View {
     private var topSection: some View {
         let resolvedShapes = NSScreen.screens.map { TopGlowGeometry.resolve(style: settings.topGlowStyle, screen: $0).shape }
         let controls = settings.topGlowStyle.visibleControls(resolvedShapes: resolvedShapes)
-        return PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-            DisclosureGroup(isExpanded: $showTopFineTune) {
+        return PolaSettingsIsland(padding: 0, cornerRadius: 18) {
+            PolaDisclosureSection(
+                isExpanded: $showTopFineTune,
+                headerPadding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16),
+                contentPadding: EdgeInsets(top: 0, leading: 16, bottom: 16, trailing: 16)
+            ) {
+                HStack {
+                    Text("微调触发区域与手感")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                    Spacer()
+                    Text(showTopFineTune ? "收起" : "默认已调好，想微调再点开")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                }
+            } content: {
                 VStack(alignment: .leading, spacing: 12) {
                     liveSlider("水平位置", value: $settings.topCenter, range: TopTriggerConfig.centerRange,
                                text: { let s = settings.topConfig.span; return "\(Int(s.left * 100))% – \(Int(s.right * 100))%" })
@@ -2057,20 +2085,36 @@ struct EdgeTriggerTab: View {
                         PolaMinimalSwitch(isOn: Binding(get: { settings.topGlide }, set: { settings.topGlide = $0; onChanged() }))
                     }
 
-                    DisclosureGroup(isExpanded: $showOpticalDetail) {
+                    PolaDisclosureSection(
+                        isExpanded: $showOpticalDetail,
+                        headerPadding: EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0),
+                        contentPadding: EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0)
+                    ) {
+                        HStack {
+                            Text("进阶光带与外形精调")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                            Spacer()
+                            Text("刘海形态 / 光条长宽")
+                                .font(.caption)
+                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        }
+                    } content: {
                         VStack(alignment: .leading, spacing: 10) {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text("顶部发光形态")
                                         .font(.system(size: 12.5, weight: .medium))
                                     Spacer()
-                                    Picker("", selection: Binding(get: { settings.topGlowStyle },
-                                                                  set: { settings.topGlowStyle = $0; onChanged() })) {
-                                        ForEach(TopGlowStyle.allCases) { Text($0.title).tag($0) }
-                                    }
-                                    .pickerStyle(.segmented)
-                                    .labelsHidden()
-                                    .frame(width: 280)
+                                    PolaSegmentedPillTabs(
+                                        selection: Binding(
+                                            get: { settings.topGlowStyle },
+                                            set: { settings.topGlowStyle = $0; onChanged() }
+                                        ),
+                                        options: TopGlowStyle.allCases,
+                                        title: \.title,
+                                        compact: true
+                                    )
                                 }
                                 Text(glowSummary)
                                     .font(.caption).foregroundStyle(.secondary)
@@ -2092,28 +2136,7 @@ struct EdgeTriggerTab: View {
                             liveSlider("光带粗细", value: $settings.glowLineWidth, range: TopGlowTuning.lineWidthRange,
                                        step: TopGlowTuning.lineWidthStep, text: { String(format: "%.1fpt", settings.glowLineWidth) })
                         }
-                        .padding(.top, 8)
-                    } label: {
-                        HStack {
-                            Text("进阶光带与外形精调")
-                                .font(.system(size: 12, weight: .medium))
-                            Spacer()
-                            Text("刘海形态 / 光条长宽")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
                     }
-                }
-                .padding(.top, 10)
-            } label: {
-                HStack {
-                    Text("微调触发区域与手感")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                    Spacer()
-                    Text(showTopFineTune ? "收起" : "默认已调好，想微调再点开")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }
             }
         }
@@ -2185,13 +2208,15 @@ struct EdgeTriggerTab: View {
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 if SideTriggerBehavior.isApplicable(to: settings.placementChoice) {
                     PolaSettingsRow(title: "侧边触发方式") {
-                        Picker("", selection: Binding(get: { settings.sideTriggerBehavior },
-                                                      set: { settings.sideTriggerBehavior = $0; onChanged() })) {
-                            ForEach(SideTriggerBehavior.allCases) { Text($0.title).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 280)
+                        PolaSegmentedPillTabs(
+                            selection: Binding(
+                                get: { settings.sideTriggerBehavior },
+                                set: { settings.sideTriggerBehavior = $0; onChanged() }
+                            ),
+                            options: SideTriggerBehavior.allCases,
+                            title: \.title,
+                            compact: true
+                        )
                     }
                     if settings.sideTriggerBehavior == .hover {
                         DwellControl(settings: settings, edge: edge, onChanged: onChanged)
@@ -3201,13 +3226,12 @@ struct SyncTab: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 10) {
-                        Picker("有效期", selection: $tempTTL) {
-                            Text("30 分钟").tag(1800)
-                            Text("2 小时").tag(7200)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 156)
+                        PolaSegmentedPillTabs(
+                            selection: $tempTTL,
+                            options: [1800, 7200],
+                            title: { $0 == 1800 ? "30 分钟" : "2 小时" },
+                            compact: true
+                        )
 
                         Button {
                             tempSession.createSession(ttlSeconds: tempTTL)
@@ -3914,14 +3938,15 @@ struct PrivacyTab: View {
                 PolaSettingsDivider()
                 VStack(alignment: .leading, spacing: 6) {
                     PolaSettingsRow(title: "显影后保持时间") {
-                        Picker("显影后保持时间", selection: $settings.secretRevealSeconds) {
-                            ForEach(SecretRevealDuration.allCases) { duration in
-                                Text(duration.label).tag(duration.rawValue)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 240)
+                        PolaSegmentedPillTabs(
+                            selection: Binding(
+                                get: { SecretRevealDuration(rawValue: settings.secretRevealSeconds) ?? SecretRevealDuration.allCases.first! },
+                                set: { settings.secretRevealSeconds = $0.rawValue }
+                            ),
+                            options: SecretRevealDuration.allCases,
+                            title: \.label,
+                            compact: true
+                        )
                     }
                     Text("按住 ⌥ 显影密文；选择「永久」后再次按住 ⌥ 可手动隐藏，关闭抽屉时始终恢复封存。")
                         .font(.system(size: 11))
@@ -4422,6 +4447,7 @@ enum WindowPlacement {
     @MainActor
     static func present(_ w: NSWindow, on screen: NSScreen?, isNew: Bool) {
         guard shouldReposition(isNew: isNew, isVisible: w.isVisible) else { return }
+        w.layoutIfNeeded()
         guard let target = screen ?? screenUnderMouse() else { w.center(); return }
         w.setFrameOrigin(centeredOrigin(size: w.frame.size, in: target.visibleFrame))
     }

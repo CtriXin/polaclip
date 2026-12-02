@@ -403,6 +403,85 @@ final class SettingsVisualRedesignTests: XCTestCase {
         }
         try writePNG(textStrip, name: "raw-photo-pocket-text-4styles.png")
     }
+
+    @MainActor
+    func testSettingsPolishDisclosurePillTabsAndCentering() throws {
+        // 1. Full-row clickable PolaDisclosureSection renders both collapsed & expanded cleanly
+        let collapsed = PolaSettingsIsland(padding: 0, cornerRadius: 18) {
+            PolaDisclosureSection(
+                isExpanded: .constant(false),
+                headerPadding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16),
+                contentPadding: EdgeInsets(top: 0, leading: 16, bottom: 16, trailing: 16)
+            ) {
+                HStack {
+                    Text("屏幕四角触发")
+                    Spacer()
+                    Text("展开配置")
+                }
+            } content: {
+                Text("配置详情").frame(height: 60)
+            }
+        }
+        .frame(width: 480)
+        .environment(\.colorScheme, .light)
+
+        let expanded = PolaSettingsIsland(padding: 0, cornerRadius: 18) {
+            PolaDisclosureSection(
+                isExpanded: .constant(true),
+                headerPadding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16),
+                contentPadding: EdgeInsets(top: 0, leading: 16, bottom: 16, trailing: 16)
+            ) {
+                HStack {
+                    Text("屏幕四角触发")
+                    Spacer()
+                    Text("收起")
+                }
+            } content: {
+                Text("配置详情").frame(height: 60)
+            }
+        }
+        .frame(width: 480)
+        .environment(\.colorScheme, .light)
+
+        let collapsedCG = try XCTUnwrap(ImageRenderer(content: collapsed).cgImage)
+        let expandedCG = try XCTUnwrap(ImageRenderer(content: expanded).cgImage)
+        XCTAssertGreaterThan(expandedCG.height, collapsedCG.height)
+
+        // 2. Unified PolaSegmentedPillTabs works for enums & generic Hashable options (incl. fullWidth)
+        let sideTabs = PolaSegmentedPillTabs(
+            selection: .constant(SideTriggerBehavior.zipper),
+            options: SideTriggerBehavior.allCases,
+            title: \.title,
+            compact: true
+        )
+        let ttlTabs = PolaSegmentedPillTabs(
+            selection: .constant(1800),
+            options: [1800, 7200],
+            title: { $0 == 1800 ? "30 分钟" : "2 小时" },
+            compact: true
+        )
+        let modeTabs = PolaSegmentedPillTabs(
+            selection: .constant(false),
+            options: [false, true],
+            title: { $0 ? "高级" : "常规" },
+            compact: true,
+            fullWidth: true
+        )
+        .frame(width: 180)
+        XCTAssertNotNil(ImageRenderer(content: sideTabs).cgImage)
+        XCTAssertNotNil(ImageRenderer(content: ttlTabs).cgImage)
+        XCTAssertNotNil(ImageRenderer(content: modeTabs).cgImage)
+
+        // 3. Default centering on the active (mouse) display's visibleFrame
+        let secondaryDisplay = CGRect(x: 1920, y: 0, width: 2560, height: 1415)
+        let winSize = CGSize(width: 880, height: 720)
+        let centered = WindowPlacement.centeredOrigin(size: winSize, in: secondaryDisplay)
+        XCTAssertEqual(centered.x, 1920 + (2560 - 880) / 2)
+        XCTAssertEqual(centered.y, ((1415 - 720) / 2.0).rounded())
+        XCTAssertTrue(WindowPlacement.shouldReposition(isNew: true, isVisible: false))
+        XCTAssertTrue(WindowPlacement.shouldReposition(isNew: false, isVisible: false))
+        XCTAssertFalse(WindowPlacement.shouldReposition(isNew: false, isVisible: true))
+    }
 }
 
 private struct MockSidebarForSnapshot: View {
