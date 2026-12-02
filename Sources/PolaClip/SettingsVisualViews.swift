@@ -1650,9 +1650,9 @@ struct SettingsSkillsTab: View {
             // Skill 2: Screenshot Ingest + OCR & Darkroom Annotator
             skillCard(
                 id: "screenshot",
-                title: "自动收集新截图 · OCR 与暗房轻标注",
-                description: "系统截屏后自动收入暗盒，悬停即可一键识字、涂鸦圈选或马赛克打码。",
-                tags: ["自动收集", "一键识字", "红框圈选", "棋盘打码"],
+                title: "自动收集新截图 · OCR 炸词与暗房标注",
+                description: "系统截屏自动收入暗盒；支持左图右炸实时分词、圆/方红框、箭头、直线与棋盘打码。",
+                tags: ["自动收集", "OCR 左图右炸", "圆/方框选", "棋盘打码"],
                 liveBadge: settings.watchScreenshots ? "开启 · 秒入暗盒" : "关闭 · 仅手动截屏",
                 isOn: $settings.watchScreenshots
             ) {
@@ -1689,7 +1689,8 @@ struct SettingsSkillsTab: View {
             }
         }
         .padding(.horizontal, 32)
-        .padding(.vertical, 26)
+        .padding(.top, 38)
+        .padding(.bottom, 28)
     }
 
     private func skillCard<Preview: View>(

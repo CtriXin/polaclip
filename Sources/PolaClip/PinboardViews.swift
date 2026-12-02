@@ -758,12 +758,18 @@ struct PinboardSettingsSection: View {
         if pinboard.isLocked { lockBanner }
         if let gate = sync.pinGate { bulkDeleteBanner(gate) }
         if let notice = sync.pinLimitNotice {
-            Label(notice, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(.orange)
+            PolaSettingsIsland(padding: 14, cornerRadius: 16) {
+                Label(notice, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
         }
-        Section("分组与条目") {
-            ForEach(pinboard.groups) { g in
+        PolaSettingsSectionLabel(title: "分组与条目")
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            ForEach(Array(pinboard.groups.enumerated()), id: \.element.id) { idx, g in
+                if idx > 0 {
+                    PolaSettingsDivider()
+                }
                 groupRow(g)
                 if expanded.contains(g.name) {
                     let list = pinboard.items(in: g.name)
@@ -783,6 +789,7 @@ struct PinboardSettingsSection: View {
             }
 
             if showNewGroup {
+                PolaSettingsDivider()
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
                         TextField("", text: $newName, prompt: Text("输入新分组名称"))
@@ -817,6 +824,7 @@ struct PinboardSettingsSection: View {
             }
 
             if showAddItem {
+                PolaSettingsDivider()
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
                         Picker("放入分组", selection: $addGroup) {
@@ -864,6 +872,7 @@ struct PinboardSettingsSection: View {
                 .padding(.vertical, 2)
             }
 
+            PolaSettingsDivider()
             HStack(spacing: 10) {
                 Button {
                     showAddItem = false
@@ -894,7 +903,7 @@ struct PinboardSettingsSection: View {
 
     /// 锁定横幅：库打不开时绝不覆盖，只给出恢复路径。
     private var lockBanner: some View {
-        Section {
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 Label("本机收藏库已锁定\(pinboard.lockReason.map { "：\($0)" } ?? "")", systemImage: "lock.trianglebadge.exclamationmark.fill")
                     .font(.callout.weight(.semibold)).foregroundStyle(.orange)
@@ -914,7 +923,7 @@ struct PinboardSettingsSection: View {
 
     /// §18.9 批量删除确认：应用 / 忽略并恢复。
     private func bulkDeleteBanner(_ gate: CrossSync.PinGate) -> some View {
-        Section {
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 Label("「\(gate.senderName)」请求批量删除 \(gate.deletions) 条收藏",
                       systemImage: "exclamationmark.shield.fill")
@@ -932,33 +941,50 @@ struct PinboardSettingsSection: View {
     }
 
     private var syncSection: some View {
-        Section("跨端同步") {
-            Toggle("同步「常用」与自定义分组", isOn: $settings.pinSyncCommon)
-            Toggle("同步「密钥」分组", isOn: $settings.pinSyncSecrets)
+        VStack(alignment: .leading, spacing: 8) {
+            PolaSettingsSectionLabel(title: "跨端同步")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                PolaSettingsRow(title: "同步「常用」与自定义分组", subtitle: "在已配对设备间保持常用文本与分组同步") {
+                    PolaMinimalSwitch(isOn: $settings.pinSyncCommon)
+                }
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "同步「密钥」分组", subtitle: "端到端加密同步收藏的账号密码与 API Key") {
+                    PolaMinimalSwitch(isOn: $settings.pinSyncSecrets)
+                }
+            }
         }
     }
 
     private var backupAndRetentionSection: some View {
-        Section("备份与清理") {
-            Picker("保留策略", selection: $settings.pinRetention) {
-                Text("始终保留（默认）").tag(0)
-                Text("每次启动清空").tag(1)
-                Text("版本升级后清空").tag(2)
-            }
-            LabeledContent("加密备份") {
-                HStack(spacing: 8) {
-                    Button("导出备份…") { exportVault() }
-                    Button("导入备份…") { importVault() }
+        VStack(alignment: .leading, spacing: 8) {
+            PolaSettingsSectionLabel(title: "备份与清理")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                PolaSettingsRow(title: "保留策略") {
+                    Picker("保留策略", selection: $settings.pinRetention) {
+                        Text("始终保留（默认）").tag(0)
+                        Text("每次启动清空").tag(1)
+                        Text("版本升级后清空").tag(2)
+                    }
+                    .labelsHidden()
+                    .frame(width: 180)
                 }
-                .disabled(vaultBusy)
-                .controlSize(.small)
-            }
-            if let vaultNotice {
-                Text(vaultNotice).font(.caption).foregroundStyle(.secondary)
-            }
-            LabeledContent("清空本机数据") {
-                Button(role: .destructive) { confirmWipe = true } label: { Text("清空收藏库…") }
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "加密备份") {
+                    HStack(spacing: 8) {
+                        Button("导出备份…") { exportVault() }
+                        Button("导入备份…") { importVault() }
+                    }
+                    .disabled(vaultBusy)
                     .controlSize(.small)
+                }
+                if let vaultNotice {
+                    Text(vaultNotice).font(.caption).foregroundStyle(.secondary)
+                }
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "清空本机数据") {
+                    Button(role: .destructive) { confirmWipe = true } label: { Text("清空收藏库…") }
+                        .controlSize(.small)
+                }
             }
         }
         .alert("清空本机收藏库？", isPresented: $confirmWipe) {

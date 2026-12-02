@@ -814,64 +814,74 @@ struct SettingsSearchResultsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            Form {
-                Section("搜索结果（\(results.count)）") {
-                    ForEach(results) { item in
-                        HStack(alignment: .center, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    if settings.isUpdateBadgeUnread(item.badgeID ?? "") {
-                                        SettingsNewBadge(
-                                            label: item.badgeLabel ?? "新",
-                                            note: item.changeNote,
-                                            onAcknowledge: {
-                                                if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
-                                            }
-                                        )
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 14) {
+                    PolaSettingsPageHeader(
+                        title: "搜索结果",
+                        subtitle: "找到 \(results.count) 项与「\(query)」相关的设置"
+                    )
+                    PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                        ForEach(Array(results.enumerated()), id: \.element.id) { idx, item in
+                            if idx > 0 {
+                                PolaSettingsDivider()
+                            }
+                            HStack(alignment: .center, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        if settings.isUpdateBadgeUnread(item.badgeID ?? "") {
+                                            SettingsNewBadge(
+                                                label: item.badgeLabel ?? "新",
+                                                note: item.changeNote,
+                                                onAcknowledge: {
+                                                    if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
+                                                }
+                                            )
+                                        }
+                                        Text(item.title)
+                                            .font(.system(size: 13, weight: .medium))
+                                        Text(item.tab.title)
+                                            .font(.system(size: 10.5, weight: .medium))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                        if item.isAdvanced {
+                                            Text("高级")
+                                                .font(.system(size: 9.8, weight: .semibold))
+                                                .foregroundStyle(Paper.accent)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(Capsule().fill(Paper.accent.opacity(0.12)))
+                                        }
                                     }
-                                    Text(item.title)
-                                        .font(.system(size: 13, weight: .medium))
-                                    Text(item.tab.title)
-                                        .font(.system(size: 10.5, weight: .medium))
+                                    Text(item.changeNote != nil && settings.isUpdateBadgeUnread(item.badgeID ?? "") ? item.changeNote! : item.subtitle)
+                                        .font(.system(size: 11.5))
                                         .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1.5)
-                                        .background(Capsule().fill(Color.primary.opacity(0.06)))
-                                    if item.isAdvanced {
-                                        Text("高级")
-                                            .font(.system(size: 9.8, weight: .semibold))
-                                            .foregroundStyle(Paper.accent)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(Capsule().fill(Paper.accent.opacity(0.12)))
-                                    }
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
-                                Text(item.changeNote != nil && settings.isUpdateBadgeUnread(item.badgeID ?? "") ? item.changeNote! : item.subtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
+                                }
+                                Spacer(minLength: 8)
+                                if let key = item.toggleKey {
+                                    PolaMinimalSwitch(isOn: toggleBinding(for: key, badgeID: item.badgeID))
+                                        .disabled(key == .syncScreenshots && !sync.syncImages)
+                                        .opacity(key == .syncScreenshots && !sync.syncImages ? 0.45 : 1)
+                                }
+                                Button("前往") {
+                                    if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
+                                    onJumpToTab(item.tab, item.isAdvanced)
+                                }
                             }
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
-                            }
-                            Spacer(minLength: 8)
-                            if let key = item.toggleKey {
-                                Toggle("", isOn: toggleBinding(for: key, badgeID: item.badgeID))
-                                    .labelsHidden()
-                                    .toggleStyle(.switch)
-                                    .disabled(key == .syncScreenshots && !sync.syncImages)
-                            }
-                            Button("前往") {
-                                if let bid = item.badgeID { settings.markUpdateBadgeSeen(bid) }
-                                onJumpToTab(item.tab, item.isAdvanced)
-                            }
+                            .padding(.vertical, 2)
                         }
-                        .padding(.vertical, 2)
                     }
                 }
+                .padding(.horizontal, 32)
+                .padding(.top, 38)
+                .padding(.bottom, 28)
             }
-            .formStyle(.grouped)
         }
     }
 
@@ -961,8 +971,8 @@ struct GeneralTab: View {
     var generalContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             PolaSettingsPageHeader(
-                title: "设置",
-                subtitle: "外观主题、全局快捷键、声音动效与本机临时缓存"
+                title: "通用",
+                subtitle: "外观主题、全局快捷键、声音动效、缓存与软件更新"
             )
             SettingsUpdateBanner(tab: .general, settings: settings)
 
@@ -1049,7 +1059,6 @@ struct GeneralTab: View {
                 PolaSettingsDivider()
                 HStack(spacing: 10) {
                     Button("重新观看引导教程…", action: onRerunOnboarding)
-                    Button("查看本版更新亮点…", action: onShowWhatsNew)
                     Spacer()
                 }
             }
@@ -1312,18 +1321,20 @@ struct GeneralTab: View {
                     title: "自动静默下载更新",
                     subtitle: "发现新版本后在后台自动断点续传预下载并验签，完成后顶栏提示「重启更新」，不打断当前工作"
                 ) {
-                    Toggle("", isOn: $settings.autoDownloadUpdates)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .onChange(of: settings.autoDownloadUpdates) { _, enabled in
+                    PolaMinimalSwitch(isOn: Binding(
+                        get: { settings.autoDownloadUpdates },
+                        set: { enabled in
+                            settings.autoDownloadUpdates = enabled
                             updater.handleAutoDownloadPreferenceChanged(enabled: enabled)
                         }
+                    ))
                 }
                 PolaSettingsDivider()
-                HStack {
+                HStack(spacing: 10) {
                     Button(updater.hasUpdate ? "发现新版本，查看更新…" : "检查更新…") {
                         UpdateWindowController.shared.showUpdate(checkNow: !updater.hasUpdate)
                     }
+                    Button("查看本版更新亮点…", action: onShowWhatsNew)
                     Spacer()
                     Button(copiedVersion ? "已复制版本信息 ✓" : "复制版本信息") {
                         AppIdentity.pasteboard.clearContents()
@@ -1335,7 +1346,8 @@ struct GeneralTab: View {
             }
         }
         .padding(.horizontal, 32)
-        .padding(.vertical, 26)
+        .padding(.top, 38)
+        .padding(.bottom, 28)
     }
 }
 
@@ -1355,61 +1367,82 @@ struct EdgeTriggerTab: View {
     }
 
     var body: some View {
-        Form {
+        ScrollView(.vertical, showsIndicators: true) {
+            edgeContent
+        }
+        .background(SettingsCanvasPalette.canvas(scheme))
+        .id(settings.accentTheme)
+    }
+
+    var edgeContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PolaSettingsPageHeader(
+                title: "唤出与外观",
+                subtitle: "暗盒停靠边缘、相纸画框、实景触发条与屏幕四角快捷动作"
+            )
             SettingsUpdateBanner(tab: .edge, settings: settings)
-            Section {
+
+            // Island 1: Tray Appearance & Photo Paper Style
+            PolaSettingsSectionLabel(title: "暗盒外观与相纸")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("暗盒停靠边缘")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                     PlacementVisualPicker(settings: settings, onChanged: onChanged)
                 }
-                .padding(.vertical, 4)
 
                 if settings.placement == .top {
+                    PolaSettingsDivider()
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("暗盒功能栏位置")
-                                .font(.system(size: 12.5, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             Spacer()
                             Text("分组切换与截屏快门所在的侧边")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                         }
                         TrayGripSideVisualPicker(settings: settings)
                     }
-                    .padding(.vertical, 4)
 
+                    PolaSettingsDivider()
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("顶边提示样式")
-                                .font(.system(size: 12.5, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             Spacer()
                             Text("截图或复制入盒时的反馈形态")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                         }
                         TopGlowVisualPicker(settings: settings, onChanged: onChanged)
                     }
-                    .padding(.vertical, 4)
                 }
 
+                PolaSettingsDivider()
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("图片相纸画框")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                         Spacer()
                         Text("自由切换暗盒中图片卡的装裱相纸风格")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     }
                     PhotoPaperStyleVisualPicker(settings: settings)
                 }
-                .padding(.vertical, 4)
+            }
 
+            // Island 2: Interactive Mini Monitor & Edge Trigger Switches
+            PolaSettingsSectionLabel(title: "停靠位置与实景调试")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 VStack(alignment: .leading, spacing: 10) {
                     MiniMonitorView(settings: settings, edge: edge, onChanged: onChanged)
-                        .padding(.top, 4)
-                    // The monitor's action row: balanced, never beside a toggle.
+                        .padding(.top, 2)
                     HStack(spacing: 10) {
                         Button {
                             withAnimation(.easeInOut(duration: 0.14)) {
@@ -1450,14 +1483,19 @@ struct EdgeTriggerTab: View {
                     .controlSize(.regular)
                     .frame(maxWidth: .infinity)
                     Text("点迷你屏的顶边或左右边切换位置，拖动橙条可调触发宽窄。")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Toggle(isOn: $settings.edgeEnabled) {
+
+                PolaSettingsDivider()
+                HStack(alignment: .center, spacing: 12) {
                     HStack(spacing: 6) {
                         Text("启用触发区域")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                         if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardEdgeTrigger) {
                             SettingsNewBadge(
                                 label: "必看",
@@ -1466,38 +1504,54 @@ struct EdgeTriggerTab: View {
                             )
                         }
                     }
-                }
-                .onChange(of: settings.edgeEnabled) { _, _ in
-                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
-                    onChanged()
+                    Spacer(minLength: 8)
+                    PolaMinimalSwitch(isOn: Binding(
+                        get: { settings.edgeEnabled },
+                        set: {
+                            settings.edgeEnabled = $0
+                            settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
+                            onChanged()
+                        }
+                    ))
                 }
                 .contentShape(Rectangle())
                 .simultaneousGesture(TapGesture().onEnded {
                     settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
                 })
-                Toggle("底边触发（自动避让 Dock）", isOn: $settings.bottomEdgeEnabled)
-                    .onChange(of: settings.bottomEdgeEnabled) { _, _ in onChanged() }
+
+                PolaSettingsDivider()
                 let dockInfo = SystemDockInspector.inspectDock()
-                Text(dockInfo.orientation == .bottom
-                     ? "已检测到系统 Dock 位于底部：仅在底边左右两侧空白区触发，自动避开中间 Dock 与四角，绝不误触。"
-                     : "已检测到系统 Dock 位于\(dockInfo.orientation.label)：屏幕底边正中可安全停留唤出暗盒。")
-                    .font(.caption).foregroundStyle(.secondary)
+                PolaSettingsRow(
+                    title: "底边触发（自动避让 Dock）",
+                    subtitle: dockInfo.orientation == .bottom
+                        ? "已检测到系统 Dock 位于底部：仅在底边左右两侧空白区触发，自动避开中间 Dock 与四角，绝不误触。"
+                        : "已检测到系统 Dock 位于\(dockInfo.orientation.label)：屏幕底边正中可安全停留唤出暗盒。"
+                ) {
+                    PolaMinimalSwitch(isOn: Binding(
+                        get: { settings.bottomEdgeEnabled },
+                        set: { settings.bottomEdgeEnabled = $0; onChanged() }
+                    ))
+                }
+
                 if settings.advancedSettingsMode {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("实时联调预览（同时展示控制条与暗盒）", isOn: $settings.livePreview)
-                        Text(settings.livePreview
-                             ? "此页打开时，真实屏幕的顶部 / 侧边控制条持续亮起，并在本窗口所在屏幕展开真实暗盒 / 侧边抽屉；拖动下方滑杆即时生效。切换到其他页、关闭此开关或关闭设置即收起。"
-                             : "已关闭：仅在拖动滑杆时短暂点亮真实屏幕的控制条。")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                    PolaSettingsDivider()
+                    PolaSettingsRow(
+                        title: "实时联调预览（同时展示控制条与暗盒）",
+                        subtitle: settings.livePreview
+                            ? "此页打开时，真实屏幕的顶部 / 侧边控制条持续亮起，并在本窗口所在屏幕展开真实暗盒 / 侧边抽屉；拖动下方滑杆即时生效。"
+                            : "已关闭：仅在拖动滑杆时短暂点亮真实屏幕的控制条。"
+                    ) {
+                        PolaMinimalSwitch(isOn: $settings.livePreview)
                     }
                 }
             }
-            Section("屏幕四角触发（自动避让系统触发角）") {
+
+            // Island 3: Screen Corners
+            PolaSettingsSectionLabel(title: "屏幕四角触发（自动避让系统触发角）")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 SmartScreenCornersCard(settings: settings, onChanged: onChanged)
             }
+
             if settings.placement == .top {
                 traySection
                 if settings.advancedSettingsMode {
@@ -1506,9 +1560,11 @@ struct EdgeTriggerTab: View {
             } else if settings.advancedSettingsMode {
                 sideSection
             }
+
             if settings.advancedSettingsMode {
-                Section("手势") {
-                    VStack(alignment: .leading, spacing: 4) {
+                PolaSettingsSectionLabel(title: "手势说明")
+                PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                    VStack(alignment: .leading, spacing: 5) {
                         if settings.placement == .top {
                             Text("光标一触到顶部正中带并放缓（<180pt/s）光带即刻亮起，停稳 \(HoverDwell.label(settings.hoverDwellDelay)) 后向下展开；快速斜穿、按着鼠标键、或刚点击过菜单栏（离开菜单栏前）都不会触发。")
                             Text("拖着外部文件 / 图片移到顶部正中 0ms 探头接住。点击暗盒外 0ms 收起；向下离开 >28pt 0.22s 收起；点卡片复制 0.35s 收起（按住 ⇧ 或 📌 锁钉常驻）；Esc 立即收起。")
@@ -1520,80 +1576,93 @@ struct EdgeTriggerTab: View {
                             Text("反向 >20pt、横向移出 >24pt、猛甩 >900pt/s 或按下鼠标键会立即无声取消。拖着外部图片/文件靠近边缘会自动探出抽屉接住。")
                         }
                     }
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
-                ExpandAdvancedSectionCard(summary: "刘海发光形态、悬停毫秒数、微光线宽、多屏内边排除等精细参数", settings: settings)
+                PolaSettingsIsland(padding: 14, cornerRadius: 16) {
+                    ExpandAdvancedSectionCard(summary: "刘海发光形态、悬停毫秒数、微光线宽、多屏内边排除等精细参数", settings: settings)
+                }
             }
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .background(SettingsCanvasPalette.canvas(scheme))
+        .padding(.horizontal, 32)
+        .padding(.top, 38)
+        .padding(.bottom, 28)
     }
 
     private var topSection: some View {
         let resolvedShapes = NSScreen.screens.map { TopGlowGeometry.resolve(style: settings.topGlowStyle, screen: $0).shape }
         let controls = settings.topGlowStyle.visibleControls(resolvedShapes: resolvedShapes)
-        return Section {
+        return PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             DisclosureGroup(isExpanded: $showTopFineTune) {
-                liveSlider("水平位置", value: $settings.topCenter, range: TopTriggerConfig.centerRange,
-                           text: { let s = settings.topConfig.span; return "\(Int(s.left * 100))% – \(Int(s.right * 100))%" })
-                liveSlider("触发宽度", value: $settings.topWidth, range: TopTriggerConfig.widthRange,
-                           text: { "\(Int(settings.topWidth * 100))% 屏宽" })
-                DwellControl(settings: settings, edge: edge, onChanged: onChanged)
-                Toggle("顶边轻划也能展开（沿顶边横向轻划 ≥56pt）", isOn: $settings.topGlide)
-                    .onChange(of: settings.topGlide) { _, _ in onChanged() }
+                VStack(alignment: .leading, spacing: 12) {
+                    liveSlider("水平位置", value: $settings.topCenter, range: TopTriggerConfig.centerRange,
+                               text: { let s = settings.topConfig.span; return "\(Int(s.left * 100))% – \(Int(s.right * 100))%" })
+                    liveSlider("触发宽度", value: $settings.topWidth, range: TopTriggerConfig.widthRange,
+                               text: { "\(Int(settings.topWidth * 100))% 屏宽" })
+                    DwellControl(settings: settings, edge: edge, onChanged: onChanged)
+                    PolaSettingsRow(title: "顶边轻划也能展开", subtitle: "沿顶边横向轻划 ≥56pt") {
+                        PolaMinimalSwitch(isOn: Binding(get: { settings.topGlide }, set: { settings.topGlide = $0; onChanged() }))
+                    }
 
-                DisclosureGroup(isExpanded: $showOpticalDetail) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("顶部发光形态")
-                            Spacer()
-                            Picker("", selection: Binding(get: { settings.topGlowStyle },
-                                                          set: { settings.topGlowStyle = $0; onChanged() })) {
-                                ForEach(TopGlowStyle.allCases) { Text($0.title).tag($0) }
+                    DisclosureGroup(isExpanded: $showOpticalDetail) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text("顶部发光形态")
+                                        .font(.system(size: 12.5, weight: .medium))
+                                    Spacer()
+                                    Picker("", selection: Binding(get: { settings.topGlowStyle },
+                                                                  set: { settings.topGlowStyle = $0; onChanged() })) {
+                                        ForEach(TopGlowStyle.allCases) { Text($0.title).tag($0) }
+                                    }
+                                    .pickerStyle(.segmented)
+                                    .labelsHidden()
+                                    .frame(width: 280)
+                                }
+                                Text(glowSummary)
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .frame(width: 280)
+                            if controls.showsWingLength {
+                                liveSlider("刘海两翼长度", value: $settings.notchWingLength, range: TopGlowTuning.wingRange,
+                                           step: TopGlowTuning.wingStep, text: { "\(Int(settings.notchWingLength.rounded()))pt" }) {
+                                    QuickPills(options: TopGlowTuning.wingPresets.map { ("\($0.title) \(Int($0.value))pt", $0.value) },
+                                               isOn: { abs($0 - settings.notchWingLength) < 0.5 },
+                                               pick: { v in settings.notchWingLength = v; onChanged() })
+                                }
+                            }
+                            if controls.showsBarLength {
+                                let barTitle = settings.topGlowStyle == .bar ? "顶部光条长度" : "外接屏光条长度"
+                                liveSlider(barTitle, value: $settings.externalBarLength, range: TopGlowTuning.barRange,
+                                           step: TopGlowTuning.barStep, text: { "\(Int(settings.externalBarLength.rounded()))pt" })
+                            }
+                            liveSlider("光带粗细", value: $settings.glowLineWidth, range: TopGlowTuning.lineWidthRange,
+                                       step: TopGlowTuning.lineWidthStep, text: { String(format: "%.1fpt", settings.glowLineWidth) })
                         }
-                        Text(glowSummary)
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if controls.showsWingLength {
-                        liveSlider("刘海两翼长度", value: $settings.notchWingLength, range: TopGlowTuning.wingRange,
-                                   step: TopGlowTuning.wingStep, text: { "\(Int(settings.notchWingLength.rounded()))pt" }) {
-                            QuickPills(options: TopGlowTuning.wingPresets.map { ("\($0.title) \(Int($0.value))pt", $0.value) },
-                                       isOn: { abs($0 - settings.notchWingLength) < 0.5 },
-                                       pick: { v in settings.notchWingLength = v; onChanged() })
+                        .padding(.top, 8)
+                    } label: {
+                        HStack {
+                            Text("进阶光带与外形精调")
+                                .font(.system(size: 12, weight: .medium))
+                            Spacer()
+                            Text("刘海形态 / 光条长宽")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                    }
-                    if controls.showsBarLength {
-                        let barTitle = settings.topGlowStyle == .bar ? "顶部光条长度" : "外接屏光条长度"
-                        liveSlider(barTitle, value: $settings.externalBarLength, range: TopGlowTuning.barRange,
-                                   step: TopGlowTuning.barStep, text: { "\(Int(settings.externalBarLength.rounded()))pt" })
-                    }
-                    liveSlider("光带粗细", value: $settings.glowLineWidth, range: TopGlowTuning.lineWidthRange,
-                               step: TopGlowTuning.lineWidthStep, text: { String(format: "%.1fpt", settings.glowLineWidth) })
-                } label: {
-                    HStack {
-                        Text("进阶光带与外形精调")
-                            .font(.system(size: 12, weight: .medium))
-                        Spacer()
-                        Text("刘海形态 / 光条长宽")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                 }
+                .padding(.top, 10)
             } label: {
                 HStack {
                     Text("微调触发区域与手感")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                     Spacer()
                     Text(showTopFineTune ? "收起" : "默认已调好，想微调再点开")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }
             }
         }
@@ -1614,82 +1683,89 @@ struct EdgeTriggerTab: View {
     /// 暗盒尺寸: how wide the top tray opens and how big its prints are.
     /// The mini monitor above previews both live.
     private var traySection: some View {
-        Section {
-            FullWidthSliderRow(title: "暗盒宽度", value: "\(Int((settings.trayWidthRatio * 100).rounded()))% 屏宽") {
-                Slider(value: $settings.trayWidthRatio, in: TrayLayout.widthRatioRange)
-            } below: {
-                HStack(spacing: 8) {
-                    ForEach(TrayLayout.widthPresets, id: \.ratio) { preset in
-                        let on = abs(settings.trayWidthRatio - preset.ratio) < 0.005
-                        Button {
-                            withAnimation(.spring(response: 0.3)) { settings.trayWidthRatio = preset.ratio }
-                        } label: {
-                            Text("\(preset.title) \(Int(preset.ratio * 100))%")
-                                .font(.system(size: 11, weight: on ? .semibold : .regular))
-                                .frame(minWidth: 72)
+        VStack(alignment: .leading, spacing: 8) {
+            PolaSettingsSectionLabel(title: "暗盒尺寸")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                FullWidthSliderRow(title: "暗盒宽度", value: "\(Int((settings.trayWidthRatio * 100).rounded()))% 屏宽") {
+                    Slider(value: $settings.trayWidthRatio, in: TrayLayout.widthRatioRange)
+                } below: {
+                    HStack(spacing: 8) {
+                        ForEach(TrayLayout.widthPresets, id: \.ratio) { preset in
+                            let on = abs(settings.trayWidthRatio - preset.ratio) < 0.005
+                            Button {
+                                withAnimation(.spring(response: 0.3)) { settings.trayWidthRatio = preset.ratio }
+                            } label: {
+                                Text("\(preset.title) \(Int(preset.ratio * 100))%")
+                                    .font(.system(size: 11, weight: on ? .semibold : .regular))
+                                    .frame(minWidth: 72)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(on ? Paper.accent : nil)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(on ? Paper.accent : nil)
+                        Spacer()
                     }
+                }
+                PolaSettingsDivider()
+                PolaSettingsRow(title: "卡片尺寸") {
+                    Picker("", selection: $settings.cardSize) {
+                        ForEach(CardSizePreset.allCases) { preset in
+                            Text(preset.title).tag(preset)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 180)
+                }
+                PolaSettingsDivider()
+                HStack {
+                    let card = settings.cardSize.size
+                    Text("卡片 \(Int(card.width))×\(Int(card.height))pt · 暗盒高 \(Int(TrayLayout.height(card: settings.cardSize)))pt")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                     Spacer()
+                    Button("恢复默认") { settings.resetTrayDefaults() }
                 }
+                Text("迷你屏中朱红触发条下方的半透明轮廓就是展开后的暗盒；开启实时联调预览时，真实暗盒同步展开，拖动宽度或切换卡片尺寸即时缩放。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                Text("卡片尺寸")
-                Spacer()
-                Picker("", selection: $settings.cardSize) {
-                    ForEach(CardSizePreset.allCases) { preset in
-                        Text(preset.title).tag(preset)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 180)
-            }
-            HStack {
-                let card = settings.cardSize.size
-                Text("卡片 \(Int(card.width))×\(Int(card.height))pt · 暗盒高 \(Int(TrayLayout.height(card: settings.cardSize)))pt")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("恢复默认") { settings.resetTrayDefaults() }
-            }
-        } header: {
-            Text("暗盒尺寸")
-        } footer: {
-            Text("迷你屏中朱红触发条下方的半透明轮廓就是展开后的暗盒；开启实时联调预览时，真实暗盒同步展开，拖动宽度或切换卡片尺寸即时缩放。")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
     private var sideSection: some View {
-        Section(settings.sideTriggerBehavior == .hover ? "侧边悬停触发条" : "侧边拉链触发条") {
-            if SideTriggerBehavior.isApplicable(to: settings.placementChoice) {
-                HStack {
-                    Text("侧边触发方式")
-                    Spacer()
-                    Picker("", selection: Binding(get: { settings.sideTriggerBehavior },
-                                                  set: { settings.sideTriggerBehavior = $0; onChanged() })) {
-                        ForEach(SideTriggerBehavior.allCases) { Text($0.title).tag($0) }
+        VStack(alignment: .leading, spacing: 8) {
+            PolaSettingsSectionLabel(title: settings.sideTriggerBehavior == .hover ? "侧边悬停触发条" : "侧边拉链触发条")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                if SideTriggerBehavior.isApplicable(to: settings.placementChoice) {
+                    PolaSettingsRow(title: "侧边触发方式") {
+                        Picker("", selection: Binding(get: { settings.sideTriggerBehavior },
+                                                      set: { settings.sideTriggerBehavior = $0; onChanged() })) {
+                            ForEach(SideTriggerBehavior.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 280)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 280)
+                    if settings.sideTriggerBehavior == .hover {
+                        DwellControl(settings: settings, edge: edge, onChanged: onChanged)
+                    }
+                    PolaSettingsDivider()
                 }
-                if settings.sideTriggerBehavior == .hover {
-                    DwellControl(settings: settings, edge: edge, onChanged: onChanged)
+                PolaSettingsRow(title: "关闭多显示器之间的内侧边缘", subtitle: "防止鼠标跨屏移动时误触") {
+                    PolaMinimalSwitch(isOn: Binding(get: { settings.excludeInnerEdges }, set: { settings.excludeInnerEdges = $0; onChanged() }))
                 }
-            }
-            Toggle("关闭多显示器之间的内侧边缘（防跨屏误触）", isOn: $settings.excludeInnerEdges)
-                .onChange(of: settings.excludeInnerEdges) { _, _ in onChanged() }
-            liveSlider("垂直位置", value: $settings.verticalCenter, range: EdgeHandleConfig.verticalCenterRange,
-                       text: { let s = settings.edgeConfig.span; return "\(Int(s.top * 100))% – \(Int(s.bottom * 100))%" })
-            liveSlider("触发条长度", value: $settings.handleLength, range: EdgeHandleConfig.handleLengthRange,
-                       text: { "\(Int(settings.handleLength * 100))% 屏高" })
-            liveSlider("命中宽度", value: $settings.hitWidth, range: EdgeHandleConfig.hitWidthRange, step: 1,
-                       text: { "视觉 \(Int(settings.edgeConfig.visualWidth))pt / 有效 \(Int(settings.hitWidth))pt" })
-            if settings.sideTriggerBehavior == .zipper {
-                liveSlider("下拉距离（灵敏度）", value: $settings.pullDistance, range: EdgeHandleConfig.pullDistanceRange, step: 2,
-                           text: { "\(Int(settings.pullDistance))pt" })
+                PolaSettingsDivider()
+                liveSlider("垂直位置", value: $settings.verticalCenter, range: EdgeHandleConfig.verticalCenterRange,
+                           text: { let s = settings.edgeConfig.span; return "\(Int(s.top * 100))% – \(Int(s.bottom * 100))%" })
+                liveSlider("触发条长度", value: $settings.handleLength, range: EdgeHandleConfig.handleLengthRange,
+                           text: { "\(Int(settings.handleLength * 100))% 屏高" })
+                liveSlider("命中宽度", value: $settings.hitWidth, range: EdgeHandleConfig.hitWidthRange, step: 1,
+                           text: { "视觉 \(Int(settings.edgeConfig.visualWidth))pt / 有效 \(Int(settings.hitWidth))pt" })
+                if settings.sideTriggerBehavior == .zipper {
+                    liveSlider("下拉距离（灵敏度）", value: $settings.pullDistance, range: EdgeHandleConfig.pullDistanceRange, step: 2,
+                               text: { "\(Int(settings.pullDistance))pt" })
+                }
             }
         }
     }
@@ -1780,86 +1856,116 @@ struct SyncTab: View {
     }
 
     var body: some View {
-        Form {
-            SettingsUpdateBanner(tab: .sync, settings: settings)
-            statusSection
-            if !sync.isPaired {
-                setupCardsSection
-                joinSection
-            } else if sync.isOwner {
-                addDeviceSection
-            } else {
-                memberSection
-                if let g = sync.group, !g.relay.isEmpty {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 14) {
+                PolaSettingsPageHeader(
+                    title: "多设备",
+                    subtitle: "端到端加密跨端同步、局域网直连、临时快传与设备管理"
+                )
+                SettingsUpdateBanner(tab: .sync, settings: settings)
+                statusSection
+                if !sync.isPaired {
+                    setupCardsSection
+                    joinSection
+                } else if sync.isOwner {
                     addDeviceSection
-                }
-            }
-            if sync.isPaired { devicesSection }
-            tempSessionSection
-            Section("偏好") {
-                if settings.advancedSettingsMode {
-                    LabeledContent("本机名称") {
-                        TextField("", text: $sync.deviceName, prompt: Text("输入本机设备名"))
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13))
-                            .multilineTextAlignment(.leading)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5.5)
-                            .frame(width: 220)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color(nsColor: .textBackgroundColor))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                            )
+                } else {
+                    memberSection
+                    if let g = sync.group, !g.relay.isEmpty {
+                        addDeviceSection
                     }
                 }
-                Toggle("将本机复制同步到其他设备", isOn: $settings.outboundSyncEnabled)
-                if settings.advancedSettingsMode {
-                    Toggle("远端内容自动写入本机剪贴板", isOn: $settings.remoteAutoWriteClipboard)
-                }
-                Toggle("同步图片", isOn: $sync.syncImages)
-                Toggle(isOn: Binding(
-                    get: { settings.syncScreenshots },
-                    set: {
-                        settings.syncScreenshots = $0
-                        settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.syncScreenshotsDefault)
+                if sync.isPaired { devicesSection }
+                tempSessionSection
+
+                PolaSettingsSectionLabel(title: "同步偏好")
+                PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                    if settings.advancedSettingsMode {
+                        PolaSettingsRow(title: "本机名称") {
+                            TextField("", text: $sync.deviceName, prompt: Text("输入本机设备名"))
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 13))
+                                .multilineTextAlignment(.leading)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5.5)
+                                .frame(width: 220)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(Color(nsColor: .textBackgroundColor))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                                )
+                        }
+                        PolaSettingsDivider()
                     }
-                )) {
-                    HStack(spacing: 6) {
-                        Text("自动同步本机截图到其他设备")
-                        if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.syncScreenshotsDefault) {
-                            SettingsNewBadge(
-                                label: "新",
-                                note: "电脑端现已默认开启截图自动同步，可随时关闭",
-                                onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.syncScreenshotsDefault) }
-                            )
+                    PolaSettingsRow(title: "将本机复制同步到其他设备", subtitle: "关闭后仍可接收远端内容，但不再主动上传本机剪贴板") {
+                        PolaMinimalSwitch(isOn: $settings.outboundSyncEnabled)
+                    }
+                    if settings.advancedSettingsMode {
+                        PolaSettingsDivider()
+                        PolaSettingsRow(title: "远端内容自动写入本机剪贴板", subtitle: "收到其他设备复制后可直接 ⌘V 粘贴") {
+                            PolaMinimalSwitch(isOn: $settings.remoteAutoWriteClipboard)
                         }
                     }
-                }
-                .disabled(!sync.syncImages)
-                .contentShape(Rectangle())
-                .simultaneousGesture(TapGesture().onEnded {
-                    settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.syncScreenshotsDefault)
-                })
-            }
-            if settings.advancedSettingsMode {
-                advancedRelaySection
-                Section {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "lock.shield").foregroundStyle(.secondary)
-                        Text(Self.relayDisclaimer).font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    PolaSettingsDivider()
+                    PolaSettingsRow(title: "同步图片", subtitle: "在同步组内端到端加密传输图片与相纸卡片") {
+                        PolaMinimalSwitch(isOn: $sync.syncImages)
                     }
-                } header: { Text("隐私与中继说明") }
-            } else {
-                ExpandAdvancedSectionCard(summary: "自定义私有中继、本机设备名、远端自动覆盖剪贴板等", settings: settings)
+                    PolaSettingsDivider()
+                    HStack(alignment: .center, spacing: 12) {
+                        HStack(spacing: 6) {
+                            Text("自动同步本机截图到其他设备")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                            if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.syncScreenshotsDefault) {
+                                SettingsNewBadge(
+                                    label: "新",
+                                    note: "电脑端现已默认开启截图自动同步，可随时关闭",
+                                    onAcknowledge: { settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.syncScreenshotsDefault) }
+                                )
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        PolaMinimalSwitch(isOn: Binding(
+                            get: { settings.syncScreenshots },
+                            set: {
+                                settings.syncScreenshots = $0
+                                settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.syncScreenshotsDefault)
+                            }
+                        ))
+                        .disabled(!sync.syncImages)
+                        .opacity(!sync.syncImages ? 0.45 : 1)
+                    }
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded {
+                        settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.syncScreenshotsDefault)
+                    })
+                }
+
+                if settings.advancedSettingsMode {
+                    advancedRelaySection
+                    PolaSettingsSectionLabel(title: "隐私与中继说明")
+                    PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "lock.shield").foregroundStyle(.secondary)
+                            Text(Self.relayDisclaimer)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                } else {
+                    PolaSettingsIsland(padding: 14, cornerRadius: 16) {
+                        ExpandAdvancedSectionCard(summary: "自定义私有中继、本机设备名、远端自动覆盖剪贴板等", settings: settings)
+                    }
+                }
             }
+            .padding(.horizontal, 32)
+            .padding(.top, 38)
+            .padding(.bottom, 28)
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
         .background(SettingsCanvasPalette.canvas(scheme))
         .onAppear {
             guard !sync.isPaired else { return }
@@ -1899,7 +2005,7 @@ struct SyncTab: View {
     // MARK: Status
 
     private var statusSection: some View {
-        Section {
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     SyncDot(state: sync.state)
@@ -1908,9 +2014,9 @@ struct SyncTab: View {
                         Text(statusSubtitle).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Toggle("开启跨设备同步", isOn: $sync.isEnabled)
-                        .toggleStyle(.switch).labelsHidden()
+                    PolaMinimalSwitch(isOn: $sync.isEnabled)
                         .disabled(!sync.isPaired && !sync.isEnabled)
+                        .opacity(!sync.isPaired && !sync.isEnabled ? 0.45 : 1)
                 }
 
                 if let g = sync.group {
@@ -1993,10 +2099,12 @@ struct SyncTab: View {
     // MARK: Guided setup wizard (unpaired)
 
     private var setupCardsSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 12) {
-                // Step 1: Ask whether devices are on the same LAN or need cross-network sync
-                StepLabel(number: "1", title: "你的设备通常在什么网络环境下同步？")
+        VStack(alignment: .leading, spacing: 8) {
+            PolaSettingsSectionLabel(title: "开启跨设备同步（三步引导）")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                VStack(alignment: .leading, spacing: 12) {
+                    // Step 1: Ask whether devices are on the same LAN or need cross-network sync
+                    StepLabel(number: "1", title: "你的设备通常在什么网络环境下同步？")
 
                 HStack(alignment: .top, spacing: 10) {
                     Button {
@@ -2288,8 +2396,7 @@ struct SyncTab: View {
                 }
             }
             .padding(.vertical, 4)
-        } header: {
-            Text("开启跨设备同步（三步引导）")
+            }
         }
     }
 
@@ -2339,8 +2446,10 @@ struct SyncTab: View {
     // MARK: Join (member)
 
     private var joinSection: some View {
-        Section("加入附近局域网主机或粘贴链接") {
-            if let sas = sync.joinerSAS {
+        VStack(alignment: .leading, spacing: 8) {
+            PolaSettingsSectionLabel(title: "加入附近局域网主机或粘贴链接")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                if let sas = sync.joinerSAS {
                 VStack(spacing: 8) {
                     Text("请在组主机（主力设备）上输入下方 6 位校验码")
                         .font(.caption.weight(.medium))
@@ -2418,6 +2527,7 @@ struct SyncTab: View {
                         .font(.caption)
                         .foregroundStyle(pasteIsError ? Color.orange : Color.secondary)
                 }
+            }
             }
         }
     }
@@ -2514,8 +2624,10 @@ struct SyncTab: View {
     // MARK: Ephemeral Co-Work Session (🤝 临时互联)
 
     private var tempSessionSection: some View {
-        Section {
-            if tempSession.isActive {
+        VStack(alignment: .leading, spacing: 8) {
+            PolaSettingsSectionLabel(title: "临时互联（临时会话邀请）")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                if tempSession.isActive {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
                         Circle().fill(Color.green).frame(width: 8, height: 8)
@@ -2699,8 +2811,7 @@ struct SyncTab: View {
                 }
                 .padding(.vertical, 4)
             }
-        } header: {
-            Label("临时互联（临时会话邀请）", systemImage: "person.2.wave.2.fill")
+            }
         }
     }
 
@@ -2740,8 +2851,10 @@ struct SyncTab: View {
     // MARK: Owner: add device (2-step guided wizard)
 
     private var addDeviceSection: some View {
-        Section("绑定新设备") {
-            let w = sync.pairingWindow
+        VStack(alignment: .leading, spacing: 8) {
+            PolaSettingsSectionLabel(title: "绑定新设备")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                let w = sync.pairingWindow
             // Always surface the allow/deny confirmation card at the very top whenever SAS matched,
             // so buttons can never vanish even if the countdown ticks or the user scrolls.
             if let c = w.sasConfirm {
@@ -2869,6 +2982,7 @@ struct SyncTab: View {
                 }
                 .padding(.vertical, 2)
             }
+            }
         }
     }
 
@@ -2888,26 +3002,29 @@ struct SyncTab: View {
     // MARK: Member summary
 
     private var memberSection: some View {
-        Section("已加入同步组") {
-            if let g = sync.group {
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.shield.fill")
-                        .font(.system(size: 20))
-                        .foregroundStyle(Paper.accent)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("组主机：\(g.name(of: g.ownerDeviceID) ?? "主设备")").font(.callout.weight(.semibold))
-                        Text("端到端加密密钥轮次 epoch \(g.epoch) · 名册 v\(g.rosterRev)")
-                            .font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            PolaSettingsSectionLabel(title: "已加入同步组")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                if let g = sync.group {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.system(size: 20))
+                            .foregroundStyle(Paper.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("组主机：\(g.name(of: g.ownerDeviceID) ?? "主设备")").font(.callout.weight(.semibold))
+                            Text("端到端加密密钥轮次 epoch \(g.epoch) · 名册 v\(g.rosterRev)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(role: .destructive) { confirmLeave = true } label: { Text("退出同步组") }
+                            .controlSize(.regular)
                     }
-                    Spacer()
-                    Button(role: .destructive) { confirmLeave = true } label: { Text("退出同步组") }
-                        .controlSize(.regular)
+                    .padding(.vertical, 2)
+                    Text(g.relay.isEmpty
+                         ? "纯局域网组需在组主机（\(g.name(of: g.ownerDeviceID) ?? "主设备")）上点击「添加新设备」。"
+                         : "已开启成员邀请权：即使组主机离线，本机也可直接点击下方「添加新设备」邀请你的其他电脑或手机。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 2)
-                Text(g.relay.isEmpty
-                     ? "纯局域网组需在组主机（\(g.name(of: g.ownerDeviceID) ?? "主设备")）上点击「添加新设备」。"
-                     : "已开启成员邀请权：即使组主机离线，本机也可直接点击下方「添加新设备」邀请你的其他电脑或手机。")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -2915,81 +3032,9 @@ struct SyncTab: View {
     // MARK: Devices
 
     private var devicesSection: some View {
-        Section {
-            if let g = sync.group {
-                let selfHasLan = sync.otherDevices.contains(where: \.isLanDirect) || sync.lastRoute == .lanDirect || g.relay.isEmpty
-                ForEach(g.roster, id: \.deviceID) { r in
-                    let online = sync.onlineDevices.first { $0.deviceID == r.deviceID }
-                    let isSelf = r.deviceID == g.deviceID
-                    let isOnline = online != nil || isSelf
-                    let isIncompat = sync.incompatiblePinSyncPeers.contains(r.deviceID)
-                    let isReportedLeft = g.isOwner && sync.relayReportedLeft.contains(r.deviceID)
-                    let hasWarning = isIncompat || isReportedLeft
-                    let isLan = isSelf ? selfHasLan : (online?.isLanDirect == true)
-                    HStack(spacing: 8) {
-                        Group {
-                            if hasWarning {
-                                Circle()
-                                    .fill(Color.orange)
-                                    .frame(width: 7.5, height: 7.5)
-                                    .help(isReportedLeft ? "中继报告已退出" : "对方版本过旧，常驻条目未同步")
-                            } else if !isOnline {
-                                Circle()
-                                    .fill(Color.secondary.opacity(0.35))
-                                    .frame(width: 7, height: 7)
-                                    .help("离线")
-                            } else if isLan {
-                                Image(systemName: "bolt.fill")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(Color.green)
-                                    .help("局域网高速直连")
-                            } else {
-                                Circle()
-                                    .fill(Color.green)
-                                    .frame(width: 7, height: 7)
-                                    .help("端到端加密在线")
-                            }
-                        }
-                        .frame(width: 11)
-                        Image(systemName: platformSymbol(r.platform))
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 16)
-                        Text(r.name).font(.callout.weight(isSelf ? .semibold : .regular))
-                        if let alias = settings.deviceAliases[r.deviceID]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !alias.isEmpty, alias != r.name {
-                            Text("(\(alias))")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                        if r.role == "owner" {
-                            SyncBadge(icon: "crown.fill", text: "组主机 · Hub", tint: Paper.accent)
-                        }
-                        if isSelf {
-                            SyncBadge(icon: nil, text: "本机", tint: .secondary)
-                        }
-                        if sync.incompatiblePinSyncPeers.contains(r.deviceID) {
-                            SyncBadge(icon: nil, text: "对方版本过旧，常驻条目未同步", tint: .orange)
-                        }
-                        if isLan {
-                            SyncBadge(icon: "bolt.fill", text: "局域网", tint: .green)
-                        }
-                        Spacer()
-                        if g.isOwner && sync.relayReportedLeft.contains(r.deviceID) {
-                            SyncBadge(icon: nil, text: "中继报告已退出", tint: .orange)
-                            Button("移除") { Task { await sync.kick(deviceID: r.deviceID) } }
-                        } else if g.isOwner && r.role != "owner" {
-                            Button("断开") {
-                                confirmKick = CrossSync.RemoteDevice(deviceID: r.deviceID, name: r.name, platform: r.platform)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-        } header: {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text("组内设备（\(sync.group?.roster.count ?? 0)）")
+                PolaSettingsSectionLabel(title: "组内设备（\(sync.group?.roster.count ?? 0)）")
                 if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.lanLightningStatus) {
                     SettingsNewBadge(
                         label: "新",
@@ -3001,6 +3046,83 @@ struct SyncTab: View {
             .contentShape(Rectangle())
             .onTapGesture {
                 settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.lanLightningStatus)
+            }
+
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                if let g = sync.group {
+                    let selfHasLan = sync.otherDevices.contains(where: \.isLanDirect) || sync.lastRoute == .lanDirect || g.relay.isEmpty
+                    ForEach(Array(g.roster.enumerated()), id: \.element.deviceID) { idx, r in
+                        if idx > 0 {
+                            PolaSettingsDivider()
+                        }
+                        let online = sync.onlineDevices.first { $0.deviceID == r.deviceID }
+                        let isSelf = r.deviceID == g.deviceID
+                        let isOnline = online != nil || isSelf
+                        let isIncompat = sync.incompatiblePinSyncPeers.contains(r.deviceID)
+                        let isReportedLeft = g.isOwner && sync.relayReportedLeft.contains(r.deviceID)
+                        let hasWarning = isIncompat || isReportedLeft
+                        let isLan = isSelf ? selfHasLan : (online?.isLanDirect == true)
+                        HStack(spacing: 8) {
+                            Group {
+                                if hasWarning {
+                                    Circle()
+                                        .fill(Color.orange)
+                                        .frame(width: 7.5, height: 7.5)
+                                        .help(isReportedLeft ? "中继报告已退出" : "对方版本过旧，常驻条目未同步")
+                                } else if !isOnline {
+                                    Circle()
+                                        .fill(Color.secondary.opacity(0.35))
+                                        .frame(width: 7, height: 7)
+                                        .help("离线")
+                                } else if isLan {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(Color.green)
+                                        .help("局域网高速直连")
+                                } else {
+                                    Circle()
+                                        .fill(Color.green)
+                                        .frame(width: 7, height: 7)
+                                        .help("端到端加密在线")
+                                }
+                            }
+                            .frame(width: 11)
+                            Image(systemName: platformSymbol(r.platform))
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 16)
+                            Text(r.name).font(.callout.weight(isSelf ? .semibold : .regular))
+                            if let alias = settings.deviceAliases[r.deviceID]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !alias.isEmpty, alias != r.name {
+                                Text("(\(alias))")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if r.role == "owner" {
+                                SyncBadge(icon: "crown.fill", text: "组主机 · Hub", tint: Paper.accent)
+                            }
+                            if isSelf {
+                                SyncBadge(icon: nil, text: "本机", tint: .secondary)
+                            }
+                            if sync.incompatiblePinSyncPeers.contains(r.deviceID) {
+                                SyncBadge(icon: nil, text: "对方版本过旧，常驻条目未同步", tint: .orange)
+                            }
+                            if isLan {
+                                SyncBadge(icon: "bolt.fill", text: "局域网", tint: .green)
+                            }
+                            Spacer()
+                            if g.isOwner && sync.relayReportedLeft.contains(r.deviceID) {
+                                SyncBadge(icon: nil, text: "中继报告已退出", tint: .orange)
+                                Button("移除") { Task { await sync.kick(deviceID: r.deviceID) } }
+                            } else if g.isOwner && r.role != "owner" {
+                                Button("断开") {
+                                    confirmKick = CrossSync.RemoteDevice(deviceID: r.deviceID, name: r.name, platform: r.platform)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
             }
         }
     }
@@ -3018,7 +3140,7 @@ struct SyncTab: View {
     // MARK: Advanced relay (collapsed by default)
 
     private var advancedRelaySection: some View {
-        Section {
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             VStack(alignment: .leading, spacing: 0) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.18)) { advancedRelayOpen.toggle() }
@@ -3296,11 +3418,18 @@ struct PinboardTab: View {
     @ObservedObject var sync: CrossSync
 
     var body: some View {
-        Form {
-            PinboardSettingsSection(pinboard: .shared, settings: settings, sync: sync)
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 14) {
+                PolaSettingsPageHeader(
+                    title: "钉板",
+                    subtitle: "管理常驻分组、密钥收藏、跨端同步与加密备份"
+                )
+                PinboardSettingsSection(pinboard: .shared, settings: settings, sync: sync)
+            }
+            .padding(.horizontal, 32)
+            .padding(.top, 38)
+            .padding(.bottom, 28)
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
         .background(SettingsCanvasPalette.canvas(scheme))
         .id(settings.accentTheme)
     }
@@ -3576,7 +3705,8 @@ struct PrivacyTab: View {
             }
         }
         .padding(.horizontal, 32)
-        .padding(.vertical, 26)
+        .padding(.top, 38)
+        .padding(.bottom, 28)
     }
 
     private func pickExcludedApp() {
