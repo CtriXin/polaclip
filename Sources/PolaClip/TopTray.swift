@@ -703,7 +703,18 @@ struct TopTrayView: View {
                 StripEdgeArrowsOverlay(
                     edgeState: stripEdgeState,
                     prominent: mouseControls,
-                    onPage: { dir in page(dir, items: items, metrics: stripEdgeState.metrics, proxy: proxy) }
+                    onPage: { dir in page(dir, items: items, metrics: stripEdgeState.metrics, proxy: proxy) },
+                    onBackToStart: {
+                        unseenWhileScrolled = 0
+                        model.stripScroller.scroll(to: 0, duration: 0.28, fallbackMaxOffset: stripEdgeState.metrics.maxOffset)
+                        if let firstID = items.first?.id {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                                if (model.stripScroller.liveOffset ?? 0) > 4 {
+                                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(firstID, anchor: .leading) }
+                                }
+                            }
+                        }
+                    }
                 )
             }
             .overlay(alignment: .bottom) {
@@ -789,7 +800,8 @@ final class StripEdgeButtonsState: ObservableObject {
 }
 
 /// Compact top-bar pill docked cleanly in the open toolbar space (zero card overlap, zero drift):
-/// appears in place when deep-scrolled (`回到最新`) or when new captures arrive off-screen (`● N 条新内容`).
+/// ONLY appears when new captures actually arrive while the user is scrolled away (`● N 条新内容`),
+/// never duplicating the left-edge `⇤` back-to-start button.
 private struct BackToLatestTopBarPill: View {
     @ObservedObject var edgeState: StripEdgeButtonsState
     let unseenCount: Int
@@ -798,43 +810,29 @@ private struct BackToLatestTopBarPill: View {
     @State private var hovering = false
 
     private var visible: Bool {
-        edgeState.canPageBack && (edgeState.isDeepScrolled || unseenCount > 0)
+        edgeState.canPageBack && unseenCount > 0
     }
 
     var body: some View {
         Group {
             if visible {
                 HStack(spacing: 5) {
-                    if unseenCount > 0 {
-                        Circle()
-                            .fill(Paper.vermilion)
-                            .frame(width: 5.5, height: 5.5)
-                        Text(unseenCount == 1 ? "新内容 · 回首位" : "\(unseenCount) 条新内容")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Paper.vermilion)
-                    } else {
-                        Image(systemName: "arrow.left.to.line")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color.primary.opacity(hovering ? 0.88 : 0.65))
-                        Text("回到最新")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(Color.primary.opacity(hovering ? 0.90 : 0.72))
-                    }
+                    Circle()
+                        .fill(Paper.vermilion)
+                        .frame(width: 5.5, height: 5.5)
+                    Text(unseenCount == 1 ? "1 条新内容" : "\(unseenCount) 条新内容")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Paper.vermilion)
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(
                     Capsule().fill(
-                        unseenCount > 0
-                            ? Paper.vermilion.opacity(hovering ? (scheme == .dark ? 0.22 : 0.14) : (scheme == .dark ? 0.16 : 0.10))
-                            : Color.primary.opacity(hovering ? (scheme == .dark ? 0.14 : 0.09) : (scheme == .dark ? 0.09 : 0.055))
+                        Paper.vermilion.opacity(hovering ? (scheme == .dark ? 0.22 : 0.14) : (scheme == .dark ? 0.16 : 0.10))
                     )
                 )
                 .overlay(
-                    Capsule().strokeBorder(
-                        unseenCount > 0 ? Paper.vermilion.opacity(0.28) : Color.primary.opacity(0.08),
-                        lineWidth: 0.7
-                    )
+                    Capsule().strokeBorder(Paper.vermilion.opacity(0.28), lineWidth: 0.7)
                 )
                 .overlay {
                     FirstMouseClickCatcher(action: action)
@@ -851,13 +849,22 @@ private struct StripEdgeArrowsOverlay: View {
     @ObservedObject var edgeState: StripEdgeButtonsState
     let prominent: Bool
     let onPage: (Int) -> Void
+    var onBackToStart: () -> Void = {}
 
     var body: some View {
         ZStack {
             HStack {
                 if edgeState.canPageBack {
-                    TrayPageButton(systemName: "chevron.left", help: "向左翻页（鼠标滚轮也可左右滚动）", prominent: prominent) {
-                        onPage(-1)
+                    HStack(spacing: 6) {
+                        if edgeState.isDeepScrolled {
+                            TrayPageButton(systemName: "arrow.left.to.line", help: "一键回到最左侧（最新卡片）", prominent: prominent) {
+                                onBackToStart()
+                            }
+                            .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                        }
+                        TrayPageButton(systemName: "chevron.left", help: "向左翻页（鼠标滚轮也可左右滚动）", prominent: prominent) {
+                            onPage(-1)
+                        }
                     }
                     .padding(.leading, 8)
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
@@ -873,6 +880,7 @@ private struct StripEdgeArrowsOverlay: View {
             }
         }
         .animation(.easeOut(duration: 0.16), value: edgeState.canPageBack)
+        .animation(.easeOut(duration: 0.16), value: edgeState.isDeepScrolled)
         .animation(.easeOut(duration: 0.16), value: edgeState.canPageForward)
     }
 }
