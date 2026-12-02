@@ -99,18 +99,32 @@ final class ClipboardWatcher {
     private var timer: Timer?
     private var lastCount = AppIdentity.pasteboard.changeCount
     private var lastImageHash: String?
+    private var promisedRetryWorkItem: DispatchWorkItem?
 
-    nonisolated private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp", "bmp"]
+    nonisolated private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp", "bmp", "avif"]
     /// Raw raster image pasteboard types beyond `.png` and `.tiff` commonly written by
     /// Feishu/Lark, Chromium, Electron, WeChat, and Safari.
     nonisolated static let extraImagePasteboardTypes: [NSPasteboard.PasteboardType] = [
         NSPasteboard.PasteboardType("public.jpeg"),
         NSPasteboard.PasteboardType("org.webmproject.webp"),
         NSPasteboard.PasteboardType("public.webp"),
+        NSPasteboard.PasteboardType("public.avif"),
+        NSPasteboard.PasteboardType("public.jpeg-2000"),
         NSPasteboard.PasteboardType("com.compuserve.gif"),
         NSPasteboard.PasteboardType("public.heic"),
         NSPasteboard.PasteboardType("com.microsoft.bmp"),
     ]
+    /// Any UTI declaring that the pasteboard carries (or promises) an image payload.
+    nonisolated static let promisedImageTypeRawValues: Set<String> = Set([
+        NSPasteboard.PasteboardType.png.rawValue,
+        NSPasteboard.PasteboardType.tiff.rawValue,
+        "Apple PNG pasteboard type",
+        "NeXT TIFF v4.0 pasteboard type",
+    ] + extraImagePasteboardTypes.map(\.rawValue))
+
+    nonisolated static func declaresImageType(types: Set<String>) -> Bool {
+        !types.isDisjoint(with: promisedImageTypeRawValues)
+    }
     /// Copying >4 image files at once in Finder is a bulk file operation (moving/copying
     /// folders/batches), not a single clipboard snippet — never choke the main thread or
     /// flood the drawer & E2EE sync with 20+ multi-megabyte PNG re-encodes.
@@ -159,6 +173,8 @@ final class ClipboardWatcher {
     }
 
     func stop() {
+        promisedRetryWorkItem?.cancel()
+        promisedRetryWorkItem = nil
         timer?.invalidate()
         timer = nil
     }
@@ -167,6 +183,35 @@ final class ClipboardWatcher {
         let pb = AppIdentity.pasteboard
         guard pb.changeCount != lastCount else { return }
         lastCount = pb.changeCount
+        promisedRetryWorkItem?.cancel()
+        promisedRetryWorkItem = nil
+        processPasteboard(pb, expectedChangeCount: pb.changeCount, retryAttempt: 0)
+    }
+
+    private func schedulePromisedImageRetry(for changeCount: Int, nextAttempt: Int) {
+        guard nextAttempt <= 10 else { return }
+        promisedRetryWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let pb = AppIdentity.pasteboard
+                guard pb.changeCount == changeCount else { return }
+                self.processPasteboard(pb, expectedChangeCount: changeCount, retryAttempt: nextAttempt)
+            }
+        }
+        promisedRetryWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
+    private static func readPasteboardData(_ pb: NSPasteboard, forType type: NSPasteboard.PasteboardType) -> Data? {
+        if let d = pb.data(forType: type), !d.isEmpty { return d }
+        for item in pb.pasteboardItems ?? [] {
+            if let d = item.data(forType: type), !d.isEmpty { return d }
+        }
+        return nil
+    }
+
+    private func processPasteboard(_ pb: NSPasteboard, expectedChangeCount: Int, retryAttempt: Int) {
         guard pb.changeCount != Self.ownChangeCount, isEnabled() else { return }
         if Self.suppressSecretInspectorCapture {
             // User manually copied (⌘C) a substring from the temporary Secret Inspector:
@@ -202,10 +247,11 @@ final class ClipboardWatcher {
                 return
             }
         }
-        // Image data: a screenshot to the clipboard, or "Copy Image" (PNG, TIFF, JPEG, WebP, GIF, HEIC, or NSImage).
+        // Image data: a screenshot to the clipboard, or browser "Copy Image" (PNG, TIFF, JPEG, WebP, AVIF, GIF, HEIC, or NSImage).
         // Ignore degenerate tiny spacer images (< 8x8, e.g. 2x1 web/chat tracking pixels) so they
         // never pollute the drawer or hijack accompanying plain text on the same pasteboard.
-        if let rawPNG = pb.data(forType: .png) {
+        let pngTypeFallback = NSPasteboard.PasteboardType("Apple PNG pasteboard type")
+        if let rawPNG = Self.readPasteboardData(pb, forType: .png) ?? Self.readPasteboardData(pb, forType: pngTypeFallback) {
             let dims = Self.imageDimensions(data: rawPNG)
             if Self.isUsableClipboardImage(dims) {
                 let contentHash = Self.sha256ImageHash(rawPNG)
@@ -223,12 +269,29 @@ final class ClipboardWatcher {
             ingestRawImageBytesAsync(rawExtra, sender: me)
             return
         }
-        if let tiff = pb.data(forType: .tiff), tiff.count <= Self.maxAutoSyncImageFileBytes * 2 {
+        let tiffTypeFallback = NSPasteboard.PasteboardType("NeXT TIFF v4.0 pasteboard type")
+        if let tiff = Self.readPasteboardData(pb, forType: .tiff) ?? Self.readPasteboardData(pb, forType: tiffTypeFallback),
+           tiff.count <= Self.maxAutoSyncImageFileBytes * 3 {
             let dims = Self.imageDimensions(data: tiff)
             if Self.isUsableClipboardImage(dims) {
                 ingestRawImageBytesAsync(tiff, sender: me)
                 return
             }
+        }
+        // Browser async/promised image copy (e.g. Chrome/Arc/Safari right-click "Copy Image" on WebP/AVIF/large PNG):
+        // The pasteboard declares `public.png` / `public.tiff` as soon as `changeCount` bumps, while the browser
+        // finishes transcoding the pixels 80–400ms later. Retry this exact changeCount before falling through.
+        if Self.declaresImageType(types: types) && retryAttempt < 10 {
+            if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
+               let img = images.first,
+               Self.isUsableClipboardImage(img.size),
+               let tiff = img.tiffRepresentation,
+               tiff.count <= Self.maxAutoSyncImageFileBytes * 3 {
+                ingestRawImageBytesAsync(tiff, sender: me)
+                return
+            }
+            schedulePromisedImageRetry(for: expectedChangeCount, nextAttempt: retryAttempt + 1)
+            return
         }
         // Plain text (skipping pure object-replacement characters `\u{FFFC}` emitted by rich-text image copies).
         // Fall back to `.URL` (`public.url`) when browsers/apps copy a link without populating `.string`.
@@ -363,9 +426,8 @@ final class ClipboardWatcher {
 
     private static func firstUsableExtraImageData(from pb: NSPasteboard) -> Data? {
         for type in extraImagePasteboardTypes {
-            guard let data = pb.data(forType: type),
-                  !data.isEmpty,
-                  data.count <= maxAutoSyncImageFileBytes * 2 else { continue }
+            guard let data = readPasteboardData(pb, forType: type),
+                  data.count <= maxAutoSyncImageFileBytes * 3 else { continue }
             if isUsableClipboardImage(imageDimensions(data: data)) {
                 return data
             }
