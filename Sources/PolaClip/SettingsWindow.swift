@@ -198,12 +198,28 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let w = window {
             WindowPlacement.present(w, on: screen, isNew: isNew)
             nudgeClearOfOpenDrawer()
+            if isNew {
+                w.alphaValue = 0
+            }
         }
         AppDelegate.applyAppIcon()
         // Stay in `.accessory` policy so opening/closing Settings never makes macOS's menu bar or Dock jump.
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        // Prevent macOS from auto-focusing the left sidebar Search TextField on first open
+        // (which flashes a focus ring / system input-source pill on the left side of Settings).
+        window?.makeFirstResponder(nil)
+        if isNew, let w = window {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.10
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                w.animator().alphaValue = 1
+            }
+        }
         DispatchQueue.main.async { [weak self] in
+            if isNew {
+                self?.window?.makeFirstResponder(nil)
+            }
             self?.syncLivePreview()
             self?.nudgeClearOfOpenDrawer()
         }
@@ -325,6 +341,7 @@ struct SettingsView: View {
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 TextField("搜索…", text: $searchQuery)
                     .textFieldStyle(.plain)
+                    .focusEffectDisabled()
                     .font(.system(size: 12))
                 if !searchQuery.isEmpty {
                     Button { searchQuery = "" } label: {

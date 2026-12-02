@@ -700,7 +700,14 @@ struct TopTrayView: View {
                     onPage: { dir in page(dir, items: items, metrics: stripEdgeState.metrics, proxy: proxy) },
                     onBackToLatest: {
                         unseenWhileScrolled = 0
-                        model.stripScroller.scroll(to: 0, duration: 0.28)
+                        model.stripScroller.scroll(to: 0, duration: 0.28, fallbackMaxOffset: stripEdgeState.metrics.maxOffset)
+                        if let firstID = items.first?.id {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                                if (model.stripScroller.liveOffset ?? 0) > 4 {
+                                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(firstID, anchor: .leading) }
+                                }
+                            }
+                        }
                     }
                 )
             }
@@ -821,38 +828,37 @@ private struct StripEdgeArrowsOverlay: View {
             if showBackToLatest {
                 VStack {
                     HStack {
-                        Button(action: onBackToLatest) {
-                            HStack(spacing: 5) {
-                                if unseenCount > 0 {
-                                    Circle()
-                                        .fill(Paper.vermilion)
-                                        .frame(width: 6, height: 6)
-                                    Text(unseenCount == 1 ? "新内容 · 回首位" : "\(unseenCount) 条新内容 · 回首位")
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(Color.primary.opacity(0.92))
-                                } else {
-                                    Image(systemName: "arrow.left.to.line")
-                                        .font(.system(size: 9.5, weight: .bold))
-                                        .foregroundStyle(Color.primary.opacity(0.75))
-                                    Text("回到最新")
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(Color.primary.opacity(0.84))
-                                }
+                        HStack(spacing: 5) {
+                            if unseenCount > 0 {
+                                Circle()
+                                    .fill(Paper.vermilion)
+                                    .frame(width: 6, height: 6)
+                                Text(unseenCount == 1 ? "新内容 · 回首位" : "\(unseenCount) 条新内容 · 回首位")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(Color.primary.opacity(0.92))
+                            } else {
+                                Image(systemName: "arrow.left.to.line")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(Color.primary.opacity(0.75))
+                                Text("回到最新")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(Color.primary.opacity(0.84))
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5.5)
-                            .background(.regularMaterial, in: Capsule())
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(
-                                        unseenCount > 0 ? Paper.vermilion.opacity(0.35) : Color.primary.opacity(0.14),
-                                        lineWidth: 0.85
-                                    )
-                            )
-                            .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
-                            .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    unseenCount > 0 ? Paper.vermilion.opacity(0.35) : Color.primary.opacity(0.14),
+                                    lineWidth: 0.85
+                                )
+                        )
+                        .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+                        .overlay {
+                            FirstMouseClickCatcher(action: onBackToLatest)
+                        }
                         .help("平滑滚回最新卡片（不打断当前浏览位置）")
                         .padding(.leading, 12)
                         .padding(.top, 9)
@@ -872,12 +878,29 @@ private struct StripEdgeArrowsOverlay: View {
 extension TopTrayView {
     /// ‹ / ›: about 75% of the visible strip (3–4 prints), animated.
     fileprivate func page(_ direction: Int, items: [ClipItem], metrics: StripMetrics, proxy: ScrollViewProxy) {
-        if model.stripScroller.page(direction) {
+        let startOffset = model.stripScroller.liveOffset ?? metrics.offset
+        let target = StripScroller.pagedOffset(from: startOffset, direction: direction, metrics: metrics)
+        if model.stripScroller.page(direction, fallbackMaxOffset: metrics.maxOffset) {
+            // Verify the AppKit scroll animation actually took effect (guards against SwiftUI
+            // HostingScrollView absorbing setBoundsOrigin after trackpad momentum).
+            if !items.isEmpty {
+                let pitch = cardSize.width + 18
+                let idx = min(max(0, Int((target / pitch).rounded())), items.count - 1)
+                let fallbackID = items[idx].id
+                DispatchQueue.main.asyncAfter(deadline: .now() + StripScroller.pageDuration + 0.04) {
+                    if let actual = model.stripScroller.liveOffset,
+                       abs(actual - startOffset) < 2,
+                       abs(target - startOffset) > 12 {
+                        withAnimation(.easeInOut(duration: 0.24)) {
+                            proxy.scrollTo(fallbackID, anchor: .leading)
+                        }
+                    }
+                }
+            }
             return
         }
         // Fallback without the AppKit scroll view: jump by whole cards.
         guard !items.isEmpty else { return }
-        let target = StripScroller.pagedOffset(from: metrics.offset, direction: direction, metrics: metrics)
         let pitch = cardSize.width + 18
         let idx = min(max(0, Int((target / pitch).rounded())), items.count - 1)
         withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(items[idx].id, anchor: .leading) }
@@ -990,10 +1013,12 @@ final class StripScroller {
 
     /// Pages left (-1) or right (+1). False when there is no scroll view.
     @discardableResult
-    func page(_ direction: Int) -> Bool {
+    func page(_ direction: Int, fallbackMaxOffset: CGFloat = 0) -> Bool {
         guard let sv = scrollView else { return false }
         let visible = sv.contentView.bounds.width
-        scroll(to: current + CGFloat(direction.signum()) * visible * Self.pageFraction, duration: Self.pageDuration)
+        scroll(to: current + CGFloat(direction.signum()) * visible * Self.pageFraction,
+               duration: Self.pageDuration,
+               fallbackMaxOffset: fallbackMaxOffset)
         return true
     }
 
@@ -1010,14 +1035,16 @@ final class StripScroller {
         return sv.bounds.contains(sv.convert(p, from: nil))
     }
 
-    func scroll(to x: CGFloat, duration: TimeInterval) {
+    func scroll(to x: CGFloat, duration: TimeInterval, fallbackMaxOffset: CGFloat = 0) {
         guard let sv = scrollView else { return }
         let clip = sv.contentView
-        let goal = Self.clamp(x, max: maxOffset).rounded()
+        let effectiveMax = max(maxOffset, fallbackMaxOffset)
+        let goal = Self.clamp(x, max: effectiveMax).rounded()
         let origin = NSPoint(x: goal, y: clip.bounds.origin.y)
+        clip.layer?.removeAllAnimations()
         if duration <= 0 {
             target = nil
-            clip.setBoundsOrigin(origin)
+            clip.scroll(to: origin)
             sv.reflectScrolledClipView(clip)
             emitMetrics(overrideOffset: goal)
             return
@@ -1032,6 +1059,10 @@ final class StripScroller {
             clip.animator().setBoundsOrigin(origin)
         } completionHandler: {
             MainActor.assumeIsolated {
+                // Ensure the final origin actually settled (guards against interrupted momentum).
+                if abs(clip.bounds.origin.x - goal) > 4, self.target == goal {
+                    clip.scroll(to: origin)
+                }
                 sv.reflectScrolledClipView(clip)
                 self.emitMetrics()
             }
@@ -1067,6 +1098,74 @@ struct EnclosingScrollViewFinder: NSViewRepresentable {
     }
 }
 
+/// Native AppKit first-mouse click catcher for overlay buttons floating over `ScrollView`
+/// cards inside `.nonactivatingPanel`: guarantees 100% reliable clicks even when another
+/// app is active (`NSApp.isActive == false`) and never lets clicks bleed through to cards below.
+private struct FirstMouseClickCatcher: NSViewRepresentable {
+    var onHover: ((Bool) -> Void)? = nil
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> ClickView {
+        let v = ClickView()
+        v.onHover = onHover
+        v.action = action
+        return v
+    }
+
+    func updateNSView(_ nsView: ClickView, context: Context) {
+        nsView.onHover = onHover
+        nsView.action = action
+    }
+
+    final class ClickView: NSView {
+        var onHover: ((Bool) -> Void)?
+        var action: (() -> Void)?
+        private var trackingArea: NSTrackingArea?
+        private var isPressed = false
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let existing = trackingArea { removeTrackingArea(existing) }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            onHover?(true)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            onHover?(false)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            isPressed = true
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            // Swallow micro-drags over the paging button so underlying cards never start dragging.
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            defer { isPressed = false }
+            guard isPressed else { return }
+            let pt = convert(event.locationInWindow, from: nil)
+            // Generous 10pt forgiveness margin around the button circle.
+            if bounds.insetBy(dx: -10, dy: -10).contains(pt) {
+                action?()
+            }
+        }
+    }
+}
+
 /// The frosted ‹ / › paging button on the strip's inner edge.
 struct TrayPageButton: View {
     let systemName: String
@@ -1076,21 +1175,20 @@ struct TrayPageButton: View {
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Color.primary.opacity(hovering ? 0.92 : (prominent ? 0.82 : 0.62)))
-                .frame(width: prominent ? 32 : 30, height: prominent ? 32 : 30)
-                .background(.regularMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(Color.primary.opacity(prominent ? 0.22 : 0.14), lineWidth: 0.8))
-                .shadow(color: .black.opacity(hovering ? 0.24 : (prominent ? 0.18 : 0.14)), radius: hovering ? 6 : 3.5, y: 1.5)
-                .scaleEffect(hovering ? 1.06 : 1)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
-        .help(help)
+        let diameter: CGFloat = prominent ? 34 : 32
+        Image(systemName: systemName)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(Color.primary.opacity(hovering ? 0.94 : (prominent ? 0.84 : 0.66)))
+            .frame(width: diameter, height: diameter)
+            .background(.regularMaterial, in: Circle())
+            .overlay(Circle().strokeBorder(Color.primary.opacity(prominent ? 0.22 : 0.14), lineWidth: 0.8))
+            .shadow(color: .black.opacity(hovering ? 0.24 : (prominent ? 0.18 : 0.14)), radius: hovering ? 6 : 3.5, y: 1.5)
+            .scaleEffect(hovering ? 1.06 : 1)
+            .overlay {
+                FirstMouseClickCatcher(onHover: { hovering = $0 }, action: action)
+            }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            .help(help)
     }
 }
 
