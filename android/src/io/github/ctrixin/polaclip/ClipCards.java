@@ -64,18 +64,41 @@ final class ClipCards {
         boolean taggedSecret = false;
         if (tags != null) for (PinboardStore.Group g : tags) if (PinboardStore.GROUP_SECRET.equals(g.id)) taggedSecret = true;
         final boolean secretCard = SyncEngine.isEffectiveSecret(ctx, it) || (pin != null && pin.isSecretPin()) || taggedSecret;
-        final PolaroidCard card = new PolaroidCard(ctx, ui.dark, isPinned);
+        final String paperStyle = SyncPrefs.getPhotoPaperStyle(ctx);
+        final boolean darkPaper = Ui.isDarkPaper(paperStyle);
+        final PolaroidCard card = new PolaroidCard(ctx, ui.dark, isPinned, secretCard ? null : paperStyle);
         final int pColor = Ui.platformColor(it.platform);
+
+        if (it.isImage() && !secretCard) {
+            LinearLayout photoRoot = buildGalleryPhotoInner(ui, it, pin, compact, paperStyle, pColor, cb, card);
+            card.addView(photoRoot, 0, new FrameLayout.LayoutParams(-1, -2));
+            playDevelopIfNew(ui, it, card);
+            return compact ? card : wrapWithSwipe(ui, card, it, pin, isPinned, false, cb);
+        }
+
+        if (!it.isImage() && !it.isLink() && !secretCard) {
+            LinearLayout sleeveRoot = buildTextSleeveInner(ui, it, pin, compact, index, isPinned, paperStyle, pColor, cb, card);
+            card.addView(sleeveRoot, 0, new FrameLayout.LayoutParams(-1, -2));
+            playDevelopIfNew(ui, it, card);
+            return compact ? card : wrapWithSwipe(ui, card, it, pin, isPinned, false, cb);
+        }
 
         LinearLayout inner = new LinearLayout(ctx);
         inner.setOrientation(LinearLayout.VERTICAL);
 
-        // ---- 1. Top photo print well (padded 10dp inside the white Polaroid frame)
+        if (!secretCard && darkPaper) {
+            View sprocketsTop = ui.filmSprocketRow(14);
+            LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(-1, -2);
+            stp.setMargins(ui.dp(12), ui.dp(7), ui.dp(12), 0);
+            inner.addView(sprocketsTop, stp);
+        }
+
+        // ---- 1. Top photo print well (padded 10dp inside the frame)
         LinearLayout well = new LinearLayout(ctx);
         well.setOrientation(LinearLayout.HORIZONTAL);
         well.setGravity(Gravity.TOP);
         well.setPadding(ui.dp(13), ui.dp(13), ui.dp(13), ui.dp(13));
-        well.setBackground(secretCard ? ui.round(0xFF1E1E20, 11, 0, 0) : ui.round(ui.paper(), 11, 0, 0));
+        well.setBackground(secretCard ? ui.round(0xFF1E1E20, 11, 0, 0) : ui.round(Ui.paperSleeveTint(paperStyle), 11, 0, 0));
         well.setClickable(true);
         well.setFocusable(true);
 
@@ -96,7 +119,7 @@ final class ClipCards {
             pt.setPadding(0, 0, 0, ui.dp(5));
             bodyCol.addView(pt);
         }
-        bodyCol.addView(buildWellContent(ui, it, pin, compact, cb, card), new LinearLayout.LayoutParams(-1, -2));
+        bodyCol.addView(buildWellContent(ui, it, pin, compact, paperStyle, cb, card), new LinearLayout.LayoutParams(-1, -2));
         well.addView(bodyCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
         // Tap card = zoom into full detail sheet (1:1 unified with iOS PolaroidFeedView)
@@ -118,11 +141,14 @@ final class ClipCards {
         chin.setGravity(Gravity.CENTER_VERTICAL);
         chin.setPadding(ui.dp(14), ui.dp(11), ui.dp(11), ui.dp(11));
 
+        int chinTextColor = secretCard ? ui.text() : Ui.paperPrimaryInk(paperStyle);
+        int chinMutedColor = secretCard ? ui.muted() : Ui.paperMutedInk(paperStyle);
+
         ImageView devIc = ui.icon(Ui.platformIconRes(it.platform), 14, pColor);
         ((LinearLayout.LayoutParams) devIc.getLayoutParams()).rightMargin = ui.dp(6);
         chin.addView(devIc);
 
-        TextView who = ui.label(it.device.isEmpty() ? "本机" : it.device, 12.5f, ui.text(), true);
+        TextView who = ui.label(it.device.isEmpty() ? "本机" : it.device, 12.5f, chinTextColor, true);
         who.setSingleLine(true);
         who.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams whoLp = new LinearLayout.LayoutParams(-2, -2);
@@ -144,7 +170,7 @@ final class ClipCards {
         if (!compact) {
             // Tactile pin toggle button
             LinearLayout pinBtn = ui.iconBtn(R.drawable.ic_thumbtack, 28, 13.5f,
-                    isPinned ? Ui.CORAL : ui.muted(),
+                    isPinned ? Ui.CORAL : chinMutedColor,
                     isPinned ? Ui.withAlpha(Ui.CORAL, 30) : Color.TRANSPARENT,
                     0, isPinned ? "取消收藏" : "收藏");
             pinBtn.setOnClickListener(v -> cb.onTogglePin(it, pin));
@@ -153,7 +179,7 @@ final class ClipCards {
 
             // 一键复制: direct concealed copy for CONFIDENTIAL cards, quick copy otherwise
             LinearLayout copyBtn = ui.iconBtn(R.drawable.ic_copy, 28, 13.5f,
-                    secretCard ? Ui.CORAL : ui.muted(),
+                    secretCard ? Ui.CORAL : chinMutedColor,
                     secretCard ? Ui.withAlpha(Ui.CORAL, 30) : Color.TRANSPARENT,
                     0, secretCard ? "一键复制" : "复制");
             copyBtn.setOnClickListener(v -> {
@@ -168,6 +194,248 @@ final class ClipCards {
 
         playDevelopIfNew(ui, it, card);
         return compact ? card : wrapWithSwipe(ui, card, it, pin, isPinned, secretCard, cb);
+    }
+
+    /** 1. IMAGE: Gallery photo print with 4 selectable photo paper styles, top darkroom sprockets, and Leica-inspired watermark chin. */
+    private static LinearLayout buildGalleryPhotoInner(final Ui ui, final ClipItem it, final PinboardStore.Pin pin,
+                                                       final boolean compact, final String paperStyle, final int pColor,
+                                                       final Callbacks cb, final PolaroidCard card) {
+        Context ctx = ui.ctx;
+        boolean darkPaper = Ui.isDarkPaper(paperStyle);
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        if (darkPaper) {
+            View sprockets = ui.filmSprocketRow(14);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
+            sp.setMargins(ui.dp(12), ui.dp(7), ui.dp(12), ui.dp(5));
+            root.addView(sprockets, sp);
+        }
+
+        View photo = imageBody(ui, it, compact, paperStyle);
+        photo.setClickable(true);
+        photo.setFocusable(true);
+        photo.setOnClickListener(v -> cb.onOpen(it, pin, card));
+        photo.setOnTouchListener((v, ev) -> {
+            int a = ev.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) card.setPressedAccent(true);
+            else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) card.setPressedAccent(false);
+            return false;
+        });
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, ui.dp(compact ? 96 : 158));
+        plp.setMargins(ui.dp(10), darkPaper ? 0 : ui.dp(10), ui.dp(10), 0);
+        root.addView(photo, plp);
+
+        // Gallery watermark chin: device + origin/time | red P emblem + vertical divider + spec + copy
+        LinearLayout chin = new LinearLayout(ctx);
+        chin.setOrientation(LinearLayout.HORIZONTAL);
+        chin.setGravity(Gravity.CENTER_VERTICAL);
+        chin.setPadding(ui.dp(13), ui.dp(11), ui.dp(12), ui.dp(12));
+
+        LinearLayout leftCol = new LinearLayout(ctx);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+        TextView title = ui.label(it.device.isEmpty() ? "PolaClip" : it.device, 12.5f, Ui.paperPrimaryInk(paperStyle), true);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        leftCol.addView(title);
+
+        LinearLayout metaRow = new LinearLayout(ctx);
+        metaRow.setOrientation(LinearLayout.HORIZONTAL);
+        metaRow.setGravity(Gravity.CENTER_VERTICAL);
+        metaRow.setPadding(0, ui.dp(2), 0, 0);
+        View dot = ui.dotView(pColor, 5.5f);
+        ((LinearLayout.LayoutParams) dot.getLayoutParams()).rightMargin = ui.dp(5);
+        metaRow.addView(dot);
+        String plat = Ui.platformName(it.platform);
+        String origin = plat.isEmpty() ? "本机" : plat;
+        String relTime = ClipFormat.relativeTime(System.currentTimeMillis(), it.timeMs);
+        TextView sub = ui.label(relTime.isEmpty() ? origin : origin + " · " + relTime, 10f, Ui.paperMutedInk(paperStyle), false);
+        sub.setTypeface(Typeface.MONOSPACE);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        metaRow.addView(sub);
+        leftCol.addView(metaRow);
+        chin.addView(leftCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        // Miniature vermilion P emblem
+        FrameLayout badge = new FrameLayout(ctx);
+        badge.setBackground(ui.oval(Ui.CORAL, 0, 0));
+        TextView pGlyph = ui.label("P", 10f, Color.WHITE, true);
+        pGlyph.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC));
+        pGlyph.setGravity(Gravity.CENTER);
+        badge.addView(pGlyph, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ui.dp(17), ui.dp(17));
+        blp.leftMargin = ui.dp(6);
+        blp.rightMargin = ui.dp(6);
+        chin.addView(badge, blp);
+
+        // Vertical hairline divider
+        View vDiv = new View(ctx);
+        vDiv.setBackgroundColor(Ui.paperDivider(paperStyle));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Math.max(1, ui.dp(0.8f)), ui.dp(18));
+        dlp.rightMargin = ui.dp(6);
+        chin.addView(vDiv, dlp);
+
+        LinearLayout specCol = new LinearLayout(ctx);
+        specCol.setOrientation(LinearLayout.VERTICAL);
+        TextView sizeTv = ui.label(ClipFormat.sizeLabel(it), 10f, Ui.paperSpecInk(paperStyle), true);
+        sizeTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        sizeTv.setSingleLine(true);
+        specCol.addView(sizeTv);
+        TextView fmtTv = ui.label("IMG", 9f, Ui.paperMutedInk(paperStyle), false);
+        fmtTv.setTypeface(Typeface.MONOSPACE);
+        fmtTv.setSingleLine(true);
+        specCol.addView(fmtTv);
+        chin.addView(specCol, new LinearLayout.LayoutParams(-2, -2));
+
+        if (!compact) {
+            LinearLayout copyBtn = ui.iconBtn(R.drawable.ic_copy, 28, 13.5f,
+                    Ui.paperMutedInk(paperStyle), Color.TRANSPARENT, 0, "复制图片");
+            copyBtn.setOnClickListener(v -> cb.onQuickCopy(it, card));
+            ((LinearLayout.LayoutParams) copyBtn.getLayoutParams()).leftMargin = ui.dp(4);
+            chin.addView(copyBtn);
+        }
+
+        root.addView(chin);
+        return root;
+    }
+
+    /** 2. TEXT: Clean photo-sleeve archive tag + bottom minimalist micro-barcode, linked to PhotoPaperStyle. */
+    private static LinearLayout buildTextSleeveInner(final Ui ui, final ClipItem it, final PinboardStore.Pin pin,
+                                                     final boolean compact, final int index, final boolean isPinned,
+                                                     final String paperStyle, final int pColor,
+                                                     final Callbacks cb, final PolaroidCard card) {
+        Context ctx = ui.ctx;
+        boolean darkPaper = Ui.isDarkPaper(paperStyle);
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        if (darkPaper) {
+            View sprockets = ui.filmSprocketRow(14);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
+            sp.setMargins(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(2));
+            root.addView(sprockets, sp);
+        }
+
+        // Top archive sleeve tag header
+        LinearLayout head = new LinearLayout(ctx);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(ui.dp(14), ui.dp(darkPaper ? 7 : 11), ui.dp(14), ui.dp(8));
+
+        View dot = ui.dotView(pColor, 6.5f);
+        ((LinearLayout.LayoutParams) dot.getLayoutParams()).rightMargin = ui.dp(6);
+        head.addView(dot);
+
+        String whoStr = it.device.isEmpty() ? "本机" : it.device;
+        TextView who = ui.label(whoStr, 11.5f, darkPaper ? Ui.paperSpecInk(paperStyle) : Ui.CORAL, true);
+        who.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        who.setSingleLine(true);
+        who.setEllipsize(TextUtils.TruncateAt.END);
+        head.addView(who, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        String serial = String.format(java.util.Locale.US, "NO.%02d", Math.min(99, Math.max(1, index + 1)));
+        TextView serialTv = ui.label(serial, 10.5f, Ui.paperMutedInk(paperStyle), true);
+        serialTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        serialTv.setSingleLine(true);
+        head.addView(serialTv);
+        root.addView(head);
+
+        // Delicate dashed archival tear hairline
+        View tearLine = ui.dashedHairline(Ui.paperDivider(paperStyle));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, Math.max(2, ui.dp(1.5f)));
+        tlp.setMargins(ui.dp(12), 0, ui.dp(12), 0);
+        root.addView(tearLine, tlp);
+
+        // Body text area
+        LinearLayout body = new LinearLayout(ctx);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(12));
+        body.setClickable(true);
+        body.setFocusable(true);
+        body.setOnClickListener(v -> cb.onOpen(it, pin, card));
+        body.setOnTouchListener((v, ev) -> {
+            int a = ev.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) card.setPressedAccent(true);
+            else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) card.setPressedAccent(false);
+            return false;
+        });
+
+        if (pin != null && !pin.title.isEmpty()) {
+            TextView pt = ui.label(pin.title, 12.5f, darkPaper ? Ui.paperSpecInk(paperStyle) : Ui.CORAL, true);
+            pt.setSingleLine(true);
+            pt.setEllipsize(TextUtils.TruncateAt.END);
+            pt.setPadding(0, 0, 0, ui.dp(5));
+            body.addView(pt);
+        }
+
+        TextView t = ui.label(it.text, compact ? 13f : 14f, Ui.paperPrimaryInk(paperStyle), false);
+        t.setTypeface(Typeface.MONOSPACE);
+        t.setLineSpacing(ui.dp(4), 1f);
+        t.setMaxLines(compact ? 3 : 5);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        body.addView(t);
+
+        String otp = OtpExtractor.extract(it.text);
+        if (otp != null) {
+            TextView preciseOtp = ui.label("复制验证码", 11.5f, Ui.COBALT, true);
+            preciseOtp.setPadding(ui.dp(9), ui.dp(5), ui.dp(9), ui.dp(5));
+            preciseOtp.setBackground(ui.round(Ui.withAlpha(Ui.COBALT, 26), 12, 0, 0));
+            preciseOtp.setOnClickListener(v -> ClipActions.copyPairingSecret(ctx, otp));
+            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(-2, -2);
+            olp.topMargin = ui.dp(8);
+            body.addView(preciseOtp, olp);
+        }
+        root.addView(body);
+
+        // Bottom archival footer strip + minimalist micro-barcode + pin & copy
+        LinearLayout foot = new LinearLayout(ctx);
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        foot.setPadding(ui.dp(14), ui.dp(7), ui.dp(11), ui.dp(10));
+        foot.setBackgroundColor(Ui.paperSleeveTint(paperStyle));
+
+        boolean hasMd = MarkdownStripper.containsMarkdown(it.text);
+        String countText = (hasMd ? "MD · " : "") + ClipFormat.sizeLabel(it);
+        TextView countTv = ui.label(countText, 10f, Ui.paperMutedInk(paperStyle), false);
+        countTv.setTypeface(Typeface.MONOSPACE);
+        countTv.setSingleLine(true);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+        clp.rightMargin = ui.dp(7);
+        foot.addView(countTv, clp);
+
+        String relTime = ClipFormat.relativeTime(System.currentTimeMillis(), it.timeMs);
+        if (!relTime.isEmpty()) {
+            TextView timeTv = ui.label(relTime, 10f, Ui.withAlpha(Ui.paperMutedInk(paperStyle), 205), false);
+            timeTv.setTypeface(Typeface.MONOSPACE);
+            timeTv.setSingleLine(true);
+            foot.addView(timeTv);
+        }
+
+        foot.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        View barcode = ui.microBarcodeView(it.key(), Ui.paperBarcodeInk(paperStyle), compact ? 14 : 18, 10f);
+        LinearLayout.LayoutParams bcl = (LinearLayout.LayoutParams) barcode.getLayoutParams();
+        bcl.rightMargin = ui.dp(compact ? 4 : 8);
+        foot.addView(barcode);
+
+        if (!compact) {
+            LinearLayout pinBtn = ui.iconBtn(R.drawable.ic_thumbtack, 28, 13.5f,
+                    isPinned ? Ui.CORAL : Ui.paperMutedInk(paperStyle),
+                    isPinned ? Ui.withAlpha(Ui.CORAL, 30) : Color.TRANSPARENT,
+                    0, isPinned ? "取消收藏" : "收藏");
+            pinBtn.setOnClickListener(v -> cb.onTogglePin(it, pin));
+            ((LinearLayout.LayoutParams) pinBtn.getLayoutParams()).rightMargin = ui.dp(2);
+            foot.addView(pinBtn);
+
+            LinearLayout copyBtn = ui.iconBtn(R.drawable.ic_copy, 28, 13.5f,
+                    Ui.paperMutedInk(paperStyle), Color.TRANSPARENT, 0, "复制");
+            copyBtn.setOnClickListener(v -> cb.onQuickCopy(it, card));
+            foot.addView(copyBtn);
+        }
+
+        root.addView(foot);
+        return root;
     }
 
     /**
@@ -650,9 +918,9 @@ final class ClipCards {
     }
 
     private static View buildWellContent(final Ui ui, final ClipItem it, final PinboardStore.Pin pin,
-                                         boolean compact, final Callbacks cb, final PolaroidCard card) {
+                                         boolean compact, String paperStyle, final Callbacks cb, final PolaroidCard card) {
         android.content.Context ctx = ui.ctx;
-        if (it.isImage()) return imageBody(ui, it, compact);
+        if (it.isImage()) return imageBody(ui, it, compact, paperStyle);
 
         boolean secret = SyncEngine.isEffectiveSecret(ctx, it) || (pin != null && pin.isSecretPin());
         if (secret) {
@@ -746,7 +1014,7 @@ final class ClipCards {
             hostPill.addView(domain);
             box.addView(hostPill, new LinearLayout.LayoutParams(-2, -2));
 
-            TextView full = ui.label(it.text.trim(), 13f, ui.text(), false);
+            TextView full = ui.label(it.text.trim(), 13f, Ui.paperPrimaryInk(paperStyle), false);
             full.setTypeface(Typeface.MONOSPACE);
             full.setMaxLines(compact ? 2 : 3);
             full.setEllipsize(TextUtils.TruncateAt.END);
@@ -757,7 +1025,7 @@ final class ClipCards {
         }
 
         // Crisp monospace archival print text (matching iOS PolaroidFeedView!)
-        TextView t = ui.label(it.text, compact ? 13f : 14f, ui.text(), false);
+        TextView t = ui.label(it.text, compact ? 13f : 14f, Ui.paperPrimaryInk(paperStyle), false);
         t.setTypeface(Typeface.MONOSPACE);
         t.setLineSpacing(ui.dp(4), 1f);
         t.setMaxLines(compact ? 3 : 5);
@@ -773,10 +1041,14 @@ final class ClipCards {
         return body;
     }
 
-    private static View imageBody(Ui ui, ClipItem it, boolean compact) {
+    private static View imageBody(Ui ui, ClipItem it, boolean compact, String paperStyle) {
         android.content.Context ctx = ui.ctx;
+        boolean darkPaper = Ui.isDarkPaper(paperStyle);
+        float apertureRadius = SyncPrefs.PHOTO_PAPER_LEICA_WHITE.equals(SyncPrefs.normalizePhotoPaperStyle(paperStyle)) ? 3f : 5f;
         FrameLayout photo = new FrameLayout(ctx);
-        photo.setBackground(ui.round(ui.dark ? 0xFF282724 : 0xFFEAE4D8, 9, 0, 0));
+        int bgColor = darkPaper ? 0xFF1A1B1E : 0xFFEAE4D8;
+        int rimColor = darkPaper ? 0x20FFFFFF : 0x16000000;
+        photo.setBackground(ui.round(bgColor, apertureRadius, rimColor, 0.7f));
         photo.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
         photo.setClipToOutline(true);
         photo.setLayoutParams(new LinearLayout.LayoutParams(-1, ui.dp(compact ? 92 : 148)));

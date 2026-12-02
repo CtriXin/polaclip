@@ -220,6 +220,56 @@ public class V3RelayInteropTest {
         Thread.sleep(500);
         check(rm.texts.size() == 1, "same content twice is ingested once (§4.4 receiver dedup)");
 
+        // 2b) SSE catch-up clock-skew boundary & lifecycle reset parity
+        check(V3Sync.parseStreamId("bootA:42") != null && V3Sync.parseStreamId("bootA:0") != null,
+                "parseStreamId accepts non-negative seq");
+        check(V3Sync.parseStreamId("bootA:-1") == null && V3Sync.parseStreamId(":5") == null
+                && V3Sync.parseStreamId("nocolon") == null && V3Sync.parseStreamId(null) == null,
+                "parseStreamId rejects malformed / negative ids");
+        V3Crypto.Envelope pastCatchUp = owner.makeEnvelope("text", null, "catch-up 7m ago".getBytes(StandardCharsets.UTF_8), null, 0);
+        pastCatchUp.ts = owner.clock.now() - 420;
+        pastCatchUp.seal(owner.group().groupKeys().content, V3Crypto.random(12),
+                V3Crypto.buildInner("text", null, "catch-up 7m ago".getBytes(StandardCharsets.UTF_8), 0));
+        check(member.receive(pastCatchUp.toBytes(), V3Sync.ROUTE_RELAY, true) && member.clockSkewNotice == null,
+                "past catch-up clip (>5 min, <=24h) delivered without clockSkewNotice");
+        V3Crypto.Envelope tooOld = owner.makeEnvelope("text", null, "catch-up 25h ago".getBytes(StandardCharsets.UTF_8), null, 0);
+        tooOld.ts = owner.clock.now() - 90_000;
+        tooOld.seal(owner.group().groupKeys().content, V3Crypto.random(12),
+                V3Crypto.buildInner("text", null, "catch-up 25h ago".getBytes(StandardCharsets.UTF_8), 0));
+        check(!member.receive(tooOld.toBytes(), V3Sync.ROUTE_RELAY, true) && member.clockSkewNotice == null,
+                "past catch-up clip (>24h) silently skipped without clockSkewNotice");
+        V3Crypto.Envelope fut1 = owner.makeEnvelope("text", null, "future 1".getBytes(StandardCharsets.UTF_8), null, 0);
+        fut1.ts = owner.clock.now() + 420;
+        fut1.seal(owner.group().groupKeys().content, V3Crypto.random(12),
+                V3Crypto.buildInner("text", null, "future 1".getBytes(StandardCharsets.UTF_8), 0));
+        V3Crypto.Envelope fut2 = owner.makeEnvelope("text", null, "future 2".getBytes(StandardCharsets.UTF_8), null, 0);
+        fut2.ts = owner.clock.now() + 421;
+        fut2.seal(owner.group().groupKeys().content, V3Crypto.random(12),
+                V3Crypto.buildInner("text", null, "future 2".getBytes(StandardCharsets.UTF_8), 0));
+        check(!member.receive(fut1.toBytes(), V3Sync.ROUTE_RELAY, true)
+                && !member.receive(fut2.toBytes(), V3Sync.ROUTE_RELAY, true)
+                && member.clockSkewNotice != null,
+                "future >5 min clips strictly rejected and surface clockSkewNotice");
+        V3Crypto.Envelope fresh = owner.makeEnvelope("text", null, "fresh recovery".getBytes(StandardCharsets.UTF_8), null, 0);
+        check(member.receive(fresh.toBytes(), V3Sync.ROUTE_RELAY, false) && member.clockSkewNotice == null,
+                "fresh live clip clears sender clockSkewNotice");
+        V3Crypto.Envelope staleOtp1 = owner.makeEnvelope("otp", null, "112233".getBytes(StandardCharsets.UTF_8), null, 60);
+        staleOtp1.ts = owner.clock.now() - 420;
+        staleOtp1.seal(owner.group().groupKeys().content, V3Crypto.random(12),
+                V3Crypto.buildInner("otp", null, "112233".getBytes(StandardCharsets.UTF_8), 0));
+        V3Crypto.Envelope staleOtp2 = owner.makeEnvelope("otp", null, "445566".getBytes(StandardCharsets.UTF_8), null, 60);
+        staleOtp2.ts = owner.clock.now() - 421;
+        staleOtp2.seal(owner.group().groupKeys().content, V3Crypto.random(12),
+                V3Crypto.buildInner("otp", null, "445566".getBytes(StandardCharsets.UTF_8), 0));
+        check(!member.receive(staleOtp1.toBytes(), V3Sync.ROUTE_RELAY, true)
+                && !member.receive(staleOtp2.toBytes(), V3Sync.ROUTE_RELAY, true)
+                && member.clockSkewNotice != null,
+                "ephemeral OTP >5 min old strictly rejected even during catch-up");
+        member.stop();
+        check(member.clockSkewNotice == null, "stop() resets clockSkewNotice");
+        member.start();
+        until("member reconnected after stop/start", 10000, () -> member.connected);
+
         // 3) encrypted lan_hint + 250 ms hello + LAN direct (owner plays a desktop inbox)
         String ip = lanIPv4();
         HttpServer srv = null;

@@ -112,13 +112,45 @@ public final class SettingsActivity extends Activity {
 
     private Switch outboundSwitch;
     private Switch screenshotSwitch;
+    private Switch maskSecretsSwitch;
     private Switch nonClobberSwitch;
     private Switch stripMdSwitch;
     private Switch otpSwitch;
     private Switch secretsSwitch;
     private Switch pinSecretsSwitch;
+    private LinearLayout[] paperOptionCards;
+    private TextView[] paperOptionChecks;
+    private boolean secretPreviewRevealed = false;
+    private LinearLayout secretPreviewCard;
+    private TextView secretPreviewCode;
+    private TextView secretPreviewPill;
+    private TextView secretPreviewDesc;
+    private PreviewStrip outboundPreview;
+    private PreviewStrip screenshotPreview;
+    private PreviewStrip nonClobberPreview;
+    private PreviewStrip stripMdPreview;
+    private PreviewStrip secretsPreview;
+    private PreviewStrip otpPreview;
     private boolean sasConfirmShown = false;
     private boolean quarantineShown = false;
+
+    private static final String[] PHOTO_PAPER_STYLES = {
+            SyncPrefs.PHOTO_PAPER_LEICA_WHITE,
+            SyncPrefs.PHOTO_PAPER_DARKROOM_FILM,
+            SyncPrefs.PHOTO_PAPER_VINTAGE_POLAROID,
+            SyncPrefs.PHOTO_PAPER_PASTEL_DREAM
+    };
+
+    private static final class PreviewStrip {
+        final LinearLayout root;
+        final TextView badge;
+        final TextView detail;
+        PreviewStrip(LinearLayout root, TextView badge, TextView detail) {
+            this.root = root;
+            this.badge = badge;
+            this.detail = detail;
+        }
+    }
 
     private ImageView otpIcon;
     private TextView otpStatus;
@@ -331,7 +363,7 @@ public final class SettingsActivity extends Activity {
         back.setOnClickListener(v -> finish());
         ((LinearLayout.LayoutParams) back.getLayoutParams()).rightMargin = ui.dp(12);
         bar.addView(back);
-        TextView title = ui.label("配对与设置", 22f, ui.text(), true);
+        TextView title = ui.label("通用与同步", 22f, ui.text(), true);
         title.setLetterSpacing(-0.02f);
         bar.addView(title);
         View dash = ui.vermilionDash(18, 3f);
@@ -397,7 +429,7 @@ public final class SettingsActivity extends Activity {
         rail.setBackground(ui.round(ui.surface(), 18, ui.border(), 1));
         ui.softCardShadow(rail, 4);
 
-        String[] names = {"连接与配对", "剪贴与权限", "高级与存储"};
+        String[] names = {"连接与配对", "外观与隐私", "通用"};
         int[] icons = {R.drawable.ic_cloud, R.drawable.ic_settings, R.drawable.ic_lock};
         tabButtons = new LinearLayout[names.length];
         tabIcons = new ImageView[names.length];
@@ -449,7 +481,7 @@ public final class SettingsActivity extends Activity {
         int trackFill = ui.dark ? Color.parseColor("#20201D") : Color.parseColor("#ECE7DD");
         track.setBackground(ui.round(trackFill, 14, ui.border(), 1));
 
-        String[] names = {"连接与配对", "剪贴与权限", "高级与存储"};
+        String[] names = {"连接与配对", "外观与隐私", "通用"};
         tabButtons = new LinearLayout[names.length];
         tabIcons = null;
         tabDots = new View[names.length];
@@ -788,13 +820,173 @@ public final class SettingsActivity extends Activity {
         return col;
     }
 
-    // ------------------------------------------------------------------ Tab 1: 剪贴与权限
+    // ------------------------------------------------------------------ Tab 1: 外观与隐私
+
+    private PreviewStrip makePreviewStrip() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(ui.dp(10), ui.dp(7), ui.dp(10), ui.dp(7));
+        box.setBackground(ui.round(ui.subtleFill(), 10, ui.border(), 0.7f));
+
+        TextView badge = ui.label("", 10f, ui.muted(), true);
+        badge.setSingleLine(true);
+        badge.setPadding(ui.dp(7), ui.dp(2.5f), ui.dp(7), ui.dp(2.5f));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+        blp.rightMargin = ui.dp(8);
+        box.addView(badge, blp);
+
+        TextView detail = ui.label("", 11.5f, ui.muted(), false);
+        detail.setLineSpacing(ui.dp(2), 1f);
+        box.addView(detail, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        return new PreviewStrip(box, badge, detail);
+    }
+
+    private void updatePreviewStrip(PreviewStrip strip, boolean active, String badgeText, String detailText, int activeTint) {
+        if (strip == null) return;
+        int tint = active ? activeTint : ui.muted();
+        strip.badge.setText(badgeText);
+        strip.badge.setTextColor(tint);
+        strip.badge.setBackground(ui.round(Ui.withAlpha(tint, 30), 10, 0, 0));
+        strip.detail.setText(detailText);
+    }
+
+    private LinearLayout buildPhotoPaperStylePanel() {
+        LinearLayout card = ui.panel();
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(ui.label("相纸画框风格", 15f, ui.text(), true), new LinearLayout.LayoutParams(0, -2, 1f));
+        head.addView(ui.label("图片与文字卡联动", 11.5f, ui.muted(), false));
+        card.addView(head);
+
+        paperOptionCards = new LinearLayout[PHOTO_PAPER_STYLES.length];
+        paperOptionChecks = new TextView[PHOTO_PAPER_STYLES.length];
+
+        for (int row = 0; row < 2; row++) {
+            LinearLayout rowBox = new LinearLayout(this);
+            rowBox.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+            rlp.topMargin = ui.dp(row == 0 ? 12 : 9);
+            for (int colIdx = 0; colIdx < 2; colIdx++) {
+                final int idx = row * 2 + colIdx;
+                final String styleKey = PHOTO_PAPER_STYLES[idx];
+
+                LinearLayout opt = new LinearLayout(this);
+                opt.setOrientation(LinearLayout.VERTICAL);
+                opt.setPadding(ui.dp(9), ui.dp(9), ui.dp(9), ui.dp(9));
+                opt.setClickable(true);
+                opt.setFocusable(true);
+                opt.addView(ui.photoPaperMiniPreview(styleKey));
+
+                LinearLayout captionRow = new LinearLayout(this);
+                captionRow.setOrientation(LinearLayout.HORIZONTAL);
+                captionRow.setGravity(Gravity.CENTER_VERTICAL);
+                captionRow.setPadding(ui.dp(2), ui.dp(8), ui.dp(2), 0);
+
+                LinearLayout textCol = new LinearLayout(this);
+                textCol.setOrientation(LinearLayout.VERTICAL);
+                TextView t = ui.label(Ui.photoPaperTitle(styleKey), 12.5f, ui.text(), true);
+                t.setSingleLine(true);
+                textCol.addView(t);
+                TextView sub = ui.label(Ui.photoPaperSubtitle(styleKey), 10.5f, ui.muted(), false);
+                sub.setSingleLine(true);
+                sub.setEllipsize(TextUtils.TruncateAt.END);
+                sub.setPadding(0, ui.dp(1.5f), 0, 0);
+                textCol.addView(sub);
+                captionRow.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                TextView check = ui.label("✓", 12.5f, Ui.CORAL, true);
+                check.setPadding(ui.dp(4), 0, 0, 0);
+                captionRow.addView(check);
+                opt.addView(captionRow);
+
+                opt.setOnClickListener(v -> {
+                    SyncPrefs.setPhotoPaperStyle(this, styleKey);
+                    refreshPhotoPaperPicker();
+                });
+
+                paperOptionCards[idx] = opt;
+                paperOptionChecks[idx] = check;
+
+                LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, -2, 1f);
+                if (colIdx == 0) olp.rightMargin = ui.dp(9);
+                rowBox.addView(opt, olp);
+            }
+            card.addView(rowBox, rlp);
+        }
+        return card;
+    }
+
+    private void refreshPhotoPaperPicker() {
+        if (paperOptionCards == null) return;
+        String current = SyncPrefs.getPhotoPaperStyle(this);
+        for (int i = 0; i < PHOTO_PAPER_STYLES.length; i++) {
+            boolean sel = PHOTO_PAPER_STYLES[i].equals(current);
+            paperOptionCards[i].setBackground(ui.round(
+                    sel ? ui.surface() : ui.subtleFill(),
+                    13,
+                    sel ? Ui.CORAL : ui.border(),
+                    sel ? 1.6f : 0.9f));
+            paperOptionChecks[i].setVisibility(sel ? View.VISIBLE : View.INVISIBLE);
+        }
+    }
+
+    private void refreshTogglePreviews() {
+        boolean maskOn = SyncPrefs.isMaskSecrets(this);
+        if (!maskOn) secretPreviewRevealed = false;
+        if (secretPreviewCode != null && secretPreviewPill != null && secretPreviewDesc != null) {
+            boolean plain = !maskOn || secretPreviewRevealed;
+            secretPreviewCode.setText(plain ? "sk-proj-9a8f2c4e1b7d" : "sk-proj-••••••••••••");
+            int pillTint = maskOn ? Ui.OCHRE : ui.muted();
+            secretPreviewPill.setText(maskOn ? (secretPreviewRevealed ? "临时显影" : "已打码") : "明文直显");
+            secretPreviewPill.setTextColor(pillTint);
+            secretPreviewPill.setBackground(ui.round(Ui.withAlpha(pillTint, 34), 10, 0, 0));
+            secretPreviewDesc.setText(maskOn
+                    ? (secretPreviewRevealed ? "再次轻点此卡片可立即恢复遮挡" : "自动识别密码与密钥并打码；轻点此卡片试看显影")
+                    : "遮挡已关闭：列表中将直接显示明文密码与密钥");
+        }
+        boolean outOn = SyncPrefs.isOutboundSyncEnabled(this);
+        updatePreviewStrip(outboundPreview, outOn,
+                outOn ? "双向同步" : "仅接收",
+                outOn ? "开启：本机新复制的文字与图片会自动发给同组设备" : "关闭：暂停向外发送，仍正常接收电脑发来的卡片",
+                Ui.EMERALD);
+        boolean shotOn = SyncPrefs.isAutoSyncScreenshots(this);
+        updatePreviewStrip(screenshotPreview, shotOn,
+                shotOn ? "自动收片" : "手动发送",
+                shotOn ? "开启：新截屏会自动收进暗盒并同步给同组设备" : "关闭：不自动读取相册截图，需要时手动选择发图",
+                Ui.EMERALD);
+        boolean writeOn = SyncPrefs.isRemoteOverwrite(this);
+        updatePreviewStrip(nonClobberPreview, writeOn,
+                writeOn ? "自动写入" : "仅收列表",
+                writeOn ? "开启：电脑复制后自动写入手机剪贴板，切回应用可直接粘贴" : "关闭：只收进暗盒列表，不打扰手机原剪贴板内容",
+                Ui.EMERALD);
+        boolean mdOn = SyncPrefs.isAutoStripMarkdown(this);
+        updatePreviewStrip(stripMdPreview, mdOn,
+                mdOn ? "纯文本" : "保留符号",
+                mdOn ? "示例：### **重点** → 重点（自动去掉星号、井号与反引号）" : "示例：### **重点** → ### **重点**（原样保留标记符号）",
+                Ui.COBALT);
+        boolean secOn = SyncPrefs.isSyncSecrets(this);
+        updatePreviewStrip(secretsPreview, secOn,
+                secOn ? "加密同步" : "仅留本机",
+                secOn ? "开启：密码与密钥会端到端加密同步到同组设备" : "关闭：识别到的密码与密钥默认不发出，仅留在本机",
+                Ui.OCHRE);
+        boolean otpOn = SyncPrefs.isOtpPushEnabled(this);
+        updatePreviewStrip(otpPreview, otpOn,
+                otpOn ? "60 秒即焚" : "已关闭",
+                otpOn ? "开启：收到短信验证码自动推给电脑，60 秒后自动焚毁不留历史" : "关闭：不再自动转发短信验证码",
+                Ui.EMERALD);
+    }
 
     private LinearLayout buildClipPage() {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
 
-        col.addView(sectionLabel("发送与截屏", 2));
+        col.addView(sectionLabel("画廊相纸画框", 2));
+        col.addView(buildPhotoPaperStylePanel());
+
+        col.addView(sectionLabel("发送与截屏", 6));
         LinearLayout sendCard = ui.panel();
 
         outboundSwitch = new Switch(this);
@@ -806,8 +998,11 @@ public final class SettingsActivity extends Activity {
             if (updatingUi) return;
             SyncPrefs.setOutboundSyncEnabled(this, checked);
             SyncEngine.get().onOutboundSyncChanged();
+            refreshTogglePreviews();
         });
         sendCard.addView(outboundSwitch);
+        outboundPreview = makePreviewStrip();
+        sendCard.addView(outboundPreview.root, ui.fullWidth(8));
 
         sendCard.addView(divider());
 
@@ -820,11 +1015,13 @@ public final class SettingsActivity extends Activity {
             if (updatingUi) return;
             if (!checked) {
                 SyncPrefs.setAutoSyncScreenshots(this, false);
+                refreshTogglePreviews();
                 return;
             }
             if (hasMediaReadPermission()) {
                 SyncPrefs.setAutoSyncScreenshots(this, true);
                 ClipSyncService.startOrStop(this);
+                refreshTogglePreviews();
             } else {
                 String perm = Build.VERSION.SDK_INT >= 33
                         ? Manifest.permission.READ_MEDIA_IMAGES
@@ -833,10 +1030,53 @@ public final class SettingsActivity extends Activity {
             }
         });
         sendCard.addView(screenshotSwitch);
+        screenshotPreview = makePreviewStrip();
+        sendCard.addView(screenshotPreview.root, ui.fullWidth(8));
         col.addView(sendCard);
 
-        col.addView(sectionLabel("剪贴与密钥", 4));
+        col.addView(sectionLabel("剪贴与防窥", 4));
         LinearLayout policy = ui.panel();
+
+        maskSecretsSwitch = new Switch(this);
+        maskSecretsSwitch.setText("密码与密钥自动防窥遮挡");
+        maskSecretsSwitch.setTextSize(14.5f);
+        maskSecretsSwitch.setTextColor(ui.text());
+        ui.styleSwitch(maskSecretsSwitch);
+        maskSecretsSwitch.setOnCheckedChangeListener((b, checked) -> {
+            if (updatingUi) return;
+            SyncPrefs.setMaskSecrets(this, checked);
+            if (!checked) secretPreviewRevealed = false;
+            refreshTogglePreviews();
+        });
+        policy.addView(maskSecretsSwitch);
+
+        secretPreviewCard = new LinearLayout(this);
+        secretPreviewCard.setOrientation(LinearLayout.VERTICAL);
+        secretPreviewCard.setPadding(ui.dp(11), ui.dp(9), ui.dp(11), ui.dp(9));
+        secretPreviewCard.setBackground(ui.round(ui.subtleFill(), 11, ui.border(), 0.7f));
+        secretPreviewCard.setClickable(true);
+        secretPreviewCard.setFocusable(true);
+        secretPreviewCard.setOnClickListener(v -> {
+            if (!SyncPrefs.isMaskSecrets(this)) return;
+            secretPreviewRevealed = !secretPreviewRevealed;
+            refreshTogglePreviews();
+        });
+        LinearLayout secTop = new LinearLayout(this);
+        secTop.setOrientation(LinearLayout.HORIZONTAL);
+        secTop.setGravity(Gravity.CENTER_VERTICAL);
+        secretPreviewCode = ui.label("sk-proj-••••••••••••", 12f, ui.text(), true);
+        secretPreviewCode.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        secTop.addView(secretPreviewCode, new LinearLayout.LayoutParams(0, -2, 1f));
+        secretPreviewPill = ui.label("已打码", 10f, Ui.OCHRE, true);
+        secretPreviewPill.setPadding(ui.dp(7), ui.dp(2.5f), ui.dp(7), ui.dp(2.5f));
+        secTop.addView(secretPreviewPill);
+        secretPreviewCard.addView(secTop);
+        secretPreviewDesc = ui.label("", 11f, ui.muted(), false);
+        secretPreviewDesc.setPadding(0, ui.dp(4), 0, 0);
+        secretPreviewCard.addView(secretPreviewDesc);
+        policy.addView(secretPreviewCard, ui.fullWidth(8));
+
+        policy.addView(divider());
 
         nonClobberSwitch = new Switch(this);
         nonClobberSwitch.setText("远端复制自动写入本机剪贴板");
@@ -846,21 +1086,27 @@ public final class SettingsActivity extends Activity {
         nonClobberSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (updatingUi) return;
             SyncPrefs.setRemoteOverwrite(this, checked);
+            refreshTogglePreviews();
         });
         policy.addView(nonClobberSwitch);
+        nonClobberPreview = makePreviewStrip();
+        policy.addView(nonClobberPreview.root, ui.fullWidth(8));
 
         policy.addView(divider());
 
         stripMdSwitch = new Switch(this);
-        stripMdSwitch.setText("自动清除 Markdown 格式");
+        stripMdSwitch.setText("Markdown 自动去格式");
         stripMdSwitch.setTextSize(14.5f);
         stripMdSwitch.setTextColor(ui.text());
         ui.styleSwitch(stripMdSwitch);
         stripMdSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (updatingUi) return;
             SyncPrefs.setAutoStripMarkdown(this, checked);
+            refreshTogglePreviews();
         });
         policy.addView(stripMdSwitch);
+        stripMdPreview = makePreviewStrip();
+        policy.addView(stripMdPreview.root, ui.fullWidth(8));
 
         policy.addView(divider());
 
@@ -872,8 +1118,11 @@ public final class SettingsActivity extends Activity {
         secretsSwitch.setOnCheckedChangeListener((b, checked) -> {
             if (updatingUi) return;
             SyncPrefs.setSyncSecrets(this, checked);
+            refreshTogglePreviews();
         });
         policy.addView(secretsSwitch);
+        secretsPreview = makePreviewStrip();
+        policy.addView(secretsPreview.root, ui.fullWidth(8));
 
         policy.addView(divider());
 
@@ -1010,6 +1259,8 @@ public final class SettingsActivity extends Activity {
             refreshUi();
         });
         otp.addView(otpSwitch);
+        otpPreview = makePreviewStrip();
+        otp.addView(otpPreview.root, ui.fullWidth(8));
 
         LinearLayout otpRow = new LinearLayout(this);
         otpRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1048,8 +1299,8 @@ public final class SettingsActivity extends Activity {
         permBody.addView(btnOverlay, bl);
         permAccessView = ui.label("", 12.5f, ui.muted(), false);
         permBody.addView(permAccessView);
-        LinearLayout btnAccess = ui.actionButton(0, "2. 开启无障碍（微信复制感应）", 0);
-        btnAccess.setOnClickListener(v -> confirmSystemPermission("无障碍权限", "PolaClip 仅读取你主动操作的剪贴板内容，数据留在本机并通过 E2EE 同步。", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+        LinearLayout btnAccess = ui.actionButton(0, "2. 开启无障碍（跨应用复制感应）", 0);
+        btnAccess.setOnClickListener(v -> confirmSystemPermission("无障碍权限", "PolaClip 仅读取你主动操作的剪贴板内容，数据留在本机并通过端到端加密同步。", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
         permBody.addView(btnAccess, ui.fullWidth(6));
         permCard.addView(permBody);
         col.addView(permCard);
@@ -1084,7 +1335,7 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-    // ------------------------------------------------------------------ Tab 2: 高级与存储
+    // ------------------------------------------------------------------ Tab 2: 通用
 
     private LinearLayout buildAdvancedPage() {
         LinearLayout col = new LinearLayout(this);
@@ -1093,13 +1344,12 @@ public final class SettingsActivity extends Activity {
         col.addView(sectionLabel("设备名与中继地址", 2));
         LinearLayout cfgCard = ui.panel();
         cfgCard.addView(ui.label("设备名与中继", 15f, ui.text(), true));
-        TextView cfgHint = ui.label("设备名会出现在主机的「添加设备」确认中。中继地址用于「创建同步组」；扫码加入时以邀请中的中继为准。"
-                + "中继只转发 E2EE 密文，可自建 polaclip-relay。", 12f, ui.muted(), false);
+        TextView cfgHint = ui.label("设备名会出现在电脑的配对确认提示里。中继服务器只转发端到端加密密文，也支持填写自建地址。", 12f, ui.muted(), false);
         cfgHint.setLineSpacing(ui.dp(2.5f), 1f);
         cfgHint.setPadding(0, ui.dp(4), 0, ui.dp(12));
         cfgCard.addView(cfgHint);
 
-        deviceInput = styledInput("本机设备名，如 z-fold8", InputType.TYPE_CLASS_TEXT);
+        deviceInput = styledInput("本机设备名，如 我的手机", InputType.TYPE_CLASS_TEXT);
         cfgCard.addView(deviceInput);
         relayInput = styledInput("留空默认使用内置中继：" + RelayConfig.DEFAULT_RELAY_URL, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         cfgCard.addView(relayInput, ui.fullWidth(8));
@@ -1119,7 +1369,7 @@ public final class SettingsActivity extends Activity {
         col.addView(buildCacheHealthPanel());
         LinearLayout hist = ui.panel();
         hist.addView(ui.label("本机加密历史与日志", 15f, ui.text(), true));
-        TextView hn = ui.label("同步组密钥（device_secret / group_secret）与最近历史（最多 120 条，不含验证码）、常驻分组都经 AndroidKeyStore 加密保存在本机私有存储，不进备份。清空最近历史不影响常驻收藏。",
+        TextView hn = ui.label("同步组密钥、最近历史（最多 120 条，不含验证码）与常驻收藏均由系统安全芯片加密保存，不进云备份。清空历史不影响常驻收藏。",
                 12f, ui.muted(), false);
         hn.setLineSpacing(ui.dp(2.5f), 1f);
         hn.setPadding(0, ui.dp(6), 0, ui.dp(12));
@@ -1266,8 +1516,8 @@ public final class SettingsActivity extends Activity {
     /** 「常驻库与本机密钥」 panel: lock banner + status + group manager + retention + .pcvault + 安全擦除. */
     private LinearLayout buildVaultPanel() {
         LinearLayout vault = ui.panel();
-        vault.addView(ui.label("常驻分组库（pinboard2.pcv · AES-256-GCM）", 15f, ui.text(), true));
-        TextView vn = ui.label("常驻收藏与最近历史分文件加密存储：日常历史写入不再重写密钥库；每次覆盖前自动生成 .bak1-3 滚动备份。",
+        vault.addView(ui.label("常驻分组加密库", 15f, ui.text(), true));
+        TextView vn = ui.label("常驻收藏与最近历史分开加密存储，写入日常历史不会影响常驻库；每次更新前自动保留最近 3 份滚动备份。",
                 12f, ui.muted(), false);
         vn.setLineSpacing(ui.dp(2.5f), 1f);
         vn.setPadding(0, ui.dp(6), 0, ui.dp(10));
@@ -1635,7 +1885,7 @@ public final class SettingsActivity extends Activity {
     private void confirmCreateGroup() {
         final String relay = SyncPrefs.effectiveDefaultRelay(this);
         if (relay.isEmpty()) {
-            Toast.makeText(this, RelayConfig.MISSING_RELAY_NOTICE + "（高级与存储 → 中继地址）", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, RelayConfig.MISSING_RELAY_NOTICE + "（通用 → 中继地址）", Toast.LENGTH_LONG).show();
             activeTab = TAB_ADVANCED;
             applyActiveTab();
             if (relayInput != null) relayInput.requestFocus();
@@ -1846,6 +2096,7 @@ public final class SettingsActivity extends Activity {
         enableSwitch.setChecked(SyncPrefs.isEnabled(this));
         if (outboundSwitch != null) outboundSwitch.setChecked(SyncPrefs.isOutboundSyncEnabled(this));
         if (screenshotSwitch != null) screenshotSwitch.setChecked(SyncPrefs.isAutoSyncScreenshots(this));
+        if (maskSecretsSwitch != null) maskSecretsSwitch.setChecked(SyncPrefs.isMaskSecrets(this));
         nonClobberSwitch.setChecked(SyncPrefs.isRemoteOverwrite(this));
         stripMdSwitch.setChecked(SyncPrefs.isAutoStripMarkdown(this));
         otpSwitch.setChecked(SyncPrefs.isOtpPushEnabled(this));
@@ -1855,6 +2106,8 @@ public final class SettingsActivity extends Activity {
         if (!relayInput.hasFocus()) relayInput.setText(SyncPrefs.getRelayUrl(this));
         if (!deviceInput.hasFocus()) deviceInput.setText(SyncPrefs.getDeviceName(this));
         updatingUi = false;
+        refreshPhotoPaperPicker();
+        refreshTogglePreviews();
 
         SyncEngine eng = SyncEngine.get();
         statusView.setText("状态：" + eng.getStatus());
@@ -1926,11 +2179,11 @@ public final class SettingsActivity extends Activity {
         boolean overlayOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this);
         boolean accOk = isAccessibilityEnabled();
         if (overlayOk && accOk) {
-            permSummaryView.setText("微信内复制自动上传已就绪");
+            permSummaryView.setText("跨应用复制自动同步已就绪");
             permSummaryView.setTextColor(ui.green());
             permBody.setVisibility(View.GONE);
         } else {
-            permSummaryView.setText("微信内复制自动上传（还差 " + ((!overlayOk && !accOk) ? "2" : "1") + " 项权限）");
+            permSummaryView.setText("跨应用复制自动同步（还差 " + ((!overlayOk && !accOk) ? "2" : "1") + " 项权限）");
             permSummaryView.setTextColor(ui.text());
             permBody.setVisibility(View.VISIBLE);
             permOverlayView.setText(overlayOk ? "已开启 · 悬浮窗权限" : "未开启 · 悬浮窗权限");

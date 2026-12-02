@@ -77,8 +77,8 @@ final class PolaClipSyncClient: ObservableObject {
         case secretBlocked, outboundPaused, notPaired, rejected(String)
         var errorDescription: String? {
             switch self {
-            case .secretBlocked: return "密钥类内容默认不同步（可在设置「剪贴与隐私」开启）"
-            case .outboundPaused: return "已暂停将本机复制同步到其他设备（可在设置「剪贴与隐私」开启）"
+            case .secretBlocked: return "密钥类内容默认不同步（可在「外观与隐私」开启）"
+            case .outboundPaused: return "已暂停将本机复制同步到其他设备（可在「外观与隐私」开启）"
             case .notPaired: return "尚未加入同步组，请在电脑上打开「添加设备」后扫码配对"
             case .rejected(let m): return m
             }
@@ -91,6 +91,8 @@ final class PolaClipSyncClient: ObservableObject {
     static let temporaryImageTTL: TimeInterval = 10 * 60
     static let expiredImageNotice = "这张临时图片已过期，已自动移出列表"
     static let syncSecretsKey = "syncSecrets"
+    static let maskSecretsKey = "privacy.maskSecrets"
+    static let photoPaperStyleKey = "tray.photoPaperStyle"
     static let outboundSyncEnabledKey = V3SyncEngine.outboundSyncEnabledKey
     static let stripMarkdownKey = "stripMarkdown"
     static let deviceNameKey = "customDeviceName"
@@ -214,6 +216,21 @@ final class PolaClipSyncClient: ObservableObject {
     var outboundSyncEnabled: Bool {
         get { engine.outboundSyncEnabled }
         set { engine.outboundSyncEnabled = newValue }
+    }
+
+    /// Automatically mask detected passwords/keys in the feed (default on, aligned with macOS `privacy.maskSecrets`).
+    var maskSecrets: Bool {
+        get {
+            if defaults.object(forKey: Self.maskSecretsKey) == nil { return true }
+            return defaults.bool(forKey: Self.maskSecretsKey)
+        }
+        set { defaults.set(newValue, forKey: Self.maskSecretsKey); objectWillChange.send() }
+    }
+
+    /// Selected gallery photo paper frame style raw value (default `"leicaWhite"`).
+    var photoPaperStyleRaw: String {
+        get { defaults.string(forKey: Self.photoPaperStyleKey) ?? "leicaWhite" }
+        set { defaults.set(newValue, forKey: Self.photoPaperStyleKey); objectWillChange.send() }
     }
 
     /// Strip Markdown formatting by default on copy (1:1 parity with Android `22a366b`).

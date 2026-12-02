@@ -662,9 +662,9 @@ public final class SyncEngine {
         return SecretDetector.looksSecret(text) && !SyncPrefs.isSyncSecrets(ctx.getApplicationContext());
     }
 
-    /** Effective secret check respecting the user's explicit 「这不是密码」 override. */
+    /** Effective secret check respecting both the global mask toggle and the user's explicit 「这不是密码」 override. */
     public static boolean isEffectiveSecret(Context ctx, ClipItem it) {
-        return it != null && it.isSecret() && !SyncPrefs.isUnhiddenSecret(ctx, it.text);
+        return it != null && it.isSecret() && SyncPrefs.isMaskSecrets(ctx) && !SyncPrefs.isUnhiddenSecret(ctx, it.text);
     }
 
     /**
@@ -1222,7 +1222,7 @@ public final class SyncEngine {
         if (appCtx == null || text == null) return;
         final Context app = appCtx;
         suppressEcho(text);
-        final boolean sensitive = SecretDetector.looksSecret(text);
+        final boolean sensitive = !ClipFormat.isLink(text) && SecretDetector.looksSecret(text);
         main.post(() -> {
             ClipData clip = ClipActions.plainClip(text, sensitive);
             if (!setPrimaryClipSafe(app, clip)) writeViaOverlayFallback(app, clip);

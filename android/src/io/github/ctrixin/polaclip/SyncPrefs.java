@@ -184,6 +184,32 @@ public final class SyncPrefs {
 
     public static void setSyncSecrets(Context ctx, boolean v) { prefs(ctx).edit().putBoolean("sync_secrets", v).apply(); }
 
+    /** Automatically mask detected passwords / API keys in card lists (default ON, aligned with macOS & iOS). */
+    public static boolean isMaskSecrets(Context ctx) { return prefs(ctx).getBoolean("mask_secrets", true); }
+
+    public static void setMaskSecrets(Context ctx, boolean v) { prefs(ctx).edit().putBoolean("mask_secrets", v).apply(); }
+
+    /** Selectable gallery photo paper frame styles (aligned 1:1 with macOS & iOS PhotoPaperStyle). */
+    public static final String PHOTO_PAPER_LEICA_WHITE = "leicaWhite";
+    public static final String PHOTO_PAPER_DARKROOM_FILM = "darkroomFilm";
+    public static final String PHOTO_PAPER_VINTAGE_POLAROID = "vintagePolaroid";
+    public static final String PHOTO_PAPER_PASTEL_DREAM = "pastelDream";
+
+    public static String normalizePhotoPaperStyle(String raw) {
+        if (PHOTO_PAPER_DARKROOM_FILM.equals(raw)) return PHOTO_PAPER_DARKROOM_FILM;
+        if (PHOTO_PAPER_VINTAGE_POLAROID.equals(raw)) return PHOTO_PAPER_VINTAGE_POLAROID;
+        if (PHOTO_PAPER_PASTEL_DREAM.equals(raw)) return PHOTO_PAPER_PASTEL_DREAM;
+        return PHOTO_PAPER_LEICA_WHITE;
+    }
+
+    public static String getPhotoPaperStyle(Context ctx) {
+        return normalizePhotoPaperStyle(prefs(ctx).getString("photo_paper_style", PHOTO_PAPER_LEICA_WHITE));
+    }
+
+    public static void setPhotoPaperStyle(Context ctx, String style) {
+        prefs(ctx).edit().putString("photo_paper_style", normalizePhotoPaperStyle(style)).apply();
+    }
+
     /** PinSync scope {@code k} opt-in (§18.2「同步密钥分组」): secret pins sync only to peers that also opted in. */
     public static boolean isPinSyncSecrets(Context ctx) { return prefs(ctx).getBoolean("sync_pin_secrets", false); }
 

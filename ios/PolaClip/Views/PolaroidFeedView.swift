@@ -58,6 +58,7 @@ private extension View {
 
 struct PolaroidFeedView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var sync: PolaClipSyncClient
     /// 常驻库: the persistent, encrypted pinboard (main app only).
     @EnvironmentObject private var pinboard: PinboardStore
@@ -78,9 +79,12 @@ struct PolaroidFeedView: View {
     @State private var revealed: Set<Int64> = []
     @State private var revealTasks: [Int64: Task<Void, Never>] = [:]
     @AppStorage(SecretRevealDuration.preferenceKey, store: PolaClipSharedStore.defaults) private var revealSeconds = 3
+    @AppStorage(PhotoPaperStyle.storageKey, store: PolaClipSharedStore.defaults) private var photoPaperStyleRaw = PhotoPaperStyle.default.rawValue
+    @AppStorage(PolaClipSyncClient.maskSecretsKey, store: PolaClipSharedStore.defaults) private var maskSecrets = true
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var sendingPhotos = false
     private var revealDuration: SecretRevealDuration { .resolved(revealSeconds) }
+    private var photoPaperStyle: PhotoPaperStyle { PhotoPaperStyle(rawValue: photoPaperStyleRaw) ?? .default }
     /// Session-only allow-list for feed cards the user explicitly marked as "not a password".
     @State private var notSecretKey: Data?
     @State private var notSecretKeys: Set<String> = []
@@ -135,7 +139,7 @@ struct PolaroidFeedView: View {
 
     /// True if this feed card should currently be treated as a masked secret.
     private func isClipSecret(_ clip: PolaClipSyncClient.Clip) -> Bool {
-        Self.looksSecret(clip.text) && !isMarkedNotSecret(clip)
+        maskSecrets && Self.looksSecret(clip.text) && !isMarkedNotSecret(clip)
     }
 
     private func isMarkedNotSecret(_ clip: PolaClipSyncClient.Clip) -> Bool {
@@ -255,11 +259,11 @@ struct PolaroidFeedView: View {
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                     } else {
-                        ForEach(visibleClips) { clip in
+                        ForEach(Array(visibleClips.enumerated()), id: \.element.id) { idx, clip in
                             let pinned = pinboard.contains(text: clip.text)
                             let secretLocked = isClipSecret(clip) && !revealed.contains(clip.id)
                             let expired = expiredClipIDs.contains(clip.id)
-                            polaroidCard(clip)
+                            polaroidCard(clip, index: idx)
                                 .listRowInsets(EdgeInsets(top: 8, leading: 18, bottom: 8, trailing: 18))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
@@ -614,7 +618,7 @@ struct PolaroidFeedView: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("配对与设置")
+            .accessibilityLabel("同步与通用")
         }
     }
 
@@ -1035,7 +1039,7 @@ struct PolaroidFeedView: View {
             }
 
             // Quick step caption
-            Text("在电脑的 PolaClip 设置里点「添加设备」，扫二维码或粘贴配对链接，即可加入端到端加密同步组（v3）。")
+            Text("在电脑的 PolaClip 里点「添加设备」，扫二维码或粘贴配对链接，即可加入加密同步组。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -1130,174 +1134,32 @@ struct PolaroidFeedView: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(PolaTheme.hairline, lineWidth: 0.8))
     }
 
-    // MARK: - Polaroid Card
+    // MARK: - Polaroid Card (4 Gallery Photo Paper Styles + Photo-Sleeve Micro-Barcode Text Card)
 
-    private func polaroidCard(_ clip: PolaClipSyncClient.Clip) -> some View {
+    private static let cardTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    private func polaroidCard(_ clip: PolaClipSyncClient.Clip, index: Int = 0) -> some View {
         let secret = isClipSecret(clip)
         let hidden = secret && !revealed.contains(clip.id)
         let expired = expiredClipIDs.contains(clip.id)
         let pinned = pinboard.contains(text: clip.text)
-        let pColor = PolaTheme.platformColor(clip.platform)
+        let style = photoPaperStyle
+        let isLink = !clip.isImage && !secret && (clip.kind.lowercased() == "link" || looksLikeURL(clip.text))
+        let isTextSleeve = !clip.isImage && !secret && !isLink
 
-        return VStack(alignment: .leading, spacing: 0) {
-            // Top photo print well — tap to zoom into full detail sheet (or Face ID unlock if locked secret)
-            VStack(alignment: .leading, spacing: 8) {
-                Button {
-                    guard !expired else { return }
-                    if hidden {
-                        reveal(clip.id)
-                    } else {
-                        selectedClip = clip
-                    }
-                } label: {
-                    HStack(alignment: .top, spacing: 10) {
-                        FilmPerforations(color: pColor, count: clip.isImage ? 6 : 4)
-                            .padding(.top, 4)
-
-                        VStack(alignment: .leading, spacing: 10) {
-                            if hidden {
-                                confidentialWell
-                            } else if clip.isImage {
-                                LazyImageView(clip: clip) {
-                                    handleExpiredImage(clip)
-                                }
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            } else if clip.kind.lowercased() == "link" || looksLikeURL(clip.text) {
-                                linkWell(clip.text ?? "")
-                            } else {
-                                Text(clip.text ?? "")
-                                    .font(.system(.callout, design: .monospaced))
-                                    .foregroundStyle(PolaTheme.ink)
-                                    .lineLimit(5)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .buttonStyle(PolaroidPressStyle())
-                .disabled(expired)
-
-                if secret && !hidden {
-                    Button("重新隐藏") { hideSecret(clip.id) }
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                }
-                if let code = PolaClipSecurity.extractOTP(clip.text) {
-                    extractedPill(hidden ? "复制验证码" : "复制验证码 \(code)") { copyExtracted(code, from: clip) }
-                }
-                if let value = PolaClipSecurity.extractSecretValue(clip.text) {
-                    extractedPill("仅复制密文") { copyExtracted(value, from: clip) }
-                }
-                if hidden {
-                    HStack {
-                        Spacer(minLength: 0)
-                        Button {
-                            markNotSecret(clip)
-                        } label: {
-                            Label("这不是密码（显示原文）", systemImage: "eye")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(PolaTheme.ink.opacity(0.75))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(PolaTheme.card, in: Capsule())
-                                .overlay(Capsule().strokeBorder(PolaTheme.hairline, lineWidth: 0.8))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+        return Group {
+            if clip.isImage && !hidden {
+                galleryPhotoCard(clip, style: style, expired: expired, pinned: pinned)
+            } else if isTextSleeve {
+                textSleeveCard(clip, index: index, style: style, expired: expired, pinned: pinned)
+            } else {
+                standardCard(clip, style: style, secret: secret, hidden: hidden, expired: expired, pinned: pinned, isLink: isLink)
             }
-            .padding(13)
-            .background(PolaTheme.paper.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .padding(.top, 10)
-            .padding(.horizontal, 10)
-
-            // Polaroid bottom chin: device metadata + stripe + actions
-            HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Image(systemName: PolaTheme.platformSymbol(clip.platform))
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(pColor)
-                    Text(clip.device)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(PolaTheme.ink)
-                        .lineLimit(1)
-                }
-
-                typeBadge(clip: clip, isSecret: secret)
-
-                if clip.isSelfSent {
-                    Text("已发出")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(PolaTheme.emerald)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(PolaTheme.emerald.opacity(0.10), in: Capsule())
-                }
-
-                Spacer(minLength: 4)
-
-                if copied == clip.id {
-                    // Vermilion rubber-stamp "slam" feedback on the Polaroid chin.
-                    Text("✓ COPIED")
-                        .font(.system(size: 10, weight: .black, design: .monospaced))
-                        .tracking(1.5)
-                        .foregroundStyle(PolaTheme.coral)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .strokeBorder(PolaTheme.coral, lineWidth: 1.4)
-                        )
-                        .rotationEffect(.degrees(-4))
-                        .transition(.scale(scale: 1.7).combined(with: .opacity))
-                } else {
-                    PolaColorStripe(segmentWidth: 8, height: 2.5, spacing: 2)
-                }
-
-                if !clip.isImage {
-                    // 收入常驻库: 常用 / 密钥 / custom groups (a secret asks for its 备注名 first).
-                    Menu {
-                        ForEach(pinboard.groups) { g in
-                            Button {
-                                savePin(clip, gid: g.id)
-                            } label: {
-                                Label("收入「\(g.name)」", systemImage: g.isSecretGroup ? "lock.fill" : "pin")
-                            }
-                        }
-                    } label: {
-                        Image(systemName: pinned ? "pin.fill" : "pin")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(pinned ? PolaTheme.coral : .secondary)
-                            .frame(width: 28, height: 28)
-                            .background(pinned ? PolaTheme.coral.opacity(0.12) : Color.clear, in: Circle())
-                    }
-                    .accessibilityLabel(pinned ? "已在常驻库，可再收入其他分组" : "收入常驻库")
-                }
-
-                if !expired {
-                    Button {
-                        // A masked secret copies in one tap (verified per the user's setting) without being shown.
-                        if hidden { copySecretClip(clip) } else { copy(clip) }
-                    } label: {
-                        Image(systemName: hidden ? "doc.on.doc.fill" : "doc.on.doc")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(hidden ? PolaTheme.coral : .secondary)
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(hidden ? "一键复制机密卡片" : "复制")
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
         }
-        .background(PolaTheme.card, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(pinned ? PolaTheme.coral.opacity(0.35) : PolaTheme.hairline, lineWidth: pinned ? 1.2 : 1)
-        )
-        .shadow(color: .black.opacity(0.08), radius: 12, y: 5)
         .contextMenu {
             if !expired {
                 if !hidden {
@@ -1329,6 +1191,479 @@ struct PolaroidFeedView: View {
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
+    /// 1. IMAGE: Gallery photo print supporting 4 selectable frame styles
+    /// (`leicaWhite`, `darkroomFilm` with top 35mm sprocket row, `vintagePolaroid`, `pastelDream`).
+    private func galleryPhotoCard(
+        _ clip: PolaClipSyncClient.Clip,
+        style: PhotoPaperStyle,
+        expired: Bool,
+        pinned: Bool
+    ) -> some View {
+        let pColor = PolaTheme.platformColor(clip.platform)
+        let extLabel: String = {
+            if let mime = clip.mime?.lowercased() {
+                if mime.contains("jpeg") || mime.contains("jpg") { return "JPG" }
+                if mime.contains("webp") { return "WEBP" }
+                if mime.contains("heic") { return "HEIC" }
+                if mime.contains("gif") { return "GIF" }
+                if mime.contains("png") { return "PNG" }
+            }
+            return "IMG"
+        }()
+        let sizeText: String = {
+            if let n = clip.imageData?.count, n > 0 { return V3SyncEngine.formatSize(n) }
+            return extLabel
+        }()
+
+        return ZStack(alignment: .topLeading) {
+            style.paperBackground
+
+            VStack(alignment: .leading, spacing: 0) {
+                if style == .darkroomFilm {
+                    PhotoPaperFilmSprocketRow(count: 14)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 7)
+                        .padding(.bottom, 5)
+                }
+
+                Button {
+                    guard !expired else { return }
+                    selectedClip = clip
+                } label: {
+                    LazyImageView(clip: clip) {
+                        handleExpiredImage(clip)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: style == .leicaWhite ? 3 : 5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: style == .leicaWhite ? 3 : 5, style: .continuous)
+                            .strokeBorder(
+                                style.isDarkPaper ? Color.white.opacity(0.12) : Color.black.opacity(0.08),
+                                lineWidth: 0.6
+                            )
+                    )
+                }
+                .buttonStyle(PolaroidPressStyle())
+                .disabled(expired)
+                .padding(.top, style == .darkroomFilm ? 0 : 10)
+                .padding(.horizontal, 10)
+
+                // Gallery watermark chin: device + origin/time | red P badge + hairline divider + spec + copy
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        HStack(spacing: 5) {
+                            Text(clip.device.isEmpty ? "PolaClip" : clip.device)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(style.primaryInk)
+                                .lineLimit(1)
+                            if clip.isSelfSent {
+                                Text("已发出")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(PolaTheme.emerald)
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 2)
+                                    .background(PolaTheme.emerald.opacity(0.14), in: Capsule())
+                            }
+                        }
+
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(pColor)
+                                .frame(width: 5.5, height: 5.5)
+                            Text("\(PolaTheme.platformLabel(clip.platform)) · \(Self.cardTimeFormatter.string(from: clip.receivedAt))")
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundStyle(style.mutedInk)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 6)
+
+                    if copied == clip.id {
+                        copiedStampPill
+                    } else {
+                        HStack(alignment: .center, spacing: 6) {
+                            // Miniature Leica-style PolaClip vermilion P emblem
+                            ZStack {
+                                Circle()
+                                    .fill(PolaTheme.coral)
+                                    .frame(width: 17, height: 17)
+                                Text("P")
+                                    .font(.system(size: 10, weight: .heavy, design: .serif))
+                                    .italic()
+                                    .foregroundStyle(Color.white)
+                            }
+
+                            Rectangle()
+                                .fill(style.dividerColor)
+                                .frame(width: 0.8, height: 20)
+
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text(sizeText)
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(style.specInk)
+                                    .lineLimit(1)
+                                Text(extLabel)
+                                    .font(.system(size: 9, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(style.mutedInk)
+                                    .lineLimit(1)
+                            }
+
+                            if !expired {
+                                Button {
+                                    copy(clip)
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(style.mutedInk)
+                                        .frame(width: 28, height: 28)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("复制图片")
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 12)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: style.frameCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: style.frameCornerRadius, style: .continuous)
+                .strokeBorder(
+                    pinned ? AnyShapeStyle(PolaTheme.coral.opacity(0.45)) : AnyShapeStyle(style.outlineGradient(scheme: colorScheme)),
+                    lineWidth: pinned ? 1.3 : 0.9
+                )
+        )
+        .shadow(color: .black.opacity(style.isDarkPaper ? 0.24 : 0.10), radius: 12, y: 5)
+    }
+
+    /// 2. TEXT: Photo-sleeve archive tag + bottom minimalist micro-barcode, linked to `PhotoPaperStyle`.
+    private func textSleeveCard(
+        _ clip: PolaClipSyncClient.Clip,
+        index: Int,
+        style: PhotoPaperStyle,
+        expired: Bool,
+        pinned: Bool
+    ) -> some View {
+        let pColor = PolaTheme.platformColor(clip.platform)
+        let text = clip.text ?? ""
+        let hasMD = PolaClipMarkdownStripper.containsMarkdown(text)
+        let barcodeSeed = clip.hash ?? "\(clip.id)-\(text.prefix(24))"
+
+        return ZStack(alignment: .topLeading) {
+            style.paperBackground
+
+            VStack(alignment: .leading, spacing: 0) {
+                if style == .darkroomFilm {
+                    PhotoPaperFilmSprocketRow(count: 14)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 6)
+                        .padding(.bottom, 2)
+                }
+
+                // Top archive sleeve tag header
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(pColor)
+                        .frame(width: 6.5, height: 6.5)
+                    Text(clip.device.isEmpty ? "本机" : clip.device)
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(style.isDarkPaper ? style.specInk : PolaTheme.coral)
+                        .lineLimit(1)
+                    if clip.isSelfSent {
+                        Text("已发出")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(PolaTheme.emerald)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 2)
+                            .background(PolaTheme.emerald.opacity(0.12), in: Capsule())
+                    }
+                    Spacer(minLength: 4)
+                    Text(String(format: "NO.%02d", min(99, index + 1)))
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(style.mutedInk)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, style == .darkroomFilm ? 7 : 11)
+                .padding(.bottom, 8)
+
+                PhotoPaperDashedHairline(color: style.dividerColor)
+                    .padding(.horizontal, 12)
+
+                // Body text inside clean archival pocket
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        guard !expired else { return }
+                        selectedClip = clip
+                    } label: {
+                        Text(text)
+                            .font(.system(.callout, design: .monospaced))
+                            .foregroundStyle(style.primaryInk)
+                            .lineSpacing(3)
+                            .lineLimit(5)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(PolaroidPressStyle())
+                    .disabled(expired)
+
+                    if let code = PolaClipSecurity.extractOTP(clip.text) {
+                        extractedPill("复制验证码 \(code)") { copyExtracted(code, from: clip) }
+                    }
+                    if let value = PolaClipSecurity.extractSecretValue(clip.text) {
+                        extractedPill("仅复制密文") { copyExtracted(value, from: clip) }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+
+                // Bottom archival footer + minimalist micro-barcode + actions
+                HStack(spacing: 8) {
+                    Text((hasMD ? "MD · " : "") + "\(text.count) 字")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(style.mutedInk)
+                        .lineLimit(1)
+
+                    Text(Self.cardTimeFormatter.string(from: clip.receivedAt))
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(style.mutedInk.opacity(0.82))
+                        .fixedSize()
+
+                    Spacer(minLength: 4)
+
+                    if copied == clip.id {
+                        copiedStampPill
+                    } else {
+                        PhotoPaperMicroBarcode(seed: barcodeSeed, color: style.barcodeInk, barCount: 18, height: 10)
+                    }
+
+                    pinMenuButton(clip: clip, pinned: pinned, mutedColor: style.mutedInk)
+
+                    if !expired {
+                        Button {
+                            copy(clip)
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(style.mutedInk)
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("复制")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                .padding(.bottom, 11)
+                .background(style.sleeveTint)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: style.frameCornerRadius + 2, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: style.frameCornerRadius + 2, style: .continuous)
+                .strokeBorder(
+                    pinned ? AnyShapeStyle(PolaTheme.coral.opacity(0.42)) : AnyShapeStyle(style.outlineGradient(scheme: colorScheme)),
+                    lineWidth: pinned ? 1.3 : 0.9
+                )
+        )
+        .shadow(color: .black.opacity(style.isDarkPaper ? 0.22 : 0.08), radius: 11, y: 4)
+    }
+
+    /// 3. SECRET (CONFIDENTIAL darkroom canister) & LINK (paper-harmonized cobalt index card).
+    private func standardCard(
+        _ clip: PolaClipSyncClient.Clip,
+        style: PhotoPaperStyle,
+        secret: Bool,
+        hidden: Bool,
+        expired: Bool,
+        pinned: Bool,
+        isLink: Bool
+    ) -> some View {
+        let pColor = PolaTheme.platformColor(clip.platform)
+        let usePaper = !secret
+        let primaryInk = usePaper ? style.primaryInk : PolaTheme.ink
+        let mutedInk = usePaper ? style.mutedInk : Color.secondary
+
+        return ZStack(alignment: .topLeading) {
+            if usePaper {
+                style.paperBackground
+            } else {
+                PolaTheme.card
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                if usePaper && style == .darkroomFilm {
+                    PhotoPaperFilmSprocketRow(count: 14)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 6)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        guard !expired else { return }
+                        if hidden {
+                            reveal(clip.id)
+                        } else {
+                            selectedClip = clip
+                        }
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            FilmPerforations(color: secret ? PolaTheme.coral : (isLink ? PolaTheme.cobalt : pColor), count: 4)
+                                .padding(.top, 4)
+
+                            VStack(alignment: .leading, spacing: 10) {
+                                if hidden {
+                                    confidentialWell
+                                } else if isLink {
+                                    linkWell(clip.text ?? "", primaryInk: primaryInk)
+                                } else {
+                                    Text(clip.text ?? "")
+                                        .font(.system(.callout, design: .monospaced))
+                                        .foregroundStyle(primaryInk)
+                                        .lineLimit(5)
+                                        .multilineTextAlignment(.leading)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .buttonStyle(PolaroidPressStyle())
+                    .disabled(expired)
+
+                    if secret && !hidden {
+                        Button("重新隐藏") { hideSecret(clip.id) }
+                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    if let code = PolaClipSecurity.extractOTP(clip.text) {
+                        extractedPill(hidden ? "复制验证码" : "复制验证码 \(code)") { copyExtracted(code, from: clip) }
+                    }
+                    if let value = PolaClipSecurity.extractSecretValue(clip.text) {
+                        extractedPill("仅复制密文") { copyExtracted(value, from: clip) }
+                    }
+                    if hidden {
+                        HStack {
+                            Spacer(minLength: 0)
+                            Button {
+                                markNotSecret(clip)
+                            } label: {
+                                Label("这不是密码（显示原文）", systemImage: "eye")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(PolaTheme.ink.opacity(0.75))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(PolaTheme.card, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(PolaTheme.hairline, lineWidth: 0.8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(13)
+                .background(
+                    (usePaper ? style.sleeveTint : PolaTheme.paper.opacity(0.55)),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .padding(.top, 10)
+                .padding(.horizontal, 10)
+
+                HStack(spacing: 8) {
+                    HStack(spacing: 5) {
+                        Image(systemName: PolaTheme.platformSymbol(clip.platform))
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(pColor)
+                        Text(clip.device)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(primaryInk)
+                            .lineLimit(1)
+                    }
+
+                    typeBadge(clip: clip, isSecret: secret)
+
+                    if clip.isSelfSent {
+                        Text("已发出")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(PolaTheme.emerald)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(PolaTheme.emerald.opacity(0.10), in: Capsule())
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if copied == clip.id {
+                        copiedStampPill
+                    } else {
+                        PolaColorStripe(segmentWidth: 8, height: 2.5, spacing: 2)
+                    }
+
+                    if !clip.isImage {
+                        pinMenuButton(clip: clip, pinned: pinned, mutedColor: mutedInk)
+                    }
+
+                    if !expired {
+                        Button {
+                            if hidden { copySecretClip(clip) } else { copy(clip) }
+                        } label: {
+                            Image(systemName: hidden ? "doc.on.doc.fill" : "doc.on.doc")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(hidden ? PolaTheme.coral : mutedInk)
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(hidden ? "一键复制机密卡片" : "复制")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    pinned ? AnyShapeStyle(PolaTheme.coral.opacity(0.38)) : AnyShapeStyle(usePaper ? style.outlineGradient(scheme: colorScheme) : LinearGradient(colors: [PolaTheme.hairline], startPoint: .top, endPoint: .bottom)),
+                    lineWidth: pinned ? 1.2 : 1
+                )
+        )
+        .shadow(color: .black.opacity(0.08), radius: 12, y: 5)
+    }
+
+    private var copiedStampPill: some View {
+        Text("✓ COPIED")
+            .font(.system(size: 10, weight: .black, design: .monospaced))
+            .tracking(1.5)
+            .foregroundStyle(PolaTheme.coral)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(PolaTheme.coral, lineWidth: 1.4)
+            )
+            .rotationEffect(.degrees(-4))
+            .transition(.scale(scale: 1.7).combined(with: .opacity))
+    }
+
+    private func pinMenuButton(clip: PolaClipSyncClient.Clip, pinned: Bool, mutedColor: Color) -> some View {
+        Menu {
+            ForEach(pinboard.groups) { g in
+                Button {
+                    savePin(clip, gid: g.id)
+                } label: {
+                    Label("收入「\(g.name)」", systemImage: g.isSecretGroup ? "lock.fill" : "pin")
+                }
+            }
+        } label: {
+            Image(systemName: pinned ? "pin.fill" : "pin")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(pinned ? PolaTheme.coral : mutedColor)
+                .frame(width: 28, height: 28)
+                .background(pinned ? PolaTheme.coral.opacity(0.12) : Color.clear, in: Circle())
+        }
+        .accessibilityLabel(pinned ? "已在常驻库，可再收入其他分组" : "收入常驻库")
+    }
+
     private var confidentialWell: some View {
         HStack(spacing: 12) {
             ZStack {
@@ -1353,7 +1688,7 @@ struct PolaroidFeedView: View {
         .padding(.vertical, 6)
     }
 
-    private func linkWell(_ text: String) -> some View {
+    private func linkWell(_ text: String, primaryInk: Color = PolaTheme.ink) -> some View {
         let host = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))?.host ?? "网页链接"
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
@@ -1370,7 +1705,7 @@ struct PolaroidFeedView: View {
 
             Text(text)
                 .font(.system(.footnote, design: .monospaced))
-                .foregroundStyle(PolaTheme.ink)
+                .foregroundStyle(primaryInk)
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
         }
@@ -1393,8 +1728,7 @@ struct PolaroidFeedView: View {
     }
 
     private func looksLikeURL(_ text: String?) -> Bool {
-        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return false }
-        return t.hasPrefix("https://") || t.hasPrefix("http://")
+        PolaClipSecurity.isLink(text)
     }
 
     // MARK: - One-Handed Bottom Chrome (Floating Controls + Fixed 3-Tab Bar)
@@ -2200,7 +2534,7 @@ private struct PiPControlSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
-                        guideRow(icon: "doc.on.clipboard.fill", color: PolaTheme.coral, title: "电脑复制 → 微信直接粘贴", detail: "悬浮窗开启期间，电脑新同步的非敏感文本/链接会自动写入本机剪贴板（localOnly）。")
+                        guideRow(icon: "doc.on.clipboard.fill", color: PolaTheme.coral, title: "电脑复制 → 聊天软件直接粘贴", detail: "悬浮窗开启期间，电脑新同步的非敏感文本或链接会自动写入本机剪贴板，切回应用即可直接粘贴。")
                         guideRow(icon: "arrow.right.to.line.compact", color: PolaTheme.cobalt, title: "向屏幕侧边一推即可隐藏", detail: "使用 iOS 原生画中画手势向屏幕左/右边缘轻推，即可收成极细侧边小拉手，不挡任何内容。")
                         guideRow(icon: "lock.shield.fill", color: PolaTheme.emerald, title: "合规与隐私零妥协", detail: "仅用户手动开启，机密卡片绝不展示明文，音频通道使用 .mixWithOthers 不打断音乐或语音。")
                     }
