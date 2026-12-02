@@ -605,10 +605,13 @@ struct TopTrayView: View {
                 })
             }
             .background {
+                let isSecretVault = (model.shelf == .group(Pinboard.secretGroupName))
+                    || (model.shelf == .recent && model.kindFilter == .secret)
                 PolaroidBodyEtch(
                     itemCount: items.count,
                     limit: store.limit,
-                    flashPulse: shutterFlashing
+                    flashPulse: shutterFlashing,
+                    lensCapClosed: isSecretVault
                 )
                 .allowsHitTesting(false)
             }
@@ -1265,10 +1268,20 @@ struct PolaroidBodyEtch: View {
     let itemCount: Int
     let limit: Int
     let flashPulse: Bool
+    var lensCapClosed = false
     var showSpec = true
     @Environment(\.colorScheme) private var scheme
 
     private var strokeTint: Color { scheme == .dark ? Color.white : Color.black }
+
+    private var compactVersionLabel: String {
+        let ver = AppIdentity.version
+        let bld = AppIdentity.build
+        if bld.isEmpty || bld == "dev" {
+            return "v\(ver)"
+        }
+        return "v\(ver) · b\(bld)"
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -1293,16 +1306,20 @@ struct PolaroidBodyEtch: View {
                         .offset(y: lensOffsetY)
                     }
 
-                // Debossed PolaClip spec mark pinned strictly inside the visible bottom-right corner.
+                // Debossed PolaClip version + counter engraving pinned cleanly in the bottom-right corner.
                 if showSpec {
-                    VStack(alignment: .trailing, spacing: 1) {
+                    VStack(alignment: .trailing, spacing: 1.5) {
                         Text("PolaClip")
                             .font(.system(size: 11.5, weight: .heavy, design: .rounded))
-                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.16 : 0.14))
-                        Text(String(format: "I-TYPE · %02d/%02d", itemCount, limit))
-                            .font(.system(size: 8.2, weight: .semibold, design: .monospaced))
-                            .tracking(0.7)
-                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.24 : 0.22))
+                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.18 : 0.15))
+                        Text(
+                            lensCapClosed
+                                ? "SAFE · \(compactVersionLabel)"
+                                : String(format: "%@ · %02d/%02d", compactVersionLabel, itemCount, limit)
+                        )
+                        .font(.system(size: 8.3, weight: .semibold, design: .monospaced))
+                        .tracking(0.55)
+                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.28 : 0.25))
                     }
                     .padding(.trailing, 16)
                     .padding(.bottom, 12)
@@ -1374,8 +1391,92 @@ struct PolaroidBodyEtch: View {
                     )
                 )
                 .frame(width: coreD, height: coreD)
+                .opacity(lensCapClosed ? 0.15 : 1)
+
+            // Mechanical pinch-grip camera lens cap + 6-blade iris shutter that snaps shut in Secret Vault mode
+            let capD = (midD * 0.96).rounded()
+            ZStack {
+                // Matte lens cap body with subtle radial studio lighting
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: scheme == .dark
+                                ? [Color.white.opacity(0.14), Color.black.opacity(0.42)]
+                                : [Color.black.opacity(0.065), Color.black.opacity(0.14)],
+                            center: .topLeading,
+                            startRadius: max(8, capD * 0.08),
+                            endRadius: capD * 0.65
+                        )
+                    )
+                    .overlay(
+                        Circle()
+                            .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.24 : 0.18), lineWidth: 1.5)
+                    )
+                    .overlay(
+                        Circle()
+                            .inset(by: 5)
+                            .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.12 : 0.10), lineWidth: 0.9)
+                    )
+
+                // 6-blade mechanical aperture iris lines radiating cleanly around the cap center
+                Canvas { ctx, size in
+                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                    let outerR = min(size.width, size.height) * 0.44
+                    let innerR = min(size.width, size.height) * 0.17
+                    for i in 0..<6 {
+                        let a1 = Double(i) * (.pi / 3.0)
+                        let a2 = a1 + (.pi / 3.0) * 0.92
+                        var p = Path()
+                        p.move(to: CGPoint(x: center.x + CGFloat(cos(a1)) * innerR, y: center.y + CGFloat(sin(a1)) * innerR))
+                        p.addLine(to: CGPoint(x: center.x + CGFloat(cos(a2)) * outerR, y: center.y + CGFloat(sin(a2)) * outerR))
+                        ctx.stroke(p, with: .color(strokeTint.opacity(scheme == .dark ? 0.14 : 0.11)), lineWidth: 1.0)
+                    }
+                }
+                .clipShape(Circle())
+
+                // Classic center-pinch ribbed grip notches on left & right of the lens cap
+                HStack {
+                    lensCapPinchGrip(height: max(28, (capD * 0.28).rounded()))
+                    Spacer()
+                    lensCapPinchGrip(height: max(28, (capD * 0.28).rounded()))
+                }
+                .padding(.horizontal, max(9, (capD * 0.09).rounded()))
+
+                // Debossed center eye-slash privacy shield emblem ("捂住眼睛 · 避光封存")
+                VStack(spacing: 4) {
+                    Image(systemName: "eye.slash.fill")
+                        .font(.system(size: max(18, (capD * 0.17).rounded()), weight: .semibold))
+                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.36 : 0.30))
+                    Text("LENS CAP")
+                        .font(.system(size: max(7, (capD * 0.055).rounded()), weight: .bold, design: .monospaced))
+                        .tracking(1.4)
+                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.26 : 0.22))
+                }
+            }
+            .frame(width: capD, height: capD)
+            .scaleEffect(lensCapClosed ? 1.0 : 1.16)
+            .rotationEffect(.degrees(lensCapClosed ? 0 : -24))
+            .opacity(lensCapClosed ? 1 : 0)
         }
         .frame(width: d, height: d)
+        .animation(.spring(response: 0.42, dampingFraction: 0.78), value: lensCapClosed)
+    }
+
+    private func lensCapPinchGrip(height: CGFloat) -> some View {
+        VStack(spacing: 3) {
+            ForEach(0..<4, id: \.self) { _ in
+                Capsule()
+                    .fill(strokeTint.opacity(scheme == .dark ? 0.24 : 0.19))
+                    .frame(width: 9, height: 1.8)
+            }
+        }
+        .padding(.vertical, 5)
+        .padding(.horizontal, 4)
+        .frame(height: height)
+        .background(
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.18 : 0.14), lineWidth: 0.9)
+        )
     }
 
     private var viewfinder: some View {
