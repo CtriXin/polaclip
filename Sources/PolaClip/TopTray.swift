@@ -420,7 +420,7 @@ struct TopTrayView: View {
                 unseenCount: unseenWhileScrolled
             ) {
                 unseenWhileScrolled = 0
-                model.stripScroller.scroll(to: 0, duration: 0.28)
+                model.stripScroller.scroll(to: 0, duration: 0.28, fallbackMaxOffset: stripEdgeState.metrics.maxOffset)
             }
             if model.shelf == .recent {
                 KindSwitcher(model: model, isOpen: $kindMenuOpen)
@@ -703,19 +703,7 @@ struct TopTrayView: View {
                 StripEdgeArrowsOverlay(
                     edgeState: stripEdgeState,
                     prominent: mouseControls,
-                    unseenCount: unseenWhileScrolled,
-                    onPage: { dir in page(dir, items: items, metrics: stripEdgeState.metrics, proxy: proxy) },
-                    onBackToLatest: {
-                        unseenWhileScrolled = 0
-                        model.stripScroller.scroll(to: 0, duration: 0.28, fallbackMaxOffset: stripEdgeState.metrics.maxOffset)
-                        if let firstID = items.first?.id {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-                                if (model.stripScroller.liveOffset ?? 0) > 4 {
-                                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(firstID, anchor: .leading) }
-                                }
-                            }
-                        }
-                    }
+                    onPage: { dir in page(dir, items: items, metrics: stripEdgeState.metrics, proxy: proxy) }
                 )
             }
             .overlay(alignment: .bottom) {
@@ -800,16 +788,69 @@ final class StripEdgeButtonsState: ObservableObject {
     }
 }
 
+/// Compact top-bar pill docked cleanly in the open toolbar space (zero card overlap, zero drift):
+/// appears in place when deep-scrolled (`回到最新`) or when new captures arrive off-screen (`● N 条新内容`).
+private struct BackToLatestTopBarPill: View {
+    @ObservedObject var edgeState: StripEdgeButtonsState
+    let unseenCount: Int
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    private var visible: Bool {
+        edgeState.canPageBack && (edgeState.isDeepScrolled || unseenCount > 0)
+    }
+
+    var body: some View {
+        Group {
+            if visible {
+                HStack(spacing: 5) {
+                    if unseenCount > 0 {
+                        Circle()
+                            .fill(Paper.vermilion)
+                            .frame(width: 5.5, height: 5.5)
+                        Text(unseenCount == 1 ? "新内容 · 回首位" : "\(unseenCount) 条新内容")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Paper.vermilion)
+                    } else {
+                        Image(systemName: "arrow.left.to.line")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(hovering ? 0.88 : 0.65))
+                        Text("回到最新")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(hovering ? 0.90 : 0.72))
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule().fill(
+                        unseenCount > 0
+                            ? Paper.vermilion.opacity(hovering ? (scheme == .dark ? 0.22 : 0.14) : (scheme == .dark ? 0.16 : 0.10))
+                            : Color.primary.opacity(hovering ? (scheme == .dark ? 0.14 : 0.09) : (scheme == .dark ? 0.09 : 0.055))
+                    )
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        unseenCount > 0 ? Paper.vermilion.opacity(0.28) : Color.primary.opacity(0.08),
+                        lineWidth: 0.7
+                    )
+                )
+                .overlay {
+                    FirstMouseClickCatcher(action: action)
+                }
+                .onHover { hovering = $0 }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.16), value: visible)
+    }
+}
+
 private struct StripEdgeArrowsOverlay: View {
     @ObservedObject var edgeState: StripEdgeButtonsState
     let prominent: Bool
-    var unseenCount: Int = 0
     let onPage: (Int) -> Void
-    var onBackToLatest: () -> Void = {}
-
-    private var showBackToLatest: Bool {
-        edgeState.canPageBack && (edgeState.isDeepScrolled || unseenCount > 0)
-    }
 
     var body: some View {
         ZStack {
@@ -830,55 +871,9 @@ private struct StripEdgeArrowsOverlay: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
             }
-
-            // One-click "回到最新" frosted capsule when deep-scrolled or when new captures arrive off-screen
-            if showBackToLatest {
-                VStack {
-                    HStack {
-                        HStack(spacing: 5) {
-                            if unseenCount > 0 {
-                                Circle()
-                                    .fill(Paper.vermilion)
-                                    .frame(width: 6, height: 6)
-                                Text(unseenCount == 1 ? "新内容 · 回首位" : "\(unseenCount) 条新内容 · 回首位")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(Color.primary.opacity(0.92))
-                            } else {
-                                Image(systemName: "arrow.left.to.line")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .foregroundStyle(Color.primary.opacity(0.75))
-                                Text("回到最新")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(Color.primary.opacity(0.84))
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5.5)
-                        .background(.regularMaterial, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(
-                                    unseenCount > 0 ? Paper.vermilion.opacity(0.35) : Color.primary.opacity(0.14),
-                                    lineWidth: 0.85
-                                )
-                        )
-                        .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
-                        .overlay {
-                            FirstMouseClickCatcher(action: onBackToLatest)
-                        }
-                        .help("平滑滚回最新卡片（不打断当前浏览位置）")
-                        .padding(.leading, 12)
-                        .padding(.top, 9)
-                        Spacer(minLength: 0)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .transition(.opacity.combined(with: .move(edge: .leading)))
-            }
         }
-        .animation(.easeOut(duration: 0.18), value: edgeState.canPageBack)
-        .animation(.easeOut(duration: 0.18), value: edgeState.canPageForward)
-        .animation(.easeOut(duration: 0.20), value: showBackToLatest)
+        .animation(.easeOut(duration: 0.16), value: edgeState.canPageBack)
+        .animation(.easeOut(duration: 0.16), value: edgeState.canPageForward)
     }
 }
 
