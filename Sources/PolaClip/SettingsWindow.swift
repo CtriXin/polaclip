@@ -42,6 +42,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
     private var previewActive = false
+    private var prePreviewOrigin: NSPoint?
+    private var lastNudgedOrigin: NSPoint?
     private var bag = Set<AnyCancellable>()
     var onRerunOnboarding: (() -> Void)?
     var onShowWhatsNew: (() -> Void)?
@@ -117,6 +119,21 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         previewActive = false
         drawer?.endSettingsPreview()
         edge.setAdjusting(false, source: "preview")
+        let restore = prePreviewOrigin
+        let nudged = lastNudgedOrigin
+        prePreviewOrigin = nil
+        lastNudgedOrigin = nil
+        if let w = window, w.isVisible, !w.isMiniaturized,
+           let restore,
+           Self.shouldRestoreOrigin(current: w.frame.origin, nudged: nudged) {
+            w.setFrame(NSRect(origin: restore, size: w.frame.size), display: true, animate: true)
+        }
+    }
+
+    /// Restores the pre-preview origin only if the user hasn't manually dragged Settings elsewhere.
+    static func shouldRestoreOrigin(current: NSPoint, nudged: NSPoint?, tolerance: CGFloat = 12) -> Bool {
+        guard let nudged else { return false }
+        return abs(current.x - nudged.x) <= tolerance && abs(current.y - nudged.y) <= tolerance
     }
 
     /// Moves Settings off the preview tray / drawer on the same screen, so
@@ -126,6 +143,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
               let vf = (w.screen ?? NSScreen.screens.first { $0.frame.intersects(tray) })?.visibleFrame,
               let origin = Self.nudgedOrigin(window: w.frame, tray: tray, layout: layout, side: side, visibleFrame: vf)
         else { return }
+        if prePreviewOrigin == nil {
+            prePreviewOrigin = w.frame.origin
+        }
+        lastNudgedOrigin = origin
         w.setFrame(NSRect(origin: origin, size: w.frame.size), display: true, animate: true)
     }
 

@@ -12,6 +12,8 @@ final class SettingsVisualRedesignTests: XCTestCase {
         XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .edge, edgeSubTab: .style, livePreview: true))
         XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .edge, edgeSubTab: .sound, livePreview: true))
         XCTAssertEqual(AppearanceEdgeSubTab.allCases, [.style, .sound, .trigger])
+        XCTAssertTrue(SettingsWindowController.shouldRestoreOrigin(current: NSPoint(x: 300, y: 120), nudged: NSPoint(x: 300, y: 120)))
+        XCTAssertFalse(SettingsWindowController.shouldRestoreOrigin(current: NSPoint(x: 540, y: 260), nudged: NSPoint(x: 300, y: 120)))
         XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .home, livePreview: true))
         XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .skills, livePreview: true))
         XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .general, livePreview: true))
