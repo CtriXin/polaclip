@@ -224,6 +224,7 @@ final class PolaSettings: ObservableObject {
         static let advancedSettingsMode = "settings.advancedMode"
         static let acceptedPublicRelayTerms = "sync.acceptedPublicRelayTerms"
         static let appearance = "ui.appearance"
+        static let appLanguage = L10n.defaultsKey
         static let autoDownloadUpdates = "updater.autoDownloadUpdates"
     }
 
@@ -490,6 +491,11 @@ final class PolaSettings: ObservableObject {
             if d === AppIdentity.defaults { applyAppearance() }
         }
     }
+    /// App-wide UI language override: system / Simplified Chinese / English.
+    /// Changing it republishes this settings object, so open SwiftUI surfaces refresh immediately.
+    @Published var appLanguage: AppLanguage {
+        didSet { d.set(appLanguage.rawValue, forKey: K.appLanguage) }
+    }
     @Published var shortcut: Shortcut {
         didSet {
             d.set(shortcut.keyCode, forKey: K.shortcutCode)
@@ -629,6 +635,7 @@ final class PolaSettings: ObservableObject {
         advancedSettingsMode = bool(K.advancedSettingsMode, false)
         acceptedPublicRelayTerms = bool(K.acceptedPublicRelayTerms, false)
         appearance = AppAppearance(rawValue: d.string(forKey: K.appearance) ?? "") ?? .system
+        appLanguage = AppLanguage(rawValue: d.string(forKey: K.appLanguage) ?? "") ?? .system
         if let key = d.string(forKey: K.shortcutKey) {
             shortcut = Shortcut(keyCode: d.integer(forKey: K.shortcutCode), modifiers: d.integer(forKey: K.shortcutMods), key: key)
         } else {

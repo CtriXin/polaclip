@@ -1194,6 +1194,16 @@ struct GeneralTab: View {
 
         PolaSettingsSectionLabel(title: "系统与菜单栏")
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsRow(title: "界面语言", subtitle: "切换后立即生效，无需重启") {
+                PolaSelectMenu(
+                    selection: $settings.appLanguage,
+                    options: AppLanguage.allCases,
+                    label: "界面语言",
+                    title: \.nativeTitle,
+                    minWidth: 148
+                )
+            }
+            PolaSettingsDivider()
             PolaSettingsRow(title: "登录时启动 PolaClip", subtitle: "开机后安静驻留后台，随时滑边唤出") {
                 PolaMinimalSwitch(isOn: Binding(get: { settings.launchAtLogin }, set: { settings.launchAtLogin = $0 }))
             }
