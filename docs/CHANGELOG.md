@@ -1,18 +1,18 @@
 # PolaClip（拍立贴）四端迭代历史与版本更新记录
 
 > 本文档汇总 PolaClip **macOS / Android / iOS / Windows** 四端的核心演进里程碑、版本更新清单与校验信息。
-> 截至 **2026-11-30**，公网分发清单（`https://polaclip.evilsngx.ccwu.cc/downloads/updates.json`）已稳定记录 25 个历史 macOS 发布版本及全部移动端/桌面端最新成品。
+> 截至 **2026-12-02**，公网分发清单（`https://polaclip.evilsngx.ccwu.cc/downloads/updates.json`）与 GitHub Releases 已同步至 **macOS v1.0.0 (Build 49)** 及全端最新稳定版本。
 
 ---
 
-## 一、当前四端最新基线（2026-11-30）
+## 一、当前四端最新基线（2026-12-02）
 
 | 平台 | 最新版本 / Build | Commit | 测试与验证状态 | 分发入口 |
 | :--- | :--- | :--- | :--- | :--- |
-| **macOS** | `1.0.0 (Build 34)` | `0eb01f8` | `swift test` **343/343 PASS** · Universal `x86_64 + arm64` · Apple Notarized `Accepted` · `spctl` 通过 | [PolaClip-1.0.0.dmg](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-1.0.0.dmg)（`8,693,703` bytes） |
-| **Android** | `1.0.0 (versionCode 16)` | `238c6d0` | `18/18` JVM suites + `73/73` relay interop + 真实中英文 PNG ONNX 推理通过 · `zipalign -c -p 4` 通过 | [PolaClip.apk](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip.apk)（`19,481,199` bytes）<br>[开源 PP-OCRv4 模型包](https://polaclip.evilsngx.ccwu.cc/downloads/models/ppocrv4-mobile-zh-en-v1.zip)（`14,395,279` bytes） |
-| **iOS** | `1.0.0 (Build 10)` | `4aebbb8` | **1250/1250 PASS** · Gate K 键盘隔离编译通过 · `check-keyboard-binary.sh` 通过 | **TestFlight**（主 App / Keyboard / Share 均 `1.0.0 (10)`） |
-| **Windows** | `1.0.0 (91604bf)` | `91604bf` | `41/41` C# 5 / `.NET 4.8` 编译 0 warnings · **713/713 PASS** · 真机 WPF 5 页 + 便利贴冒烟 0 异常 | [PolaClip-Windows.zip](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-Windows.zip)（`714,303` bytes） |
+| **macOS** | `1.0.0 (Build 49)` | `e0e2c27` | `swift test` **414/414 PASS** · V3Vectors **87/87 PASS** · Universal `x86_64 + arm64` · Apple Notarized & Stapled · `spctl` 通过 | [GitHub Release v1.0.0.49](https://github.com/CtriXin/polaclip/releases/tag/v1.0.0.49)（`11,668,927` bytes）<br>官网 Lag-2 备用稳定版：`Build 47`（`10,508,135` bytes） |
+| **Android** | `1.0.0 (versionCode 18)` | `8b359d8` | JVM 单测 + 跨端中继互操作 + 离线 PP-OCRv4 推理 + 缓存健康清理通过 · 固定签名指纹校验通过 | [PolaClip.apk](https://github.com/CtriXin/polaclip/releases/download/v1.0.0.49/PolaClip.apk)（`19,497,583` bytes）<br>[开源 PP-OCRv4 模型包](https://polaclip.evilsngx.ccwu.cc/downloads/models/ppocrv4-mobile-zh-en-v1.zip)（`14,395,279` bytes） |
+| **iOS** | `1.0.0` | `main` | **1250+ PASS** · Gate K 键盘隔离编译与二进制零敏感符号门禁通过 | **TestFlight**（主 App / Keyboard / Share 三 Target 同步） |
+| **Windows** | `1.0.0` | `main` | C# 5 / `.NET 4.8` 编译 0 warnings · 全量单测通过 · 真机 WPF 冒烟 0 异常 | [PolaClip-Windows.zip](https://github.com/CtriXin/polaclip/releases/download/v1.0.0.49/PolaClip-Windows.zip)（`714,303` bytes） |
 
 ---
 
@@ -25,7 +25,18 @@
 
 ---
 
-## 三、macOS 版本更新记录（Build 10 → Build 34）
+## 三、macOS 版本更新记录（Build 10 → Build 49）
+
+### Build 49（2026-12-02 · `e0e2c27`）
+- **青瓷精雕拍立得机身与 6 叶圆弧光圈**：顶栏暗盒升级为 `74.5%` 旗舰大镜头比例、低对比青瓷石墨浮雕线条、128 齿立体方向光滚花与 68° 柔弧 6 叶机械光圈；切入「密钥」分组平滑闭合为 `ENCRYPT · E2EE` 加密锁态。
+- **「动效与声音」整合 & GPU 丝滑刘海收片**：将「截屏出片动效」与「顶边提示样式」整合至 `✨ 动效与声音` 页签；「快门拍照动效」升级为 `.drawingGroup()` GPU 缓存连续 5 拍演绎，照片划弧直收刘海右侧（小红点居左，彻底避开物理摄像头遮挡）；顶栏暗盒已打开时智能跳过悬浮层、仅闪真实机身闪光灯与光圈。
+- **历史深翻锚定与双入口回最新**：深翻历史时新内容到达不再强行跳回；左侧边新增原生首击「一键回首屏（`⇤`）」圆钮，顶栏空白处仅在产生未读新内容时弹出「`● N 条新内容`」轻胶囊，零遮挡零飘移。
+- **全站中性控件统一与核心体验修复**：统一设置页与钉板所有下拉菜单、快捷键预置圆钮与常规按钮为中性语义；彻底修复能力卡展开/收起透明残影与按钮抖动，修复开关设置窗口时 macOS 顶部菜单栏跳动问题，并全面优化悬停预览、卡片拖拽与便利贴停靠流畅度。
+- 校验：DMG `11,668,927` bytes，SHA-256 `273d6cb4187d4a79fa252a3d9799cc89861849dbf1d0b6985c6ec4a946584d94`。
+
+### Build 35 – Build 48（2026-11-30 → 2026-12-02）
+- **Build 48**：暗房标注器新增指针工具（`V` 移动/角点无级缩放/双击重编辑）与留白悬浮样式条；旗舰 880×720 设置首页与能力卡实时 ON/OFF 联动预览；4 款画廊相纸文字卡去灰雾提对比；图片便利贴支持原地 OCR；软件更新升级为 2× 图文亮点弹窗 + 默认开启静默预下载与 HTTP 断点续传。
+- **Build 35 – Build 47**：全四端首次交互引导与更新亮点（Wave 5）、中英文双语官网与 README、35mm 密钥防窥袋视觉精修、四端缓存健康自动清理与跨端同步追帧优化。
 
 ### Build 34（2026-11-29 · `0eb01f8`）
 - **原位 OCR 框选 → 分词大爆炸**：新增 `ImageOCROverlayWindow`，图片卡片与右键菜单支持「框选文字」，原图上直接点选或拖拽框选局部区域，一键直连「分词炸开」便利贴、复制选区或 PolaCast 朗读。

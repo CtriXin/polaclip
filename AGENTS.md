@@ -18,7 +18,7 @@
    - 严禁把原始 IP、SSH 用户名、Apple Team/Key/Issuer ID、`.p8` 私钥内容、Keystore 密码写入 Git 跟踪文件、日志或回复。
    - **对外面向用户的文案**（`What's New`、`updates.json`、GitHub Release Notes、海报/宣传素材）**严禁出现任何参考/竞品应用名称或内部 Git/commit 术语**，只描述产品自身功能。
    - **图文更新日志铁律（从 Build 48 起强制执行）**：今后**每一个发布版本**都必须配套 2× Retina 真实界面截图来向用户展示核心改动：
-     1. 导出本版关键改动的 2× 真实界面截图，上传至 `syd-oracle` 的 `https://polaclip.evilsngx.ccwu.cc/downloads/releases/b<N>/`（先上传并校验 HTTP 200）；
+     1. 导出本版关键改动的 3–4 张 2× 真实界面截图（含原生 `Menu` 的视图须用离屏 `NSWindow` + `NSHostingView` + 2× `NSBitmapImageRep.cacheDisplay`，避免 `ImageRenderer` 出现黄色占位块；导出后**必须逐张 `read_file` 目视验片**），上传至 `syd-oracle` 的 `https://polaclip.evilsngx.ccwu.cc/downloads/releases/b<N>/` 并校验 HTTP 200；
      2. 在 `updates.json` 对应版本的 `releases` 条目中写入 `highlights: [{ title, caption, imageUrl, badge }]`，让应用内「发现新版本 / 更新记录」直接图文并茂展示（兼容老版本自动降级纯文字）；
      3. 在 **GitHub Release Notes** 中同样以 Markdown 图片嵌入这些 2× 截图，让用户和开发者都能一眼看清每一版改了什么。
    - **GitHub 主下载 + 官网 Lag-2 备用稳定镜像铁律**：
@@ -103,3 +103,14 @@
 | Android | `bash scripts/build-android-remote.sh`（内置 `android/tests/run-tests.sh`） |
 | Windows | `bash windows/tools/run-tests.sh` + `bash scripts/deploy-windows.sh --build-only` |
 | Relay | `cd relay && go test ./...` |
+
+---
+
+## 3. macOS 关键设计护栏与最新交接文档
+
+- **设计护栏（后续改动严禁回退）**：
+  - **禁止切换 `NSApp.setActivationPolicy`**：打开/关闭设置、更新引导或首次引导窗口时不得在 `.regular` 与 `.accessory` 之间切换，避免 macOS 顶部菜单栏与程序坞跳动。
+  - **刘海收片方向**：截屏出片动效与灵动岛收片固定 **小红点在刘海左侧、拍立得小图在刘海右侧**（避开物理摄像头遮挡）；顶栏暗盒已打开时跳过外部悬浮动效，仅闪真实暗盒闪光灯与光圈。
+  - **主题色语义**：主题色仅用于关键强调与警示；下拉菜单（`PolaSelectMenu`）、快捷键预置按钮与常规操作按钮一律保持柔和中性语义。
+  - **历史深翻锚定**：用户向后翻阅历史（`offset >= 60pt`）时新卡片到达不得强行滚回首位；左侧 `[ ⇤ ] [ < ]` 负责一键回首屏，顶栏 `● N 条新内容` 胶囊**仅在有未读新内容时出现**，严禁在卡片上悬浮遮挡。
+- **阶段交接与下一版本规划**：详见 [`docs/HANDOFF_2026-12-02.md`](docs/HANDOFF_2026-12-02.md)（含线上四端基线、发版截图 SOP、`v1.0.1` 中英文双语版本规划）。

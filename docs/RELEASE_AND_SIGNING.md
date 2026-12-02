@@ -12,12 +12,22 @@
 
 ## 一、全局发布铁律与保护红线
 
-1. **产物先于清单（Atomic Release Order）**：发布到公网时，**必须先上传并校验二进制产物**（`.dmg` / `.apk` / `.zip` HTTP 200 且字节数与 SHA-256 完全匹配），**最后再原子更新 `updates.json`**，杜绝用户拉到新清单却下到旧包导致 SHA-256 校验失败。
-2. **先备份、后原子替换（Zero Destructive Delete）**：覆盖远端或双 mini 应用前，先按时间戳备份旧版本，再通过临时文件 `mv` 原子切换；macOS/mini 侧禁用 `sudo` 与 `rm -rf`。
-3. **跨平台字段、历史记录与图文亮点（Visual What's New）**：
-   - 更新 `updates.json` 必须先读取线上实时 JSON，**完整保留其他平台块**（如发 macOS 时保留 `android`，发 Android 时保留 `macos`）以及**全部历史 `releases` 列表**，且所有下载 `url` 与图片 `imageUrl` 必须为完整 `https://` 绝对地址。
-   - **图文更新日志规范（Build 48+）**：每次发版必须将本版核心视觉/交互改动的 2× Retina 真实截图上传至 `https://polaclip.evilsngx.ccwu.cc/downloads/releases/b<N>/`，在 `updates.json` 对应版本的 `highlights` 数组中写入 `{ "title", "caption", "imageUrl", "badge" }`（应用内「软件更新 / 更新记录」将直接以图文卡片展示并支持点击放大），并在 GitHub Release Notes 中嵌入同一组截图。
-4. **本地测试保护面**：
+1. **产物先于清单（Atomic Release Order）**：发布到公网时，**必须先上传并校验二进制产物**（GitHub Release 资产 `.dmg` / `.apk` / `.zip` HTTP 200 且字节数与 SHA-256 完全匹配），**最后再原子更新 `updates.json`**，杜绝用户拉到新清单却下到旧包导致 SHA-256 校验失败。
+2. **GitHub 主下载 + 官网 Lag-2 备用稳定镜像策略**：
+   - 官网主下载按钮与 `updates.json` 的各端 `url` 统一指向 **GitHub Releases 精确版本直链**（`https://github.com/CtriXin/polaclip/releases/download/<tag>/...`），让官网下载与应用内自动更新全部走 GitHub 全球 CDN 并计入开源下载归因。
+   - 官网 `/downloads/PolaClip-1.0.0.dmg` 刻意落后 **2 个版本**（`latestBuild - 2`）作为稳定兜底镜像，**日常发版不要手工覆盖 `syd-oracle` 的 DMG**。发布 GitHub Release 后运行 `python3 scripts/sync-site-release.py`（`scripts/publish-github-release.sh` 已自动串联）即可：
+     - 仅当备用包落后 ≥ 3 个版本时自动从 GitHub 拉取 `latest - 2` 公证稳定版并在远端校验 SHA-256 后原子切换；
+     - 同步更新 `updates.json`（含 `siteMirror` 元数据）、`docs/index.html` 与 `/downloads/site-stats.json`。
+   - `syd-oracle` 已配好每 30 分钟自动执行 `/usr/local/bin/polaclip-refresh-stats.py` 刷新 `/downloads/site-stats.json`；本机随时运行 `python3 scripts/polaclip-metrics.py` 查看全渠道归因与分包/分按钮位埋点点击。
+3. **先备份、后原子替换（Zero Destructive Delete）**：覆盖远端或双 mini 应用前，先按时间戳备份旧版本，再通过临时文件 `mv` 原子切换；macOS/mini 侧禁用 `sudo` 与 `rm -rf`。
+4. **跨平台字段、历史记录与 2× 图文亮点（Visual What's New SOP）**：
+   - 更新 `updates.json` 必须先读取线上实时 JSON，**完整保留其他平台块**（如 `macos` / `windows` / `android` / `ios` / `siteMirror`）以及**全部历史 `releases` 列表**，且所有下载 `url` 与图片 `imageUrl` 必须为完整 `https://` 绝对地址。
+   - **2× Retina 截图制作与验收铁律（Build 48+）**：
+     1. 每次发版必须为本版核心视觉/交互改动产出 **3–4 张 2× Retina 真实界面截图**；
+     2. 渲染含 AppKit 控件（如 `Menu`、`PolaSelectMenu`、`ChatterflyShortcutRow`）的 SwiftUI 界面时，**必须使用离屏 `NSWindow` + `NSHostingView` + 2× `NSBitmapImageRep.cacheDisplay`**（禁止直接用 SwiftUI `ImageRenderer`，否则原生 `Menu` 会出现黄色禁止占位块）；若在 `xctest` 宿主内渲染含版本号的水印，注意不要把测试宿主版本号（如 `v27.2`）误渲染进图里，应显式展示真实 `v<version> · b<N>`；
+     3. 每张导出 PNG **必须经视觉模型 `read_file` 逐张目视验片**（零占位块、零换行错位、零裁剪异常）后，再上传至 `syd-oracle:/srv/polaclip-site/downloads/releases/b<N>/` 并逐一校验公网 `HTTP 200`；
+     4. 将校验通过的图片 URL 同步写入 `updates.json` 对应版本的 `highlights: [{ "title", "caption", "imageUrl", "badge" }]` 以及 **GitHub Release Notes** Markdown 中，对外文案严禁出现任何参考/竞品名或内部 Git/commit 术语。
+5. **本地测试保护面**：
    - 本机 MBP `/Applications/PolaClip.app` 默认保留不覆盖，便于随时实测应用内自动升级。
    - `home-mini` 保持 `privacy.hideFromScreenCapture == 0` 以便远端排查画面。
    - 不触碰同级仓库 `clipline`，不暂存/提交/还原本地未跟踪或既有草稿 `build/updates.json`。
@@ -74,7 +84,9 @@ bash scripts/build-app.sh
 - **`office-mini` & `home-mini`**：将旧 `/Applications/PolaClip.app` 移至 `/tmp/PolaClip-backup-<ts>.app`，tar 流解压新版 `.app` 到 `/Applications`，平滑重启后核验：
   - 进程存活、版本为目标 Build、二进制 SHA-256 与本机一致、远端 `stapler validate` 通过；
   - `home-mini` 保持 `privacy.hideFromScreenCapture == 0`。
-- **`syd-oracle` 公网发布**：先原子替换 `PolaClip-1.0.0.dmg` 并校验公网下载 SHA-256，再原子更新 `updates.json` 并校验 HTTP 200。
+- **GitHub Release 与 `syd-oracle` 公网发布**：
+  1. 先上传并校验 2× 截图（`/srv/polaclip-site/downloads/releases/b<N>/` HTTP 200），并在 `updates.json` 中写入本版 `releases[0]` 条目（含 `highlights`、`features`、`improvements`、`fixes`）；
+  2. 执行 `bash scripts/publish-github-release.sh v<ver>.<build> <assets-dir> <notes.md> "PolaClip v<ver> (Build <build>)"`：自动沿用其他端最新包、生成 `SHA256SUMS.txt`、发布 GitHub Release，并自动调用 `python3 scripts/sync-site-release.py` 刷新 `updates.json`（GitHub 直链）、按 Lag-2 策略按需滚动官网备用 DMG、更新 `site-stats.json` 并同步 `docs/index.html`。
 
 ---
 
