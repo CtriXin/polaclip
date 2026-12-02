@@ -2189,6 +2189,7 @@ struct SettingsSkillsTab: View {
     ) -> some View {
         let hasPreview = Preview.self != EmptyView.self
         let isExpanded = expandedIDs.contains(id)
+        let expandedPreview: Preview? = (hasPreview && isExpanded) ? preview() : nil
         let toggleExpanded: () -> Void = {
             withAnimation(.easeOut(duration: 0.16)) {
                 if isExpanded {
@@ -2260,8 +2261,8 @@ struct SettingsSkillsTab: View {
             }
             .transaction { $0.animation = nil }
 
-            if hasPreview && isExpanded {
-                preview()
+            if let expandedPreview {
+                expandedPreview
                     .transition(.identity)
             }
         }
