@@ -2633,8 +2633,9 @@ struct ScreenshotDynamicIslandMiniPreview: View {
     }
 }
 
-/// Miniature Retina vector preview of the Polaroid/Leica shutter camera eject animation.
-/// Isolated as its own view so future chassis restyles can swap in directly.
+/// Miniature Retina preview of the real Polaroid/Leica 4-beat ghost-lens eject animation (`d9e39e6`).
+/// Reuses the live `PolaroidBodyEtch` chassis with the right-to-left atmospheric fade and the crisp
+/// Polaroid print resting cleanly to the left of the camera shoulder.
 struct ScreenshotShutterCameraMiniPreview: View {
     @Environment(\.colorScheme) private var scheme
 
@@ -2654,10 +2655,45 @@ struct ScreenshotShutterCameraMiniPreview: View {
             // Subtle desktop menu bar strip
             Rectangle()
                 .fill(scheme == .dark ? Color.white.opacity(0.05) : Color.white.opacity(0.62))
-                .frame(height: 12)
+                .frame(height: 11)
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10))
 
-            // Ejected miniature Polaroid print sliding down from the camera slot
+            // Real sculpted Polaroid/Leica camera chassis with right-to-left atmospheric opacity gradient
+            PolaroidBodyEtch(itemCount: 0, limit: 0, flashPulse: true, showSpec: false)
+                .frame(width: 420, height: 176)
+                .compositingGroup()
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white.opacity(1.0), location: 0.0),
+                            .init(color: .white.opacity(0.95), location: 0.56),
+                            .init(color: .white.opacity(0.46), location: 0.78),
+                            .init(color: .white.opacity(0.10), location: 0.94),
+                            .init(color: .white.opacity(0.0), location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .scaleEffect(0.36)
+                .frame(width: 156, height: 66)
+                .offset(x: 24, y: 12)
+                .opacity(0.86)
+
+            // Subtle warm arc hint from bottom slot toward the left-shoulder hero print
+            Path { p in
+                p.move(to: CGPoint(x: 92, y: 67))
+                p.addQuadCurve(to: CGPoint(x: 52, y: 46), control: CGPoint(x: 70, y: 69))
+            }
+            .stroke(
+                LinearGradient(
+                    colors: [Paper.vermilion.opacity(0.32), Paper.vermilion.opacity(0.04)],
+                    startPoint: .trailing, endPoint: .leading
+                ),
+                style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [3, 3])
+            )
+
+            // Hero Polaroid print standing cleanly clear to the left of the camera's left shoulder
             VStack(spacing: 0) {
                 LinearGradient(
                     colors: [
@@ -2667,97 +2703,36 @@ struct ScreenshotShutterCameraMiniPreview: View {
                     ],
                     startPoint: .top, endPoint: .bottom
                 )
-                .frame(width: 30, height: 22)
-                .padding(.top, 3)
+                .frame(width: 34, height: 27)
+                .clipShape(RoundedRectangle(cornerRadius: 1.5, style: .continuous))
+                .padding(.top, 3.5)
 
                 Spacer(minLength: 0)
+
+                HStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 0.5)
+                        .fill(Color.black.opacity(0.45))
+                        .frame(width: 12, height: 1.4)
+                    Spacer()
+                    Circle()
+                        .fill(Paper.vermilion)
+                        .frame(width: 3.5, height: 3.5)
+                }
+                .padding(.horizontal, 4)
+                .padding(.bottom, 4)
             }
-            .frame(width: 36, height: 32)
+            .frame(width: 41, height: 43)
             .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                     .strokeBorder(Color.black.opacity(0.10), lineWidth: 0.5)
             )
-            .shadow(color: .black.opacity(0.20), radius: 4, y: 2)
-            .offset(x: -10, y: 42)
-
-            // Miniature Polaroid / Leica camera body docked near top
-            ZStack {
-                // Warm-white sculpted camera chassis
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(red: 0.97, green: 0.965, blue: 0.955), Color(red: 0.89, green: 0.885, blue: 0.875)],
-                            startPoint: .top, endPoint: .bottom
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.black.opacity(0.14), lineWidth: 0.7)
-                    )
-                    .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
-
-                // Fresnel flash + viewfinder + Leica red dot on upper deck
-                HStack(spacing: 0) {
-                    // Horizontal Fresnel flash window with subtle warm flash glow
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .fill(Color(red: 0.99, green: 0.95, blue: 0.84))
-                            .frame(width: 18, height: 7.5)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                    .strokeBorder(Color.black.opacity(0.18), lineWidth: 0.5)
-                            )
-                            .shadow(color: Color.orange.opacity(0.45), radius: 3)
-                    }
-                    Spacer()
-                    // Viewfinder + red shutter dot
-                    HStack(spacing: 4) {
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .fill(Color(red: 0.16, green: 0.17, blue: 0.20))
-                            .frame(width: 7, height: 7)
-                        Circle()
-                            .fill(Paper.vermilion)
-                            .frame(width: 5.5, height: 5.5)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 22)
-
-                // Sculpted circular lens ring in center
-                ZStack {
-                    Circle()
-                        .fill(Color(red: 0.14, green: 0.15, blue: 0.17))
-                        .frame(width: 24, height: 24)
-                    Circle()
-                        .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
-                        .frame(width: 20, height: 20)
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [Color(red: 0.28, green: 0.40, blue: 0.54), Color(red: 0.08, green: 0.09, blue: 0.12)],
-                                center: .topLeading, startRadius: 1, endRadius: 9
-                            )
-                        )
-                        .frame(width: 13, height: 13)
-                    Circle()
-                        .fill(Color.white.opacity(0.65))
-                        .frame(width: 2.5, height: 2.5)
-                        .offset(x: -2.5, y: -2.5)
-                }
-                .offset(y: 2)
-
-                // Film ejection slot lip on bottom-left
-                Capsule()
-                    .fill(Color.black.opacity(0.55))
-                    .frame(width: 38, height: 2.4)
-                    .offset(x: -10, y: 17.5)
-            }
-            .frame(width: 92, height: 40)
-            .padding(.top, 5)
+            .shadow(color: .black.opacity(0.18), radius: 5, y: 2.5)
+            .offset(x: -54, y: 24)
         }
         .frame(height: 82)
+        .clipped()
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.6)
