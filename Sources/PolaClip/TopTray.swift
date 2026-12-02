@@ -1432,29 +1432,12 @@ struct PolaroidBodyEtch: View {
                     .position(optics.flashCenter)
                     .opacity(flashOpacity)
 
-                // 3. Minimalist viewfinder square + self-timer indicator dot beneath the flash
-                HStack(spacing: max(6, (optics.viewfinderSize * 0.38).rounded())) {
-                    RoundedRectangle(cornerRadius: max(4, (optics.viewfinderSize * 0.24).rounded()), style: .continuous)
-                        .fill(strokeTint.opacity(scheme == .dark ? 0.05 : 0.025))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: max(4, (optics.viewfinderSize * 0.24).rounded()), style: .continuous)
-                                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.22 : 0.16), lineWidth: 0.9)
-                        )
-                        .frame(width: optics.viewfinderSize, height: optics.viewfinderSize)
+                // 3. Minimalist viewfinder square + self-timer dot (open hand-drawn directional strokes)
+                viewfinderAndTimer(size: optics.viewfinderSize)
+                    .position(x: optics.viewfinderCenter.x + 6, y: optics.viewfinderCenter.y)
+                    .opacity(flashOpacity)
 
-                    Circle()
-                        .fill(strokeTint.opacity(scheme == .dark ? 0.06 : 0.03))
-                        .overlay(
-                            Circle()
-                                .strokeBorder(strokeTint.opacity(scheme == .dark ? 0.22 : 0.16), lineWidth: 0.85)
-                        )
-                        .frame(width: max(5.5, (optics.viewfinderSize * 0.28).rounded()),
-                               height: max(5.5, (optics.viewfinderSize * 0.28).rounded()))
-                }
-                .position(x: optics.viewfinderCenter.x + 4, y: optics.viewfinderCenter.y)
-                .opacity(flashOpacity)
-
-                // 4. Machined Polaroid/Leica optical lens barrel + animated 6-blade iris + crisp curved typography
+                // 4. Machined + hand-sketched Polaroid optical lens barrel + animated 6-blade iris
                 PolaroidLensBarrelView(
                     diameter: optics.lensDiam,
                     irisOpenness: targetIrisOpenness,
@@ -1464,7 +1447,7 @@ struct PolaroidBodyEtch: View {
                 .position(optics.lensCenter)
                 .opacity(chassisScaleOpacity)
 
-                // 5. Recessed double-bevel film ejection slot (shifted slightly lower & left)
+                // 5. Sleek recessed film ejection slit with feathered whisker ends (shifted cleanly lower & left)
                 filmEjectionSlot(width: optics.slotWidth)
                     .position(optics.slotCenter)
                     .opacity(chassisScaleOpacity)
@@ -1474,7 +1457,7 @@ struct PolaroidBodyEtch: View {
                     VStack(alignment: .trailing, spacing: 1.5) {
                         Text("PolaClip")
                             .font(.system(size: 11.5, weight: .heavy, design: .rounded))
-                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.22 : 0.18))
+                            .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.22 : 0.19))
                         Text(
                             lensCapClosed
                                 ? "ENCRYPT · \(compactVersionLabel)"
@@ -1482,7 +1465,7 @@ struct PolaroidBodyEtch: View {
                         )
                         .font(.system(size: 8.2, weight: .semibold, design: .monospaced))
                         .tracking(0.55)
-                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.30 : 0.26))
+                        .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.28 : 0.24))
                     }
                     .padding(.trailing, 16)
                     .padding(.bottom, 10)
@@ -1497,143 +1480,536 @@ struct PolaroidBodyEtch: View {
         }
     }
 
+    /// Open hand-drawn camera shoulder silhouette with natural variable pen pressure:
+    /// fades in softly from bottom-left, carries crisp graphite weight along the shoulder curve,
+    /// then lifts off gracefully toward the right edge without closing into a rigid box.
     private func cameraShoulderSilhouette(optics: PolaroidOptics, canvasSize: CGSize) -> some View {
-        let topY = max(8, optics.lensCenter.y - optics.lensDiam * 0.56)
-        let leftX = max(20, optics.flashLeftX - optics.lensDiam * 0.36)
-        let cornerR = min(56, optics.lensDiam * 0.38)
-        return Path { p in
-            p.move(to: CGPoint(x: leftX, y: canvasSize.height - 6))
-            p.addLine(to: CGPoint(x: leftX, y: topY + cornerR))
-            p.addQuadCurve(
-                to: CGPoint(x: leftX + cornerR, y: topY),
-                control: CGPoint(x: leftX, y: topY)
-            )
-            p.addLine(to: CGPoint(x: canvasSize.width, y: topY))
+        let topY = max(8, optics.lensCenter.y - optics.lensDiam * 0.57)
+        let leftX = max(20, optics.flashLeftX - optics.lensDiam * 0.40)
+        let cornerR = min(74, optics.lensDiam * 0.54)
+        let endX = canvasSize.width - 14
+        let bottomY = canvasSize.height - 6
+        let dark = scheme == .dark
+
+        return Canvas { ctx, _ in
+            // Sample the smooth shoulder polyline (vertical climb -> rounded elbow -> top horizon)
+            var pts: [CGPoint] = []
+            let climbSteps = 12
+            let climbStartY = bottomY
+            let climbEndY = topY + cornerR
+            for i in 0..<climbSteps {
+                let t = CGFloat(i) / CGFloat(climbSteps)
+                pts.append(CGPoint(x: leftX, y: climbStartY + (climbEndY - climbStartY) * t))
+            }
+            let arcSteps = 18
+            for i in 0...arcSteps {
+                let t = CGFloat(i) / CGFloat(arcSteps)
+                let a = Double.pi + Double(t) * (Double.pi / 2.0) // 180° -> 270°
+                pts.append(CGPoint(
+                    x: leftX + cornerR + CGFloat(cos(a)) * cornerR,
+                    y: topY + cornerR + CGFloat(sin(a)) * cornerR
+                ))
+            }
+            let topSteps = 22
+            let topStartX = leftX + cornerR
+            for i in 1...topSteps {
+                let t = CGFloat(i) / CGFloat(topSteps)
+                pts.append(CGPoint(x: topStartX + (endX - topStartX) * t, y: topY))
+            }
+
+            let count = pts.count
+            guard count >= 2 else { return }
+            for i in 0..<(count - 1) {
+                let u = Double(i) / Double(count - 1)
+                // Natural brush pressure: whisper-thin at bottom-left, firmest around shoulder elbow, gentle fade on right
+                let fadeIn = min(1.0, u / 0.24)
+                let fadeOut = min(1.0, (1.0 - u) / 0.36)
+                let elbowPeak = 0.72 + 0.28 * exp(-pow((u - 0.34) / 0.16, 2))
+                let pressure = pow(fadeIn * fadeOut, 0.78) * elbowPeak
+                guard pressure > 0.02 else { continue }
+
+                var seg = Path()
+                seg.move(to: pts[i])
+                seg.addLine(to: pts[i + 1])
+                let lw = CGFloat(0.35 + 1.05 * pressure)
+                let alpha = (dark ? 0.18 : 0.145) * pressure
+                ctx.stroke(
+                    seg,
+                    with: .color(strokeTint.opacity(alpha)),
+                    style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
+                )
+
+                // Subtle inner porcelain highlight hugging the top-left shoulder bevel
+                if u > 0.16 && u < 0.72 {
+                    var hl = Path()
+                    hl.move(to: CGPoint(x: pts[i].x + 1.1, y: pts[i].y + 1.1))
+                    hl.addLine(to: CGPoint(x: pts[i + 1].x + 1.1, y: pts[i + 1].y + 1.1))
+                    ctx.stroke(
+                        hl,
+                        with: .color(Color.white.opacity((dark ? 0.06 : 0.58) * pressure)),
+                        style: StrokeStyle(lineWidth: 0.7, lineCap: .round)
+                    )
+                }
+            }
         }
-        .stroke(
-            LinearGradient(
-                colors: [
-                    strokeTint.opacity(0.0),
-                    strokeTint.opacity(scheme == .dark ? 0.14 : 0.11),
-                    strokeTint.opacity(scheme == .dark ? 0.12 : 0.09),
-                    strokeTint.opacity(0.03)
-                ],
-                startPoint: .bottomLeading,
-                endPoint: .topTrailing
-            ),
-            style: StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round)
-        )
+    }
+
+    /// Open hand-drawn viewfinder square + self-timer dot: crisper graphite on top-left recessed edge,
+    /// tapering softly and leaving a subtle luminous open break along bottom-right.
+    private func viewfinderAndTimer(size vf: CGFloat) -> some View {
+        let dotD = max(5.5, (vf * 0.28).rounded())
+        let gap = max(6.5, (vf * 0.42).rounded())
+        let totalW = vf + gap + dotD + 4
+        let totalH = vf + 4
+        let dark = scheme == .dark
+
+        return Canvas { ctx, _ in
+            let rect = CGRect(x: 2, y: 2, width: vf, height: vf)
+            let cr = max(4, (vf * 0.24).rounded())
+
+            // Whisper-soft recessed well tint
+            let well = Path(roundedRect: rect, cornerRadius: cr, style: .continuous)
+            ctx.fill(
+                well,
+                with: .linearGradient(
+                    Gradient(colors: dark
+                        ? [Color.white.opacity(0.06), Color.white.opacity(0.02)]
+                        : [Color.black.opacity(0.032), Color.white.opacity(0.28)]),
+                    startPoint: CGPoint(x: rect.minX, y: rect.minY),
+                    endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
+                )
+            )
+
+            // Open tapered rounded-square contour: firm top-left ink, soft thinning & tiny light break near bottom-right
+            PolaroidBrush.drawOpenRoundedRect(
+                in: &ctx,
+                rect: rect,
+                cornerRadius: cr,
+                ink: strokeTint,
+                dark: dark,
+                maxWidth: 1.18,
+                baseAlpha: dark ? 0.28 : 0.22,
+                breakStart: 0.57,
+                breakEnd: 0.67
+            )
+
+            // Self-timer recessed dot: firm upper-left arc + airy fading lower-right arc
+            let dotCenter = CGPoint(x: rect.maxX + gap + dotD / 2, y: rect.midY)
+            let dotRect = CGRect(x: dotCenter.x - dotD / 2, y: dotCenter.y - dotD / 2, width: dotD, height: dotD)
+            ctx.fill(Path(ellipseIn: dotRect), with: .color(strokeTint.opacity(dark ? 0.08 : 0.045)))
+            PolaroidBrush.drawTaperedArc(
+                in: &ctx,
+                center: dotCenter,
+                radius: dotD / 2,
+                startDeg: 135,
+                endDeg: 375,
+                maxWidth: 1.05,
+                minWidth: 0.30,
+                color: strokeTint,
+                baseAlpha: dark ? 0.30 : 0.24,
+                steps: 20
+            )
+            PolaroidBrush.drawTaperedArc(
+                in: &ctx,
+                center: dotCenter,
+                radius: dotD / 2 + 0.5,
+                startDeg: 18,
+                endDeg: 112,
+                maxWidth: 0.85,
+                minWidth: 0.25,
+                color: Color.white,
+                baseAlpha: dark ? 0.14 : 0.65,
+                steps: 10
+            )
+        }
+        .frame(width: totalW, height: totalH)
     }
 
     private func fresnelFlashLamp(size: CGSize, occluded: Bool) -> some View {
         let firing = flashPulse && !occluded
-        let ribCount = 15
+        let dark = scheme == .dark
+
         return ZStack {
-            // Soft recessed reflector well
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: scheme == .dark
-                            ? [Color.white.opacity(firing ? 0.72 : 0.10), Color.white.opacity(firing ? 0.35 : 0.04)]
-                            : [Color.black.opacity(0.065), Color.white.opacity(0.42), Color.black.opacity(0.045)],
-                        startPoint: .top,
-                        endPoint: .bottom
+            // Soft recessed glass well with organic brushed Fresnel ribs & open directional bezel
+            Canvas { ctx, sz in
+                let rect = CGRect(x: 1, y: 1, width: sz.width - 2, height: sz.height - 2)
+                let cr: CGFloat = 6
+                let well = Path(roundedRect: rect, cornerRadius: cr, style: .continuous)
+
+                ctx.fill(
+                    well,
+                    with: .linearGradient(
+                        Gradient(colors: dark
+                            ? [Color.white.opacity(firing ? 0.72 : 0.10), Color.white.opacity(firing ? 0.36 : 0.03)]
+                            : [Color.black.opacity(0.068), Color.black.opacity(0.028), Color.white.opacity(0.32)]),
+                        startPoint: CGPoint(x: rect.midX, y: rect.minY),
+                        endPoint: CGPoint(x: rect.midX, y: rect.maxY)
                     )
                 )
 
-            // Warm xenon lamp glow core (suppressed when occluded so it never looks like a stray artifact)
-            if !occluded {
-                Ellipse()
-                    .fill(
-                        RadialGradient(
-                            colors: firing
-                                ? [Color(red: 1.0, green: 0.98, blue: 0.92).opacity(0.95), Color(red: 1.0, green: 0.88, blue: 0.70).opacity(0.45), .clear]
-                                : [Color(red: 1.0, green: 0.97, blue: 0.91).opacity(scheme == .dark ? 0.24 : 0.80),
-                                   Color(red: 1.0, green: 0.92, blue: 0.80).opacity(scheme == .dark ? 0.08 : 0.25),
-                                   .clear],
-                            center: .center,
-                            startRadius: 2,
-                            endRadius: size.width * 0.44
+                // Soft central xenon glass highlight (restrained in standby, bright on shutter pulse)
+                if !occluded {
+                    let glowRect = CGRect(
+                        x: rect.midX - rect.width * 0.40,
+                        y: rect.midY - rect.height * 0.42,
+                        width: rect.width * 0.80,
+                        height: rect.height * 0.84
+                    )
+                    ctx.fill(
+                        Path(ellipseIn: glowRect),
+                        with: .radialGradient(
+                            Gradient(colors: firing
+                                ? [Color(red: 1.0, green: 0.98, blue: 0.92).opacity(0.95),
+                                   Color(red: 1.0, green: 0.89, blue: 0.72).opacity(0.42),
+                                   .clear]
+                                : [Color.white.opacity(dark ? 0.22 : 0.86),
+                                   Color(red: 1.0, green: 0.97, blue: 0.92).opacity(dark ? 0.07 : 0.24),
+                                   .clear]),
+                            center: CGPoint(x: rect.midX, y: rect.midY),
+                            startRadius: 1,
+                            endRadius: rect.width * 0.42
                         )
                     )
-                    .frame(width: size.width * 0.86, height: size.height * 0.82)
-            }
-
-            // Fine vertical Fresnel prism ribs
-            HStack(spacing: max(1.8, (size.width - 14) / CGFloat(ribCount))) {
-                ForEach(0..<ribCount, id: \.self) { _ in
-                    Capsule()
-                        .fill(strokeTint.opacity(scheme == .dark ? (firing ? 0.35 : 0.14) : (firing ? 0.06 : 0.10)))
-                        .frame(width: 0.75)
                 }
-            }
-            .padding(.horizontal, 5)
-            .padding(.vertical, 3.5)
 
-            // Subtle horizontal xenon tube glint across center
-            Capsule()
-                .fill(Color.white.opacity(firing ? 0.95 : (occluded ? 0.05 : (scheme == .dark ? 0.16 : 0.55))))
-                .frame(width: size.width * 0.58, height: 2.2)
-                .blur(radius: firing ? 2.5 : 1.0)
+                // 19 delicate organic Fresnel prism vertical hairlines (soft top/bottom feather + subtle length rhythm)
+                let ribCount = 19
+                let insetX: CGFloat = 5.5
+                let usableW = max(10, rect.width - insetX * 2)
+                for i in 0..<ribCount {
+                    let u = CGFloat(i) / CGFloat(max(1, ribCount - 1))
+                    let x = rect.minX + insetX + usableW * u
+                    // Deterministic organic micro-rhythm in rib height and graphite density
+                    let wave = sin(Double(i) * 1.73 + 0.5)
+                    let topPad = CGFloat(2.6 + (wave > 0.2 ? 0.9 : 0.0))
+                    let botPad = CGFloat(2.8 + (wave < -0.25 ? 1.3 : 0.0))
+                    let edgeWeight = 0.65 + 0.35 * abs(Double(u) - 0.5) * 2.0
+                    let ribAlpha = (dark ? (firing ? 0.30 : 0.16) : (firing ? 0.06 : 0.135)) * edgeWeight * (0.85 + 0.15 * wave)
 
-            // Machined outer bezel rim + inner specular bevel
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            strokeTint.opacity(scheme == .dark ? 0.26 : 0.18),
-                            strokeTint.opacity(scheme == .dark ? 0.12 : 0.09)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
+                    var rib = Path()
+                    rib.move(to: CGPoint(x: x, y: rect.minY + topPad))
+                    rib.addLine(to: CGPoint(x: x, y: rect.maxY - botPad))
+                    ctx.stroke(
+                        rib,
+                        with: .linearGradient(
+                            Gradient(colors: [
+                                strokeTint.opacity(ribAlpha * 0.28),
+                                strokeTint.opacity(ribAlpha),
+                                strokeTint.opacity(ribAlpha * 0.85),
+                                strokeTint.opacity(ribAlpha * 0.22)
+                            ]),
+                            startPoint: CGPoint(x: x, y: rect.minY + topPad),
+                            endPoint: CGPoint(x: x, y: rect.maxY - botPad)
+                        ),
+                        style: StrokeStyle(lineWidth: (i % 3 == 0) ? 0.72 : 0.52, lineCap: .round)
+                    )
+                }
+
+                // Subtle white horizontal prism glint in center
+                var glint = Path()
+                glint.move(to: CGPoint(x: rect.minX + rect.width * 0.20, y: rect.midY))
+                glint.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.20, y: rect.midY))
+                ctx.stroke(
+                    glint,
+                    with: .linearGradient(
+                        Gradient(colors: [
+                            Color.white.opacity(0),
+                            Color.white.opacity(firing ? 0.95 : (occluded ? 0.05 : (dark ? 0.18 : 0.62))),
+                            Color.white.opacity(0)
+                        ]),
+                        startPoint: CGPoint(x: rect.minX + rect.width * 0.20, y: rect.midY),
+                        endPoint: CGPoint(x: rect.maxX - rect.width * 0.20, y: rect.midY)
                     ),
-                    lineWidth: 0.95
+                    style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
                 )
+
+                // Open hand-drawn recessed frame: crisp top & left graphite shadow edge,
+                // tapering smoothly into an airy luminous break along the bottom-right rim
+                PolaroidBrush.drawOpenRoundedRect(
+                    in: &ctx,
+                    rect: rect,
+                    cornerRadius: cr,
+                    ink: strokeTint,
+                    dark: dark,
+                    maxWidth: 1.25,
+                    baseAlpha: dark ? 0.30 : 0.23,
+                    breakStart: 0.46,
+                    breakEnd: 0.74
+                )
+
+                // Soft bright catch-light along bottom-right open edge
+                var catchLight = Path()
+                catchLight.move(to: CGPoint(x: rect.minX + rect.width * 0.28, y: rect.maxY + 0.3))
+                catchLight.addLine(to: CGPoint(x: rect.maxX - cr, y: rect.maxY + 0.3))
+                ctx.stroke(
+                    catchLight,
+                    with: .linearGradient(
+                        Gradient(colors: [Color.white.opacity(0), Color.white.opacity(dark ? 0.10 : 0.72), Color.white.opacity(0)]),
+                        startPoint: CGPoint(x: rect.minX + rect.width * 0.28, y: rect.maxY),
+                        endPoint: CGPoint(x: rect.maxX - cr, y: rect.maxY)
+                    ),
+                    style: StrokeStyle(lineWidth: 0.9, lineCap: .round)
+                )
+            }
         }
         .frame(width: size.width, height: size.height)
         .shadow(color: firing ? Color(red: 1.0, green: 0.94, blue: 0.82).opacity(0.82) : .clear, radius: 18)
         .animation(.easeOut(duration: firing ? 0.03 : 0.18), value: firing)
     }
 
+    /// Whisper-sleek recessed film ejection slit with feathered horizontal whisker ends (no chunky pill outline).
     private func filmEjectionSlot(width: CGFloat) -> some View {
-        ZStack {
-            // Outer machined pill bezel
-            Capsule()
-                .fill(scheme == .dark ? Color.white.opacity(0.04) : Color.white.opacity(0.45))
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    strokeTint.opacity(scheme == .dark ? 0.22 : 0.16),
-                                    Color.white.opacity(scheme == .dark ? 0.08 : 0.65)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.9
-                        )
-                )
-                .frame(width: width, height: 10.5)
+        let dark = scheme == .dark
+        return Canvas { ctx, sz in
+            let midY = sz.height / 2
+            let whiskerPad: CGFloat = 14
+            let slotX0 = whiskerPad
+            let slotX1 = sz.width - whiskerPad
+            let slotW = max(32, slotX1 - slotX0)
 
-            // Inner deep recessed dark slot opening
-            Capsule()
-                .fill(
-                    LinearGradient(
-                        colors: scheme == .dark
-                            ? [Color.black.opacity(0.65), Color.black.opacity(0.32)]
-                            : [Color.black.opacity(0.24), Color.black.opacity(0.11)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+            // Delicate horizontal sketch whisker shadows feathering cleanly past both ends of the slit
+            var whisker = Path()
+            whisker.move(to: CGPoint(x: 2, y: midY))
+            whisker.addLine(to: CGPoint(x: sz.width - 2, y: midY))
+            ctx.stroke(
+                whisker,
+                with: .linearGradient(
+                    Gradient(colors: [
+                        strokeTint.opacity(0),
+                        strokeTint.opacity(dark ? 0.12 : 0.08),
+                        strokeTint.opacity(dark ? 0.12 : 0.08),
+                        strokeTint.opacity(0)
+                    ]),
+                    startPoint: CGPoint(x: 2, y: midY),
+                    endPoint: CGPoint(x: sz.width - 2, y: midY)
+                ),
+                style: StrokeStyle(lineWidth: 0.8, lineCap: .round)
+            )
+
+            // Sleek recessed dark slit opening
+            let slitRect = CGRect(x: slotX0, y: midY - 1.75, width: slotW, height: 3.5)
+            ctx.fill(
+                Path(roundedRect: slitRect, cornerRadius: 1.75),
+                with: .linearGradient(
+                    Gradient(colors: dark
+                        ? [Color.black.opacity(0.72), Color.black.opacity(0.30)]
+                        : [Color.black.opacity(0.28), Color.black.opacity(0.11)]),
+                    startPoint: CGPoint(x: slitRect.midX, y: slitRect.minY),
+                    endPoint: CGPoint(x: slitRect.midX, y: slitRect.maxY)
                 )
-                .frame(width: max(24, width - 10), height: 4.2)
+            )
+
+            // Open tapered upper shadow lip (slightly heavier in the center, feathering at both ends)
+            var topLip = Path()
+            topLip.move(to: CGPoint(x: slotX0 + 2, y: slitRect.minY - 0.1))
+            topLip.addLine(to: CGPoint(x: slotX1 - 2, y: slitRect.minY - 0.1))
+            ctx.stroke(
+                topLip,
+                with: .linearGradient(
+                    Gradient(colors: [
+                        strokeTint.opacity(dark ? 0.10 : 0.08),
+                        strokeTint.opacity(dark ? 0.32 : 0.25),
+                        strokeTint.opacity(dark ? 0.10 : 0.08)
+                    ]),
+                    startPoint: CGPoint(x: slotX0, y: slitRect.minY),
+                    endPoint: CGPoint(x: slotX1, y: slitRect.minY)
+                ),
+                style: StrokeStyle(lineWidth: 0.9, lineCap: .round)
+            )
+
+            // Whisper-light lower ceramic catch-light lip
+            var botLip = Path()
+            botLip.move(to: CGPoint(x: slotX0 + 4, y: slitRect.maxY + 0.55))
+            botLip.addLine(to: CGPoint(x: slotX1 - 4, y: slitRect.maxY + 0.55))
+            ctx.stroke(
+                botLip,
+                with: .linearGradient(
+                    Gradient(colors: [
+                        Color.white.opacity(0),
+                        Color.white.opacity(dark ? 0.12 : 0.78),
+                        Color.white.opacity(0)
+                    ]),
+                    startPoint: CGPoint(x: slotX0, y: slitRect.maxY),
+                    endPoint: CGPoint(x: slotX1, y: slitRect.maxY)
+                ),
+                style: StrokeStyle(lineWidth: 0.85, lineCap: .round)
+            )
+        }
+        .frame(width: width + 28, height: 12)
+    }
+}
+
+/// Lightweight organic brush-stroke primitives for industrial-sketch / hand-inked variable line weight
+/// and open breathing gaps (提按粗细变化 + 非闭合收笔) inside SwiftUI `Canvas`.
+private enum PolaroidBrush {
+    /// Draws an open arc whose stroke weight and ink opacity smoothly swell in the middle
+    /// and taper down to hairline lift-offs at both ends, optionally modulated by a directional light angle.
+    static func drawTaperedArc(
+        in ctx: inout GraphicsContext,
+        center: CGPoint,
+        radius: CGFloat,
+        startDeg: Double,
+        endDeg: Double,
+        maxWidth: CGFloat,
+        minWidth: CGFloat = 0.28,
+        color: Color,
+        baseAlpha: Double,
+        lightAngleDeg: Double? = nil,
+        steps: Int = 44
+    ) {
+        guard steps >= 2 else { return }
+        let span = endDeg - startDeg
+        for i in 0..<steps {
+            let t0 = Double(i) / Double(steps)
+            let t1 = Double(i + 1) / Double(steps)
+            let tm = (t0 + t1) * 0.5
+            let a0 = (startDeg + span * t0) * .pi / 180.0
+            let a1 = (startDeg + span * t1) * .pi / 180.0
+            let amDeg = startDeg + span * tm
+
+            // Smooth ink entry/exit taper (0 at tips -> 1 across body) + subtle hand-drawn pressure & radius breath
+            let taper = pow(sin(.pi * tm), 0.62)
+            let handBreath = 0.88 + 0.12 * sin(amDeg * 0.085 + 0.7)
+            let r0 = radius + CGFloat(sin(a0 * 5.0 + 0.4) * 0.20)
+            let r1 = radius + CGFloat(sin(a1 * 5.0 + 0.4) * 0.20)
+            let dirMod: Double
+            if let light = lightAngleDeg {
+                // Darker/heavier opposite the light, lighter toward the light
+                let delta = (amDeg - light) * .pi / 180.0
+                dirMod = 0.62 + 0.38 * (0.5 - 0.5 * cos(delta))
+            } else {
+                dirMod = 1.0
+            }
+            let w = minWidth + (maxWidth - minWidth) * CGFloat(taper * dirMod * handBreath)
+            let alpha = baseAlpha * (0.18 + 0.82 * taper) * dirMod * handBreath
+            guard alpha > 0.008 else { continue }
+
+            var seg = Path()
+            seg.move(to: CGPoint(x: center.x + CGFloat(cos(a0)) * r0, y: center.y + CGFloat(sin(a0)) * r0))
+            seg.addLine(to: CGPoint(x: center.x + CGFloat(cos(a1)) * r1, y: center.y + CGFloat(sin(a1)) * r1))
+            ctx.stroke(
+                seg,
+                with: .color(color.opacity(alpha)),
+                style: StrokeStyle(lineWidth: w, lineCap: .round)
+            )
+        }
+    }
+
+    /// Draws a tapered quadratic Bézier ink curve: firm at `from` (e.g. iris overlap edge),
+    /// smoothly thinning and lifting off toward `to` so edges feel hand-drawn rather than closed CAD polygons.
+    static func drawTaperedQuadCurve(
+        in ctx: inout GraphicsContext,
+        from p0: CGPoint,
+        control p1: CGPoint,
+        to p2: CGPoint,
+        startWidth: CGFloat,
+        endWidth: CGFloat,
+        color: Color,
+        startAlpha: Double,
+        endAlpha: Double,
+        steps: Int = 18
+    ) {
+        func eval(_ t: CGFloat) -> CGPoint {
+            let mt = 1 - t
+            return CGPoint(
+                x: mt * mt * p0.x + 2 * mt * t * p1.x + t * t * p2.x,
+                y: mt * mt * p0.y + 2 * mt * t * p1.y + t * t * p2.y
+            )
+        }
+        var prev = p0
+        for i in 1...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            let cur = eval(t)
+            let u = Double(t)
+            // Brief soft entry at u=0..0.12, then graceful lift-off taper to u=1
+            let entry = min(1.0, u / 0.12)
+            let width = startWidth + (endWidth - startWidth) * CGFloat(pow(u, 0.85))
+            let alpha = (startAlpha + (endAlpha - startAlpha) * pow(u, 0.90)) * (0.55 + 0.45 * entry)
+            var seg = Path()
+            seg.move(to: prev)
+            seg.addLine(to: cur)
+            ctx.stroke(
+                seg,
+                with: .color(color.opacity(alpha)),
+                style: StrokeStyle(lineWidth: max(0.25, width), lineCap: .round)
+            )
+            prev = cur
+        }
+    }
+
+    /// Draws a hand-sketched open rounded rectangle whose perimeter breaks gently in `[breakStart, breakEnd]`
+    /// (perimeter fraction `0..1` starting at top-left going clockwise), heavier on top/left shadow sides.
+    static func drawOpenRoundedRect(
+        in ctx: inout GraphicsContext,
+        rect: CGRect,
+        cornerRadius r: CGFloat,
+        ink: Color,
+        dark: Bool,
+        maxWidth: CGFloat,
+        baseAlpha: Double,
+        breakStart: Double,
+        breakEnd: Double
+    ) {
+        let cr = min(r, min(rect.width, rect.height) / 2)
+        // Sample perimeter clockwise starting from top-left straight start
+        var pts: [CGPoint] = []
+        func appendLine(_ a: CGPoint, _ b: CGPoint, n: Int) {
+            for i in 0..<n {
+                let t = CGFloat(i) / CGFloat(n)
+                pts.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+            }
+        }
+        func appendCorner(_ c: CGPoint, startDeg: Double, endDeg: Double, n: Int) {
+            for i in 0..<n {
+                let a = (startDeg + (endDeg - startDeg) * Double(i) / Double(n)) * .pi / 180.0
+                pts.append(CGPoint(x: c.x + CGFloat(cos(a)) * cr, y: c.y + CGFloat(sin(a)) * cr))
+            }
+        }
+        appendLine(CGPoint(x: rect.minX + cr, y: rect.minY), CGPoint(x: rect.maxX - cr, y: rect.minY), n: 14)
+        appendCorner(CGPoint(x: rect.maxX - cr, y: rect.minY + cr), startDeg: -90, endDeg: 0, n: 6)
+        appendLine(CGPoint(x: rect.maxX, y: rect.minY + cr), CGPoint(x: rect.maxX, y: rect.maxY - cr), n: 10)
+        appendCorner(CGPoint(x: rect.maxX - cr, y: rect.maxY - cr), startDeg: 0, endDeg: 90, n: 6)
+        appendLine(CGPoint(x: rect.maxX - cr, y: rect.maxY), CGPoint(x: rect.minX + cr, y: rect.maxY), n: 14)
+        appendCorner(CGPoint(x: rect.minX + cr, y: rect.maxY - cr), startDeg: 90, endDeg: 180, n: 6)
+        appendLine(CGPoint(x: rect.minX, y: rect.maxY - cr), CGPoint(x: rect.minX, y: rect.minY + cr), n: 10)
+        appendCorner(CGPoint(x: rect.minX + cr, y: rect.minY + cr), startDeg: 180, endDeg: 270, n: 6)
+
+        let n = pts.count
+        guard n >= 4 else { return }
+        for i in 0..<n {
+            let u = Double(i) / Double(n)
+            // Open break fade zone
+            let breakFade: Double
+            if u > breakStart && u < breakEnd {
+                breakFade = 0.0
+            } else {
+                let distToStart = min(abs(u - breakStart), 1.0 - abs(u - breakStart))
+                let distToEnd = min(abs(u - breakEnd), 1.0 - abs(u - breakEnd))
+                breakFade = min(1.0, min(distToStart, distToEnd) / 0.09)
+            }
+            guard breakFade > 0.02 else { continue }
+
+            // Heavier ink on top (u≈0..0.24) and left (u≈0.74..1.0), lighter on right/bottom
+            let shadowWeight = (u < 0.28 || u > 0.72) ? 1.0 : 0.62
+            let w = CGFloat(0.32) + (maxWidth - 0.32) * CGFloat(breakFade * shadowWeight)
+            let alpha = baseAlpha * breakFade * shadowWeight
+            var seg = Path()
+            seg.move(to: pts[i])
+            seg.addLine(to: pts[(i + 1) % n])
+            ctx.stroke(
+                seg,
+                with: .color(ink.opacity(alpha)),
+                style: StrokeStyle(lineWidth: w, lineCap: .round)
+            )
         }
     }
 }
 
-/// Animatable machined optical lens barrel with 96-tick radial knurling, crisp curved arc engravings
-/// (`POLACLIP LENS` / `f/2.8 · 28mm`), 6-blade smoothly opening/closing mechanical iris, and dynamic glass specular highlight.
+/// Animatable hand-sketched + machined optical lens barrel:
+/// - Open, non-closed variable-pressure ink rings that breathe cleanly around `POLACLIP LENS` & `f/2.8 · 28mm`
+/// - 144 ultra-fine organic radial knurling hairlines with cosine window feathering
+/// - Sweeping 6-blade curved optical iris with tapered seam strokes (smoothly opens/closes for capture & Secret Vault)
+/// - Feathered tapered optical crescent specular flare & translucent frosted optical center
 private struct PolaroidLensBarrelView: View, Animatable {
     let diameter: CGFloat
     var irisOpenness: CGFloat
@@ -1649,260 +2025,417 @@ private struct PolaroidLensBarrelView: View, Animatable {
 
     var body: some View {
         let d = diameter
-        let outerR = d * 0.50
-        let tickOuterR = d * 0.455
-        let tickInnerMajor = d * 0.415
-        let tickInnerMinor = d * 0.428
-        let midBezelD = d * 0.785
-        let glassD = d * 0.635
+        let dark = scheme == .dark
+        let outerR = d * 0.488
+        let stepR = d * 0.458
+        let tickOuterR = d * 0.440
+        let tickInnerR = d * 0.394
+        let midBezelR = d * 0.372
+        let glassD = d * 0.648
         let open = min(max(irisOpenness, 0), 1)
 
         return ZStack {
-            // 1. Sculpted outer lens housing rings + 96 precision radial ticks + crisp curved arc engravings
+            // 1. Open variable-pressure outer rings + 144 delicate organic knurling ticks + curved arc engravings
             Canvas { ctx, size in
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
 
-                // Soft outer ambient rim ring
-                let outerPath = Path(ellipseIn: CGRect(x: center.x - outerR, y: center.y - outerR, width: outerR * 2, height: outerR * 2))
-                ctx.stroke(outerPath, with: .color(ink.opacity(scheme == .dark ? 0.16 : 0.12)), lineWidth: 1.0)
+                // Outermost open halo ring — breaks freely across top `POLACLIP LENS` brow and thins on lit side
+                PolaroidBrush.drawTaperedArc(
+                    in: &ctx,
+                    center: center,
+                    radius: outerR,
+                    startDeg: -50,
+                    endDeg: 230,
+                    maxWidth: 1.25,
+                    minWidth: 0.25,
+                    color: ink,
+                    baseAlpha: dark ? 0.20 : 0.16,
+                    lightAngleDeg: -135,
+                    steps: 72
+                )
+                // Whisper-fine secondary broken counter-arc on top-left shoulder of the barrel
+                PolaroidBrush.drawTaperedArc(
+                    in: &ctx,
+                    center: center,
+                    radius: stepR,
+                    startDeg: 145,
+                    endDeg: 236,
+                    maxWidth: 0.95,
+                    minWidth: 0.22,
+                    color: ink,
+                    baseAlpha: dark ? 0.16 : 0.13,
+                    steps: 28
+                )
+                PolaroidBrush.drawTaperedArc(
+                    in: &ctx,
+                    center: center,
+                    radius: stepR,
+                    startDeg: -42,
+                    endDeg: 118,
+                    maxWidth: 1.10,
+                    minWidth: 0.25,
+                    color: ink,
+                    baseAlpha: dark ? 0.19 : 0.15,
+                    lightAngleDeg: -135,
+                    steps: 44
+                )
 
-                // Secondary subtle step ring just inside outer edge
-                let stepR = outerR - 3.5
-                let stepPath = Path(ellipseIn: CGRect(x: center.x - stepR, y: center.y - stepR, width: stepR * 2, height: stepR * 2))
-                ctx.stroke(stepPath, with: .color(ink.opacity(scheme == .dark ? 0.08 : 0.06)), lineWidth: 0.7)
-
-                // 96 precision radial knurling ticks (leaving clean breathing arcs for top/bottom text)
-                let tickCount = 96
+                // 144 ultra-fine organic radial knurling hairlines (open at top & bottom text windows, soft edge fade)
+                let tickCount = 144
                 for i in 0..<tickCount {
                     let deg = Double(i) * (360.0 / Double(tickCount))
-                    // Leave clean arc windows at top (238°..302°) and bottom (62°..118°)
-                    let inTopGap = (deg >= 238 && deg <= 302)
-                    let inBottomGap = (deg >= 62 && deg <= 118)
-                    if inTopGap || inBottomGap { continue }
+                    // Smooth open windows: top (234°..306°) & bottom (58°..122°)
+                    if (deg >= 234 && deg <= 306) || (deg >= 58 && deg <= 122) { continue }
 
+                    // Feather length & opacity gently as ticks approach either text window edge
+                    let distTop = min(abs(deg - 234), abs(deg - 306))
+                    let distBot = min(abs(deg - 58), abs(deg - 122))
+                    let edgeDist = min(distTop, distBot)
+                    let windowFade = min(1.0, edgeDist / 16.0)
+
+                    // Subtle deterministic hand-inked organic variation (never a stiff mechanical clock dial)
+                    let jitter = sin(Double(i) * 2.37) * 0.5 + cos(Double(i) * 5.13) * 0.5
                     let rad = deg * .pi / 180.0
-                    let isMajor = (i % 4 == 0)
-                    let r1 = isMajor ? tickInnerMajor : tickInnerMinor
-                    let r2 = tickOuterR
+                    let lenScale = CGFloat(0.76 + 0.24 * windowFade + 0.10 * jitter)
+                    let halfSpan = (tickOuterR - tickInnerR) * 0.5 * lenScale
+                    let midR = (tickOuterR + tickInnerR) * 0.5
+                    let r1 = midR - halfSpan
+                    let r2 = midR + halfSpan
+
+                    // Slightly stronger ink on left/right shadow flanks, lighter toward top-right highlight
+                    let flankWeight = 0.72 + 0.28 * abs(cos(rad))
+                    let alpha = (dark ? 0.23 : 0.20) * windowFade * flankWeight * (0.82 + 0.18 * jitter)
+                    let lw = CGFloat(0.42 + 0.26 * (0.5 + 0.5 * jitter))
+
                     var p = Path()
                     p.move(to: CGPoint(x: center.x + CGFloat(cos(rad)) * r1, y: center.y + CGFloat(sin(rad)) * r1))
                     p.addLine(to: CGPoint(x: center.x + CGFloat(cos(rad)) * r2, y: center.y + CGFloat(sin(rad)) * r2))
                     ctx.stroke(
                         p,
-                        with: .color(ink.opacity(isMajor ? (scheme == .dark ? 0.28 : 0.23) : (scheme == .dark ? 0.14 : 0.11))),
-                        style: StrokeStyle(lineWidth: isMajor ? 0.9 : 0.55, lineCap: .round)
+                        with: .color(ink.opacity(alpha)),
+                        style: StrokeStyle(lineWidth: lw, lineCap: .round)
                     )
                 }
 
-                // Crisp curved top engraving: "POLACLIP LENS"
+                // Sculpted mid-barrel ring: soft fill + expressive variable-width brush rim (heavier on depth arcs, whisper-thin on lit arcs)
+                let midRect = CGRect(x: center.x - midBezelR, y: center.y - midBezelR, width: midBezelR * 2, height: midBezelR * 2)
+                ctx.fill(
+                    Path(ellipseIn: midRect),
+                    with: .linearGradient(
+                        Gradient(colors: dark
+                            ? [Color.white.opacity(0.07), Color.black.opacity(0.20)]
+                            : [Color.white.opacity(0.62), Color.black.opacity(0.045)]),
+                        startPoint: CGPoint(x: midRect.minX, y: midRect.minY),
+                        endPoint: CGPoint(x: midRect.maxX, y: midRect.maxY)
+                    )
+                )
+                // Upper-left shadow sweep of mid barrel
+                PolaroidBrush.drawTaperedArc(
+                    in: &ctx,
+                    center: center,
+                    radius: midBezelR,
+                    startDeg: 158,
+                    endDeg: 320,
+                    maxWidth: 1.55,
+                    minWidth: 0.30,
+                    color: ink,
+                    baseAlpha: dark ? 0.34 : 0.28,
+                    steps: 44
+                )
+                // Lower-right depth sweep of mid barrel (leaves airy luminous breathing gaps at ~135° and ~-25°)
+                PolaroidBrush.drawTaperedArc(
+                    in: &ctx,
+                    center: center,
+                    radius: midBezelR,
+                    startDeg: -10,
+                    endDeg: 128,
+                    maxWidth: 1.75,
+                    minWidth: 0.32,
+                    color: ink,
+                    baseAlpha: dark ? 0.36 : 0.30,
+                    steps: 40
+                )
+                // Delicate porcelain rim highlight hugging upper-left outer edge
+                PolaroidBrush.drawTaperedArc(
+                    in: &ctx,
+                    center: center,
+                    radius: midBezelR + 1.4,
+                    startDeg: 192,
+                    endDeg: 282,
+                    maxWidth: 1.15,
+                    minWidth: 0.25,
+                    color: Color.white,
+                    baseAlpha: dark ? 0.14 : 0.80,
+                    steps: 24
+                )
+
+                // Crisp curved top brow engraving: "POLACLIP LENS" (breathing cleanly inside open outer ring gap)
                 drawArcText(
                     "POLACLIP LENS",
                     in: &ctx,
                     center: center,
-                    radius: d * 0.436,
+                    radius: d * 0.456,
                     centerAngleDeg: -90,
-                    stepDeg: 4.5,
+                    stepDeg: 4.3,
                     flipBottom: false,
                     fontSize: max(6.8, d * 0.044),
-                    color: ink.opacity(scheme == .dark ? 0.34 : 0.30)
+                    color: ink.opacity(dark ? 0.38 : 0.34)
                 )
 
                 // Crisp curved bottom engraving: "f/2.8 · 28mm" (or "ENCRYPT · E2EE" in Secret Vault)
                 drawArcText(
-                    isSecretVault ? "ENCRYPT · E2EE" : "f/2.8 · 28mm",
+                    isSecretVault ? "ENCRYPT · E2EE" : "f/2.8 · · 28mm",
                     in: &ctx,
                     center: center,
-                    radius: d * 0.436,
+                    radius: d * 0.422,
                     centerAngleDeg: 90,
-                    stepDeg: 4.4,
+                    stepDeg: 4.1,
                     flipBottom: true,
-                    fontSize: max(6.6, d * 0.042),
-                    color: ink.opacity(scheme == .dark ? 0.32 : 0.28)
+                    fontSize: max(6.4, d * 0.041),
+                    color: ink.opacity(dark ? 0.34 : 0.30)
                 )
             }
             .frame(width: d, height: d)
 
-            // 2. Machined mid-barrel 3D bevel ring (top-left bright rim, bottom-right soft shadow)
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: scheme == .dark
-                            ? [Color.white.opacity(0.08), Color.black.opacity(0.22)]
-                            : [Color.white.opacity(0.68), Color.black.opacity(0.055)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay(
-                    Circle()
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: scheme == .dark
-                                    ? [Color.white.opacity(0.26), Color.white.opacity(0.07)]
-                                    : [Color.white.opacity(0.92), Color.black.opacity(0.18)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1.5
-                        )
-                )
-                .frame(width: midBezelD, height: midBezelD)
-                .shadow(color: Color.black.opacity(scheme == .dark ? 0.28 : 0.07), radius: 5, x: 1.5, y: 2.5)
-
-            // 3. Recessed optical well + true animated 6-blade curved aperture iris + dynamic glass specular highlight
+            // 2. Recessed optical glass dome + sweeping 6-blade curved iris + feathered tapered crescent highlight
             ZStack {
-                // Deep optical glass cavity
+                // Airy frosted optical glass cavity
                 Circle()
                     .fill(
                         RadialGradient(
-                            colors: scheme == .dark
-                                ? [Color.white.opacity(0.08 * open + 0.04), Color.black.opacity(0.45)]
-                                : [Color.black.opacity(0.02), Color.black.opacity(0.08 + 0.04 * (1 - open))],
-                            center: .center,
+                            colors: dark
+                                ? [Color.white.opacity(0.08 * open + 0.03), Color.black.opacity(0.42)]
+                                : [Color.white.opacity(0.42), Color.black.opacity(0.055 + 0.035 * (1 - open))],
+                            center: UnitPoint(x: 0.44, y: 0.42),
                             startRadius: 2,
-                            endRadius: glassD * 0.52
+                            endRadius: glassD * 0.54
                         )
                     )
 
-                // 6-Blade Mechanical Curved Iris Aperture (physically sweeps open <-> closed!)
+                // 6-Blade Sweeping Curved Iris Aperture with tapered hand-inked overlap lips
                 Canvas { ctx, size in
                     let c = CGPoint(x: size.width / 2, y: size.height / 2)
                     let R = min(size.width, size.height) * 0.50
-                    // Pupil radius smoothly shrinks from 34% (open) down to 0% (closed shutter!)
-                    let pupilR = R * 0.34 * open
-                    let twist = Double(1.0 - open) * 0.52 // ~30° mechanical iris blade rotation as it closes
+                    let pupilR = R * 0.35 * open
+                    let twist = Double(1.0 - open) * 0.55 // smooth shutter leaf rotation on close
 
                     for i in 0..<6 {
                         let a0 = Double(i) * (.pi / 3.0) + twist
-                        let a1 = a0 + (.pi / 3.0) * 1.18
+                        // Generous sweeping petal arc (curved outward smoothly like Leica/Polaroid blades)
+                        let aMid = a0 + 0.82
+                        let aOuter = a0 + 1.48
                         let innerPt = CGPoint(x: c.x + CGFloat(cos(a0)) * pupilR, y: c.y + CGFloat(sin(a0)) * pupilR)
-                        let nextInnerPt = CGPoint(
-                            x: c.x + CGFloat(cos(a0 + .pi / 3.0)) * pupilR,
-                            y: c.y + CGFloat(sin(a0 + .pi / 3.0)) * pupilR
+                        let ctrlPt = CGPoint(
+                            x: c.x + CGFloat(cos(aMid)) * (pupilR * 0.55 + R * 0.52),
+                            y: c.y + CGFloat(sin(aMid)) * (pupilR * 0.55 + R * 0.52)
                         )
-                        let outerPt1 = CGPoint(x: c.x + CGFloat(cos(a1)) * R * 1.04, y: c.y + CGFloat(sin(a1)) * R * 1.04)
-                        let outerPt0 = CGPoint(x: c.x + CGFloat(cos(a0 + 0.25)) * R * 1.04, y: c.y + CGFloat(sin(a0 + 0.25)) * R * 1.04)
+                        let outerPt = CGPoint(x: c.x + CGFloat(cos(aOuter)) * R * 1.03, y: c.y + CGFloat(sin(aOuter)) * R * 1.03)
+                        let outerBack = CGPoint(x: c.x + CGFloat(cos(a0 + 0.38)) * R * 1.03, y: c.y + CGFloat(sin(a0 + 0.38)) * R * 1.03)
 
-                        // Curved shutter leaf shape
                         var blade = Path()
                         blade.move(to: innerPt)
-                        blade.addQuadCurve(
-                            to: outerPt1,
-                            control: CGPoint(
-                                x: (nextInnerPt.x + outerPt1.x) * 0.52 + CGFloat(cos(a0 + 1.1)) * R * 0.08,
-                                y: (nextInnerPt.y + outerPt1.y) * 0.52 + CGFloat(sin(a0 + 1.1)) * R * 0.08
-                            )
-                        )
-                        blade.addLine(to: outerPt0)
+                        blade.addQuadCurve(to: outerPt, control: ctrlPt)
+                        blade.addLine(to: outerBack)
                         blade.closeSubpath()
 
-                        let shadeOffset = (i % 2 == 0) ? 0.015 : 0.0
-                        let bladeFill: Color = scheme == .dark
-                            ? Color.white.opacity(0.09 + 0.05 * (1 - open) + shadeOffset)
-                            : Color.black.opacity(0.045 + 0.045 * (1 - open) + shadeOffset)
-                        ctx.fill(blade, with: .color(bladeFill))
-
-                        // Crisp overlapping curved blade lip edge
-                        var lip = Path()
-                        lip.move(to: innerPt)
-                        lip.addQuadCurve(
-                            to: outerPt1,
-                            control: CGPoint(
-                                x: (nextInnerPt.x + outerPt1.x) * 0.52 + CGFloat(cos(a0 + 1.1)) * R * 0.08,
-                                y: (nextInnerPt.y + outerPt1.y) * 0.52 + CGFloat(sin(a0 + 1.1)) * R * 0.08
+                        let shadeShift = (i % 2 == 0) ? 0.014 : 0.0
+                        ctx.fill(
+                            blade,
+                            with: .linearGradient(
+                                Gradient(colors: dark
+                                    ? [Color.white.opacity(0.11 + 0.05 * (1 - open) + shadeShift), Color.white.opacity(0.03)]
+                                    : [Color.black.opacity(0.058 + 0.040 * (1 - open) + shadeShift), Color.black.opacity(0.012)]),
+                                startPoint: innerPt,
+                                endPoint: outerPt
                             )
                         )
-                        ctx.stroke(
-                            lip,
-                            with: .color(ink.opacity(scheme == .dark ? (0.24 + 0.12 * (1 - open)) : (0.17 + 0.10 * (1 - open)))),
-                            style: StrokeStyle(lineWidth: 0.85, lineCap: .round)
+
+                        // Expressive tapered overlap lip: crisp near inner pupil, gently lifting off toward glass rim
+                        PolaroidBrush.drawTaperedQuadCurve(
+                            in: &ctx,
+                            from: innerPt,
+                            control: ctrlPt,
+                            to: outerPt,
+                            startWidth: 1.18,
+                            endWidth: 0.32,
+                            color: ink,
+                            startAlpha: dark ? (0.30 + 0.14 * (1 - open)) : (0.24 + 0.12 * (1 - open)),
+                            endAlpha: dark ? 0.08 : 0.06,
+                            steps: 18
                         )
                     }
 
-                    // Soft recessed optical glass pupil when iris is open (subtle depth, never a solid opaque ball)
+                    // Flat translucent optical aperture well (subtle open directional ring — zero 3D marble look)
                     if open > 0.06 {
                         let pupilRect = CGRect(x: c.x - pupilR, y: c.y - pupilR, width: pupilR * 2, height: pupilR * 2)
                         ctx.fill(
                             Path(ellipseIn: pupilRect),
-                            with: .radialGradient(
-                                Gradient(colors: scheme == .dark
-                                    ? [Color.black.opacity(0.42 * open), Color.white.opacity(0.08 * open)]
-                                    : [Color.black.opacity(0.06 * open), Color.black.opacity(0.14 * open)]),
-                                center: CGPoint(x: c.x + pupilR * 0.18, y: c.y + pupilR * 0.18),
-                                startRadius: 1,
-                                endRadius: max(4, pupilR * 1.15)
+                            with: .linearGradient(
+                                Gradient(colors: dark
+                                    ? [Color.black.opacity(0.32 * open), Color.white.opacity(0.05 * open)]
+                                    : [Color.black.opacity(0.055 * open), Color.white.opacity(0.38 * open)]),
+                                startPoint: CGPoint(x: pupilRect.minX, y: pupilRect.minY),
+                                endPoint: CGPoint(x: pupilRect.maxX, y: pupilRect.maxY)
                             )
                         )
-                        ctx.stroke(
-                            Path(ellipseIn: pupilRect),
-                            with: .color(ink.opacity(0.16 * open)),
-                            lineWidth: 0.75
+                        // Open upper-left shadow arc + airy lower-right open rim
+                        PolaroidBrush.drawTaperedArc(
+                            in: &ctx,
+                            center: c,
+                            radius: pupilR,
+                            startDeg: 130,
+                            endDeg: 345,
+                            maxWidth: 1.05,
+                            minWidth: 0.25,
+                            color: ink,
+                            baseAlpha: (dark ? 0.26 : 0.21) * Double(open),
+                            steps: 26
+                        )
+                        PolaroidBrush.drawTaperedArc(
+                            in: &ctx,
+                            center: c,
+                            radius: pupilR,
+                            startDeg: 12,
+                            endDeg: 112,
+                            maxWidth: 0.90,
+                            minWidth: 0.22,
+                            color: Color.white,
+                            baseAlpha: (dark ? 0.14 : 0.68) * Double(open),
+                            steps: 16
                         )
                     }
                 }
                 .clipShape(Circle())
 
-                // Dynamic Curved Glass Specular Crescent Highlight (bright glossy dome when open, soft matte satin when closed!)
+                // Dynamic Feathered Optical Crescent Specular Flare (true tapered crescent sickle, NOT a thick capsule!)
                 Canvas { ctx, size in
                     let c = CGPoint(x: size.width / 2, y: size.height / 2)
-                    let r = min(size.width, size.height) * 0.38
-                    let gloss = 0.28 + 0.72 * open
+                    let R = min(size.width, size.height) * 0.50
+                    let gloss = 0.25 + 0.75 * Double(open)
 
-                    // Main upper-left curved glass reflection arc
-                    var crescent = Path()
-                    crescent.addArc(center: c, radius: r, startAngle: .degrees(198), endAngle: .degrees(262), clockwise: false)
-                    ctx.stroke(
-                        crescent,
-                        with: .color(Color.white.opacity((scheme == .dark ? 0.34 : 0.88) * gloss)),
-                        style: StrokeStyle(lineWidth: max(4.5, size.width * 0.082), lineCap: .round)
-                    )
-
-                    // Soft outer glass dome bloom on top-left
-                    let domeRect = CGRect(x: c.x - r * 1.05, y: c.y - r * 1.05, width: r * 1.35, height: r * 1.05)
+                    // Soft dome light wash in upper-left quadrant
+                    let domeRect = CGRect(x: c.x - R * 0.92, y: c.y - R * 0.92, width: R * 1.25, height: R * 1.05)
                     ctx.fill(
                         Path(ellipseIn: domeRect),
                         with: .radialGradient(
                             Gradient(colors: [
-                                Color.white.opacity((scheme == .dark ? 0.14 : 0.45) * gloss),
+                                Color.white.opacity((dark ? 0.16 : 0.52) * gloss),
                                 Color.clear
                             ]),
-                            center: CGPoint(x: c.x - r * 0.38, y: c.y - r * 0.44),
+                            center: CGPoint(x: c.x - R * 0.34, y: c.y - R * 0.40),
                             startRadius: 2,
-                            endRadius: r * 0.85
+                            endRadius: R * 0.78
                         )
                     )
 
-                    // Subtle cool bottom-right bounce specular
-                    var bounce = Path()
-                    bounce.addArc(center: c, radius: r * 1.04, startAngle: .degrees(22), endAngle: .degrees(68), clockwise: false)
-                    ctx.stroke(
-                        bounce,
-                        with: .color(Color.white.opacity((scheme == .dark ? 0.14 : 0.42) * gloss)),
-                        style: StrokeStyle(lineWidth: max(2.2, size.width * 0.036), lineCap: .round)
+                    // True tapered sickle/crescent highlight (broad luminous center, razor-fine feathered tips!)
+                    let outerArcR = R * 0.82
+                    let innerArcR = R * 0.58
+                    let startA = 196.0 * .pi / 180.0
+                    let endA = 266.0 * .pi / 180.0
+                    let steps = 28
+                    var crescent = Path()
+                    for i in 0...steps {
+                        let t = Double(i) / Double(steps)
+                        let a = startA + (endA - startA) * t
+                        let bulge = sin(.pi * t) // 0 at both tips, 1 in middle
+                        let rOut = outerArcR - (outerArcR - innerArcR) * 0.22 * CGFloat(1 - bulge)
+                        let pt = CGPoint(x: c.x + CGFloat(cos(a)) * rOut, y: c.y + CGFloat(sin(a)) * rOut)
+                        if i == 0 { crescent.move(to: pt) } else { crescent.addLine(to: pt) }
+                    }
+                    for i in (0...steps).reversed() {
+                        let t = Double(i) / Double(steps)
+                        let a = startA + (endA - startA) * t
+                        let bulge = sin(.pi * t)
+                        let rIn = outerArcR - (outerArcR - innerArcR) * CGFloat(bulge)
+                        let pt = CGPoint(x: c.x + CGFloat(cos(a)) * rIn, y: c.y + CGFloat(sin(a)) * rIn)
+                        crescent.addLine(to: pt)
+                    }
+                    crescent.closeSubpath()
+
+                    ctx.fill(
+                        crescent,
+                        with: .radialGradient(
+                            Gradient(colors: [
+                                Color.white.opacity((dark ? 0.38 : 0.92) * gloss),
+                                Color.white.opacity((dark ? 0.18 : 0.45) * gloss),
+                                Color.white.opacity(0.0)
+                            ]),
+                            center: CGPoint(x: c.x - R * 0.44, y: c.y - R * 0.48),
+                            startRadius: 1,
+                            endRadius: R * 0.56
+                        )
+                    )
+
+                    // Delicate tapered counter-bounce reflection arc along lower-right glass rim
+                    PolaroidBrush.drawTaperedArc(
+                        in: &ctx,
+                        center: c,
+                        radius: R * 0.80,
+                        startDeg: 18,
+                        endDeg: 78,
+                        maxWidth: max(2.2, size.width * 0.038),
+                        minWidth: 0.3,
+                        color: Color.white,
+                        baseAlpha: (dark ? 0.16 : 0.56) * gloss,
+                        steps: 22
                     )
                 }
                 .clipShape(Circle())
-                .blur(radius: 0.6)
+                .blur(radius: 0.9)
 
                 // Whisper-quiet closed-eye privacy icon centered ONLY when shutter blades are closed (密钥)
                 Image(systemName: "eye.slash.fill")
                     .font(.system(size: max(14, glassD * 0.21), weight: .semibold))
-                    .foregroundStyle(ink.opacity(scheme == .dark ? 0.38 : 0.30))
+                    .foregroundStyle(ink.opacity(dark ? 0.38 : 0.30))
                     .scaleEffect(0.72 + 0.28 * (1 - open))
                     .opacity(Double(max(0, 1 - open * 2.2)))
 
-                // Crisp inner metallic glass rim bevel
-                Circle()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: scheme == .dark
-                                ? [Color.black.opacity(0.45), Color.white.opacity(0.24)]
-                                : [Color.black.opacity(0.24), Color.white.opacity(0.85)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1.5
+                // Expressive variable-pressure inner lens barrel wall (thickest & richest along upper-left & lower-right depth arcs)
+                Canvas { ctx, size in
+                    let c = CGPoint(x: size.width / 2, y: size.height / 2)
+                    let r = min(size.width, size.height) * 0.50 - 0.8
+
+                    // Primary deep graphite arc sweeping upper-left -> top
+                    PolaroidBrush.drawTaperedArc(
+                        in: &ctx,
+                        center: c,
+                        radius: r,
+                        startDeg: 138,
+                        endDeg: 322,
+                        maxWidth: 2.15,
+                        minWidth: 0.42,
+                        color: ink,
+                        baseAlpha: dark ? 0.46 : 0.36,
+                        steps: 44
                     )
+                    // Secondary lower-right grounding arc (creates subtle open highlight breath at 2 o'clock & 7:30)
+                    PolaroidBrush.drawTaperedArc(
+                        in: &ctx,
+                        center: c,
+                        radius: r,
+                        startDeg: -14,
+                        endDeg: 122,
+                        maxWidth: 1.70,
+                        minWidth: 0.35,
+                        color: ink,
+                        baseAlpha: dark ? 0.30 : 0.24,
+                        steps: 36
+                    )
+                    // Whisper-fine bright inner catch-light on bottom-right glass bevel
+                    PolaroidBrush.drawTaperedArc(
+                        in: &ctx,
+                        center: c,
+                        radius: r - 1.3,
+                        startDeg: 8,
+                        endDeg: 102,
+                        maxWidth: 1.15,
+                        minWidth: 0.25,
+                        color: Color.white,
+                        baseAlpha: dark ? 0.18 : 0.85,
+                        steps: 24
+                    )
+                }
             }
             .frame(width: glassD, height: glassD)
         }
