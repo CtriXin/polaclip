@@ -7,7 +7,10 @@
 <meta name="description" content="免费开源、免注册账号的四端拍立得剪贴板（Mac / Windows / iPhone / Android）。平时隐身不抢焦点，支持 4 款画廊相纸、置顶便利贴图上炸词、留白暗房轻标注、35mm 密钥防窥与同网局域网直连。">
 <meta property="og:title" content="PolaClip 拍立贴 — 平时隐身、抬手即得的拍立得剪贴板">
 <meta property="og:description" content="截完图只在刘海静默收片，滑向顶边落出拍立得暗盒。支持 4 款画廊相纸、便利贴原地炸词即焚、留白暗房标注与四端端到端加密同步。">
-<meta property="og:image" content="https://polaclip.evilsngx.ccwu.cc/assets/media/mk-og-cover.jpg?v=mk1">
+<meta property="og:image" content="https://polaclip.evilsngx.ccwu.cc/assets/media/mk-og-cover.jpg?v=mk2">
+<link rel="alternate" hreflang="zh-CN" href="https://polaclip.evilsngx.ccwu.cc/?lang=zh">
+<link rel="alternate" hreflang="en" href="https://polaclip.evilsngx.ccwu.cc/?lang=en">
+<link rel="alternate" hreflang="x-default" href="https://polaclip.evilsngx.ccwu.cc/">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/brand/web/favicon-32.png">
 <link rel="apple-touch-icon" href="assets/brand/web/apple-touch-icon.png">
 <style>
@@ -87,6 +90,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 }
 .brand-en{font-size:16px;font-weight:800;letter-spacing:-0.02em;color:var(--ink)}
 .brand-cn{font-size:13.5px;font-weight:600;color:var(--ink-2)}
+.brand-cn:empty{display:none}
 .nav-links{
   display:flex;align-items:center;gap:24px;
   margin-left:auto;
@@ -107,14 +111,22 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .nav-star:hover{border-color:var(--ink);background:#fff;transform:translateY(-1px)}
 .star-svg{width:14px;height:14px;fill:var(--gold);flex:none}
 .nav-star .cnt{color:#B45309;font-weight:700}
-.nav-lang{
-  height:36px;min-width:38px;padding:0 11px;border-radius:var(--r-pill);
-  background:transparent;border:1px solid var(--line);
-  color:var(--ink-2);font-size:12.5px;font-weight:650;
-  display:inline-flex;align-items:center;justify-content:center;
-  transition:color .16s,border-color .16s,background .16s;
+.lang-seg{
+  height:36px;padding:3px;border-radius:var(--r-pill);
+  background:var(--surface-sub);border:1px solid var(--line-strong);
+  display:inline-flex;align-items:center;gap:2px;
 }
-.nav-lang:hover{color:var(--ink);border-color:var(--line-strong);background:var(--surface)}
+.lang-opt{
+  height:28px;padding:0 10px;border-radius:var(--r-pill);
+  font-size:12.5px;font-weight:650;color:var(--ink-2);
+  display:inline-flex;align-items:center;justify-content:center;
+  transition:background .16s,color .16s,box-shadow .16s;
+}
+.lang-opt:hover{color:var(--ink)}
+.lang-opt.active{
+  background:var(--surface);color:var(--ink);
+  box-shadow:0 1px 3px rgba(17,19,24,.10);
+}
 .nav-btn{
   height:36px;padding:0 16px;border-radius:var(--r-pill);
   background:var(--ink);color:#fff;
@@ -129,10 +141,11 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   .nav-actions{margin-left:auto}
 }
 @media(max-width:520px){
-  .topbar-in{gap:10px}
+  .topbar-in{gap:8px}
   .brand-cn,.nav-star .star-txt{display:none}
   .nav-star{padding:0 10px}
-  .nav-btn{padding:0 13px;font-size:13px}
+  .lang-opt{padding:0 8px;font-size:12px}
+  .nav-btn{padding:0 12px;font-size:12.5px}
 }
 
 /* Studio Hero — Architectural 20px Grid + Signature Selection Box */
@@ -738,23 +751,26 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 <header class="topbar">
   <div class="frame topbar-in">
     <a class="brand" href="#top">
-      <img src="assets/brand/web/icon-512.png" alt="PolaClip 图标" width="28" height="28">
+      <img src="assets/brand/web/icon-512.png" alt="PolaClip 图标" data-alt-zh="PolaClip 图标" data-alt-en="PolaClip icon" width="28" height="28">
       <span class="brand-en">PolaClip</span>
       <span class="brand-cn" data-i="brand_cn">拍立贴</span>
     </a>
-    <nav class="nav-links" aria-label="主导航">
+    <nav class="nav-links" id="mainNav" aria-label="主导航">
       <a href="#gallery" data-i="nav_gal">画廊相纸</a>
       <a href="#workflow" data-i="nav_wf">日常顺手</a>
       <a href="#privacy" data-i="nav_priv">暗房与跨端</a>
       <a href="#download" data-i="nav_dl">下载</a>
     </nav>
     <div class="nav-actions">
-      <a class="nav-star" href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener" aria-label="在 GitHub 上给 PolaClip 点 Star">
+      <a class="nav-star" id="navStarLink" href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener" aria-label="在 GitHub 上给 PolaClip 点 Star">
         <svg class="star-svg" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
         <span class="star-txt" data-i="nav_star">Star</span>
         <span class="cnt nums" data-star-count>13</span>
       </a>
-      <button class="nav-lang" id="langBtn" type="button" aria-label="切换语言">EN</button>
+      <div class="lang-seg" role="group" aria-label="Language / 语言切换">
+        <button class="lang-opt active" type="button" data-lang-pick="zh">中文</button>
+        <button class="lang-opt" type="button" data-lang-pick="en">EN</button>
+      </div>
       <a class="nav-btn" href="#download" data-i="nav_get">免费下载</a>
     </div>
   </div>
@@ -796,8 +812,8 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       <!-- True 4.1:1 Left-Sidebar Polaroid Tray Stage (Light / Dark Switchable) -->
       <div class="hero-stage" id="heroStage">
         <div class="hero-viewport">
-          <img src="assets/media/mk-hero-light.webp?v=mk1" alt="PolaClip 浅色磨砂拍立得暗盒：灵动岛静默收片、左侧分组栏、4 款画廊相纸与 35mm 密钥袋" width="2200" height="920" fetchpriority="high">
-          <img class="dark-layer" src="assets/media/mk-hero-dark.webp?v=mk1" alt="PolaClip 深夜暗房外观全宽暗盒" width="2200" height="920" loading="lazy">
+          <img src="assets/media/mk-hero-light.webp?v=mk2" data-src-zh="assets/media/mk-hero-light.webp?v=mk2" data-src-en="assets/media/mk-hero-light-en.webp?v=mk2" alt="PolaClip 浅色磨砂拍立得暗盒：灵动岛静默收片、左侧分组栏、4 款画廊相纸与 35mm 密钥袋" data-alt-zh="PolaClip 浅色磨砂拍立得暗盒：灵动岛静默收片、左侧分组栏、4 款画廊相纸与 35mm 密钥袋" data-alt-en="PolaClip Light Gallery Polaroid tray: quiet notch capture, left shelf sidebar, 4 paper stocks, and 35mm secret sleeve" width="2200" height="920" fetchpriority="high">
+          <img class="dark-layer" src="assets/media/mk-hero-dark.webp?v=mk2" data-src-zh="assets/media/mk-hero-dark.webp?v=mk2" data-src-en="assets/media/mk-hero-dark-en.webp?v=mk2" alt="PolaClip 深夜暗房外观全宽暗盒" data-alt-zh="PolaClip 深夜暗房外观全宽暗盒" data-alt-en="PolaClip Darkroom full-width Polaroid tray" width="2200" height="920" loading="lazy">
         </div>
       </div>
 
@@ -824,7 +840,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       </div>
 
       <div class="gallery-frame">
-        <img src="assets/media/mk-gallery-papers.webp?v=mk1" alt="徕卡画廊白、暗房胶片黑、复古拍立得、柔彩相纸与高对比条码文字卡同框陈列" width="2000" height="920" loading="lazy">
+        <img src="assets/media/mk-gallery-papers.webp?v=mk2" data-src-zh="assets/media/mk-gallery-papers.webp?v=mk2" data-src-en="assets/media/mk-gallery-papers-en.webp?v=mk2" alt="徕卡画廊白、暗房胶片黑、复古拍立得、柔彩相纸与高对比条码文字卡同框陈列" data-alt-zh="徕卡画廊白、暗房胶片黑、复古拍立得、柔彩相纸与高对比条码文字卡同框陈列" data-alt-en="Leica Gallery White, Darkroom Black, Vintage Polaroid, Pastel paper stocks, and high-contrast archival barcode text cards" width="2000" height="920" loading="lazy">
       </div>
 
       <div class="paper-notes">
@@ -856,17 +872,17 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
         <div class="wb-stage">
           <div class="wb-viewport">
             <div class="wb-panel active" data-panel="sticky">
-              <img src="assets/media/mk-wf-sticky.webp?v=mk1" alt="置顶图片便利贴：原地切换原图、框选识字、炸词与复制后逐行焚毁" width="1800" height="1100" loading="lazy">
+              <img src="assets/media/mk-wf-sticky.webp?v=mk2" data-src-zh="assets/media/mk-wf-sticky.webp?v=mk2" data-src-en="assets/media/mk-wf-sticky-en.webp?v=mk2" alt="置顶图片便利贴：原地切换原图、框选识字、炸词与复制后逐行焚毁" data-alt-zh="置顶图片便利贴：原地切换原图、框选识字、炸词与复制后逐行焚毁" data-alt-en="Floating image sticky note: switch Original, Region OCR, and Word Split in place with line-by-line burn after copy" width="1800" height="1100" loading="lazy">
             </div>
             <div class="wb-panel" data-panel="annotator">
-              <img src="assets/media/mk-wf-annotator.webp?v=mk1" alt="新版暗房标注器：6 工具留白顶栏、悬浮样式子面板、指针 V 无级缩放与棋盘马赛克" width="1800" height="1100" loading="lazy">
+              <img src="assets/media/mk-wf-annotator.webp?v=mk2" data-src-zh="assets/media/mk-wf-annotator.webp?v=mk2" data-src-en="assets/media/mk-wf-annotator-en.webp?v=mk2" alt="新版暗房标注器：6 工具留白顶栏、悬浮样式子面板、指针 V 无级缩放与棋盘马赛克" data-alt-zh="新版暗房标注器：6 工具留白顶栏、悬浮样式子面板、指针 V 无级缩放与棋盘马赛克" data-alt-en="Spacious Darkroom Annotator: 6-tool bar, floating style popover, pointer V corner scaling, and checkerboard mosaic" width="1800" height="1100" loading="lazy">
             </div>
             <div class="wb-panel" data-panel="markdown">
-              <img src="assets/media/mk-wf-markdown.webp?v=mk1" alt="Markdown 复制自动洗去星号与井号前后对比" width="1800" height="1100" loading="lazy">
+              <img src="assets/media/mk-wf-markdown.webp?v=mk2" data-src-zh="assets/media/mk-wf-markdown.webp?v=mk2" data-src-en="assets/media/mk-wf-markdown-en.webp?v=mk2" alt="Markdown 复制自动洗去星号与井号前后对比" data-alt-zh="Markdown 复制自动洗去星号与井号前后对比" data-alt-en="Before and after automatic Markdown symbol cleanup on copy" width="1800" height="1100" loading="lazy">
             </div>
             <div class="wb-panel" data-panel="skills" id="skillsPanel">
-              <img src="assets/media/mk-wf-skills-on.webp?v=mk1" alt="设置页能力卡开启效果实时预览" width="1800" height="1100" loading="lazy">
-              <img class="alt-layer" src="assets/media/mk-wf-skills-off.webp?v=mk1" alt="设置页能力卡关闭对照效果预览" width="1800" height="1100" loading="lazy">
+              <img src="assets/media/mk-wf-skills-on.webp?v=mk2" data-src-zh="assets/media/mk-wf-skills-on.webp?v=mk2" data-src-en="assets/media/mk-wf-skills-on-en.webp?v=mk2" alt="设置页能力卡开启效果实时预览" data-alt-zh="设置页能力卡开启效果实时预览" data-alt-en="Settings live capability preview cards (enabled)" width="1800" height="1100" loading="lazy">
+              <img class="alt-layer" src="assets/media/mk-wf-skills-off.webp?v=mk2" data-src-zh="assets/media/mk-wf-skills-off.webp?v=mk2" data-src-en="assets/media/mk-wf-skills-off-en.webp?v=mk2" alt="设置页能力卡关闭对照效果预览" data-alt-zh="设置页能力卡关闭对照效果预览" data-alt-en="Settings live capability preview cards (disabled comparison)" width="1800" height="1100" loading="lazy">
             </div>
           </div>
         </div>
@@ -911,7 +927,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       <div class="dk-cards">
         <article class="dk-card">
           <div class="dk-media">
-            <img src="assets/media/mk-dark-35mm.webp?v=mk1" alt="35mm 避光密钥底片与会议共享屏幕自动隐身防护" width="1800" height="1100" loading="lazy">
+            <img src="assets/media/mk-dark-35mm.webp?v=mk2" data-src-zh="assets/media/mk-dark-35mm.webp?v=mk2" data-src-en="assets/media/mk-dark-35mm-en.webp?v=mk2" alt="35mm 避光密钥底片与会议共享屏幕自动隐身防护" data-alt-zh="35mm 避光密钥底片与会议共享屏幕自动隐身防护" data-alt-en="35mm concealed secret film sleeve and automatic screen-share stealth" width="1800" height="1100" loading="lazy">
           </div>
           <div class="dk-body">
             <h3 data-i="dc1_h">密码装进 35mm 底片，录屏投屏全程隐身</h3>
@@ -921,7 +937,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 
         <article class="dk-card">
           <div class="dk-media">
-            <img src="assets/media/mk-temp-room.webp?v=mk1" alt="6 位短码临时互联房间与二维码通行证" width="1800" height="1100" loading="lazy">
+            <img src="assets/media/mk-temp-room.webp?v=mk2" data-src-zh="assets/media/mk-temp-room.webp?v=mk2" data-src-en="assets/media/mk-temp-room-en.webp?v=mk2" alt="6 位短码临时互联房间与二维码通行证" data-alt-zh="6 位短码临时互联房间与二维码通行证" data-alt-en="6-digit RAM-only ephemeral Temp Room with QR pass" width="1800" height="1100" loading="lazy">
           </div>
           <div class="dk-body">
             <h3 data-i="dc2_h">四端同步 + 6 位码半小时临时快传房</h3>
@@ -1068,6 +1084,11 @@ var BOX_HANDLES='<i class="h tl"></i><i class="h tr"></i><i class="h bl"></i><i 
 
 var I18N={
   zh:{
+    meta_title:"PolaClip 拍立贴 — 平时隐身、抬手即得的拍立得剪贴板",
+    meta_desc:"免费开源、免注册账号的四端拍立得剪贴板（Mac / Windows / iPhone / Android）。平时隐身不抢焦点，支持 4 款画廊相纸、置顶便利贴图上炸词、留白暗房轻标注、35mm 密钥防窥与同网局域网直连。",
+    og_desc:"截完图只在刘海静默收片，滑向顶边落出拍立得暗盒。支持 4 款画廊相纸、便利贴原地炸词即焚、留白暗房标注与四端端到端加密同步。",
+    og_img:"https://polaclip.evilsngx.ccwu.cc/assets/media/mk-og-cover.jpg?v=mk2",
+    aria_nav:"主导航",aria_star:"在 GitHub 上给 PolaClip 点 Star",aria_modal:"PolaClip 42秒产品演示短片",
     brand_cn:"拍立贴",nav_gal:"画廊相纸",nav_wf:"日常顺手",nav_priv:"暗房与跨端",nav_dl:"下载",nav_star:"Star",nav_get:"免费下载",
     hero_pill:"免费开源 · 免注册账号 · Mac / Windows / iPhone / Android",
     hero_h1:'<span class="keep-line">平时隐身，抬手即得的</span> <span class="select-box">拍立得剪贴板'+BOX_HANDLES+'</span>',
@@ -1119,6 +1140,11 @@ var I18N={
     dl_toast_msg:"已开始下载，顺手支持一下开源作者：",dl_toast_cta:"去 GitHub 点 Star"
   },
   en:{
+    meta_title:"PolaClip — Invisible until needed, your Polaroid clipboard",
+    meta_desc:"Free, MIT open-source, account-free Polaroid clipboard for Mac, Windows, iPhone, and Android. Stays quiet in the notch, with 4 paper stocks, floating sticky notes with on-image OCR & burn, spacious darkroom annotator, 35mm secret sleeves, and LAN direct sync.",
+    og_desc:"Captures tuck quietly into the notch; glide to the top edge to drop a frosted Polaroid tray. 4 paper stocks, floating sticky notes, darkroom annotator, and 4-device E2EE sync.",
+    og_img:"https://polaclip.evilsngx.ccwu.cc/assets/media/mk-og-cover-en.jpg?v=mk2",
+    aria_nav:"Primary navigation",aria_star:"Star PolaClip on GitHub",aria_modal:"PolaClip 42-second launch film",
     brand_cn:"",nav_gal:"Gallery Paper",nav_wf:"Workflow",nav_priv:"Darkroom & Sync",nav_dl:"Download",nav_star:"Star",nav_get:"Download",
     hero_pill:"Free & MIT Open Source · No Account · Mac / Windows / iPhone / Android",
     hero_h1:'Invisible until needed — your <span class="select-box">Polaroid clipboard'+BOX_HANDLES+'</span>',
@@ -1130,11 +1156,11 @@ var I18N={
     gal_h2:"Every capture framed on crisp gallery paper",
     gal_sub:"Switch freely across 4 Polaroid paper stocks, while plain text lands on haze-free high-contrast cards with archival barcodes.",
     pn1_h:"4 Paper Stocks + 6 Film Accents",pn1_p:"Leica White, Darkroom Black, Vintage Ivory, and Pastel paper paired with real camera shutter sounds.",
-    pn2_h:"⌘ Multi-Select Batch Drag",pn2_p:"Select multiple prints just like Finder and drag a stack into Slack, Feishu, or permanent left-rail shelves.",
+    pn2_h:"⌘ Multi-Select Batch Drag",pn2_p:"Select multiple prints just like Finder and drag a stack into Slack, Discord, or permanent left-rail shelves.",
     pn3_h:"Summon Your Way, Zero Clutter",pn3_p:"Top hover, double-tap Fn, mouse side button, or conflict-free corners — tuned live on a 1:1 mini-screen.",
     wf_h2:"Everyday details, obsessed over",
     wf_sub:"No extra image editors or text cleaners needed — reference, redact, extract words, and strip formatting in one place.",
-    w1_h:"Floating Sticky Notes with on-image OCR & burn",w1_p:"Switch Image / Region OCR / Word Chips right inside the pinned note; burn-after-copy Torches multi-line items line by line.",
+    w1_h:"Floating Sticky Notes with on-image OCR & burn",w1_p:"Switch Original / Region OCR / Word Split right inside the pinned note; burn-after-copy torches multi-line notes one line at a time.",
     w2_h:"Spacious Darkroom Annotator",w2_p:"Clean 6-tool bar with an auto-hiding style popover, pointer V corner-scaling, borderless text, Shift-line, and mosaic.",
     w3_h:"Automatic Markdown Cleanup",w3_p:"Copy text full of ## and ** symbols and paste clean plain text automatically — or restore raw Markdown anytime.",
     w4_h:"Live Settings Preview Cards",w4_p:"Flip any capability switch in Settings to preview its exact before/after behavior live, or collapse illustrations with one click.",
@@ -1171,7 +1197,21 @@ var I18N={
   }
 };
 
-var lang="zh";
+function detectInitialLang(){
+  try{
+    var q=new URLSearchParams(location.search).get("lang");
+    if(q==="en"||q==="zh") return q;
+  }catch(e){}
+  try{
+    var saved=localStorage.getItem("polaclip_lang");
+    if(saved==="en"||saved==="zh") return saved;
+  }catch(e){}
+  var nav=(navigator.languages&&navigator.languages[0])||navigator.language||"";
+  if(nav&&!/^zh/i.test(nav)) return "en";
+  return "zh";
+}
+
+var lang=detectInitialLang();
 var activeWf="sticky";
 var skillsOff=false;
 var toastTimer=null;
@@ -1276,10 +1316,27 @@ $$("[data-skill-state]").forEach(function(btn){
   });
 })();
 
+function setMeta(sel,val){
+  var el=$(sel);
+  if(el&&val) el.setAttribute("content",val);
+}
+
 function applyLang(){
   var t=I18N[lang];
   document.documentElement.lang=lang==="zh"?"zh-CN":"en";
-  $("#langBtn").textContent=lang==="zh"?"EN":"中文";
+  document.title=t.meta_title;
+  setMeta('meta[name="description"]',t.meta_desc);
+  setMeta('meta[property="og:title"]',t.meta_title);
+  setMeta('meta[property="og:description"]',t.og_desc);
+  setMeta('meta[property="og:image"]',t.og_img);
+  var mn=$("#mainNav");if(mn) mn.setAttribute("aria-label",t.aria_nav);
+  var ns=$("#navStarLink");if(ns) ns.setAttribute("aria-label",t.aria_star);
+  var fm=$("#filmModal");if(fm) fm.setAttribute("aria-label",t.aria_modal);
+  $$("[data-lang-pick]").forEach(function(b){
+    var active=b.getAttribute("data-lang-pick")===lang;
+    b.classList.toggle("active",active);
+    b.setAttribute("aria-pressed",active?"true":"false");
+  });
   $$("[data-i]").forEach(function(el){
     var k=el.getAttribute("data-i");
     if(t[k]!==undefined) el.textContent=t[k];
@@ -1287,6 +1344,16 @@ function applyLang(){
   $$("[data-ih]").forEach(function(el){
     var k=el.getAttribute("data-ih");
     if(t[k]!==undefined) el.innerHTML=t[k];
+  });
+  var srcAttr=lang==="en"?"data-src-en":"data-src-zh";
+  $$("["+srcAttr+"]").forEach(function(img){
+    var nextSrc=img.getAttribute(srcAttr);
+    if(nextSrc&&img.getAttribute("src")!==nextSrc) img.setAttribute("src",nextSrc);
+  });
+  var altAttr=lang==="en"?"data-alt-en":"data-alt-zh";
+  $$("["+altAttr+"]").forEach(function(img){
+    var nextAlt=img.getAttribute(altAttr);
+    if(nextAlt) img.setAttribute("alt",nextAlt);
   });
   var dl=OS_MAP[visitorOS]||OS_MAP.mac;
   $("#primaryDl").href=dl.href;
@@ -1297,9 +1364,19 @@ function applyLang(){
   syncWf();
 }
 
-$("#langBtn").addEventListener("click",function(){
-  lang=lang==="zh"?"en":"zh";
-  applyLang();
+$$("[data-lang-pick]").forEach(function(btn){
+  btn.addEventListener("click",function(){
+    var next=btn.getAttribute("data-lang-pick");
+    if(next!=="zh"&&next!=="en") return;
+    lang=next;
+    try{localStorage.setItem("polaclip_lang",lang);}catch(e){}
+    try{
+      var u=new URL(location.href);
+      u.searchParams.set("lang",lang);
+      history.replaceState(null,"",u.pathname+u.search+u.hash);
+    }catch(e){}
+    applyLang();
+  });
 });
 
 $("#copyCmdBtn").addEventListener("click",function(){
