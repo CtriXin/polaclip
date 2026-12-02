@@ -376,6 +376,16 @@ struct PolaroidCardView: View {
             .animation(.spring(response: 0.22, dampingFraction: 0.80), value: model.selectedID == item.id)
             .contentShape(Rectangle())
             .onHover { inside in
+                // Never trigger hover-lift spring animations mid-drag: they fight AppKit's NSDraggingSession
+                // and cause frame drops as the pointer leaves the card toward drop targets.
+                guard model.draggingItemID == nil else {
+                    if !inside && hovering {
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) { hovering = false }
+                    }
+                    return
+                }
                 hovering = inside
                 model.hover(item, inside: inside, frame: frameBox.rect)
             }
@@ -417,6 +427,7 @@ struct PolaroidCardView: View {
                 onCopy: { handleCardTap() },
                 onNotSecret: { model.markNotSecret(item) },
                 onInspect: { model.inspectSecret(item) },
+                dragPreviewItem: item,
                 onDragProvider: { model.beginDrag(item) }
             )
         } else {
@@ -1523,8 +1534,10 @@ struct SecretFilmCanisterCard: View {
     let onCopy: () -> Void
     var onNotSecret: (() -> Void)? = nil
     var onInspect: (() -> Void)? = nil
+    var dragPreviewItem: ClipItem? = nil
     let onDragProvider: () -> NSItemProvider
 
+    @Environment(\.colorScheme) private var scheme
     @State private var dragPull: CGFloat = 0
     @State private var isDraggingFilm = false
 
@@ -1684,7 +1697,18 @@ struct SecretFilmCanisterCard: View {
             .zIndex(6)
             .contentShape(Rectangle())
             .onTapGesture(perform: onCopy)
-            .onDrag(onDragProvider)
+            .onDrag(onDragProvider) {
+                if let dragPreviewItem {
+                    DragCardThumbnailPreview(item: dragPreviewItem, scheme: scheme)
+                } else {
+                    Text(title ?? "密钥")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(red: 0x1E / 255, green: 0x1D / 255, blue: 0x1B / 255)))
+                        .foregroundStyle(Color(red: 0.96, green: 0.94, blue: 0.89))
+                }
+            }
 
             // Lower backlit light-table bay: pull 35mm translucent brown celluloid strip DOWNWARDS
             filmBayView(amber: amber, cream: cream)

@@ -220,6 +220,7 @@ private struct TooltipCaret: Shape {
 /// the group switcher, 📌 and ⚙, over a horizontally scrolling strip of
 /// Polaroids sized by 卡片尺寸 (小 138 × 166 / 中 164 × 198 / 大 192 × 232 pt).
 struct TopTrayView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var model: DrawerModel
     @ObservedObject var store: ClipStore
     @ObservedObject var sync: CrossSync
@@ -673,8 +674,11 @@ struct TopTrayView: View {
                     limit: store.limit,
                     flashPulse: shutterFlashing,
                     lensCapClosed: isSecretVault,
-                    cardsOccupiedWidth: occupiedWidth
+                    cardsOccupiedWidth: occupiedWidth,
+                    explicitScheme: colorScheme
                 )
+                .equatable()
+                .drawingGroup()
                 .allowsHitTesting(false)
             }
             .overlay {
@@ -1362,14 +1366,27 @@ struct PolaroidOptics {
     }
 }
 
-struct PolaroidBodyEtch: View {
+struct PolaroidBodyEtch: View, Equatable {
     let itemCount: Int
     let limit: Int
     let flashPulse: Bool
     var lensCapClosed = false
     var cardsOccupiedWidth: CGFloat = 0
     var showSpec = true
-    @Environment(\.colorScheme) private var scheme
+    var explicitScheme: ColorScheme? = nil
+    @Environment(\.colorScheme) private var envScheme
+
+    private var scheme: ColorScheme { explicitScheme ?? envScheme }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.itemCount == rhs.itemCount &&
+        lhs.limit == rhs.limit &&
+        lhs.flashPulse == rhs.flashPulse &&
+        lhs.lensCapClosed == rhs.lensCapClosed &&
+        lhs.cardsOccupiedWidth == rhs.cardsOccupiedWidth &&
+        lhs.showSpec == rhs.showSpec &&
+        lhs.explicitScheme == rhs.explicitScheme
+    }
 
     /// Soft muted celadon-graphite ink (never stark #000000) for calm, non-sharp porcelain relief.
     private var strokeTint: Color {

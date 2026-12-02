@@ -537,7 +537,6 @@ final class DrawerController {
         model.lensEjectCue = nil
         hidePreview()
         removeMonitors()
-        model.presented = false
         startFrame = collapsedFrame()
         runMorph(duration: 0.16, opening: false)
     }
@@ -561,6 +560,7 @@ final class DrawerController {
         panel.orderOut(nil)
         isOpen = false
         closing = false
+        model.presented = false
         store.drawerIsOpen = false
         model.selectedID = nil
         model.hoveredID = nil
@@ -823,15 +823,26 @@ final class DrawerController {
         if dragOutActive && !pressed {
             dragOutActive = false
             let releasePoint = NSEvent.mouseLocation
+            let finishedDragID = model.draggingItemID
             // First let the sticky drop dock claim the drop if released inside (or within its
             // 20pt magnetic halo), otherwise defer hiding briefly so AppKit's performDragOperation
             // never loses a race to this poll tick.
             let claimedBySticky = StickyDropDockController.shared.completeDropIfInside(point: releasePoint)
-            if !claimedBySticky {
+            if claimedBySticky {
+                model.draggingItemID = nil
+                model.dropTargetKey = nil
+            } else {
                 StickyDropDockController.shared.scheduleHideAfterDragEnd(delay: 0.14)
+                // Keep `draggingItemID` alive through the AppKit/SwiftUI `.onDrop` delivery window
+                // so shelf-tab pin drops, device drops, and tray self-drop guards never lose the race.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                    guard let self else { return }
+                    if self.model.draggingItemID == finishedDragID {
+                        self.model.draggingItemID = nil
+                    }
+                    self.model.dropTargetKey = nil
+                }
             }
-            model.draggingItemID = nil
-            model.dropTargetKey = nil
             // Dropped into another app: fold away cleanly.
             if !claimedBySticky, model.layout == .top, !model.pinned, !settingsPreviewMode,
                !panel.frame.insetBy(dx: -policy.exitBuffer, dy: -policy.exitBuffer).contains(releasePoint) {

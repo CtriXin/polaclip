@@ -8,16 +8,18 @@ struct LensEjectCue: Equatable {
 
 struct LensEjectPrint: View {
     let imageURL: URL?
+    var photo: NSImage? = nil
     let size: CGSize
     var rounded = true
     var border: CGFloat = 7
 
     var body: some View {
+        let resolvedPhoto = photo ?? imageURL.flatMap { Thumbnails.image(for: $0) }
         VStack(spacing: 0) {
             GeometryReader { geometry in
                 ZStack {
-                    if let imageURL, let photo = Thumbnails.image(for: imageURL) {
-                        Image(nsImage: photo)
+                    if let resolvedPhoto {
+                        Image(nsImage: resolvedPhoto)
                             .resizable()
                             .scaledToFill()
                             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -162,8 +164,11 @@ final class LensEjectGhostController {
             )
         }
 
+        let preloadedPhoto = cue.imageURL.flatMap { Thumbnails.image(for: $0) }
         let content = LensEjectStage(
             cue: cue,
+            photo: preloadedPhoto,
+            startedAt: Date(),
             island: isIsland,
             islandLayout: islandLayout,
             size: frame.size,
@@ -336,6 +341,8 @@ private struct ShutterShowcaseBannerView: View {
 
 private struct LensEjectStage: View {
     let cue: LensEjectCue
+    let photo: NSImage?
+    let startedAt: Date
     let island: Bool
     let islandLayout: IslandEjectLayout
     let size: CGSize
@@ -343,7 +350,6 @@ private struct LensEjectStage: View {
     var islandRectInPanel: CGRect = .zero
     let cardSize: CGSize
     @ObservedObject private var settings = PolaSettings.shared
-    @State private var startedAt = Date()
 
     var body: some View {
         Group {
@@ -353,26 +359,32 @@ private struct LensEjectStage: View {
         .frame(width: size.width, height: size.height)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .task(id: cue.id) {
-            startedAt = Date()
-            try? await Task.sleep(for: .milliseconds(island ? 960 : 1420))
-        }
     }
 
-    /// 60fps organic 4-beat Dynamic Island / compact-bar capture sequence:
+    /// 120Hz ProMotion organic 4-beat Dynamic Island / compact-bar capture sequence:
     /// 1. 0.00s..0.15s: Instant shutter press + smooth warm Fresnel flash bloom as black island glides open.
-    /// 2. 0.14s..0.36s: Photo print glides smoothly out from the lens (or notch edge) into the left thumbnail slot.
+    /// 2. 0.14s..0.36s: Photo print glides smoothly out from the lens (or notch edge) into the right thumbnail slot.
     /// 3. 0.36s..0.70s: Clean hold so the user effortlessly confirms the captured print.
     /// 4. 0.70s..0.90s: Elements gently tuck inward and the black island smoothly retracts.
     private var islandStage: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
+        let isFloating: Bool = {
+            switch islandLayout.mode {
+            case .splitAroundCutout(_, let floating): return floating
+            case .compactBar: return false
+            }
+        }()
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: isFloating ? size.height / 2 : 0,
+            bottomLeadingRadius: isFloating ? size.height / 2 : 12,
+            bottomTrailingRadius: isFloating ? size.height / 2 : 12,
+            topTrailingRadius: isFloating ? size.height / 2 : 0
+        )
+        // GPU-cached static mini print so TimelineView NEVER decodes or re-layouts inside its 120Hz loop
+        let cachedThumb = LensEjectPrint(imageURL: cue.imageURL, photo: photo, size: CGSize(width: 28, height: 22), border: 1.5)
+            .drawingGroup()
+
+        return TimelineView(.animation) { context in
             let t = min(0.92, max(0, context.date.timeIntervalSince(startedAt)))
-            let isFloating: Bool = {
-                switch islandLayout.mode {
-                case .splitAroundCutout(_, let floating): return floating
-                case .compactBar: return false
-                }
-            }()
             // Beat 1: Organic open (0.00..0.15s) and Beat 4: smooth retract (0.74..0.90s)
             let openProgress = easeOutCubic(t / 0.15)
             let closeProgress = easeInOutCubic((t - 0.74) / 0.16)
@@ -394,13 +406,6 @@ private struct LensEjectStage: View {
             let contentRetire = 1 - smoothStep((t - 0.70) / 0.11)
             let contentAlpha = smoothStep(t / 0.07) * contentRetire
 
-            let shape = UnevenRoundedRectangle(
-                topLeadingRadius: isFloating ? size.height / 2 : 0,
-                bottomLeadingRadius: isFloating ? size.height / 2 : 12,
-                bottomTrailingRadius: isFloating ? size.height / 2 : 12,
-                topTrailingRadius: isFloating ? size.height / 2 : 0
-            )
-
             ZStack {
                 shape.fill(.black)
 
@@ -418,7 +423,7 @@ private struct LensEjectStage: View {
                             .opacity(contentAlpha)
 
                         if t >= 0.12 {
-                            LensEjectPrint(imageURL: cue.imageURL, size: CGSize(width: 28, height: 22), border: 1.5)
+                            cachedThumb
                                 .scaleEffect(0.42 + 0.58 * ejectProgress)
                                 .rotationEffect(.degrees(Double((1 - ejectProgress) * 6)))
                                 .opacity(ejectAlpha * contentRetire)
@@ -435,7 +440,7 @@ private struct LensEjectStage: View {
 
                     ZStack {
                         if t >= 0.12 {
-                            LensEjectPrint(imageURL: cue.imageURL, size: CGSize(width: 28, height: 22), border: 1.5)
+                            cachedThumb
                                 .scaleEffect(0.26 + 0.74 * ejectProgress)
                                 .rotationEffect(.degrees(Double((1 - ejectProgress) * 7)))
                                 .opacity(ejectAlpha * contentRetire)
@@ -509,7 +514,7 @@ private struct LensEjectStage: View {
             )
             .drawingGroup()
 
-        let cachedPrint = LensEjectPrint(imageURL: cue.imageURL, size: cardSize, rounded: true, border: 7)
+        let cachedPrint = LensEjectPrint(imageURL: cue.imageURL, photo: photo, size: cardSize, rounded: true, border: 7)
             .drawingGroup()
 
         let slotPt = CGPoint(x: bodyOriginX + optics.slotCenter.x, y: bodyOriginY + optics.slotCenter.y)
@@ -693,9 +698,9 @@ private struct LensEjectStage: View {
                         .rotationEffect(.degrees(flyTilt))
                         .scaleEffect(scale)
                         .shadow(
-                            color: .black.opacity(0.13 * shadowFade),
-                            radius: 4 + 6 * emerge,
-                            y: 2 + 4 * emerge
+                            color: .black.opacity(0.14 * shadowFade),
+                            radius: 10,
+                            y: 4
                         )
                         .opacity(ghostPrintOpacity)
                         .position(x: posX, y: posY)
