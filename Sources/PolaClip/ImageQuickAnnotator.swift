@@ -616,17 +616,9 @@ final class QuickAnnotatorModel: ObservableObject {
 
     func selectToolFromToolbar(_ t: AnnotationTool) {
         if pendingTextOrigin != nil { commitPendingText() }
-        let supportsPopover = (t == .rect || t == .arrow || t == .pen || t == .text)
-        if tool == t {
-            if supportsPopover {
-                showToolOptionsPopover.toggle()
-            } else {
-                showToolOptionsPopover = false
-            }
-        } else {
-            tool = t
-            showToolOptionsPopover = supportsPopover
-        }
+        tool = t
+        // Color/stroke/font popover is opened explicitly via the style pill; switching tools stays clean.
+        showToolOptionsPopover = false
     }
 
     /// Last pen stroke endpoint (normalized) for Photoshop-style Shift+Click straight-line chaining.
@@ -1066,6 +1058,19 @@ final class ImageQuickAnnotatorWindow {
     }
 }
 
+// MARK: - Native AppKit Window Drag Surface (guarantees smooth window dragging over SwiftUI backgrounds)
+
+private struct AnnotatorWindowDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
+    }
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ nsView: DragView, context: Context) {}
+}
+
 // MARK: - SwiftUI Darkroom Annotator View
 
 struct QuickAnnotatorView: View {
@@ -1082,11 +1087,16 @@ struct QuickAnnotatorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Single-row fixed-height Leica darkroom studio toolbar (~450pt natural width)
+            // Single-row fixed-height Leica darkroom studio toolbar (empty areas smoothly drag the window)
             toolbar
                 .padding(.horizontal, 12)
                 .frame(height: 48)
-                .background(Color(red: 0.115, green: 0.115, blue: 0.125))
+                .background(
+                    ZStack {
+                        Color(red: 0.115, green: 0.115, blue: 0.125)
+                        AnnotatorWindowDragArea()
+                    }
+                )
 
             Rectangle()
                 .fill(Color.white.opacity(0.08))
@@ -1094,7 +1104,10 @@ struct QuickAnnotatorView: View {
 
             // Interactive Canvas Stage + floating auto-collapsing tool-options popover
             ZStack {
-                Color(red: 0.075, green: 0.075, blue: 0.085)
+                ZStack {
+                    Color(red: 0.075, green: 0.075, blue: 0.085)
+                    AnnotatorWindowDragArea()
+                }
                 canvasStage
                     .frame(width: canvasSize.width, height: canvasSize.height)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -1242,11 +1255,21 @@ struct QuickAnnotatorView: View {
         return Group {
             if hasSubmenu {
                 iconFace
-                    .onTapGesture {
-                        flyoutTool = nil
-                        model.selectToolFromToolbar(t)
+                    .onTapGesture(count: 2) {
+                        model.tool = t
+                        model.showToolOptionsPopover = false
+                        flyoutTool = (flyoutTool == t ? nil : t)
                     }
-                    .onLongPressGesture(minimumDuration: 0.28) {
+                    .onTapGesture(count: 1) {
+                        if model.tool == t {
+                            model.showToolOptionsPopover = false
+                            flyoutTool = (flyoutTool == t ? nil : t)
+                        } else {
+                            flyoutTool = nil
+                            model.selectToolFromToolbar(t)
+                        }
+                    }
+                    .onLongPressGesture(minimumDuration: 0.25) {
                         model.tool = t
                         model.showToolOptionsPopover = false
                         flyoutTool = t
@@ -1385,6 +1408,28 @@ struct QuickAnnotatorView: View {
         .buttonStyle(.plain)
     }
 
+    private var toolbarMemoTip: String {
+        switch model.tool {
+        case .select:
+            return model.selectedItem == nil
+                ? "点选移动 · 拖角点缩放 · ⌫ 删除"
+                : "拖拽移动 · 拖右下角缩放 · ⌫ 删除"
+        case .rect:
+            if model.isShiftPressed { return "已按住 Shift · 1:1 比例" }
+            return "\(model.shapeKind.title) · 再点或长按切换圆/方 · Shift 锁 1:1"
+        case .arrow:
+            if model.isShiftPressed { return "已按住 Shift · 45° 对齐" }
+            return model.straightLineLocked ? "45° 对齐箭头 · 再点图标切自由" : "再点或长按切对齐 · Shift 吸附 45°"
+        case .pen:
+            if model.isShiftPressed { return "已按住 Shift · 直线连线" }
+            return model.straightLineLocked ? "直线模式 · 再点图标切自由画笔" : "再点或长按切直线 · Shift 画直线"
+        case .mosaic:
+            return "拖选打码"
+        case .text:
+            return "点击画面输入 · 双击文字重编辑"
+        }
+    }
+
     private var toolbar: some View {
         HStack(spacing: 8) {
             // 5 crisp 30x30 icon-only tools inside a recessed darkroom capsule
@@ -1448,79 +1493,13 @@ struct QuickAnnotatorView: View {
                 .help(model.isTextStyleContext ? "展开/收起文字颜色、字号与底色设置" : "展开/收起颜色与线宽设置")
             }
 
-            if model.tool == .rect {
-                Button {
-                    model.showToolOptionsPopover = false
-                    flyoutTool = (flyoutTool == .rect ? nil : .rect)
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(model.shapeKind.title)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(Color.white.opacity(0.62))
-                    }
-                    .foregroundStyle(Color.white.opacity(0.84))
-                    .padding(.horizontal, 8)
-                    .frame(height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(flyoutTool == .rect ? Paper.vermilion : Color.white.opacity(0.08))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .strokeBorder(flyoutTool == .rect ? Color.clear : Color.white.opacity(0.15), lineWidth: 0.7)
-                            )
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help("切换框选形状：长方形 / 正方形 / 椭圆 / 正圆（也可长按或右键点击框选图标）")
-            } else if model.tool == .pen || model.tool == .arrow {
-                let isArrow = model.tool == .arrow
-                let active = model.isStraightModeActive
-                Button {
-                    model.straightLineLocked.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: isArrow ? "arrow.right" : "line.diagonal")
-                            .font(.system(size: 9.5, weight: .bold))
-                        Text(isArrow ? "Shift 对齐" : "Shift 直线")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(active ? Color.white : Color.white.opacity(0.78))
-                    .padding(.horizontal, 8)
-                    .frame(height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(active ? Paper.vermilion : Color.white.opacity(0.08))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .strokeBorder(active ? Color.clear : Color.white.opacity(0.15), lineWidth: 0.7)
-                            )
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help(isArrow
-                      ? "点击锁定角度对齐，或拖拽时按住键盘 Shift 键自动吸附 0° / 45° / 90°"
-                      : "点击锁定直线模式，或画线时按住键盘 Shift 键临时变直线（支持 Shift+点击连线）")
-            } else if model.tool == .mosaic {
-                Text("拖选打码")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.58))
-                    .lineLimit(1)
-                    .fixedSize()
-            } else if model.tool == .select && model.selectedItem == nil {
-                Text("点选可移动 · 拖角点缩放 · ⌫ 删除")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.58))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
+            // Subtle, unobtrusive darkroom memo tip (non-blocking: empty area remains draggable)
+            Text(toolbarMemoTip)
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(model.isShiftPressed ? Paper.vermilion.opacity(0.95) : Color.white.opacity(0.40))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .allowsHitTesting(false)
 
             Spacer(minLength: 12)
 
@@ -1833,6 +1812,10 @@ struct QuickAnnotatorView: View {
                     let handlePt = CGPoint(x: bounds.maxX, y: bounds.maxY)
                     if hypot(point.x - handlePt.x, point.y - handlePt.y) <= 14 {
                         return (sel.id, .resizeBottomRight, sel, bounds)
+                    }
+                    // Allow grabbing anywhere inside an already-selected box/circle/text to move it smoothly
+                    if bounds.insetBy(dx: -8, dy: -8).contains(point) {
+                        return (sel.id, .move, sel, bounds)
                     }
                 }
             case .pen:
