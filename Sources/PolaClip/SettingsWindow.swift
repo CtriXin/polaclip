@@ -1633,14 +1633,14 @@ enum AppearanceEdgeSubTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .style: return "外观样式"
-        case .sound: return "声音动效"
+        case .sound: return "动效与声音"
         case .trigger: return "唤出方式"
         }
     }
     var symbol: String {
         switch self {
         case .style: return "paintbrush"
-        case .sound: return "speaker.wave.2"
+        case .sound: return "sparkles"
         case .trigger: return "rectangle.tophalf.inset.filled"
         }
     }
@@ -1786,20 +1786,6 @@ struct EdgeTriggerTab: View {
             }
 
             if settings.placement == .top {
-                PolaSettingsDivider()
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("顶边提示样式")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                        Spacer()
-                        Text("截图或复制入盒时的反馈形态")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                    }
-                    TopGlowVisualPicker(settings: settings, onChanged: onChanged)
-                }
-
                 PolaSettingsDivider()
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -1991,7 +1977,35 @@ struct EdgeTriggerTab: View {
 
     @ViewBuilder
     private var soundPane: some View {
-        PolaSettingsSectionLabel(title: "交互音效与出片动效")
+        // Island 1: Motion & Top-Edge Feedback (截屏与入盒动效)
+        PolaSettingsSectionLabel(title: "截屏与入盒动效")
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            ScreenshotAnimationVisualSection(settings: settings)
+
+            if settings.placement == .top {
+                PolaSettingsDivider()
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("顶边提示样式")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                        Spacer()
+                        Text("截图或复制入盒时的顶边反馈形态")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    }
+                    TopGlowVisualPicker(settings: settings, onChanged: onChanged)
+                }
+            }
+
+            if settings.advancedSettingsMode {
+                PolaSettingsDivider()
+                FeedbackModePicker(settings: settings)
+            }
+        }
+
+        // Island 2: Shutter & Interaction Sounds (交互音效)
+        PolaSettingsSectionLabel(title: "交互音效")
         PolaSettingsIsland(padding: 16, cornerRadius: 18) {
             PolaSettingsRow(title: "触发时播放轻提示音", subtitle: "截图快门、复制文字与操作反馈提示音") {
                 PolaMinimalSwitch(isOn: $settings.sound)
@@ -2031,15 +2045,6 @@ struct EdgeTriggerTab: View {
                                                 disabled: settings.copySoundStyle == .none)
                     }
                 }
-            }
-
-            PolaSettingsDivider()
-
-            ScreenshotAnimationVisualSection(settings: settings)
-
-            if settings.advancedSettingsMode {
-                PolaSettingsDivider()
-                FeedbackModePicker(settings: settings)
             }
         }
     }
@@ -2642,22 +2647,22 @@ struct SyncTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 10) {
-                            Button {
+                            PolaCapsuleButton(
+                                title: creatingMode == .lanOnly ? "开启中…" : "开启本机局域网主机",
+                                symbol: creatingMode == .lanOnly ? "hourglass" : "wifi",
+                                style: .primary,
+                                disabled: creatingMode != nil
+                            ) {
                                 create(relay: "", mode: .lanOnly)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    if creatingMode == .lanOnly { ProgressView().controlSize(.small) }
-                                    Text(creatingMode == .lanOnly ? "开启中…" : "开启本机局域网主机")
-                                }
                             }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(creatingMode != nil)
 
-                            Button("本机是副机：从剪贴板导入链接") {
+                            PolaCapsuleButton(
+                                title: "本机是副机：从剪贴板导入链接",
+                                style: .secondary,
+                                disabled: creatingMode != nil
+                            ) {
                                 importFromClipboard()
                             }
-                            .buttonStyle(.bordered)
-                            .disabled(creatingMode != nil)
                         }
                     }
                 } else {
@@ -2667,25 +2672,29 @@ struct SyncTab: View {
 
                         // Option 1 (Most accessible): Built-in Official E2EE Relay (zero config, scan & go)
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "bolt.shield.fill").foregroundStyle(Paper.accent)
-                                Text("方式 1 · 官方内置 E2EE 体验中继（免配置 · 扫码即用）")
-                                    .font(.caption.weight(.semibold))
-                                Text("最省心")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .padding(.horizontal, 5).padding(.vertical, 1)
-                                    .background(Capsule().fill(Paper.accent.opacity(0.16)))
-                                    .foregroundStyle(Paper.accent)
-                                Spacer()
-                                Button {
-                                    withAnimation(.easeInOut(duration: 0.16)) { showPublicRelayTerms.toggle() }
-                                } label: {
-                                    Image(systemName: showPublicRelayTerms ? "chevron.down" : "chevron.right")
+                            Button {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { showPublicRelayTerms.toggle() }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "bolt.shield.fill").foregroundStyle(Paper.accent)
+                                    Text("方式 1 · 官方内置 E2EE 体验中继（免配置 · 扫码即用）")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text("最省心")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .padding(.horizontal, 5).padding(.vertical, 1)
+                                        .background(Capsule().fill(Paper.accent.opacity(0.16)))
+                                        .foregroundStyle(Paper.accent)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(.secondary)
+                                        .rotationEffect(.degrees(showPublicRelayTerms ? 90 : 0))
                                 }
-                                .buttonStyle(.plain)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
                             Text("已内置好端到端加密中继，无需买服务器或配置任何东西；建组后手机扫码、电脑输 8 位短码即可跨网同步。")
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -2696,23 +2705,20 @@ struct SyncTab: View {
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
-                                    Toggle(isOn: $settings.acceptedPublicRelayTerms) {
-                                        Text("我已阅读并同意服务条款，了解官方体验中继的免费边界")
-                                            .font(.caption.weight(.medium))
-                                    }
-                                    .toggleStyle(.checkbox)
+                                    PolaCheckboxRow(
+                                        title: "我已阅读并同意服务条款，了解官方体验中继的免费边界",
+                                        isOn: $settings.acceptedPublicRelayTerms
+                                    )
 
                                     HStack(spacing: 8) {
-                                        Button {
+                                        PolaCapsuleButton(
+                                            title: creatingMode == .cloudE2EE ? "创建中…" : "同意条款并使用官方体验中继建组",
+                                            symbol: creatingMode == .cloudE2EE ? "hourglass" : "bolt.shield",
+                                            style: .primary,
+                                            disabled: creatingMode != nil || !settings.acceptedPublicRelayTerms || sync.effectiveRelay.isEmpty
+                                        ) {
                                             create(relay: sync.effectiveRelay, mode: .cloudE2EE)
-                                        } label: {
-                                            HStack(spacing: 6) {
-                                                if creatingMode == .cloudE2EE { ProgressView().controlSize(.small) }
-                                                Text(creatingMode == .cloudE2EE ? "创建中…" : "同意条款并使用官方体验中继建组")
-                                            }
                                         }
-                                        .buttonStyle(.borderedProminent)
-                                        .disabled(creatingMode != nil || !settings.acceptedPublicRelayTerms || sync.effectiveRelay.isEmpty)
                                         Spacer()
                                     }
                                 }
@@ -2740,14 +2746,13 @@ struct SyncTab: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 4)
-                            Button {
+                            PolaCapsuleButton(
+                                title: copiedAIPromptKind == .autoChoose ? "已复制 Prompt ✓" : "复制通用 Prompt (EN)",
+                                symbol: copiedAIPromptKind == .autoChoose ? "checkmark" : "sparkles",
+                                style: .secondary
+                            ) {
                                 copyAIPrompt(.autoChoose)
-                            } label: {
-                                Text(copiedAIPromptKind == .autoChoose ? "已复制 Prompt ✓" : "复制通用 Prompt (EN)")
-                                    .font(.caption.weight(.medium))
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
                         }
                         .padding(9)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2764,22 +2769,21 @@ struct SyncTab: View {
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 8) {
-                                Button("开启主机（用于 Tailscale / 内网直连）") {
+                                PolaCapsuleButton(
+                                    title: "开启主机（用于 Tailscale / 内网直连）",
+                                    style: .secondary,
+                                    disabled: creatingMode != nil
+                                ) {
                                     create(relay: "", mode: .lanOnly)
                                 }
-                                .buttonStyle(.bordered)
-                                .disabled(creatingMode != nil)
 
-                                Button {
+                                PolaCapsuleButton(
+                                    title: copiedAIPromptKind == .tailscaleDirect ? "已复制英文 Prompt ✓" : "复制给 AI 配 Tailscale (EN)",
+                                    symbol: copiedAIPromptKind == .tailscaleDirect ? "checkmark" : "sparkles",
+                                    style: .secondary
+                                ) {
                                     copyAIPrompt(.tailscaleDirect)
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: copiedAIPromptKind == .tailscaleDirect ? "checkmark" : "sparkles")
-                                            .font(.system(size: 10.5))
-                                        Text(copiedAIPromptKind == .tailscaleDirect ? "已复制英文 Prompt ✓" : "复制给 AI 配 Tailscale (EN)")
-                                    }
                                 }
-                                .buttonStyle(.bordered)
                                 .help("复制英文配置提示词，粘贴给你的 AI 助手自动检查/配置 Tailscale 与 8766 端口直连")
                             }
                         }
@@ -2794,18 +2798,13 @@ struct SyncTab: View {
                                 Text("方式 3 · 使用自己的云服务器自建私有中继（长期稳定 · 无公共配额限制）")
                                     .font(.caption.weight(.semibold))
                                 Spacer()
-                                Button {
+                                PolaCapsuleButton(
+                                    title: copiedAIPromptKind == .vpsRelay ? "已复制英文 Prompt ✓" : "复制给 AI 部署 VPS (EN)",
+                                    symbol: copiedAIPromptKind == .vpsRelay ? "checkmark" : "sparkles",
+                                    style: .secondary
+                                ) {
                                     copyAIPrompt(.vpsRelay)
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: copiedAIPromptKind == .vpsRelay ? "checkmark" : "sparkles")
-                                            .font(.system(size: 10.5))
-                                        Text(copiedAIPromptKind == .vpsRelay ? "已复制英文 Prompt ✓" : "复制给 AI 部署 VPS (EN)")
-                                    }
-                                    .font(.caption.weight(.medium))
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
                                 .help("复制完整英文部署 Prompt，粘贴给你的 AI 助手自动编译 polaclip-relay、配置 systemd 与 HTTPS/SSE 反代")
                             }
                             Text("单二进制零依赖，服务器仅转发密文无法解密。在你的 VPS 上运行一条命令即可部署（或点右上角复制英文 Prompt 交给 AI 自动完成）：")
@@ -2818,7 +2817,7 @@ struct SyncTab: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 Spacer()
-                                Button(copiedSelfHostCmd ? "已复制 ✓" : "复制命令") {
+                                PolaCapsuleButton(title: copiedSelfHostCmd ? "已复制 ✓" : "复制命令", style: .subtle) {
                                     AppIdentity.pasteboard.clearContents()
                                     AppIdentity.pasteboard.setString("polaclip-relay -profile private -admin-token-file ./admin.token -state-file ./state.json", forType: .string)
                                     ClipboardWatcher.ownChangeCount = AppIdentity.pasteboard.changeCount
@@ -2834,14 +2833,16 @@ struct SyncTab: View {
                                 TextField("", text: $selfHostRelayInput, prompt: Text("填入你的中继地址，例如 https://relay.yourdomain.com"))
                                     .textFieldStyle(.roundedBorder)
                                     .labelsHidden()
-                                Button("用我的服务器建组") {
+                                PolaCapsuleButton(
+                                    title: "用我的服务器建组",
+                                    style: .primary,
+                                    disabled: creatingMode != nil || selfHostRelayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ) {
                                     let url = selfHostRelayInput.trimmingCharacters(in: .whitespacesAndNewlines)
                                     guard !url.isEmpty else { return }
                                     sync.relayURL = url
                                     create(relay: url, mode: .cloudE2EE)
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(creatingMode != nil || selfHostRelayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                             if settings.advancedSettingsMode || !selfHostRelayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 SecureField("私有中继管理口令（若中继启用 -rooms=token 请填写）", text: $adminToken)
@@ -2959,9 +2960,13 @@ struct SyncTab: View {
                                 Text("⚡ 局域网发现 · 配对窗口已开启").font(.caption2).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Button("加入") { joinLan(host) }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(sync.joinerSAS != nil || host.baseURLs.isEmpty)
+                            PolaCapsuleButton(
+                                title: "加入",
+                                style: .primary,
+                                disabled: sync.joinerSAS != nil || host.baseURLs.isEmpty
+                            ) {
+                                joinLan(host)
+                            }
                         }
                         .padding(.vertical, 3)
                     }
@@ -2975,11 +2980,16 @@ struct SyncTab: View {
                         .textFieldStyle(.roundedBorder)
                         .labelsHidden()
                         .onSubmit { joinRaw(pasteCode) }
-                    Button("加入") { joinRaw(pasteCode) }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(pasteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("粘贴") { importFromClipboard() }
-                        .buttonStyle(.bordered)
+                    PolaCapsuleButton(
+                        title: "加入",
+                        style: .primary,
+                        disabled: pasteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ) {
+                        joinRaw(pasteCode)
+                    }
+                    PolaCapsuleButton(title: "粘贴", style: .secondary) {
+                        importFromClipboard()
+                    }
                 }
                 if let r = pasteResult {
                     Text(r)
@@ -3199,11 +3209,13 @@ struct SyncTab: View {
                         }
                     }
 
-                    Divider()
-                    Toggle("双向自动互传（自动拦截密钥与密码）", isOn: $tempSession.autoBidirectional)
-                    Text("纯内存端到端加密：不会影响当前永久同步组，也不会同步「常用」「密钥」常驻库；到期或退出后立即清空。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    PolaSettingsDivider()
+                    PolaSettingsRow(
+                        title: "双向自动互传（自动拦截密钥与密码）",
+                        subtitle: "纯内存端到端加密：不影响永久同步组，也不会同步「常用」「密钥」常驻库；到期或退出后立即清空。"
+                    ) {
+                        PolaMinimalSwitch(isOn: $tempSession.autoBidirectional)
+                    }
                 }
                 .padding(.vertical, 4)
             } else {
@@ -3221,13 +3233,14 @@ struct SyncTab: View {
                             compact: true
                         )
 
-                        Button {
+                        PolaCapsuleButton(
+                            title: tempSession.isConnecting ? "正在创建…" : "发起临时会话邀请",
+                            symbol: "person.2.wave.2.fill",
+                            style: .primary,
+                            disabled: tempSession.isConnecting
+                        ) {
                             tempSession.createSession(ttlSeconds: tempTTL)
-                        } label: {
-                            Label(tempSession.isConnecting ? "正在创建…" : "发起临时会话邀请", systemImage: "person.2.wave.2.fill")
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(tempSession.isConnecting)
 
                         Spacer()
                     }
@@ -3325,17 +3338,18 @@ struct SyncTab: View {
                     Text("仅当新设备上显示的 6 位数字与本机完全一致时才允许（倒计时已暂停等待你确认）。")
                         .font(.caption).foregroundStyle(.secondary)
                     HStack(spacing: 10) {
-                        Button {
+                        PolaCapsuleButton(
+                            title: "允许「\(c.deviceName)」加入",
+                            symbol: "checkmark.circle.fill",
+                            style: .primary
+                        ) {
                             Task { await sync.confirmSASMatch(true) }
-                        } label: {
-                            Label("允许「\(c.deviceName)」加入", systemImage: "checkmark.circle.fill")
                         }
-                        .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
 
-                        Button(role: .destructive) {
+                        PolaCapsuleButton(title: "拒绝", style: .destructive) {
                             Task { await sync.confirmSASMatch(false) }
-                        } label: { Text("拒绝") }
+                        }
                     }
                 }
                 .padding(12)
@@ -3396,9 +3410,13 @@ struct SyncTab: View {
                                     if clean != v { sasInput = clean }
                                 }
                                 .onSubmit { submitSAS() }
-                            Button("核对校验码") { submitSAS() }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(V3.normalizeSAS(sasInput) == nil)
+                            PolaCapsuleButton(
+                                title: "核对校验码",
+                                style: .primary,
+                                disabled: V3.normalizeSAS(sasInput) == nil
+                            ) {
+                                submitSAS()
+                            }
                             Text("剩余 \(w.remainingAttempts) 次")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -3416,21 +3434,22 @@ struct SyncTab: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 12) {
-                        Button {
+                        PolaCapsuleButton(
+                            title: "添加新设备",
+                            symbol: "plus.circle.fill",
+                            style: .primary
+                        ) {
                             Task {
                                 await sync.openPairingWindow()
                                 if sync.pairingWindow.open { reveal.reveal() }
                             }
-                        } label: {
-                            Label("添加新设备", systemImage: "plus.circle.fill")
                         }
-                        .buttonStyle(.borderedProminent)
 
                         Spacer()
 
                         if sync.isOwner {
-                            Button(role: .destructive) { confirmLeave = true } label: {
-                                Text("解散同步组")
+                            PolaCapsuleButton(title: "解散同步组", style: .destructive) {
+                                confirmLeave = true
                             }
                         }
                     }
@@ -3647,31 +3666,21 @@ struct SyncTab: View {
                                 }
                             }
                             HStack(spacing: 8) {
-                                Button {
+                                PolaCapsuleButton(
+                                    title: copiedAIPromptKind == .vpsRelay ? "已复制 VPS Prompt ✓" : "复制给 AI 部署 VPS (EN)",
+                                    symbol: copiedAIPromptKind == .vpsRelay ? "checkmark" : "sparkles",
+                                    style: .secondary
+                                ) {
                                     copyAIPrompt(.vpsRelay)
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: copiedAIPromptKind == .vpsRelay ? "checkmark" : "sparkles")
-                                            .font(.system(size: 10.5))
-                                        Text(copiedAIPromptKind == .vpsRelay ? "已复制 VPS Prompt ✓" : "复制给 AI 部署 VPS (EN)")
-                                    }
-                                    .font(.caption.weight(.medium))
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
 
-                                Button {
+                                PolaCapsuleButton(
+                                    title: copiedAIPromptKind == .tailscaleDirect ? "已复制 Tailscale Prompt ✓" : "复制给 AI 配 Tailscale (EN)",
+                                    symbol: copiedAIPromptKind == .tailscaleDirect ? "checkmark" : "network",
+                                    style: .secondary
+                                ) {
                                     copyAIPrompt(.tailscaleDirect)
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: copiedAIPromptKind == .tailscaleDirect ? "checkmark" : "network")
-                                            .font(.system(size: 10.5))
-                                        Text(copiedAIPromptKind == .tailscaleDirect ? "已复制 Tailscale Prompt ✓" : "复制给 AI 配 Tailscale (EN)")
-                                    }
-                                    .font(.caption.weight(.medium))
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
                                 Spacer()
                             }
                             .padding(.top, 2)
@@ -4264,13 +4273,11 @@ struct DeviceGroupRow: View {
                 .labelsHidden()
                 .frame(width: Self.aliasFieldWidth)
             Text("接收").font(.callout).foregroundStyle(.secondary)
-            Toggle("接收", isOn: Binding(
+            PolaMinimalSwitch(isOn: Binding(
                 get: { !settings.blockedDevices.contains(key) },
                 set: { on in
                     if on { settings.blockedDevices.removeAll { $0 == key } } else if !settings.blockedDevices.contains(key) { settings.blockedDevices.append(key) }
                 }))
-                .toggleStyle(.switch)
-                .labelsHidden()
         }
     }
 }
