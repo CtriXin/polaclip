@@ -1716,10 +1716,13 @@ struct PolaroidBodyEtch: View {
                     let centerLight = exp(-pow((u - 0.50) / 0.28, 2)) // brightest glow across middle xenon tube
                     let topPad = CGFloat(2.2 + max(0, org) * 1.6)
                     let botPad = CGFloat(2.4 + max(0, -org) * 1.8)
-                    let ribWidth = CGFloat(0.42 + 0.52 * (0.5 + 0.5 * org) * (1.0 - 0.35 * centerLight))
-                    let ribAlpha = (dark ? (firing ? 0.26 : 0.19) : (firing ? 0.05 : 0.18))
-                        * (0.42 + 0.58 * (1.0 - centerLight * 0.65))
-                        * (0.68 + 0.32 * (0.5 + 0.5 * org))
+                    let orgNorm: Double = 0.5 + 0.5 * org
+                    let dimCenter: Double = 1.0 - 0.35 * centerLight
+                    let ribWidth: CGFloat = CGFloat(0.42 + 0.52 * orgNorm * dimCenter)
+                    let baseAlpha: Double = dark ? (firing ? 0.26 : 0.19) : (firing ? 0.05 : 0.18)
+                    let centerMod: Double = 0.42 + 0.58 * (1.0 - centerLight * 0.65)
+                    let orgMod: Double = 0.68 + 0.32 * orgNorm
+                    let ribAlpha: Double = baseAlpha * centerMod * orgMod
 
                     // Shadow valley of prism flute
                     var shadowRib = Path()
