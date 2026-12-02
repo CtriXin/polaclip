@@ -505,51 +505,26 @@ struct TopTrayView: View {
         model.onCaptureScreenshot?()
     }
 
+    /// When the Polaroid tray is already open during a screenshot, skip any redundant floating card overlay:
+    /// simply flash the real Fresnel xenon lamp & softly wink the 6-blade iris while the real card springs into Slot #1.
     @MainActor
     private func playLensEject(_ cue: LensEjectCue?) async {
         var reset = Transaction()
         reset.disablesAnimations = true
         withTransaction(reset) {
-            flyingCue = cue
+            flyingCue = nil
             ejectPhase = cue != nil ? .flash : .idle
-            // Beat 1: Xenon flash blooms & 6-blade iris contracts while print stays hidden inside slot
             filmVisible = false
             shutterFlashing = cue != nil
         }
         guard let cue else { return }
         if model.shelf == .recent, model.visibleItems(store).first?.imageURL == cue.imageURL,
            (model.stripScroller.liveOffset ?? 0) > 0 {
-            model.stripScroller.scroll(to: 0, duration: 0.30)
+            model.stripScroller.scroll(to: 0, duration: 0.24)
         }
         do {
-            // Beat 2: Print slides out FLAT in 3D perspective (76° pitch) straight from the horizontal slot
-            try await Task.sleep(for: .milliseconds(95))
-            withAnimation(.easeOut(duration: 0.10)) {
-                filmVisible = true
-            }
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                ejectPhase = .emergingFlat
-            }
-            try await Task.sleep(for: .milliseconds(65))
+            try await Task.sleep(for: .milliseconds(175))
             shutterFlashing = false
-
-            // Beat 3: Print pitches upright in 3D (76° -> 0°, facing straight forward) as Polaroid develops
-            try await Task.sleep(for: .milliseconds(165))
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
-                ejectPhase = .standingUp
-            }
-
-            // Beat 4: Print glides smoothly left into Card Slot #1 and settles into the real strip
-            try await Task.sleep(for: .milliseconds(250))
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                ejectPhase = .glidingToSlot
-            }
-            try await Task.sleep(for: .milliseconds(270))
-            withAnimation(.easeOut(duration: 0.08)) {
-                filmVisible = false
-            }
-            try await Task.sleep(for: .milliseconds(80))
-            flyingCue = nil
             ejectPhase = .idle
             if model.lensEjectCue?.id == cue.id { model.lensEjectCue = nil }
         } catch { /* The next cue resets every phase before starting. */ }

@@ -1127,6 +1127,20 @@ final class DrawerController {
         if playSound {
             SoundEngine.shared.playShutter()
         }
+        // When the top Polaroid tray is already open, skip the floating ghost/island overlay completely
+        // (and preserve the first-time ghost showcase for a closed-tray capture): simply flash the real
+        // camera inside the open tray and let the new card spring directly into the strip.
+        if isOpen, !closing, model.layout == .top {
+            lensEjectGhost.cancel()
+            shutterShowcaseBanner.cancel()
+            if settings.screenshotAnimationStyle != .off {
+                model.lensEjectCue = LensEjectCue(imageURL: item.imageURL)
+            } else {
+                model.lensEjectCue = nil
+            }
+            return
+        }
+
         let resolved = settings.resolveScreenshotAnimationForCapture()
         let style = resolved.style
         guard style != .off else {
@@ -1136,23 +1150,17 @@ final class DrawerController {
             return
         }
         let cue = LensEjectCue(imageURL: item.imageURL)
+        let pointer = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) })
+                ?? NSScreen.main else { return }
         if style == .ghostLens {
-            let pointer = NSEvent.mouseLocation
-            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) })
-                    ?? NSScreen.main else { return }
-            let openTrayFrame = isOpen && !closing && model.layout == .top ? panel.frame : nil
-            lensEjectGhost.play(cue, style: style, on: screen, trayFrame: openTrayFrame)
+            lensEjectGhost.play(cue, style: style, on: screen, trayFrame: nil)
             if resolved.isFirstShowcase {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.72) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.38) { [weak self] in
                     self?.shutterShowcaseBanner.show(on: screen)
                 }
             }
-        } else if isOpen, !closing, model.layout == .top {
-            lensEjectGhost.cancel()
-            model.lensEjectCue = cue
         } else {
-            let pointer = NSEvent.mouseLocation
-            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main else { return }
             lensEjectGhost.play(cue, style: style, on: screen)
         }
     }
