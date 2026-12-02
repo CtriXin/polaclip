@@ -406,19 +406,16 @@ private struct LensEjectStage: View {
 
                 switch islandLayout.mode {
                 case .splitAroundCutout(let cutoutWidth, _):
-                    let rightClusterX = size.width / 2 + cutoutWidth / 2 + 32
+                    let redDotX = size.width / 2 + cutoutWidth / 2 + 24
                     let thumbStartX = size.width / 2 - cutoutWidth / 2 + 2
                     let thumbEndX = size.width / 2 - cutoutWidth / 2 - 28
                     let thumbX = thumbStartX + (thumbEndX - thumbStartX) * ejectProgress
 
                     ZStack {
-                        HStack(spacing: 4.5) {
-                            shutterButton(diameter: 6.5, press: shutterPress, glow: flashIntensity)
-                            fresnel(width: 4.2, height: 9.5, intensity: flashIntensity)
-                            lens(diameter: 20, opacity: 0.84, ringGlow: flashIntensity)
-                        }
-                        .position(x: rightClusterX, y: size.height / 2)
-                        .opacity(contentAlpha)
+                        // Ultra-minimalist vermilion shutter red dot on the right notch flank (no lens circle or flash bar)
+                        shutterButton(diameter: 7.5, press: shutterPress, glow: flashIntensity)
+                            .position(x: redDotX, y: size.height / 2)
+                            .opacity(contentAlpha)
 
                         if t >= 0.12 {
                             LensEjectPrint(imageURL: cue.imageURL, size: CGSize(width: 28, height: 22), border: 1.5)
@@ -430,9 +427,9 @@ private struct LensEjectStage: View {
                     }
 
                 case .compactBar:
-                    // Sleek compact black bar on plain external monitors: photo emerges from lens and glides left
-                    let cameraClusterX = size.width - 36
-                    let thumbStartX = cameraClusterX + 4
+                    // Sleek compact black bar on plain external monitors: photo emerges cleanly beside a quiet vermilion dot
+                    let redDotX = size.width - 22
+                    let thumbStartX = redDotX - 4
                     let thumbEndX: CGFloat = 28
                     let thumbX = thumbStartX + (thumbEndX - thumbStartX) * ejectProgress
 
@@ -445,13 +442,9 @@ private struct LensEjectStage: View {
                                 .position(x: thumbX, y: size.height / 2)
                         }
 
-                        HStack(spacing: 4.5) {
-                            shutterButton(diameter: 6.5, press: shutterPress, glow: flashIntensity)
-                            fresnel(width: 4.2, height: 9.5, intensity: flashIntensity)
-                            lens(diameter: 20, opacity: 0.86, ringGlow: flashIntensity)
-                        }
-                        .position(x: cameraClusterX, y: size.height / 2)
-                        .opacity(contentAlpha)
+                        shutterButton(diameter: 7.5, press: shutterPress, glow: flashIntensity)
+                            .position(x: redDotX, y: size.height / 2)
+                            .opacity(contentAlpha)
                     }
                 }
             }
@@ -645,21 +638,15 @@ private struct LensEjectStage: View {
                             islandShape
                                 .strokeBorder(Color.white.opacity(0.22 * Double(dockConfirmGlow)), lineWidth: 0.9)
 
-                            // Subtle mini camera lens indicator on the right flank of the notch / bar
+                            // Quiet minimalist vermilion dot on the right flank of the notch / bar (no gray lens circle)
                             if case .splitAroundCutout(let cutoutWidth, _) = islandLayout.mode {
-                                HStack(spacing: 4) {
-                                    shutterButton(diameter: 6.0, press: 0, glow: dockConfirmGlow)
-                                    lens(diameter: 18, opacity: 0.82, ringGlow: dockConfirmGlow)
-                                }
-                                .position(x: islandRect.width / 2 + cutoutWidth / 2 + 28, y: islandRect.height / 2)
-                                .opacity(Double(notchExpand))
+                                shutterButton(diameter: 7.0, press: 0, glow: dockConfirmGlow)
+                                    .position(x: islandRect.width / 2 + cutoutWidth / 2 + 24, y: islandRect.height / 2)
+                                    .opacity(Double(notchExpand))
                             } else {
-                                HStack(spacing: 4) {
-                                    shutterButton(diameter: 6.0, press: 0, glow: dockConfirmGlow)
-                                    lens(diameter: 18, opacity: 0.84, ringGlow: dockConfirmGlow)
-                                }
-                                .position(x: islandRect.width - 28, y: islandRect.height / 2)
-                                .opacity(Double(notchExpand))
+                                shutterButton(diameter: 7.0, press: 0, glow: dockConfirmGlow)
+                                    .position(x: islandRect.width - 22, y: islandRect.height / 2)
+                                    .opacity(Double(notchExpand))
                             }
                         }
                         .frame(width: islandRect.width, height: islandRect.height)
