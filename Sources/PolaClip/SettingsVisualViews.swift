@@ -2458,9 +2458,9 @@ struct ScreenshotAnimationVisualSection: View {
     private var activeSubtitle: String {
         switch settings.screenshotAnimationStyle {
         case .dynamicIsland:
-            return "截图后在屏幕顶边展开灵动岛收片胶囊（普通屏自动收紧为顶部精致小长条）"
+            return "克制默认：仅在刘海/顶栏展示拍立得小图与朱红快门点（新安装首次截屏会自动体验一次幽灵快门）"
         case .ghostLens:
-            return "截图后在屏幕顶部浮现拍立得镜头机身，闪光瞬间吐出相纸入盒"
+            return "沉浸仪式：幽灵机身闪光 → 底部 3D 吐片 → 缩小划弧收进刘海"
         case .off:
             return "已关闭，截图静默收纳进暗盒（打开开关即可选择灵动岛或快门拍照动效）"
         }
@@ -2495,7 +2495,7 @@ struct ScreenshotAnimationVisualSection: View {
                 HStack(spacing: 10) {
                     PolaVisualChoiceCard(
                         title: "灵动岛收片",
-                        subtitle: "刘海屏沿两侧展开，普通屏收紧为顶部精致小胶囊",
+                        subtitle: "克制推荐 · 仅显拍立得小图与小红点，轻巧不打扰",
                         selected: settings.screenshotAnimationStyle == .dynamicIsland,
                         action: {
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
@@ -2509,7 +2509,7 @@ struct ScreenshotAnimationVisualSection: View {
 
                     PolaVisualChoiceCard(
                         title: "快门拍照动效",
-                        subtitle: "顶部现身拍立得相机快门，按下瞬间吐出相纸入盒",
+                        subtitle: "幽灵机身闪光吐片，缩小划弧直飞顶部刘海收片",
                         selected: settings.screenshotAnimationStyle == .ghostLens,
                         action: {
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
@@ -2567,52 +2567,48 @@ struct ScreenshotDynamicIslandMiniPreview: View {
                 .blur(radius: 7)
                 .padding(.top, 16)
 
-            // Expanded Dynamic Island pill docked at screen top
-            HStack(spacing: 8) {
-                // Incoming mini screenshot thumbnail on the left wing
-                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(red: 0.45, green: 0.72, blue: 0.94),
-                                Color(red: 0.24, green: 0.44, blue: 0.68)
-                            ],
-                            startPoint: .topLeading, endPoint: .bottomTrailing
-                        )
+            // Expanded Dynamic Island pill docked at screen top (minimalist Polaroid thumbnail + single vermilion red dot)
+            HStack(spacing: 14) {
+                // Incoming mini Polaroid screenshot thumbnail on the left wing
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.45, green: 0.72, blue: 0.94),
+                            Color(red: 0.24, green: 0.44, blue: 0.68)
+                        ],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
                     )
-                    .frame(width: 22, height: 15)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.45), lineWidth: 0.6)
-                    )
-
-                // Center camera notch space
-                Circle()
-                    .fill(Color.white.opacity(0.14))
-                    .frame(width: 5, height: 5)
-
-                // Right wing: shutter indicator + tiny status waveform
-                HStack(spacing: 3.5) {
-                    Circle()
-                        .fill(Paper.vermilion)
-                        .frame(width: 5.5, height: 5.5)
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(Color.white.opacity(0.75))
-                        .frame(width: 14, height: 2.2)
+                    .frame(width: 19, height: 12)
+                    .clipShape(RoundedRectangle(cornerRadius: 1.5, style: .continuous))
+                    .padding(.top, 1.5)
+                    Spacer(minLength: 0)
                 }
+                .frame(width: 22, height: 16)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 2.5, style: .continuous))
+
+                // Subtle center notch gap
+                Color.clear.frame(width: 18, height: 1)
+
+                // Right wing: single signature vermilion shutter dot (no gray lens circle or flash bar)
+                Circle()
+                    .fill(Paper.vermilion)
+                    .frame(width: 6.5, height: 6.5)
+                    .shadow(color: Paper.vermilion.opacity(0.65), radius: 3)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 9)
             .frame(height: 24)
             .background(
-                Capsule()
-                    .fill(Color(red: 0.075, green: 0.078, blue: 0.088))
-                    .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 0,
+                    bottomLeadingRadius: 10,
+                    bottomTrailingRadius: 10,
+                    topTrailingRadius: 0
+                )
+                .fill(Color(red: 0.06, green: 0.065, blue: 0.075))
+                .shadow(color: .black.opacity(0.24), radius: 5, y: 2)
             )
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
-            )
-            .padding(.top, 4)
+            .padding(.top, 0)
 
             // Subtle intake motion arcs below the pill
             VStack(spacing: 3) {
@@ -2680,17 +2676,38 @@ struct ScreenshotShutterCameraMiniPreview: View {
                 .offset(x: 24, y: 12)
                 .opacity(0.86)
 
-            // Subtle warm arc hint from bottom slot toward the left-shoulder hero print
+            // Top Notch / Dynamic Island receiver waiting cleanly at top center (minimalist red dot on right flank)
+            HStack(spacing: 12) {
+                Color.clear.frame(width: 12, height: 1)
+                Color.clear.frame(width: 14, height: 1)
+                Circle()
+                    .fill(Paper.vermilion)
+                    .frame(width: 4.5, height: 4.5)
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 15)
+            .background(
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 0,
+                    bottomLeadingRadius: 7,
+                    bottomTrailingRadius: 7,
+                    topTrailingRadius: 0
+                )
+                .fill(Color(red: 0.07, green: 0.075, blue: 0.085))
+            )
+
+            // Subtle warm arc hint: bottom slot -> left-shoulder hero print -> curving up to dock at the top notch!
             Path { p in
-                p.move(to: CGPoint(x: 92, y: 67))
-                p.addQuadCurve(to: CGPoint(x: 52, y: 46), control: CGPoint(x: 70, y: 69))
+                p.move(to: CGPoint(x: 112, y: 69))
+                p.addQuadCurve(to: CGPoint(x: 68, y: 50), control: CGPoint(x: 86, y: 71))
+                p.addQuadCurve(to: CGPoint(x: 84, y: 12), control: CGPoint(x: 60, y: 24))
             }
             .stroke(
                 LinearGradient(
-                    colors: [Paper.vermilion.opacity(0.32), Paper.vermilion.opacity(0.04)],
-                    startPoint: .trailing, endPoint: .leading
+                    colors: [Paper.vermilion.opacity(0.38), Paper.vermilion.opacity(0.18), Paper.vermilion.opacity(0.45)],
+                    startPoint: .bottomTrailing, endPoint: .top
                 ),
-                style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [3, 3])
+                style: StrokeStyle(lineWidth: 1.3, lineCap: .round, dash: [2.5, 2.5])
             )
 
             // Hero Polaroid print standing cleanly clear to the left of the camera's left shoulder
