@@ -405,8 +405,13 @@ final class DrawerController {
         // the Sticky Drop Dock NSPanel so scrolling and dragging stay at 120 fps.
         let visibleImageURLs = store.items.prefix(12).compactMap(\.imageURL)
         Thumbnails.prewarm(urls: visibleImageURLs)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            StickyDropDockController.shared.prewarm()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self, self.isOpen, !self.closing else { return }
+            StickyDropDockController.shared.prewarm(
+                below: self.panel.frame,
+                sideLayout: self.model.layout == .side,
+                side: self.model.side
+            )
         }
     }
 
@@ -773,7 +778,11 @@ final class DrawerController {
 
     private func outsideClick(at p: CGPoint) {
         guard isOpen, !closing else { return }
-        if panel.frame.contains(p) || (previewPanel.isVisible && previewPanel.frame.contains(p)) { return }
+        if panel.frame.contains(p)
+            || (previewPanel.isVisible && previewPanel.frame.contains(p))
+            || (StickyDropDockController.shared.isVisible && StickyDropDockController.shared.panelFrame.contains(p)) {
+            return
+        }
         policy.outsideClick(draggingCard: dragOutActive)
         if policy.shouldDismiss(at: ProcessInfo.processInfo.systemUptime) { close() }
     }

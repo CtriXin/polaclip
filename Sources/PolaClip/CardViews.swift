@@ -1462,14 +1462,31 @@ struct DevelopingModifier: ViewModifier {
     /// Where the saturation starts: matte, not black and white.
     static let startSaturation: Double = 0.18
     static let warmGrey = Color(red: 0.72, green: 0.68, blue: 0.63)
+    @State private var finished: Bool
+
+    init(since: Date) {
+        self.since = since
+        _finished = State(initialValue: Date().timeIntervalSince(since) >= Self.duration)
+    }
 
     func body(content: Content) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: Date().timeIntervalSince(since) > Self.duration)) { ctx in
-            let t = min(1, max(0, ctx.date.timeIntervalSince(since) / Self.duration))
-            let eased = 1 - (1 - t) * (1 - t)
+        if finished {
             content
-                .saturation(Self.startSaturation + (1 - Self.startSaturation) * eased)
-                .overlay(Self.warmGrey.opacity((1 - eased) * 0.32).blendMode(.multiply).allowsHitTesting(false))
+        } else {
+            TimelineView(.animation(paused: finished)) { ctx in
+                let t = min(1, max(0, ctx.date.timeIntervalSince(since) / Self.duration))
+                let eased = 1 - (1 - t) * (1 - t)
+                content
+                    .saturation(Self.startSaturation + (1 - Self.startSaturation) * eased)
+                    .overlay(Self.warmGrey.opacity((1 - eased) * 0.32).blendMode(.multiply).allowsHitTesting(false))
+            }
+            .task(id: since) {
+                let remaining = Self.duration - Date().timeIntervalSince(since)
+                if remaining > 0 {
+                    try? await Task.sleep(for: .milliseconds(Int((remaining * 1000).rounded(.up)) + 20))
+                }
+                finished = true
+            }
         }
     }
 }

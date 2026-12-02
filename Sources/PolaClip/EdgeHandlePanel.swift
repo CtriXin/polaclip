@@ -493,6 +493,13 @@ final class EdgeTriggerController {
     private var lastIdlePollPoint: CGPoint = .zero
 
     private func poll() {
+        // When the drawer/tray is open (`isSuspended()`), skip all 60Hz pasteboard XPC
+        // and pointer polling so internal card drags and animations stay 100% uncontended.
+        if isSuspended() {
+            buttonsWereDown = false
+            dragPBCountAtPress = nil
+            return
+        }
         let pressed = NSEvent.pressedMouseButtons != 0
         let dragPB: NSPasteboard? = (pressed || buttonsWereDown) ? dragPasteboard : nil
         if pressed && !buttonsWereDown { dragPBCountAtPress = dragPB?.changeCount }

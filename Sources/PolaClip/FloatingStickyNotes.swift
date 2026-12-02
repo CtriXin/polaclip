@@ -33,9 +33,38 @@ final class StickyDropDockController {
     }
 
     /// Pre-allocates the borderless NSPanel and its GPU layers while the drawer opens,
-    /// eliminating first-drag window creation hitch when the user starts dragging a card.
-    func prewarm() {
-        ensurePanel(initialSize: NSSize(width: 680, height: 148))
+    /// optionally pre-positioning it at the exact target frame so first-drag activation
+    /// needs zero WindowServer frame resize/move IPC.
+    func prewarm(below trayFrame: NSRect? = nil, sideLayout: Bool = false, side: EdgeSide = .left) {
+        guard let trayFrame, trayFrame.width > 0 else {
+            ensurePanel(initialSize: NSSize(width: 680, height: 148))
+            return
+        }
+        let screen = NSScreen.screens.first { NSIntersectsRect($0.frame, trayFrame) }
+            ?? NSScreen.main ?? NSScreen.screens[0]
+        let vis = screen.visibleFrame
+        let dockSize = Self.preferredDockSize(sideLayout: sideLayout, trayWidth: trayFrame.width, screenWidth: vis.width)
+        ensurePanel(initialSize: dockSize)
+        guard let p = panel, let v = dropView, !p.isVisible else { return }
+        let targetFrame = Self.targetDockFrame(below: trayFrame, sideLayout: sideLayout, side: side, dockSize: dockSize, visibleFrame: vis)
+        if p.frame != targetFrame {
+            p.setFrame(targetFrame, display: false)
+        }
+        v.prepareForShow(size: dockSize, scale: screen.backingScaleFactor)
+    }
+
+    static func targetDockFrame(below trayFrame: NSRect, sideLayout: Bool, side: EdgeSide, dockSize: NSSize, visibleFrame vis: NSRect) -> NSRect {
+        if sideLayout {
+            let x = side == .left
+                ? min(vis.maxX - dockSize.width - 8, trayFrame.maxX - 4)
+                : max(vis.minX + 8, trayFrame.minX + 4 - dockSize.width)
+            let y = min(max(vis.minY + 12, trayFrame.midY - dockSize.height / 2), vis.maxY - dockSize.height - 12)
+            return NSRect(x: x.rounded(), y: y.rounded(), width: dockSize.width, height: dockSize.height)
+        } else {
+            let x = min(max(vis.minX + 8, trayFrame.midX - dockSize.width / 2), vis.maxX - dockSize.width - 8)
+            let y = max(vis.minY + 8, trayFrame.minY + 4 - dockSize.height)
+            return NSRect(x: x.rounded(), y: y.rounded(), width: dockSize.width, height: dockSize.height)
+        }
     }
 
     /// Magnetic release fallback: if the mouse button goes up while over the dock (or within
@@ -114,21 +143,7 @@ final class StickyDropDockController {
         ensurePanel(initialSize: dockSize)
         guard let p = panel, let v = dropView else { return }
 
-        let targetFrame: NSRect
-        if sideLayout {
-            // Flush against side drawer edge (0 dead gap; visible dashed card is inset 14pt inside).
-            let x = side == .left
-                ? min(vis.maxX - dockSize.width - 8, trayFrame.maxX - 4)
-                : max(vis.minX + 8, trayFrame.minX + 4 - dockSize.width)
-            let y = min(max(vis.minY + 12, trayFrame.midY - dockSize.height / 2), vis.maxY - dockSize.height - 12)
-            targetFrame = NSRect(x: x.rounded(), y: y.rounded(), width: dockSize.width, height: dockSize.height)
-        } else {
-            // Flush against bottom edge of top tray (zero dead gap between tray & dock;
-            // the visible dashed card sits 14pt inside the panel for crisp visual breathing room).
-            let x = min(max(vis.minX + 8, trayFrame.midX - dockSize.width / 2), vis.maxX - dockSize.width - 8)
-            let y = max(vis.minY + 8, trayFrame.minY + 4 - dockSize.height)
-            targetFrame = NSRect(x: x.rounded(), y: y.rounded(), width: dockSize.width, height: dockSize.height)
-        }
+        let targetFrame = Self.targetDockFrame(below: trayFrame, sideLayout: sideLayout, side: side, dockSize: dockSize, visibleFrame: vis)
 
         if p.frame != targetFrame {
             p.setFrame(targetFrame, display: false)

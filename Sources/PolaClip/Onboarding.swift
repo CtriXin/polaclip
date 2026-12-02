@@ -872,13 +872,12 @@ private struct OCRBigBangPlaygroundStep: View {
                 Label("分词大爆炸", systemImage: "sparkles")
                     .font(.system(size: 12.5, weight: .semibold))
                 Spacer()
-                Picker("", selection: $granularity) {
-                    ForEach(TokenGranularity.allCases) { g in
-                        Text(g.title).tag(g)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 82)
+                PolaSegmentedPillTabs(
+                    selection: $granularity,
+                    options: TokenGranularity.allCases,
+                    title: \.title,
+                    compact: true
+                )
                 .onChange(of: granularity) { _, _ in
                     rebuildTokens(autoSelectDefault: false)
                 }
@@ -1045,13 +1044,12 @@ private struct StickyNotePlaygroundStep: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Paper.accent)
                     Spacer()
-                    Picker("", selection: $sticky.mode) {
-                        ForEach(GuideSampleStickyState.Mode.allCases) { m in
-                            Text(m.rawValue).tag(m)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 170)
+                    PolaSegmentedPillTabs(
+                        selection: $sticky.mode,
+                        options: GuideSampleStickyState.Mode.allCases,
+                        title: \.rawValue,
+                        compact: true
+                    )
                 }
 
                 Divider()

@@ -518,6 +518,22 @@ final class SettingsVisualRedesignTests: XCTestCase {
 
         let hits = SettingsCatalog.search("截屏出片动效")
         XCTAssertEqual(hits.first(where: { $0.id == "appearance.screenshotAnimationStyle" })?.tab, .edge)
+
+        // 5. StickyDropDockController prewarm targetDockFrame stays flush below top tray & inside visibleFrame
+        let vis = CGRect(x: 0, y: 0, width: 1512, height: 944)
+        let tray = CGRect(x: 150, y: 690, width: 1212, height: 246)
+        let dockSize = StickyDropDockController.preferredDockSize(sideLayout: false, trayWidth: tray.width, screenWidth: vis.width)
+        let dockFrame = StickyDropDockController.targetDockFrame(below: tray, sideLayout: false, side: .left, dockSize: dockSize, visibleFrame: vis)
+        XCTAssertGreaterThanOrEqual(dockFrame.minX, vis.minX + 8)
+        XCTAssertLessThanOrEqual(dockFrame.maxX, vis.maxX - 8)
+        XCTAssertEqual(dockFrame.maxY, tray.minY + 4, accuracy: 1.0)
+
+        // 6. PolaroidBodyEtch Equatable skips redundant redraws when state is unchanged
+        let etchA = PolaroidBodyEtch(itemCount: 3, limit: 20, flashPulse: false, lensCapClosed: false, cardsOccupiedWidth: 500, showSpec: true, explicitScheme: .light)
+        let etchB = PolaroidBodyEtch(itemCount: 3, limit: 20, flashPulse: false, lensCapClosed: false, cardsOccupiedWidth: 500, showSpec: true, explicitScheme: .light)
+        let etchC = PolaroidBodyEtch(itemCount: 3, limit: 20, flashPulse: false, lensCapClosed: false, cardsOccupiedWidth: 500, showSpec: true, explicitScheme: .dark)
+        XCTAssertEqual(etchA, etchB)
+        XCTAssertNotEqual(etchA, etchC)
     }
 }
 

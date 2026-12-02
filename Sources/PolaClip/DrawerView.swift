@@ -775,7 +775,8 @@ enum MultiItemDragBuilder {
     }
 
     private static func previewImage(for item: ClipItem, index: Int, total: Int) -> NSImage {
-        if item.kind == .image, let url = item.imageURL, let thumb = Thumbnails.image(for: url, maxPixel: 240) {
+        if item.kind == .image, let url = item.imageURL,
+           let thumb = Thumbnails.cachedImage(for: url, maxPixel: 720) ?? Thumbnails.image(for: url, maxPixel: 240) {
             let w: CGFloat = 78, h: CGFloat = 78
             return NSImage(size: NSSize(width: w, height: h), flipped: true) { r in
                 let card = r.insetBy(dx: 2, dy: 2)
