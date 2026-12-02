@@ -16,12 +16,13 @@ struct LensEjectPrint: View {
         VStack(spacing: 0) {
             GeometryReader { geometry in
                 ZStack {
-                    Color(white: 0.22)
                     if let imageURL, let photo = Thumbnails.image(for: imageURL) {
                         Image(nsImage: photo)
                             .resizable()
                             .scaledToFill()
                             .frame(width: geometry.size.width, height: geometry.size.height)
+                    } else {
+                        Color(white: 0.92)
                     }
                 }
                 .clipped()
@@ -32,6 +33,7 @@ struct LensEjectPrint: View {
         .frame(width: size.width, height: size.height)
         .background(Paper.light)
         .clipShape(RoundedRectangle(cornerRadius: rounded ? border : size.height / 2))
+        .compositingGroup()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -504,6 +506,10 @@ private struct LensEjectStage: View {
                 let cameraEntryDrop = CGFloat((1.0 - linearFadeIn) * -5.0)
                 let ghostCameraOpacity = linearFadeIn * linearFadeOut * 0.64
                 let ghostPrintOpacity = printLinearIn * linearFadeOut * 0.90
+                // Fade the card's drop shadow out ahead of the paper itself so closing NEVER leaves a dark shadow smudge ("黑影")
+                let shadowFade = pow(linearFadeOut, 2.4) * printLinearIn
+                // Smooth continuous top-clip release (zero branch-swap flicker when emerging from the horizontal slit)
+                let slitMaskTop = max(0, (slotPt.y - 1) * max(0, 1 - standUp * 6.0))
 
                 // Compute normalized horizontal stops across `bodySize.width` for the right-to-left ghost fade mask
                 let bw = max(1, bodySize.width)
@@ -514,6 +520,7 @@ private struct LensEjectStage: View {
                 ZStack {
                     PolaroidBodyEtch(itemCount: 0, limit: 0, flashPulse: isFlashing, showSpec: false)
                         .frame(width: bodySize.width, height: bodySize.height)
+                        .compositingGroup()
                         .mask(
                             LinearGradient(
                                 stops: [
@@ -533,7 +540,7 @@ private struct LensEjectStage: View {
 
                     // Whisper-subtle slit lip glow while photo emerges
                     Capsule()
-                        .fill(Paper.accent.opacity(0.32 * Double(slotGlow) * linearFadeOut))
+                        .fill(Paper.accent.opacity(0.28 * Double(slotGlow) * linearFadeOut))
                         .frame(width: optics.slotWidth * 0.84, height: 3.0)
                         .blur(radius: 3.0)
                         .position(slotPt)
@@ -545,27 +552,23 @@ private struct LensEjectStage: View {
                                     .fill(Color.white.opacity(developHaze))
                                     .allowsHitTesting(false)
                             )
+                            .compositingGroup()
                             .rotation3DEffect(.degrees(pitchX), axis: (x: 1, y: 0, z: 0), anchor: .top, perspective: 0.58)
                             .rotation3DEffect(.degrees(bankY), axis: (x: 0, y: 1, z: 0), anchor: .center, perspective: 0.58)
                             .scaleEffect(scale)
                             .shadow(
-                                color: .black.opacity(0.18 * ghostPrintOpacity),
-                                radius: 5 + 8 * standUp,
-                                y: 2 + 5 * standUp
+                                color: .black.opacity(0.14 * shadowFade),
+                                radius: 4 + 7 * standUp,
+                                y: 2 + 4 * standUp
                             )
                             .opacity(ghostPrintOpacity)
                             .position(x: posX, y: posY)
                             .mask {
-                                if standUp < 0.05 {
-                                    VStack(spacing: 0) {
-                                        Color.clear.frame(height: max(0, slotPt.y - 1))
-                                        Color.white
-                                    }
-                                    .frame(width: geometry.size.width, height: geometry.size.height)
-                                } else {
+                                VStack(spacing: 0) {
+                                    Color.clear.frame(height: slitMaskTop)
                                     Color.white
-                                        .frame(width: geometry.size.width, height: geometry.size.height)
                                 }
+                                .frame(width: geometry.size.width, height: geometry.size.height)
                             }
                     }
                 }
