@@ -246,6 +246,9 @@ struct TopTrayView: View {
     @State private var ejectPhase: FilmEjectPhase = .idle
     @State private var filmVisible = false
     @State private var showTempSession = false
+    @State private var hoveringRightPeek = false
+    @State private var lastLeadingItemID: UUID?
+    @State private var unseenWhileScrolled = 0
 
     /// Fixed width of the right-hand camera control grip (scrollable vertical shelves + permanent shutter).
     static let gripWidth: CGFloat = 98
@@ -519,8 +522,10 @@ struct TopTrayView: View {
             shutterFlashing = cue != nil
         }
         guard let cue else { return }
+        // Only nudge back to Slot #1 if the user is already near the start (< 60pt);
+        // if they intentionally scrolled deep into history, never yank their viewport away!
         if model.shelf == .recent, model.visibleItems(store).first?.imageURL == cue.imageURL,
-           (model.stripScroller.liveOffset ?? 0) > 0 {
+           let offset = model.stripScroller.liveOffset, offset > 0, offset < 60 {
             model.stripScroller.scroll(to: 0, duration: 0.24)
         }
         do {
@@ -689,11 +694,44 @@ struct TopTrayView: View {
                 }
             }
             .overlay {
+                let isSecretVault = (model.shelf == .group(Pinboard.secretGroupName))
+                    || (model.shelf == .recent && model.kindFilter == .secret)
+                let cardsCoverLens = slotCount > 0 && expectedWidth > (visibleW - 220)
+                RightEdgeLensPeekOverlay(
+                    edgeState: stripEdgeState,
+                    cardsCoverLens: cardsCoverLens,
+                    hoveringRightEdge: hoveringRightPeek,
+                    itemCount: items.count,
+                    limit: store.limit,
+                    flashPulse: shutterFlashing,
+                    lensCapClosed: isSecretVault,
+                    explicitScheme: colorScheme
+                )
+            }
+            .overlay {
                 StripEdgeArrowsOverlay(
                     edgeState: stripEdgeState,
                     prominent: mouseControls,
-                    onPage: { dir in page(dir, items: items, metrics: stripEdgeState.metrics, proxy: proxy) }
+                    unseenCount: unseenWhileScrolled,
+                    onPage: { dir in page(dir, items: items, metrics: stripEdgeState.metrics, proxy: proxy) },
+                    onBackToLatest: {
+                        unseenWhileScrolled = 0
+                        model.stripScroller.scroll(to: 0, duration: 0.28)
+                    }
                 )
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let pt):
+                    let inRightZone = pt.x >= max(0, visibleW - 195)
+                    if hoveringRightPeek != inRightZone {
+                        hoveringRightPeek = inRightZone
+                    }
+                case .ended:
+                    if hoveringRightPeek {
+                        hoveringRightPeek = false
+                    }
+                }
             }
             .overlay(alignment: .bottom) {
                 if model.multiSelectedIDs.isEmpty && !items.isEmpty {
@@ -706,12 +744,30 @@ struct TopTrayView: View {
                 }
             }
             .onAppear {
+                lastLeadingItemID = items.first?.id
+                unseenWhileScrolled = 0
                 let initial = StripMetrics(
                     offset: model.stripScroller.liveOffset ?? 0,
                     contentWidth: items.isEmpty ? 0 : expectedWidth,
                     visibleWidth: visibleW
                 )
                 stripEdgeState.update(initial)
+            }
+            .onChange(of: items.first?.id) { _, newLeadingID in
+                defer { lastLeadingItemID = newLeadingID }
+                guard let newLeadingID, let prev = lastLeadingItemID, newLeadingID != prev else { return }
+                if stripEdgeState.canPageBack {
+                    unseenWhileScrolled = min(99, unseenWhileScrolled + 1)
+                }
+            }
+            .onChange(of: stripEdgeState.canPageBack) { _, canBack in
+                if !canBack && unseenWhileScrolled != 0 {
+                    unseenWhileScrolled = 0
+                }
+            }
+            .onChange(of: model.shelf) { _, _ in
+                unseenWhileScrolled = 0
+                lastLeadingItemID = items.first?.id
             }
             .onChange(of: slotCount) { _, _ in
                 let updated = StripMetrics(
@@ -738,28 +794,132 @@ struct TopTrayView: View {
     }
 }
 
-/// Holds live scroll metrics off `TopTrayView` and publishes ONLY when the
-/// left/right overflow chevron visibility actually flips — keeping horizontal
-/// scrolling completely free of SwiftUI body re-evaluations.
+/// Holds live scroll metrics off `TopTrayView` and publishes ONLY when discrete
+/// edge-button or deep-scroll thresholds flip — keeping horizontal scrolling completely
+/// free of SwiftUI body re-evaluations.
 @MainActor
 final class StripEdgeButtonsState: ObservableObject {
     @Published private(set) var canPageBack = false
     @Published private(set) var canPageForward = false
+    @Published private(set) var isDeepScrolled = false
     var metrics = StripMetrics()
 
     func update(_ next: StripMetrics) {
         metrics = next
         let back = next.canPageBack
         let fwd = next.canPageForward
+        let deep = next.overflows && next.offset > 180
         if canPageBack != back { canPageBack = back }
         if canPageForward != fwd { canPageForward = fwd }
+        if isDeepScrolled != deep { isDeepScrolled = deep }
+    }
+}
+
+/// Scroll-responsive right-edge frosted lens peek:
+/// - When cards fill past the camera area AND the user is at rest at the front of the strip (`!canPageBack`)
+///   AND not hovering the right edge, softly feathers the trailing card under a frosted mist so the signature
+///   Polaroid lens & ejection slot remain gracefully visible (no brutal half-card hard chop!).
+/// - The instant the user scrolls right (`canPageBack`) OR moves the cursor onto the rightmost card,
+///   the frosted veil & lens peek dissolve cleanly to `0`, releasing 100% full-width crisp viewing space.
+private struct RightEdgeLensPeekOverlay: View {
+    @ObservedObject var edgeState: StripEdgeButtonsState
+    let cardsCoverLens: Bool
+    let hoveringRightEdge: Bool
+    let itemCount: Int
+    let limit: Int
+    let flashPulse: Bool
+    let lensCapClosed: Bool
+    let explicitScheme: ColorScheme
+
+    private var shouldShow: Bool {
+        cardsCoverLens && !edgeState.canPageBack && !hoveringRightEdge
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let optics = PolaroidOptics(stripSize: geo.size)
+            let veilWidth = min(w * 0.42, optics.lensDiam + 92)
+            let veilTint: Color = explicitScheme == .dark
+                ? Color(red: 0.11, green: 0.115, blue: 0.125)
+                : Color(red: 0.96, green: 0.965, blue: 0.97)
+            let lensStartFrac = max(0.35, min(0.84, Double((w - veilWidth) / max(1, w))))
+            let lensSolidFrac = min(0.96, lensStartFrac + 0.12)
+
+            ZStack(alignment: .trailing) {
+                // 1. Soft frosted glass mist melting smoothly from transparent left -> frosted right
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial)
+                    LinearGradient(
+                        colors: [
+                            veilTint.opacity(0.0),
+                            veilTint.opacity(explicitScheme == .dark ? 0.56 : 0.62),
+                            veilTint.opacity(explicitScheme == .dark ? 0.84 : 0.88)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
+                .frame(width: veilWidth, height: h)
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .white.opacity(0.42), location: 0.28),
+                            .init(color: .white.opacity(0.88), location: 0.62),
+                            .init(color: .white, location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+
+                // 2. Signature sculpted Polaroid lens floating softly above the frosted mist (GPU-cached)
+                PolaroidBodyEtch(
+                    itemCount: itemCount,
+                    limit: limit,
+                    flashPulse: flashPulse,
+                    lensCapClosed: lensCapClosed,
+                    cardsOccupiedWidth: 0,
+                    showSpec: true,
+                    explicitScheme: explicitScheme
+                )
+                .equatable()
+                .drawingGroup()
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .clear, location: lensStartFrac),
+                            .init(color: .white.opacity(0.85), location: lensSolidFrac),
+                            .init(color: .white, location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .opacity(0.86)
+            }
+            .frame(width: w, height: h)
+            .opacity(shouldShow ? 1 : 0)
+            .animation(.easeOut(duration: shouldShow ? 0.26 : 0.18), value: shouldShow)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
 private struct StripEdgeArrowsOverlay: View {
     @ObservedObject var edgeState: StripEdgeButtonsState
     let prominent: Bool
+    var unseenCount: Int = 0
     let onPage: (Int) -> Void
+    var onBackToLatest: () -> Void = {}
+
+    private var showBackToLatest: Bool {
+        edgeState.canPageBack && (edgeState.isDeepScrolled || unseenCount > 0)
+    }
 
     var body: some View {
         ZStack {
@@ -780,9 +940,56 @@ private struct StripEdgeArrowsOverlay: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
             }
+
+            // One-click "回到最新" frosted capsule when deep-scrolled or when new captures arrive off-screen
+            if showBackToLatest {
+                VStack {
+                    HStack {
+                        Button(action: onBackToLatest) {
+                            HStack(spacing: 5) {
+                                if unseenCount > 0 {
+                                    Circle()
+                                        .fill(Paper.vermilion)
+                                        .frame(width: 6, height: 6)
+                                    Text(unseenCount == 1 ? "新内容 · 回首位" : "\(unseenCount) 条新内容 · 回首位")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(Color.primary.opacity(0.92))
+                                } else {
+                                    Image(systemName: "arrow.left.to.line")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(Color.primary.opacity(0.75))
+                                    Text("回到最新")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(Color.primary.opacity(0.84))
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5.5)
+                            .background(.regularMaterial, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(
+                                        unseenCount > 0 ? Paper.vermilion.opacity(0.35) : Color.primary.opacity(0.14),
+                                        lineWidth: 0.85
+                                    )
+                            )
+                            .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("平滑滚回最新卡片（不打断当前浏览位置）")
+                        .padding(.leading, 12)
+                        .padding(.top, 9)
+                        Spacer(minLength: 0)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .transition(.opacity.combined(with: .move(edge: .leading)))
+            }
         }
-        .animation(.easeOut(duration: 0.16), value: edgeState.canPageBack)
-        .animation(.easeOut(duration: 0.16), value: edgeState.canPageForward)
+        .animation(.easeOut(duration: 0.18), value: edgeState.canPageBack)
+        .animation(.easeOut(duration: 0.18), value: edgeState.canPageForward)
+        .animation(.easeOut(duration: 0.20), value: showBackToLatest)
     }
 }
 
