@@ -123,6 +123,98 @@ namespace PolaClip
 
         static SolidColorBrush B(Color c) { return ModernTheme.B(c); }
 
+        internal static Brush CreatePhotoPaperBrush(PhotoPaperStyle style)
+        {
+            switch (style)
+            {
+                case PhotoPaperStyle.DarkroomFilm:
+                    {
+                        var g = new LinearGradientBrush(
+                            Color.FromRgb(0x20, 0x21, 0x25),
+                            Color.FromRgb(0x15, 0x16, 0x18),
+                            90);
+                        g.Freeze();
+                        return g;
+                    }
+                case PhotoPaperStyle.VintagePolaroid:
+                    {
+                        var g = new LinearGradientBrush(
+                            Color.FromRgb(0xFB, 0xF8, 0xF1),
+                            Color.FromRgb(0xF1, 0xED, 0xE4),
+                            90);
+                        g.Freeze();
+                        return g;
+                    }
+                case PhotoPaperStyle.PastelDream:
+                    {
+                        var g = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                        g.GradientStops.Add(new GradientStop(Color.FromRgb(0xFC, 0xEC, 0xF2), 0.0));
+                        g.GradientStops.Add(new GradientStop(Color.FromRgb(0xFC, 0xF7, 0xEB), 0.5));
+                        g.GradientStops.Add(new GradientStop(Color.FromRgb(0xE6, 0xF3, 0xFD), 1.0));
+                        g.Freeze();
+                        return g;
+                    }
+                default:
+                    {
+                        var g = new LinearGradientBrush(
+                            Color.FromRgb(0xFF, 0xFF, 0xFF),
+                            Color.FromRgb(0xFC, 0xFC, 0xFB),
+                            90);
+                        g.Freeze();
+                        return g;
+                    }
+            }
+        }
+
+        internal static Brush CreatePhotoPaperOutline(PhotoPaperStyle style, bool darkHost)
+        {
+            LinearGradientBrush g;
+            if (style == PhotoPaperStyle.DarkroomFilm)
+            {
+                g = new LinearGradientBrush(
+                    Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF),
+                    Color.FromArgb(0xA6, 0x00, 0x00, 0x00),
+                    45);
+            }
+            else if (style == PhotoPaperStyle.LeicaWhite)
+            {
+                g = new LinearGradientBrush(
+                    Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF),
+                    Color.FromArgb(darkHost ? (byte)0x48 : (byte)0x20, 0x00, 0x00, 0x00),
+                    45);
+            }
+            else
+            {
+                g = new LinearGradientBrush(
+                    Color.FromArgb(darkHost ? (byte)0x56 : (byte)0xEB, 0xFF, 0xFF, 0xFF),
+                    Color.FromArgb(darkHost ? (byte)0x56 : (byte)0x22, 0x00, 0x00, 0x00),
+                    45);
+            }
+            g.Freeze();
+            return g;
+        }
+
+        internal static FrameworkElement CreateFilmSprocketRow(int holeCount, double holeWidth, double holeHeight)
+        {
+            var g = new Grid { IsHitTestVisible = false };
+            for (int i = 0; i < holeCount; i++)
+            {
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var hole = new Border
+                {
+                    Width = holeWidth,
+                    Height = holeHeight,
+                    CornerRadius = new CornerRadius(0.75),
+                    Background = B(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(hole, i);
+                g.Children.Add(hole);
+            }
+            return g;
+        }
+
         public FrameworkElement Build(ClipItem item, int index, bool horizontalTray, double cardWidth, double cardHeight, bool animateIn)
         {
             double tilt = 0;
@@ -132,6 +224,11 @@ namespace PolaClip
             tg.Children.Add(rot);
             tg.Children.Add(lift);
 
+            PhotoPaperStyle paperStyle = Settings.PhotoPaperStyle;
+            bool isImageCard = item.Kind == ClipKind.Image;
+            bool isTextSleeveCard = item.Kind == ClipKind.Text && !item.Secret && !item.IsLink;
+            bool usesPaperStock = isImageCard || isTextSleeveCard;
+
             double baseShadowOpacity = theme.Dark ? 0.55 : 0.20;
             var cardShadow = new DropShadowEffect
             {
@@ -140,10 +237,10 @@ namespace PolaClip
             };
             var card = new Border
             {
-                Background = B(theme.Paper),
-                BorderBrush = B(theme.PaperEdge),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(3),
+                Background = usesPaperStock ? CreatePhotoPaperBrush(paperStyle) : B(theme.Paper),
+                BorderBrush = usesPaperStock ? CreatePhotoPaperOutline(paperStyle, theme.Dark) : B(theme.PaperEdge),
+                BorderThickness = new Thickness(usesPaperStock ? 0.85 : 1),
+                CornerRadius = new CornerRadius(usesPaperStock ? (paperStyle == PhotoPaperStyle.LeicaWhite ? 2.0 : 2.5) : 3.0),
                 Margin = horizontalTray ? new Thickness(6, 8, 6, 10) : new Thickness(10, 6, 10, 10),
                 RenderTransform = tg,
                 RenderTransformOrigin = new Point(0.5, 0.5),
@@ -158,21 +255,77 @@ namespace PolaClip
             }
 
             var rootGrid = new Grid();
-            var contentGrid = new Grid { Margin = new Thickness(7, 7, 7, 6) };
-            contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            FrameworkElement photo;
 
-            FrameworkElement photo = BuildPhoto(item, horizontalTray, cardHeight);
-            Grid.SetRow(photo, 0);
-            contentGrid.Children.Add(photo);
+            if (isImageCard)
+            {
+                if (paperStyle == PhotoPaperStyle.DarkroomFilm)
+                {
+                    var sprockets = CreateFilmSprocketRow(11, 5.5, 2.8);
+                    sprockets.VerticalAlignment = VerticalAlignment.Top;
+                    sprockets.Margin = new Thickness(7, 3.0, 7, 0);
+                    rootGrid.Children.Add(sprockets);
+                }
 
-            FrameworkElement chin = BuildChin(item, index);
-            Grid.SetRow(chin, 1);
-            contentGrid.Children.Add(chin);
+                var contentGrid = new Grid
+                {
+                    Margin = paperStyle == PhotoPaperStyle.DarkroomFilm
+                        ? new Thickness(7, 9.5, 7, 5)
+                        : new Thickness(7, 7, 7, 5)
+                };
+                contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            rootGrid.Children.Add(contentGrid);
+                int pxW, pxH;
+                photo = BuildImageWithMetrics(item, horizontalTray, cardHeight, paperStyle, out pxW, out pxH);
+                Grid.SetRow(photo, 0);
+                contentGrid.Children.Add(photo);
+
+                FrameworkElement chin = BuildImageChin(item, index, paperStyle, pxW, pxH);
+                Grid.SetRow(chin, 1);
+                contentGrid.Children.Add(chin);
+                rootGrid.Children.Add(contentGrid);
+            }
+            else if (isTextSleeveCard)
+            {
+                var contentGrid = new Grid();
+                contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                FrameworkElement header = BuildTextSleeveHeader(item, index, paperStyle);
+                Grid.SetRow(header, 0);
+                contentGrid.Children.Add(header);
+
+                photo = BuildTextSleeveBody(item, horizontalTray, paperStyle);
+                Grid.SetRow(photo, 1);
+                contentGrid.Children.Add(photo);
+
+                FrameworkElement sleeveChin = BuildTextSleeveChin(item, index, paperStyle);
+                Grid.SetRow(sleeveChin, 2);
+                contentGrid.Children.Add(sleeveChin);
+
+                rootGrid.Children.Add(contentGrid);
+            }
+            else
+            {
+                var contentGrid = new Grid { Margin = new Thickness(7, 7, 7, 6) };
+                contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                photo = BuildPhoto(item, horizontalTray, cardHeight);
+                Grid.SetRow(photo, 0);
+                contentGrid.Children.Add(photo);
+
+                FrameworkElement chin = BuildChin(item, index);
+                Grid.SetRow(chin, 1);
+                contentGrid.Children.Add(chin);
+                rootGrid.Children.Add(contentGrid);
+            }
 
             // Signature vermilion #FF5A36 bottom-right folded corner triangle.
+            // Photo prints stay gallery-clean at rest and reveal the peel on hover (macOS parity).
+            double restDogEarOpacity = (item.Secret || isImageCard) ? 0.0 : 0.92;
             var dogEar = new Polygon
             {
                 Points = new PointCollection(new[] { new Point(6, 0), new Point(6, 6), new Point(0, 6) }),
@@ -180,7 +333,7 @@ namespace PolaClip
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 IsHitTestVisible = false,
-                Opacity = item.Secret ? 0 : 0.92,
+                Opacity = restDogEarOpacity,
                 RenderTransformOrigin = new Point(1, 1),
                 RenderTransform = new ScaleTransform(1, 1)
             };
@@ -267,6 +420,8 @@ namespace PolaClip
                     var dogScale = (ScaleTransform)dogEar.RenderTransform;
                     dogScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(2.5, TimeSpan.FromMilliseconds(180)) { EasingFunction = easeOut });
                     dogScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(2.5, TimeSpan.FromMilliseconds(180)) { EasingFunction = easeOut });
+                    if (isImageCard)
+                        dogEar.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.92, TimeSpan.FromMilliseconds(140)) { EasingFunction = easeOut });
                 }
                 if (!itemSelected)
                 {
@@ -285,6 +440,8 @@ namespace PolaClip
                     var dogScale = (ScaleTransform)dogEar.RenderTransform;
                     dogScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = easeOut });
                     dogScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = easeOut });
+                    if (isImageCard)
+                        dogEar.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = easeOut });
                 }
                 if (!itemSelected && !(IsSelectionMode != null && IsSelectionMode()))
                 {
@@ -334,18 +491,41 @@ namespace PolaClip
 
         FrameworkElement BuildImage(ClipItem item, bool horizontalTray, double cardHeight)
         {
+            int unusedW, unusedH;
+            return BuildImageWithMetrics(item, horizontalTray, cardHeight, Settings.PhotoPaperStyle, out unusedW, out unusedH);
+        }
+
+        FrameworkElement BuildImageWithMetrics(ClipItem item, bool horizontalTray, double cardHeight, PhotoPaperStyle paperStyle, out int pixelWidth, out int pixelHeight)
+        {
+            pixelWidth = 0;
+            pixelHeight = 0;
+            bool isDarkPaper = paperStyle == PhotoPaperStyle.DarkroomFilm;
             var box = new Border
             {
-                Background = B(theme.PhotoFrame),
-                BorderBrush = B(theme.PaperEdge),
-                BorderThickness = new Thickness(0.75),
-                CornerRadius = new CornerRadius(2),
+                Background = B(isDarkPaper ? Color.FromRgb(0x0E, 0x0F, 0x12) : Color.FromRgb(0xF3, 0xF3, 0xF1)),
+                BorderBrush = B(isDarkPaper
+                    ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)
+                    : Color.FromArgb(paperStyle == PhotoPaperStyle.LeicaWhite ? (byte)0x16 : (byte)0x24, 0x00, 0x00, 0x00)),
+                BorderThickness = new Thickness(0.6),
+                CornerRadius = new CornerRadius(1.5),
                 ClipToBounds = true,
                 MinHeight = horizontalTray ? 80 : 96,
                 MaxHeight = horizontalTray ? Math.Max(100, cardHeight - 56) : 210
             };
             try
             {
+                if (item.Png != null && item.Png.Length > 0)
+                {
+                    using (var probeStream = new MemoryStream(item.Png))
+                    {
+                        var decoder = BitmapDecoder.Create(probeStream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                        if (decoder.Frames.Count > 0)
+                        {
+                            pixelWidth = decoder.Frames[0].PixelWidth;
+                            pixelHeight = decoder.Frames[0].PixelHeight;
+                        }
+                    }
+                }
                 var bi = new BitmapImage();
                 bi.BeginInit();
                 bi.CacheOption = BitmapCacheOption.OnLoad;
@@ -353,6 +533,8 @@ namespace PolaClip
                 bi.StreamSource = new MemoryStream(item.Png);
                 bi.EndInit();
                 bi.Freeze();
+                if (pixelWidth <= 0) pixelWidth = bi.PixelWidth;
+                if (pixelHeight <= 0) pixelHeight = bi.PixelHeight;
                 box.Child = new Image { Source = bi, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
             }
             catch (Exception)
@@ -794,6 +976,399 @@ namespace PolaClip
             Grid.SetColumn(right, 1);
             g.Children.Add(right);
             return g;
+        }
+
+        /// Gallery watermark chin for the 4 PhotoPaperStyle prints:
+        /// Left: title/app + platform dot & source/time; Right: red P emblem + vertical divider + pixel dimensions / format.
+        FrameworkElement BuildImageChin(ClipItem item, int index, PhotoPaperStyle style, int pixelWidth, int pixelHeight)
+        {
+            bool isDarkPaper = style == PhotoPaperStyle.DarkroomFilm;
+            Color primaryInk = isDarkPaper ? Color.FromRgb(0xF0, 0xED, 0xE6) : Color.FromRgb(0x1C, 0x1C, 0x1E);
+            Color mutedInk = isDarkPaper ? Color.FromRgb(0xAD, 0xA8, 0x9E) : Color.FromRgb(0x7E, 0x7E, 0x84);
+            Color specInk = isDarkPaper ? Color.FromRgb(0xDE, 0xB8, 0x6B) : Color.FromRgb(0x36, 0x36, 0x3A);
+            Color dividerColor = isDarkPaper ? Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x22, 0x00, 0x00, 0x00);
+
+            var g = new Grid { Margin = new Thickness(1, 6, 1, 1) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            string titleText;
+            if (!string.IsNullOrEmpty(item.Title)) titleText = item.Title;
+            else if (item.IsPinnedEntry && !string.IsNullOrEmpty(item.PinGroup)) titleText = item.PinGroup;
+            else if (!string.IsNullOrEmpty(item.SourceApp)) titleText = item.SourceApp;
+            else titleText = "PolaClip";
+
+            string originShort = item.IsLocal ? "本机" : (string.IsNullOrEmpty(item.Device) ? "其他设备" : item.Device);
+            Color dotColor = !string.IsNullOrEmpty(item.PinColorHex)
+                ? ModernTheme.ParseHex(item.PinColorHex, theme.Brand)
+                : (item.IsLocal ? Color.FromRgb(0x9E, 0xA4, 0xAE) : DeviceStyle.Strip(item.Platform, item.Device));
+
+            var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+            left.Children.Add(new TextBlock
+            {
+                Text = titleText,
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 9.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = B(primaryInk),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                ToolTip = titleText
+            });
+            var metaRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1.5, 0, 0) };
+            metaRow.Children.Add(new Ellipse { Width = 4.5, Height = 4.5, Fill = B(dotColor), Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
+            metaRow.Children.Add(new TextBlock
+            {
+                Text = originShort + " · " + item.At.ToString("HH:mm", CultureInfo.InvariantCulture),
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 7.8,
+                Foreground = B(mutedInk),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 86
+            });
+            left.Children.Add(metaRow);
+            g.Children.Add(left);
+
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var emblem = new Border
+            {
+                Width = 13,
+                Height = 13,
+                CornerRadius = new CornerRadius(6.5),
+                Background = B(Color.FromRgb(0xFF, 0x5A, 0x36)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = "P",
+                    FontFamily = new FontFamily("Georgia, Times New Roman"),
+                    FontStyle = FontStyles.Italic,
+                    FontWeight = FontWeights.ExtraBold,
+                    FontSize = 8.2,
+                    Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            right.Children.Add(emblem);
+            right.Children.Add(new Border
+            {
+                Width = 0.85,
+                Height = 15,
+                Background = B(dividerColor),
+                Margin = new Thickness(4.5, 0, 4.5, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var specStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            string dimText = (pixelWidth > 0 && pixelHeight > 0)
+                ? (pixelWidth.ToString(CultureInfo.InvariantCulture) + "×" + pixelHeight.ToString(CultureInfo.InvariantCulture))
+                : (Math.Max(1, (item.Png == null ? 0 : item.Png.Length) / 1024).ToString(CultureInfo.InvariantCulture) + " KB");
+            specStack.Children.Add(new TextBlock
+            {
+                Text = dimText,
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 8.0,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B(specInk)
+            });
+            string fmtText = index < 9
+                ? ("PNG · " + (index + 1).ToString("00", CultureInfo.InvariantCulture))
+                : "PNG";
+            specStack.Children.Add(new TextBlock
+            {
+                Text = fmtText,
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 7.2,
+                Foreground = B(mutedInk),
+                Margin = new Thickness(0, 0.5, 0, 0)
+            });
+            right.Children.Add(specStack);
+
+            Grid.SetColumn(right, 1);
+            g.Children.Add(right);
+            return g;
+        }
+
+        /// Photo-paper sleeve archive label header linked to the 4 PhotoPaperStyle themes.
+        FrameworkElement BuildTextSleeveHeader(ClipItem item, int index, PhotoPaperStyle style)
+        {
+            bool isDarkPaper = style == PhotoPaperStyle.DarkroomFilm;
+            Color tabBg;
+            Color labelInk;
+            Color serialInk;
+            Color dashColor;
+            Color notchBorder;
+            if (isDarkPaper)
+            {
+                tabBg = Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF);
+                labelInk = Color.FromRgb(0xDE, 0xB8, 0x6B);
+                serialInk = Color.FromRgb(0xA4, 0xA0, 0x97);
+                dashColor = Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF);
+                notchBorder = Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF);
+            }
+            else if (style == PhotoPaperStyle.VintagePolaroid)
+            {
+                tabBg = Color.FromArgb(0x16, 0x8C, 0x6D, 0x46);
+                labelInk = Color.FromRgb(0xC9, 0x45, 0x24);
+                serialInk = Color.FromRgb(0x7E, 0x76, 0x6B);
+                dashColor = Color.FromArgb(0x52, 0x87, 0x7D, 0x6E);
+                notchBorder = Color.FromArgb(0x34, 0x87, 0x7D, 0x6E);
+            }
+            else if (style == PhotoPaperStyle.PastelDream)
+            {
+                tabBg = Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF);
+                labelInk = Color.FromRgb(0x6D, 0x56, 0x8B);
+                serialInk = Color.FromRgb(0x74, 0x79, 0x86);
+                dashColor = Color.FromArgb(0x48, 0x7B, 0x86, 0xA6);
+                notchBorder = Color.FromArgb(0x36, 0x7B, 0x86, 0xA6);
+            }
+            else
+            {
+                tabBg = Color.FromRgb(0xF6, 0xF6, 0xF7);
+                labelInk = Color.FromRgb(0xC9, 0x45, 0x24);
+                serialInk = Color.FromRgb(0x8A, 0x8C, 0x94);
+                dashColor = Color.FromArgb(0x32, 0x1C, 0x1C, 0x1E);
+                notchBorder = Color.FromArgb(0x22, 0x1C, 0x1C, 0x1E);
+            }
+
+            if (!string.IsNullOrEmpty(item.PinColorHex))
+                labelInk = ModernTheme.ParseHex(item.PinColorHex, labelInk);
+
+            var outer = new StackPanel();
+            var labelBand = new Grid { Height = 26, Background = B(tabBg) };
+
+            // Subtle thumb-notch arc echoing an archival photo-paper storage sleeve
+            var notch = new Border
+            {
+                Width = 26,
+                Height = 6,
+                CornerRadius = new CornerRadius(0, 0, 10, 10),
+                BorderBrush = B(notchBorder),
+                BorderThickness = new Thickness(0.8, 0, 0.8, 0.8),
+                Background = B(isDarkPaper ? Color.FromArgb(0x3A, 0x00, 0x00, 0x00) : Color.FromArgb(0x58, 0xFF, 0xFF, 0xFF)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
+                IsHitTestVisible = false
+            };
+            labelBand.Children.Add(notch);
+
+            var row = new Grid { Margin = new Thickness(9, 2, 9, 0), VerticalAlignment = VerticalAlignment.Center };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            Color dotColor = !string.IsNullOrEmpty(item.PinColorHex)
+                ? ModernTheme.ParseHex(item.PinColorHex, theme.Brand)
+                : (item.IsLocal ? Color.FromRgb(0x9E, 0xA4, 0xAE) : DeviceStyle.Strip(item.Platform, item.Device));
+            left.Children.Add(new Ellipse { Width = 5, Height = 5, Fill = B(dotColor), Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center });
+
+            string who;
+            if (item.IsPinnedEntry) who = string.IsNullOrEmpty(item.PinGroup) ? "常驻档案" : item.PinGroup;
+            else if (item.IsLocal) who = string.IsNullOrEmpty(item.SourceApp) ? "本机档案" : item.SourceApp;
+            else who = string.IsNullOrEmpty(item.Device) ? "其他设备" : item.Device;
+
+            left.Children.Add(new TextBlock
+            {
+                Text = who,
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 9.2,
+                FontWeight = FontWeights.Bold,
+                Foreground = B(labelInk),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 104,
+                ToolTip = who
+            });
+            row.Children.Add(left);
+
+            var serial = new TextBlock
+            {
+                Text = "NO." + Math.Min(99, index + 1).ToString("00", CultureInfo.InvariantCulture),
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 8.0,
+                FontWeight = FontWeights.Medium,
+                Foreground = B(serialInk),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(serial, 1);
+            row.Children.Add(serial);
+
+            labelBand.Children.Add(row);
+            outer.Children.Add(labelBand);
+
+            // Delicate dashed tear-line below the archive sleeve header
+            var dashed = new Line
+            {
+                X1 = 0, Y1 = 0.5, X2 = 1, Y2 = 0.5,
+                Stretch = Stretch.Fill,
+                Height = 1,
+                Stroke = B(dashColor),
+                StrokeThickness = 0.85,
+                StrokeDashArray = new DoubleCollection(new[] { 3.0, 2.5 }),
+                SnapsToDevicePixels = true
+            };
+            outer.Children.Add(dashed);
+            return outer;
+        }
+
+        /// Body area for the photo-paper sleeve text card (linked ink contrast + MD strip & BigBang pills preserved).
+        FrameworkElement BuildTextSleeveBody(ClipItem item, bool horizontalTray, PhotoPaperStyle style)
+        {
+            bool isDarkPaper = style == PhotoPaperStyle.DarkroomFilm;
+            Color inkColor = isDarkPaper ? Color.FromRgb(0xED, 0xEA, 0xE2) : Color.FromRgb(0x23, 0x22, 0x20);
+            Color titleColor = isDarkPaper ? Color.FromRgb(0xDE, 0xB8, 0x6B) : theme.Brand;
+
+            var inner = new Grid();
+            var stack = new StackPanel { Margin = new Thickness(10, 8, 10, 6) };
+            if (!string.IsNullOrEmpty(item.Title))
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = item.Title,
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 11.2,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = B(titleColor),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 0, 0, 2)
+                });
+            }
+
+            bool isMd = item.LooksMarkdown;
+            bool stripped = isMd && IsMarkdownStripped != null && IsMarkdownStripped(item);
+            string displayRaw = stripped ? MarkdownStripper.Strip(item.Text) : item.Text;
+            string preview = displayRaw.Length > 320 ? displayRaw.Substring(0, 320) : displayRaw;
+            var tb = new TextBlock
+            {
+                Text = preview,
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = horizontalTray ? 11.2 : 12.0,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                LineHeight = 16.8,
+                TextWrapping = TextWrapping.Wrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxHeight = horizontalTray ? (string.IsNullOrEmpty(item.Title) ? 114 : 96) : 68,
+                Foreground = B(inkColor)
+            };
+            stack.Children.Add(tb);
+            if (ShowBigBang != null)
+            {
+                var actions = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Margin = new Thickness(0, 5, 0, 0)
+                };
+                actions.Children.Add(ActionPill("💥 分词炸开", theme.Brand, isDarkPaper ? Colors.White : theme.Brand,
+                    delegate { ShowBigBang(item); }));
+                stack.Children.Add(actions);
+            }
+            inner.Children.Add(stack);
+
+            if (isMd && OnToggleMarkdownStrip != null)
+            {
+                Color pillBg = stripped
+                    ? theme.Brand
+                    : (isDarkPaper ? Color.FromArgb(0xE0, 0x26, 0x28, 0x2E) : Color.FromArgb(0xEA, 0xFF, 0xFF, 0xFF));
+                var mdPill = new Border
+                {
+                    Background = B(pillBg),
+                    BorderBrush = B(stripped ? theme.Brand : Color.FromArgb(0x66, theme.Brand.R, theme.Brand.G, theme.Brand.B)),
+                    BorderThickness = new Thickness(0.9),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(7, 2.5, 7, 2.5),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(8, 0, 0, 4),
+                    Cursor = Cursors.Hand,
+                    Opacity = stripped ? 1.0 : 0.90,
+                    ToolTip = stripped ? "已去除 Markdown 标记 · 点击还原原文" : "一键去除 Markdown 标记（同步影响悬浮预览与复制）",
+                    Child = new TextBlock
+                    {
+                        Text = stripped ? "还原 MD" : "去 MD 格式",
+                        FontFamily = ModernTheme.UiFont,
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = B(stripped ? AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, theme.Dark) : theme.Brand)
+                    }
+                };
+                mdPill.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
+                mdPill.MouseLeftButtonUp += (s, e) => { e.Handled = true; OnToggleMarkdownStrip(item); };
+                inner.Children.Add(mdPill);
+            }
+            return inner;
+        }
+
+        /// Minimalist micro-barcode footer for the photo-paper sleeve text card.
+        FrameworkElement BuildTextSleeveChin(ClipItem item, int index, PhotoPaperStyle style)
+        {
+            bool isDarkPaper = style == PhotoPaperStyle.DarkroomFilm;
+            Color barInk = isDarkPaper ? Color.FromArgb(0x66, 0xEB, 0xE6, 0xDC) : Color.FromArgb(0x52, 0x24, 0x24, 0x28);
+            Color mutedInk = isDarkPaper ? Color.FromRgb(0x9E, 0x9A, 0x91) : Color.FromRgb(0x76, 0x78, 0x80);
+            Color ruleInk = isDarkPaper ? Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00);
+
+            var wrap = new StackPanel();
+            wrap.Children.Add(new Border { Height = 0.7, Background = B(ruleInk), Margin = new Thickness(9, 0, 9, 0) });
+
+            var g = new Grid { Margin = new Thickness(9, 4.5, 12, 5.5) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            // Deterministic minimalist archival micro-barcode
+            var barcode = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+            double[] widths = { 1.4, 0.8, 2.0, 0.8, 1.2, 1.8, 0.8, 1.0, 2.2, 0.8, 1.4, 0.9 };
+            long seed = Math.Abs(item.Id * 31 + item.Text.Length);
+            for (int i = 0; i < widths.Length; i++)
+            {
+                double w = widths[(int)((seed + i) % widths.Length)];
+                double h = (i == 0 || i == widths.Length - 1 || i % 4 == 0) ? 9.5 : 7.8;
+                barcode.Children.Add(new Rectangle
+                {
+                    Width = w,
+                    Height = h,
+                    Fill = B(barInk),
+                    Margin = new Thickness(0, 0, (i % 3 == 1) ? 1.4 : 0.9, 0),
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    SnapsToDevicePixels = true
+                });
+            }
+            left.Children.Add(barcode);
+
+            string countLabel = (item.LooksMarkdown ? "MD · " : "") + item.Text.Length.ToString("N0", CultureInfo.InvariantCulture) + " 字";
+            left.Children.Add(new TextBlock
+            {
+                Text = countLabel,
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 8.4,
+                Foreground = B(mutedInk),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            g.Children.Add(left);
+
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            right.Children.Add(new TextBlock
+            {
+                Text = item.At.ToString("HH:mm", CultureInfo.InvariantCulture),
+                FontFamily = ModernTheme.MonoFont,
+                FontSize = 8.5,
+                Foreground = B(mutedInk),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            if (index < 9)
+            {
+                right.Children.Add(new TextBlock
+                {
+                    Text = " · " + (index + 1).ToString("00", CultureInfo.InvariantCulture),
+                    FontFamily = ModernTheme.MonoFont,
+                    FontSize = 7.8,
+                    Foreground = B(Color.FromArgb(0x99, mutedInk.R, mutedInk.G, mutedInk.B)),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            Grid.SetColumn(right, 1);
+            g.Children.Add(right);
+
+            wrap.Children.Add(g);
+            return wrap;
         }
 
         // ------------------------------------------------------------------ click / reveal / drag

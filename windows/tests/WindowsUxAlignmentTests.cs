@@ -20,6 +20,7 @@ static class WindowsUxAlignmentTests
         TestWindowsSmartJoinParser();
         TestSecretLineParser();
         TestStickyBurnAndSettings();
+        TestPhotoPaperStyleAndUrlSecretExemption();
         return failures;
     }
 
@@ -191,6 +192,33 @@ static class WindowsUxAlignmentTests
         Check(leg.Kind == SmartJoinKind.Legacy, "legacy URI flagged");
         var empty = CrossSync.ParseSmartJoin("   ", defRelay);
         Check(empty.Kind == SmartJoinKind.Invalid, "blank input rejected");
+    }
+
+    static void TestPhotoPaperStyleAndUrlSecretExemption()
+    {
+        Check(Feedback.ParsePhotoPaperStyle(null) == PhotoPaperStyle.LeicaWhite, "photo paper style defaults to LeicaWhite");
+        Check(Feedback.ParsePhotoPaperStyle("unknown") == PhotoPaperStyle.LeicaWhite, "unknown photo paper style falls back to LeicaWhite");
+        foreach (PhotoPaperStyle s in Enum.GetValues(typeof(PhotoPaperStyle)))
+        {
+            string key = Feedback.PhotoPaperStyleKey(s);
+            Check(Feedback.ParsePhotoPaperStyle(key) == s, "photo paper style round-trips: " + key);
+            Check(!string.IsNullOrEmpty(Feedback.PhotoPaperStyleTitle(s)) && !string.IsNullOrEmpty(Feedback.PhotoPaperStyleSubtitle(s)),
+                "photo paper style has title and subtitle: " + key);
+        }
+        Check(Feedback.PhotoPaperStyleKey(PhotoPaperStyle.LeicaWhite) == "leicaWhite" &&
+              Feedback.PhotoPaperStyleKey(PhotoPaperStyle.DarkroomFilm) == "darkroomFilm" &&
+              Feedback.PhotoPaperStyleKey(PhotoPaperStyle.VintagePolaroid) == "vintagePolaroid" &&
+              Feedback.PhotoPaperStyleKey(PhotoPaperStyle.PastelDream) == "pastelDream",
+              "photo paper style keys match macOS rawValues");
+        Check(SettingsCatalog.Search("相纸").Any(e => e.Id == "general.photoPaperStyle"), "photo paper style is searchable in settings catalog");
+
+        // URL secret exemption (matches macOS ClipStore.classify)
+        Check(SecretDetector.IsHttpUrl("https://example.com/auth?token=abc123456789"), "IsHttpUrl accepts https URL with query token");
+        Check(!SecretDetector.LooksSecret("https://example.com/auth?token=abc123456789"), "URL with token= query param is NOT misclassified as secret");
+        Check(!SecretDetector.LooksSecret("https://api.example.com/v1?api_key=sk-1234567890abcdef123456"), "URL with sk- query param is NOT misclassified as secret");
+        Check(!SecretDetector.LooksSecret("http://localhost:8080/login?password=MyPass123!"), "http URL with password= query param is NOT misclassified as secret");
+        Check(SecretDetector.LooksSecret("token=abc123456789"), "non-URL token= assignment is still detected as secret");
+        Check(SecretDetector.LooksSecret("sk-1234567890abcdef123456"), "bare sk- token is still detected as secret");
     }
 }
 static class CardMenuContract

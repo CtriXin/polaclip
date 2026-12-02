@@ -110,6 +110,7 @@ static class V3EngineTests
         PairWindowCases(vectorsPath);
         HubTests();
         LanGroupTests();
+        ClockSkewCatchUpTests();
         MigrationTests();
         return failures;
     }
@@ -410,6 +411,136 @@ static class V3EngineTests
         {
             A.Stop(); B.Stop();
             V3TestKit.Cleanup(da); V3TestKit.Cleanup(db);
+        }
+    }
+
+    // ------------------------------------------------------------------ SSE catch-up freshness & clock-skew notice recovery
+
+    static string MakeClipEventJson(V3GroupState group, string senderId, string senderInstance, ulong seq, long ts, string text, bool ephemeral, string streamId)
+    {
+        var env = new V3.Envelope
+        {
+            RoomId = group.RoomId,
+            KeyEpoch = group.Epoch,
+            SenderDeviceId = senderId,
+            InstanceId = senderInstance,
+            Seq = seq,
+            Ts = ts,
+            MetaKind = "text",
+            Ephemeral = ephemeral,
+            TtlSeconds = ephemeral ? 60 : 0,
+            TargetDeviceId = ""
+        };
+        env.Seal(group.GroupKeys().Content, V3.Random(12), V3.BuildInner(ephemeral ? "otp" : "text", null, V3.Utf8(text), 0));
+        string raw = Encoding.UTF8.GetString(env.Marshal());
+        if (string.IsNullOrEmpty(streamId)) return raw;
+        return "{\"id\":" + V3.JsonString(streamId) + "," + raw.Substring(1);
+    }
+
+    static void ClockSkewCatchUpTests()
+    {
+        string d = V3TestKit.TempDir("catchup-skew");
+        var engine = V3TestKit.Engine(d, "WinPC");
+        try
+        {
+            string ownerId = new string('a', 32);
+            string memberId = new string('b', 32);
+            string senderInst = V3.B64u(V3.Random(8));
+            var group = new V3GroupState
+            {
+                RoomId = V3.RandomHex32(),
+                DeviceId = memberId,
+                DeviceSecret = V3.Random(32),
+                GroupSecret = V3.Random(32),
+                Epoch = 4,
+                RosterRev = 1,
+                Roster = new List<V3.RosterEntry>
+                {
+                    new V3.RosterEntry { DeviceId = ownerId, Name = "Macmini-24G-Home", Platform = "mac", Role = "owner" },
+                    new V3.RosterEntry { DeviceId = memberId, Name = "WinPC", Platform = "windows", Role = "member" }
+                },
+                OwnerDeviceId = ownerId,
+                Relay = "",
+                Hub = ""
+            };
+            engine.TestSetGroup(group);
+
+            var receivedText = new List<string>();
+            var receivedOtp = new List<string>();
+            engine.OnRemote = clip =>
+            {
+                if (clip.Kind == "otp") receivedOtp.Add(clip.Text);
+                else if (clip.Kind == "text") receivedText.Add(clip.Text);
+            };
+
+            long now = V3Clock.UnixNow();
+            string readyJson = "{\"devices\":[],\"latest_id\":\"bootA:10\",\"epoch\":4,\"roster_rev\":1,\"server_ts\":" + V3.Dec(now) + "}";
+            bool keepOpen = engine.TestHandleStreamEvent("ready", readyJson, true);
+            Check(keepOpen && engine.TestHasCatchUpCursor, "catch-up: ready.latest_id arms catch-up cursor");
+
+            // Two 7-minute-old offline history clips (bootA:9, bootA:10) succeed with NO false clock-skew notice
+            string c1 = MakeClipEventJson(group, ownerId, senderInst, 1, now - 420, "offline clip 1", false, "bootA:9");
+            string c2 = MakeClipEventJson(group, ownerId, senderInst, 2, now - 430, "offline clip 2", false, "bootA:10");
+            engine.TestHandleStreamEvent("clip", c1, true);
+            engine.TestHandleStreamEvent("clip", c2, true);
+            Check(receivedText.Count == 2 && receivedText[0] == "offline clip 1" && receivedText[1] == "offline clip 2",
+                "catch-up: 7-minute-old offline replay clips are delivered");
+            Check(engine.ClockSkewNotice == null && !engine.TestHasCatchUpCursor,
+                "catch-up: 7-minute-old offline replay does NOT trigger ClockSkewNotice and consumes cursor at latest_id");
+
+            // Clips older than 24h during catch-up are dropped silently with NO skew notice
+            string veryOld = MakeClipEventJson(group, ownerId, senderInst, 3, now - 90000, "older than 24h", false, null);
+            engine.Receive(V3.Utf8(veryOld), SyncTransportMode.CloudRelay, true);
+            Check(receivedText.Count == 2 && engine.ClockSkewNotice == null,
+                "catch-up: >24h history clip dropped silently without triggering skew notice");
+
+            // Subsequent LIVE clips (bootA:11, bootA:12) skewed by 7.5 min MUST be rejected and trigger ClockSkewNotice
+            string live1 = MakeClipEventJson(group, ownerId, senderInst, 4, now - 450, "skewed live 1", false, "bootA:11");
+            string live2 = MakeClipEventJson(group, ownerId, senderInst, 5, now - 450, "skewed live 2", false, "bootA:12");
+            engine.TestHandleStreamEvent("clip", live1, true);
+            engine.TestHandleStreamEvent("clip", live2, true);
+            Check(receivedText.Count == 2, "catch-up: skewed live clips after cursor are rejected");
+            Check(engine.ClockSkewNotice != null && engine.ClockSkewNotice.Contains("Macmini-24G-Home") && engine.ClockSkewNotice.Contains("7 分钟"),
+                "catch-up: 2 skewed live clips trip sender ClockSkewNotice");
+
+            // Fresh live clip from the same sender auto-clears ClockSkewNotice
+            string fresh = MakeClipEventJson(group, ownerId, senderInst, 6, now, "fresh live clip", false, "bootA:13");
+            engine.TestHandleStreamEvent("clip", fresh, true);
+            Check(receivedText.Count == 3 && receivedText[2] == "fresh live clip" && engine.ClockSkewNotice == null,
+                "catch-up: fresh clip from same sender auto-clears ClockSkewNotice");
+
+            // Ephemeral OTP (7 min old) & future (+7 min) clips MUST stay strict even when isCatchUp=true
+            string oldOtp = MakeClipEventJson(group, ownerId, senderInst, 7, now - 420, "123456", true, null);
+            engine.Receive(V3.Utf8(oldOtp), SyncTransportMode.CloudRelay, true);
+            Check(receivedOtp.Count == 0, "catch-up: ephemeral OTP older than 5 min is rejected even during catch-up");
+
+            string futureClip = MakeClipEventJson(group, ownerId, senderInst, 8, now + 420, "future clip", false, null);
+            engine.Receive(V3.Utf8(futureClip), SyncTransportMode.CloudRelay, true);
+            Check(receivedText.Count == 3 && engine.ClockSkewNotice != null,
+                "catch-up: future (+7 min) clip rejected and trips ClockSkewNotice");
+
+            // Stop() resets catchUpCursor, clockSkewSenderId and ClockSkewNotice
+            engine.TestHandleStreamEvent("ready", readyJson, true);
+            engine.Stop();
+            Check(!engine.TestHasCatchUpCursor && engine.ClockSkewNotice == null,
+                "catch-up: Stop() clears catchUpCursor and ClockSkewNotice");
+
+            // ready.server_ts auto-clears server-side ClockSkewNotice when clock offset is within +/-300s
+            engine.TestSetServerClockSkewNotice("本机时间与同步服务器相差约 10 分钟，同步已暂停；请开启自动对时");
+            Check(engine.ClockSkewNotice != null, "catch-up: server skew notice present before ready.server_ts sync");
+            engine.TestHandleStreamEvent("ready", readyJson, true);
+            Check(engine.ClockSkewNotice == null, "catch-up: ready.server_ts within +/-300s auto-clears server ClockSkewNotice");
+
+            // WipeGroup() resets catchUpCursor and ClockSkewNotice
+            engine.TestSetServerClockSkewNotice("本机时间与同步服务器相差约 8 分钟，同步已暂停；请开启自动对时");
+            engine.WipeGroup(null);
+            Check(!engine.TestHasCatchUpCursor && engine.ClockSkewNotice == null,
+                "catch-up: WipeGroup() clears catchUpCursor and ClockSkewNotice");
+        }
+        finally
+        {
+            engine.Stop();
+            V3TestKit.Cleanup(d);
         }
     }
 

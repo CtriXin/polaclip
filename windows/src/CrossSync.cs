@@ -426,6 +426,11 @@ namespace PolaClip
                 relayReportedLeft.Clear();
                 replay = new V3ReplayGuard();
                 lastStreamId = null;
+                catchUpBoot = null;
+                catchUpSeq = -1;
+                freshnessFailures.Clear();
+                clockSkewSenderId = null;
+                ClockSkewNotice = null;
                 staged.Clear();
             }
             V3SecureStore.Wipe(secretDir);
@@ -497,6 +502,10 @@ namespace PolaClip
                 runGeneration++;
                 h = hub; hub = null;
                 r = streamReq; streamReq = null;
+                catchUpBoot = null;
+                catchUpSeq = -1;
+                clockSkewSenderId = null;
+                ClockSkewNotice = null;
                 relayDevices = new List<LocalWindowsHub.DeviceView>();
                 hubDevices = new List<LocalWindowsHub.DeviceView>();
             }
@@ -721,8 +730,11 @@ namespace PolaClip
                                 clock.Update(st, DateTime.UtcNow, DateTime.UtcNow);
                                 authFailures++;
                                 if (authFailures <= 1) continue;
-                                clockSkewSenderId = null;
-                                ClockSkewNotice = "本机时间与同步服务器相差约 " + Math.Max(1, Math.Abs(clock.Offset) / 60) + " 分钟，同步已暂停；请开启自动对时";
+                                lock (gate)
+                                {
+                                    clockSkewSenderId = null;
+                                    ClockSkewNotice = "本机时间与同步服务器相差约 " + Math.Max(1, Math.Abs(clock.Offset) / 60) + " 分钟，同步已暂停；请开启自动对时";
+                                }
                             }
                             if (code == 401)
                             {
@@ -1062,7 +1074,7 @@ namespace PolaClip
                 int colon = latestId.IndexOf(':');
                 if (colon <= 0 || colon == latestId.Length - 1) return;
                 long seq;
-                if (long.TryParse(latestId.Substring(colon + 1), out seq) && seq >= 0)
+                if (long.TryParse(latestId.Substring(colon + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out seq) && seq >= 0)
                 {
                     catchUpBoot = latestId.Substring(0, colon);
                     catchUpSeq = seq;
@@ -1076,7 +1088,7 @@ namespace PolaClip
             int colon = clipId.IndexOf(':');
             if (colon <= 0 || colon == clipId.Length - 1) return false;
             long seq;
-            if (!long.TryParse(clipId.Substring(colon + 1), out seq) || seq < 0) return false;
+            if (!long.TryParse(clipId.Substring(colon + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out seq) || seq < 0) return false;
             string boot = clipId.Substring(0, colon);
             lock (gate)
             {
@@ -2778,6 +2790,25 @@ namespace PolaClip
         public LocalWindowsHub TestHub { get { return hub; } }
         /// Tests: rotate synchronously (persist-before-success, Fable #8/#9).
         public bool TestRotate(string id, bool left) { return Rotate(id, left); }
+        /// Tests: exercise SSE ready/clip catch-up cursor & freshness paths directly.
+        public bool TestHandleStreamEvent(string eventType, string dataJson, bool viaRelay)
+        {
+            return HandleStreamEvent(new V3SseEvent { Type = eventType, Data = dataJson }, null, viaRelay);
+        }
+        /// Tests: simulate a server-side 401 stale_ts notice for ready.server_ts auto-clear verification.
+        public void TestSetServerClockSkewNotice(string notice)
+        {
+            lock (gate)
+            {
+                clockSkewSenderId = null;
+                ClockSkewNotice = notice;
+            }
+        }
+        /// Tests: inspect whether an SSE catch-up cursor is currently active.
+        public bool TestHasCatchUpCursor
+        {
+            get { lock (gate) return catchUpBoot != null && catchUpSeq >= 0; }
+        }
         /// Tests: drive an SSE event through the real handler.
         public bool TestHandleStreamEvent(V3SseEvent ev, V3Endpoint ep, bool viaRelay) { return HandleStreamEvent(ev, ep, viaRelay); }
         /// Tests: the PinSync engine (§18 message flow).

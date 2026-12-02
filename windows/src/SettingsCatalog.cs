@@ -44,6 +44,13 @@ namespace PolaClip
             },
             new SettingsSearchEntry
             {
+                Id = "general.photoPaperStyle", TabIndex = 0, TabName = "通用",
+                Title = "相纸画框风格", Subtitle = "自由切换徕卡画廊白、暗房胶片黑、复古拍立得与柔彩相纸，文字卡同步联动。",
+                Keywords = "相纸 画框 徕卡画廊白 暗房胶片黑 复古拍立得 柔彩相纸 胶片 微条码 卡片",
+                ToggleKey = null
+            },
+            new SettingsSearchEntry
+            {
                 Id = "general.highContrast", TabIndex = 0, TabName = "通用",
                 Title = "高对比度增强", Subtitle = "增强主题色与文字的可读性。",
                 Keywords = "高对比度 对比度 contrast", ToggleKey = "appearance.highContrast"
