@@ -7,8 +7,11 @@ final class SettingsVisualRedesignTests: XCTestCase {
 
     @MainActor
     func testSettingsHomeSkillsAndEdgeRenderCleanlyAndPreserveLivePreviewContract() throws {
-        // Verify existing live-preview contract holds across new .home and .skills tabs
-        XCTAssertTrue(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .edge, livePreview: true))
+        // Verify live-preview contract: ONLY active when inside 唤出方式 (.trigger) sub-tab
+        XCTAssertTrue(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .edge, edgeSubTab: .trigger, livePreview: true))
+        XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .edge, edgeSubTab: .style, livePreview: true))
+        XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .edge, edgeSubTab: .sound, livePreview: true))
+        XCTAssertEqual(AppearanceEdgeSubTab.allCases, [.style, .sound, .trigger])
         XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .home, livePreview: true))
         XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .skills, livePreview: true))
         XCTAssertFalse(SettingsWindowController.wantsLivePreview(windowVisible: true, tab: .general, livePreview: true))

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class SettingsTabState: ObservableObject {
     @Published var selected: SettingsTab
+    @Published var edgeSubTab: AppearanceEdgeSubTab = .style
     init(_ initial: SettingsTab) { self.selected = initial }
 }
 
@@ -53,8 +54,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let settings = settings ?? .shared
         self.settings = settings
         super.init()
-        // The tab or the toggle changing turns the live dual preview on / off.
+        // The tab, the edge sub-tab, or the toggle changing turns the live dual preview on / off.
         tabState.$selected.removeDuplicates().map { _ in () }
+            .merge(with: tabState.$edgeSubTab.removeDuplicates().map { _ in () })
             .merge(with: settings.$livePreview.removeDuplicates().map { _ in () })
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.syncLivePreview() }
@@ -69,9 +71,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             .store(in: &bag)
     }
 
-    /// Whether 触发区域's live dual preview (control bar + real tray) should run.
-    static func wantsLivePreview(windowVisible: Bool, tab: SettingsTab, livePreview: Bool, appActive: Bool = true) -> Bool {
-        windowVisible && appActive && tab == .edge && livePreview
+    /// Whether 唤出方式's live dual preview (control bar + real tray) should run.
+    static func wantsLivePreview(
+        windowVisible: Bool,
+        tab: SettingsTab,
+        edgeSubTab: AppearanceEdgeSubTab = .trigger,
+        livePreview: Bool,
+        appActive: Bool = true
+    ) -> Bool {
+        windowVisible && appActive && tab == .edge && edgeSubTab == .trigger && livePreview
     }
 
     /// Re-applies 防投屏隐身 to the open Settings window at once.
@@ -82,7 +90,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private func syncLivePreview() {
         let visible = window.map { $0.isVisible && !$0.isMiniaturized } ?? false
         let active = NSApp?.isActive ?? true
-        if Self.wantsLivePreview(windowVisible: visible, tab: tabState.selected, livePreview: settings.livePreview, appActive: active) {
+        if Self.wantsLivePreview(
+            windowVisible: visible,
+            tab: tabState.selected,
+            edgeSubTab: tabState.edgeSubTab,
+            livePreview: settings.livePreview,
+            appActive: active
+        ) {
             enterLivePreview()
         } else {
             exitLivePreview()
@@ -510,7 +524,7 @@ struct SettingsView: View {
                 case .general:
                     GeneralTab(settings: settings, sync: sync, initialSubTab: .shortcuts, onShortcutChanged: onShortcutChanged)
                 case .edge:
-                    EdgeTriggerTab(settings: settings, edge: edge, onChanged: onEdgeChanged, onTestShutter: onTestShutter)
+                    EdgeTriggerTab(settings: settings, tabState: tabState, edge: edge, onChanged: onEdgeChanged, onTestShutter: onTestShutter)
                 case .sync:
                     SyncTab(sync: sync, settings: settings)
                 case .pinboard:
@@ -1589,23 +1603,23 @@ struct AboutTab: View {
     }
 }
 
-// MARK: Appearance, Edge Trigger & Sound (外观与唤出)
+// MARK: Appearance, Sound & Edge Trigger (外观与唤出)
 
 enum AppearanceEdgeSubTab: String, CaseIterable, Identifiable {
-    case style, trigger, sound
+    case style, sound, trigger
     var id: String { rawValue }
     var title: String {
         switch self {
         case .style: return "外观样式"
-        case .trigger: return "唤出方式"
         case .sound: return "声音动效"
+        case .trigger: return "唤出方式"
         }
     }
     var symbol: String {
         switch self {
         case .style: return "paintbrush"
-        case .trigger: return "rectangle.tophalf.inset.filled"
         case .sound: return "speaker.wave.2"
+        case .trigger: return "rectangle.tophalf.inset.filled"
         }
     }
 }
@@ -1613,10 +1627,10 @@ enum AppearanceEdgeSubTab: String, CaseIterable, Identifiable {
 struct EdgeTriggerTab: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var settings: PolaSettings
+    @ObservedObject var tabState: SettingsTabState
     let edge: EdgeTriggerController
     var onChanged: () -> Void
     var onTestShutter: () -> Void = {}
-    @State private var subTab: AppearanceEdgeSubTab = .style
     @State private var showCornersCard = false
     @State private var showTopFineTune = false
     @State private var showOpticalDetail = false
@@ -1637,11 +1651,11 @@ struct EdgeTriggerTab: View {
         VStack(alignment: .leading, spacing: 14) {
             PolaSettingsPageHeader(
                 title: "外观与唤出",
-                subtitle: "主题相纸画框、暗盒边缘唤出与快门声音动效"
+                subtitle: "主题相纸画框、快门声音动效与暗盒边缘唤出"
             )
 
             PolaSegmentedPillTabs(
-                selection: $subTab,
+                selection: $tabState.edgeSubTab,
                 options: AppearanceEdgeSubTab.allCases,
                 title: \.title,
                 symbol: { $0.symbol }
@@ -1649,13 +1663,13 @@ struct EdgeTriggerTab: View {
 
             SettingsUpdateBanner(tab: .edge, settings: settings)
 
-            switch subTab {
+            switch tabState.edgeSubTab {
             case .style:
                 stylePane
-            case .trigger:
-                triggerPane
             case .sound:
                 soundPane
+            case .trigger:
+                triggerPane
             }
         }
         .padding(.horizontal, 32)
