@@ -1816,12 +1816,6 @@ struct EdgeTriggerTab: View {
             }
         }
 
-        // Island 3: Screenshot Eject Animation (Master Toggle + 2 Visual Cards)
-        PolaSettingsSectionLabel(title: "截屏出片动效")
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-            ScreenshotAnimationVisualSection(settings: settings)
-        }
-
         if settings.placement == .top {
             traySection
         }

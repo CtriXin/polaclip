@@ -2703,19 +2703,22 @@ struct ScreenshotShutterCameraMiniPreview: View {
                 .fill(Color(red: 0.07, green: 0.075, blue: 0.085))
             )
 
-            // Subtle warm arc hint: bottom slot -> left-shoulder hero print -> curving up to dock on RIGHT notch flank!
-            Path { p in
-                p.move(to: CGPoint(x: 112, y: 69))
-                p.addQuadCurve(to: CGPoint(x: 68, y: 50), control: CGPoint(x: 86, y: 71))
-                p.addQuadCurve(to: CGPoint(x: 108, y: 12), control: CGPoint(x: 92, y: 24))
+            // Subtle warm arc hint: bottom slot -> left-shoulder hero print -> curving up cleanly into RIGHT notch flank!
+            GeometryReader { geo in
+                let cx = geo.size.width / 2
+                Path { p in
+                    p.move(to: CGPoint(x: cx + 14, y: 71))
+                    p.addQuadCurve(to: CGPoint(x: cx - 44, y: 49), control: CGPoint(x: cx - 14, y: 73))
+                    p.addQuadCurve(to: CGPoint(x: cx + 21, y: 11), control: CGPoint(x: cx - 12, y: 16))
+                }
+                .stroke(
+                    LinearGradient(
+                        colors: [Paper.vermilion.opacity(0.36), Paper.vermilion.opacity(0.16), Paper.vermilion.opacity(0.45)],
+                        startPoint: .bottom, endPoint: .top
+                    ),
+                    style: StrokeStyle(lineWidth: 1.3, lineCap: .round, dash: [2.5, 2.5])
+                )
             }
-            .stroke(
-                LinearGradient(
-                    colors: [Paper.vermilion.opacity(0.38), Paper.vermilion.opacity(0.18), Paper.vermilion.opacity(0.45)],
-                    startPoint: .bottomTrailing, endPoint: .top
-                ),
-                style: StrokeStyle(lineWidth: 1.3, lineCap: .round, dash: [2.5, 2.5])
-            )
 
             // Hero Polaroid print standing cleanly clear to the left of the camera's left shoulder
             VStack(spacing: 0) {
