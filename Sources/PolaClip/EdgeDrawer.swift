@@ -117,6 +117,8 @@ final class DrawerController {
     private var revealWork: DispatchWorkItem?
     private var previewWork: DispatchWorkItem?
     private var previewItemID: UUID?
+    private var previewHost: NSHostingView<AnyView>?
+    private var previewGeneration = 0
     private var lastScreenshotFeedback: (hash: String, uptime: TimeInterval)?
     private var dragOutActive = false
     private var maskRadius: CGFloat = -1
@@ -211,7 +213,7 @@ final class DrawerController {
             guard let self else { return }
             self.dragOutActive = true
             self.policy.draggingOut = true
-            self.hidePreview()
+            self.hidePreview(animated: true)
             // Defer showing the drop dock panel to the next runloop tick (~1 ms) so
             // AppKit's NSDraggingSession startup snapshot runs completely unblocked.
             let trayFrame = self.panel.frame
@@ -743,7 +745,16 @@ final class DrawerController {
         if let l = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] e in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if e.window !== self.panel && e.window !== self.previewPanel { self.outsideClick(at: NSEvent.mouseLocation) }
+                if e.window === self.panel {
+                    // As soon as the user presses down on a card (click or drag start),
+                    // smoothly dissolve the hover preview before NSDraggingSession even starts
+                    // so it never hard-snaps out or collides with the Sticky Drop Dock.
+                    if e.type == .leftMouseDown, self.previewPanel.isVisible || self.previewWork != nil {
+                        self.hidePreview(animated: true)
+                    }
+                } else if e.window !== self.previewPanel {
+                    self.outsideClick(at: NSEvent.mouseLocation)
+                }
             }
             return e
         }) { clickMonitors.append(l) }
@@ -1430,6 +1441,7 @@ final class DrawerController {
     private func hoverChanged(_ item: ClipItem, inside: Bool, cardFrame: CGRect) {
         previewWork?.cancel()
         if inside {
+            guard !dragOutActive, model.draggingItemID == nil, NSEvent.pressedMouseButtons == 0 else { return }
             // Start background 1400px preview decode immediately on pointer enter
             // so the crisp image is ready by the time the popover appears.
             if item.kind == .image, let url = item.imageURL {
@@ -1441,7 +1453,7 @@ final class DrawerController {
             let delay: TimeInterval = previewPanel.isVisible ? 0.02 : 0.14
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         } else if previewItemID == item.id {
-            let work = DispatchWorkItem { [weak self] in self?.hidePreview() }
+            let work = DispatchWorkItem { [weak self] in self?.hidePreview(animated: true) }
             previewWork = work
             // 220ms grace lets the pointer cross the 18pt inter-card gap without resetting to initial delay.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
@@ -1449,12 +1461,22 @@ final class DrawerController {
     }
 
     private func showPreview(_ item: ClipItem, cardFrame: CGRect) {
-        guard isOpen, !closing, !dragOutActive else { return }
+        guard isOpen, !closing, !dragOutActive, model.draggingItemID == nil, NSEvent.pressedMouseButtons == 0 else { return }
+        previewGeneration += 1
         previewItemID = item.id
-        let host = NSHostingView(rootView: PreviewView(item: item, model: model, revealed: model.revealedID == item.id))
+        let view = AnyView(PreviewView(item: item, model: model, revealed: model.revealedID == item.id).id(item.id))
+        let host: NSHostingView<AnyView>
+        if let existing = previewHost {
+            existing.rootView = view
+            host = existing
+        } else {
+            let created = NSHostingView(rootView: view)
+            previewHost = created
+            previewPanel.contentView = created
+            host = created
+        }
         let size = host.fittingSize
         host.frame = NSRect(origin: .zero, size: size)
-        previewPanel.contentView = host
         let rawMidX = cardFrame.width > 0 ? panel.frame.minX + hosting.frame.minX + cardFrame.midX : NSEvent.mouseLocation.x
         let cardMidX = min(max(rawMidX, panel.frame.minX), panel.frame.maxX)
         let anchor = CGPoint(x: cardMidX, y: model.layout == .top ? panel.frame.minY : NSEvent.mouseLocation.y)
@@ -1471,18 +1493,46 @@ final class DrawerController {
                                                    pointerY: NSEvent.mouseLocation.y, visibleFrame: vis)
         }
         if frame.size != size { host.frame = NSRect(origin: .zero, size: frame.size) }
+        let wasVisible = previewPanel.isVisible && previewPanel.alphaValue > 0.05
         previewPanel.setFrame(frame, display: false)
-        if !previewPanel.isVisible {
+        if !wasVisible {
             previewPanel.alphaValue = 0
             previewPanel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.07; previewPanel.animator().alphaValue = 1 }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.09
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                previewPanel.animator().alphaValue = 1
+            }
+        } else {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.06
+                previewPanel.animator().alphaValue = 1
+            }
         }
     }
 
-    private func hidePreview() {
+    private func hidePreview(animated: Bool = false) {
         previewWork?.cancel()
+        previewWork = nil
         previewItemID = nil
-        previewPanel.orderOut(nil)
+        previewGeneration += 1
+        let gen = previewGeneration
+        guard previewPanel.isVisible else { return }
+        if !animated {
+            previewPanel.alphaValue = 0
+            previewPanel.orderOut(nil)
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.085
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            previewPanel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.previewGeneration == gen else { return }
+                self.previewPanel.orderOut(nil)
+            }
+        })
     }
 }
 

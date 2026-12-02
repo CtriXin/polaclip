@@ -24,6 +24,7 @@ final class StickyDropDockController {
     private var dropView: StickyDropDockNSView?
     private var onDropHandler: ((NSPoint) -> Void)?
     private var pendingHideWork: DispatchWorkItem?
+    private var showGeneration = 0
 
     var isVisible: Bool { panel?.isVisible == true }
     var panelFrame: NSRect { panel?.isVisible == true ? (panel?.frame ?? .zero) : .zero }
@@ -76,7 +77,7 @@ final class StickyDropDockController {
         let hit = (dropView?.isTargeted == true) || panelFrame.insetBy(dx: -magnetMargin, dy: -magnetMargin).contains(point)
         guard hit else { return false }
         onDropHandler = nil
-        hide()
+        hide(animated: true)
         DispatchQueue.main.async {
             handler(point)
         }
@@ -87,7 +88,7 @@ final class StickyDropDockController {
     func scheduleHideAfterDragEnd(delay: TimeInterval = 0.14) {
         pendingHideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            self?.hide()
+            self?.hide(animated: true)
         }
         pendingHideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -116,7 +117,7 @@ final class StickyDropDockController {
         v.onDropAccepted = { [weak self] dropPoint in
             guard let self, let handler = self.onDropHandler else { return }
             self.onDropHandler = nil
-            self.hide()
+            self.hide(animated: true)
             // Return from performDragOperation immediately so AppKit ends the drag session
             // at 0 ms, then create the sticky note & close the drawer on the next runloop tick.
             DispatchQueue.main.async {
@@ -134,6 +135,7 @@ final class StickyDropDockController {
     func show(below trayFrame: NSRect, sideLayout: Bool, side: EdgeSide, onDrop: @escaping (NSPoint) -> Void) {
         pendingHideWork?.cancel()
         pendingHideWork = nil
+        showGeneration += 1
         self.onDropHandler = onDrop
         let screen = NSScreen.screens.first { NSIntersectsRect($0.frame, trayFrame) }
             ?? NSScreen.main ?? NSScreen.screens[0]
@@ -148,18 +150,35 @@ final class StickyDropDockController {
         if p.frame != targetFrame {
             p.setFrame(targetFrame, display: false)
         }
-        v.prepareForShow(size: dockSize, scale: screen.backingScaleFactor)
+        // Start hidden at opacity 0 BEFORE ordering front so frame 0 NEVER flashes at full opacity.
+        v.prepareForShow(size: dockSize, scale: screen.backingScaleFactor, hiddenForEntrance: true)
         p.alphaValue = 1
         p.orderFrontRegardless()
         v.playEntranceAnimation()
     }
 
-    func hide() {
+    func hide(animated: Bool = false) {
         pendingHideWork?.cancel()
         pendingHideWork = nil
         onDropHandler = nil
-        dropView?.resetVisualState()
-        panel?.orderOut(nil)
+        showGeneration += 1
+        let gen = showGeneration
+        guard let p = panel, p.isVisible else {
+            dropView?.resetVisualState()
+            return
+        }
+        if !animated {
+            dropView?.resetVisualState()
+            p.orderOut(nil)
+            return
+        }
+        dropView?.playExitAnimation { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.showGeneration == gen else { return }
+                self.dropView?.resetVisualState()
+                self.panel?.orderOut(nil)
+            }
+        }
     }
 }
 
@@ -210,6 +229,8 @@ private final class StickyDropDockNSView: NSView {
 
         bgLayer.shadowOffset = CGSize(width: 0, height: -3)
         bgLayer.shadowOpacity = 1.0
+        // Constant blur radius eliminates 120Hz Gaussian shadow re-rasterization on drag hover!
+        bgLayer.shadowRadius = 10
         contentContainer.addSublayer(bgLayer)
 
         borderLayer.fillColor = NSColor.clear.cgColor
@@ -219,36 +240,51 @@ private final class StickyDropDockNSView: NSView {
         titleLayer.alignmentMode = .center
         titleLayer.truncationMode = .end
         titleLayer.isWrapped = false
+        titleLayer.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        titleLayer.fontSize = 13.5
         contentContainer.addSublayer(titleLayer)
 
         subtitleLayer.alignmentMode = .center
         subtitleLayer.truncationMode = .end
         subtitleLayer.isWrapped = false
+        subtitleLayer.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
+        subtitleLayer.fontSize = 10.5
         contentContainer.addSublayer(subtitleLayer)
     }
 
-    func prepareForShow(size: NSSize, scale: CGFloat) {
+    func prepareForShow(size: NSSize, scale: CGFloat, hiddenForEntrance: Bool = false) {
+        contentContainer.removeAllAnimations()
         isTargeted = false
         if frame.size != size {
             frame = NSRect(origin: .zero, size: size)
         }
         layoutLayers(size: size, scale: scale)
         updateAppearance(animated: false)
+        if hiddenForEntrance {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            contentContainer.opacity = 0.0
+            contentContainer.transform = CATransform3DTranslate(CATransform3DMakeScale(0.975, 0.975, 1), 0, 8, 0)
+            CATransaction.commit()
+        }
     }
 
     func playEntranceAnimation() {
         contentContainer.removeAllAnimations()
+        let startTransform = CATransform3DTranslate(CATransform3DMakeScale(0.975, 0.975, 1), 0, 8, 0)
+        let timing = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+
         let opacity = CABasicAnimation(keyPath: "opacity")
         opacity.fromValue = 0.0
         opacity.toValue = 1.0
-        opacity.duration = 0.14
-        opacity.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        opacity.duration = 0.17
+        opacity.timingFunction = timing
 
-        let slide = CABasicAnimation(keyPath: "transform.translation.y")
-        slide.fromValue = 10.0
-        slide.toValue = 0.0
-        slide.duration = 0.14
-        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let transform = CABasicAnimation(keyPath: "transform")
+        transform.fromValue = NSValue(caTransform3D: startTransform)
+        transform.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        transform.duration = 0.17
+        transform.timingFunction = timing
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -257,11 +293,46 @@ private final class StickyDropDockNSView: NSView {
         CATransaction.commit()
 
         contentContainer.add(opacity, forKey: "entranceOpacity")
-        contentContainer.add(slide, forKey: "entranceSlide")
+        contentContainer.add(transform, forKey: "entranceTransform")
+    }
+
+    func playExitAnimation(completion: @escaping () -> Void) {
+        contentContainer.removeAllAnimations()
+        let endTransform = CATransform3DTranslate(CATransform3DMakeScale(0.98, 0.98, 1), 0, 5, 0)
+        let timing = CAMediaTimingFunction(name: .easeOut)
+
+        let opacity = CABasicAnimation(keyPath: "opacity")
+        opacity.fromValue = contentContainer.presentation()?.opacity ?? contentContainer.opacity
+        opacity.toValue = 0.0
+        opacity.duration = 0.10
+        opacity.timingFunction = timing
+
+        let transform = CABasicAnimation(keyPath: "transform")
+        transform.fromValue = NSValue(caTransform3D: contentContainer.presentation()?.transform ?? contentContainer.transform)
+        transform.toValue = NSValue(caTransform3D: endTransform)
+        transform.duration = 0.10
+        transform.timingFunction = timing
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        contentContainer.opacity = 0.0
+        contentContainer.transform = endTransform
+        CATransaction.commit()
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { completion() }
+        contentContainer.add(opacity, forKey: "exitOpacity")
+        contentContainer.add(transform, forKey: "exitTransform")
+        CATransaction.commit()
     }
 
     func resetVisualState() {
         contentContainer.removeAllAnimations()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        contentContainer.opacity = 1.0
+        contentContainer.transform = CATransform3DIdentity
+        CATransaction.commit()
         isTargeted = false
     }
 
@@ -293,7 +364,9 @@ private final class StickyDropDockNSView: NSView {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        contentContainer.frame = NSRect(origin: .zero, size: size)
+        contentContainer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        contentContainer.position = CGPoint(x: size.width / 2, y: size.height / 2)
+        contentContainer.bounds = NSRect(origin: .zero, size: size)
         bgLayer.frame = NSRect(origin: .zero, size: size)
         bgLayer.path = bgPath
         bgLayer.shadowPath = bgPath
@@ -336,25 +409,29 @@ private final class StickyDropDockNSView: NSView {
             ? Paper.accentNS.withAlphaComponent(0.82)
             : (isDark ? NSColor.white.withAlphaComponent(0.56) : NSColor.secondaryLabelColor)
 
+        // Update text strings instantaneously (no Core Text font-weight churn during drag hover)
         CATransaction.begin()
-        CATransaction.setDisableActions(!animated)
-        CATransaction.setAnimationDuration(0.08)
-        bgLayer.fillColor = bg.cgColor
-        bgLayer.shadowColor = shadowColor
-        bgLayer.shadowRadius = isTargeted ? 12 : 8
-
-        borderLayer.strokeColor = strokeColor
-        borderLayer.lineWidth = isTargeted ? 2.0 : 1.4
-
-        titleLayer.font = NSFont.systemFont(ofSize: 13.5, weight: isTargeted ? .bold : .semibold)
-        titleLayer.fontSize = 13.5
+        CATransaction.setDisableActions(true)
         titleLayer.foregroundColor = titleColor.cgColor
         titleLayer.string = titleText
-
-        subtitleLayer.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-        subtitleLayer.fontSize = 10.5
         subtitleLayer.foregroundColor = subColor.cgColor
         subtitleLayer.string = subText
+        CATransaction.commit()
+
+        // Animate ONLY cheap pure-GPU color & uniform transform properties at 120fps
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(0.12)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0))
+        bgLayer.fillColor = bg.cgColor
+        bgLayer.shadowColor = shadowColor
+        borderLayer.strokeColor = strokeColor
+        borderLayer.lineWidth = isTargeted ? 2.0 : 1.4
+        if animated {
+            contentContainer.transform = isTargeted
+                ? CATransform3DMakeScale(1.016, 1.016, 1)
+                : CATransform3DIdentity
+        }
         CATransaction.commit()
     }
 
@@ -494,12 +571,30 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
 
         entries[noteID] = Entry(id: noteID, isSecret: isSecret, panel: p)
 
-        // Pop-in entrance
+        // Silky GPU pop-in entrance (scale + fade, zero frame jitter)
+        p.contentView?.wantsLayer = true
         p.alphaValue = 0
         p.orderFrontRegardless()
+        if let layer = p.contentView?.layer {
+            let b = layer.bounds
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            layer.position = CGPoint(x: b.midX, y: b.midY)
+            layer.transform = CATransform3DIdentity
+            CATransaction.commit()
+            let spring = CASpringAnimation(keyPath: "transform")
+            spring.fromValue = NSValue(caTransform3D: CATransform3DMakeScale(0.93, 0.93, 1))
+            spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            spring.mass = 1.0
+            spring.stiffness = 380
+            spring.damping = 28
+            spring.duration = spring.settlingDuration
+            layer.add(spring, forKey: "stickyPopIn")
+        }
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ctx.duration = 0.16
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
             p.animator().alphaValue = 1
         }
         return noteID
