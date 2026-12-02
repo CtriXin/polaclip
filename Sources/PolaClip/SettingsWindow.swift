@@ -1377,6 +1377,19 @@ struct EdgeTriggerTab: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("图片相纸画框")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Spacer()
+                        Text("自由切换暗盒中图片卡的装裱相纸风格")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    PhotoPaperStyleVisualPicker(settings: settings)
+                }
+                .padding(.vertical, 4)
+
+                VStack(alignment: .leading, spacing: 10) {
                     MiniMonitorView(settings: settings, edge: edge, onChanged: onChanged)
                         .padding(.top, 4)
                     // The monitor's action row: balanced, never beside a toggle.

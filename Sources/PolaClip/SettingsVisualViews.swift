@@ -1434,3 +1434,164 @@ struct SettingsSkillsTab: View {
         }
     }
 }
+
+/// Visual 4-card selector for `PhotoPaperStyle` (徕卡画廊白 / 暗房胶片黑 / 复古拍立得 / 柔彩相纸).
+struct PhotoPaperStyleVisualPicker: View {
+    @ObservedObject var settings: PolaSettings
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(PhotoPaperStyle.allCases) { style in
+                PolaVisualChoiceCard(
+                    title: style.title,
+                    subtitle: style.subtitle,
+                    selected: settings.photoPaperStyle == style,
+                    action: {
+                        settings.photoPaperStyle = style
+                    }
+                ) {
+                    PhotoPaperStyleMiniPrint(style: style)
+                }
+            }
+        }
+    }
+}
+
+private struct PhotoPaperStyleMiniPrint: View {
+    @Environment(\.colorScheme) private var scheme
+    let style: PhotoPaperStyle
+
+    private var isDarkPaper: Bool { style == .darkroomFilm }
+
+    var body: some View {
+        ZStack {
+            // Gallery display mat backdrop
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(
+                    scheme == .dark
+                        ? Color(red: 0.14, green: 0.145, blue: 0.165)
+                        : Color(red: 0.915, green: 0.922, blue: 0.942)
+                )
+
+            // Miniature framed photo print
+            ZStack(alignment: .top) {
+                paperFill
+                if isDarkPaper {
+                    HStack(spacing: 3) {
+                        ForEach(0..<8, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 0.5)
+                                .fill(Color.white.opacity(0.18))
+                                .frame(width: 3.5, height: 1.8)
+                        }
+                    }
+                    .padding(.top, 1.5)
+                }
+
+                VStack(spacing: 0) {
+                    // Miniature scenic seascape inside aperture
+                    ZStack(alignment: .bottom) {
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.72, green: 0.79, blue: 0.87),
+                                Color(red: 0.45, green: 0.60, blue: 0.71),
+                                Color(red: 0.17, green: 0.31, blue: 0.41)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        // Distant cliff silhouette + surf highlight
+                        Path { p in
+                            p.move(to: CGPoint(x: 0, y: 24))
+                            p.addLine(to: CGPoint(x: 16, y: 20))
+                            p.addLine(to: CGPoint(x: 28, y: 23))
+                            p.addLine(to: CGPoint(x: 28, y: 26))
+                            p.addLine(to: CGPoint(x: 0, y: 26))
+                            p.closeSubpath()
+                        }
+                        .fill(Color(red: 0.22, green: 0.28, blue: 0.34).opacity(0.65))
+                        Rectangle()
+                            .fill(Color.white.opacity(0.55))
+                            .frame(height: 1.2)
+                            .padding(.bottom, 6)
+                    }
+                    .frame(width: 48, height: 34)
+                    .clipped()
+                    .overlay(
+                        Rectangle().strokeBorder(
+                            isDarkPaper ? Color.white.opacity(0.12) : Color.black.opacity(0.08),
+                            lineWidth: 0.5
+                        )
+                    )
+                    .padding(.top, isDarkPaper ? 4.5 : 3.5)
+
+                    // Miniature Leica red-dot + divider chin
+                    HStack(spacing: 2.5) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            RoundedRectangle(cornerRadius: 0.5)
+                                .fill(isDarkPaper ? Color.white.opacity(0.85) : Color.black.opacity(0.72))
+                                .frame(width: 14, height: 1.8)
+                            RoundedRectangle(cornerRadius: 0.5)
+                                .fill(isDarkPaper ? Color.white.opacity(0.35) : Color.black.opacity(0.28))
+                                .frame(width: 10, height: 1.2)
+                        }
+                        Spacer(minLength: 1)
+                        Circle()
+                            .fill(Paper.vermilion)
+                            .frame(width: 4.5, height: 4.5)
+                        Rectangle()
+                            .fill(isDarkPaper ? Color.white.opacity(0.22) : Color.black.opacity(0.18))
+                            .frame(width: 0.5, height: 5.5)
+                        VStack(alignment: .leading, spacing: 1) {
+                            RoundedRectangle(cornerRadius: 0.5)
+                                .fill(isDarkPaper ? Color(red: 0.87, green: 0.72, blue: 0.42) : Color.black.opacity(0.62))
+                                .frame(width: 11, height: 1.5)
+                            RoundedRectangle(cornerRadius: 0.5)
+                                .fill(isDarkPaper ? Color.white.opacity(0.30) : Color.black.opacity(0.26))
+                                .frame(width: 8, height: 1.1)
+                        }
+                    }
+                    .padding(.horizontal, 3.5)
+                    .frame(height: 13)
+                }
+            }
+            .frame(width: 55, height: 52)
+            .clipShape(RoundedRectangle(cornerRadius: 1.8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 1.8, style: .continuous)
+                    .strokeBorder(
+                        isDarkPaper ? Color.white.opacity(0.18) : Color.black.opacity(0.12),
+                        lineWidth: 0.5
+                    )
+            )
+            .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.16), radius: 3, y: 1.5)
+        }
+        .frame(height: 62)
+    }
+
+    @ViewBuilder
+    private var paperFill: some View {
+        switch style {
+        case .leicaWhite:
+            Color.white
+        case .darkroomFilm:
+            LinearGradient(
+                colors: [Color(red: 0.14, green: 0.145, blue: 0.16), Color(red: 0.08, green: 0.085, blue: 0.095)],
+                startPoint: .top, endPoint: .bottom
+            )
+        case .vintagePolaroid:
+            LinearGradient(
+                colors: [Color(red: 0.984, green: 0.973, blue: 0.945), Color(red: 0.945, green: 0.929, blue: 0.894)],
+                startPoint: .top, endPoint: .bottom
+            )
+        case .pastelDream:
+            LinearGradient(
+                colors: [
+                    Color(red: 0.988, green: 0.925, blue: 0.949),
+                    Color(red: 0.988, green: 0.969, blue: 0.922),
+                    Color(red: 0.902, green: 0.953, blue: 0.992)
+                ],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+        }
+    }
+}

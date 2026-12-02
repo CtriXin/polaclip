@@ -100,6 +100,35 @@ enum ScreenshotAnimationStyle: String, CaseIterable, Identifiable {
     static let detail = "未锁钉时：「灵动岛收片」会自动识别鼠标所在屏幕——有刘海或灵动岛时沿两侧展开，普通显示器则收紧为顶部精致小长条；「快门拍照动效」按真实暗盒比例覆盖原位。"
 }
 
+/// 图片卡片的相纸画框风格（参考徕卡画廊、暗房胶片、经典拍立得与柔彩相纸）。
+enum PhotoPaperStyle: String, CaseIterable, Identifiable, Hashable {
+    case leicaWhite
+    case darkroomFilm
+    case vintagePolaroid
+    case pastelDream
+
+    static let `default`: PhotoPaperStyle = .leicaWhite
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .leicaWhite: return "徕卡画廊白"
+        case .darkroomFilm: return "暗房胶片黑"
+        case .vintagePolaroid: return "复古拍立得"
+        case .pastelDream: return "柔彩相纸"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .leicaWhite: return "纯白装裱 · 红标竖线"
+        case .darkroomFilm: return "哑光炭黑 · 胶片微孔"
+        case .vintagePolaroid: return "暖象牙纸 · 经典留白"
+        case .pastelDream: return "轻透淡虹 · 彩边相纸"
+        }
+    }
+}
+
 /// Every user preference, in the PolaClip preferences domain only.
 @MainActor
 final class PolaSettings: ObservableObject {
@@ -131,6 +160,7 @@ final class PolaSettings: ObservableObject {
         static let trayWidthRatio = "tray.widthRatio"
         static let cardSize = "tray.cardSize"
         static let trayGripSide = "tray.gripSide"
+        static let photoPaperStyle = "tray.photoPaperStyle"
         static let center = "edge.verticalCenter"
         static let length = "edge.handleLength"
         static let hitWidth = "edge.hitWidth"
@@ -246,6 +276,8 @@ final class PolaSettings: ObservableObject {
     @Published var cardSize: CardSizePreset { didSet { d.set(cardSize.rawValue, forKey: K.cardSize) } }
     /// 暗盒功能栏位置: 左侧（默认 · 贴近首卡 & 呼应设置左侧栏）或右侧（经典）。
     @Published var trayGripSide: TrayGripSide { didSet { d.set(trayGripSide.rawValue, forKey: K.trayGripSide) } }
+    /// 图片卡片的相纸画框风格（徕卡画廊白 / 暗房胶片黑 / 复古拍立得 / 柔彩相纸）。
+    @Published var photoPaperStyle: PhotoPaperStyle { didSet { d.set(photoPaperStyle.rawValue, forKey: K.photoPaperStyle) } }
     @Published var side: EdgeSideSetting { didSet { d.set(side.rawValue, forKey: K.side) } }
     @Published var verticalCenter: Double { didSet { d.set(verticalCenter, forKey: K.center) } }
     @Published var handleLength: Double { didSet { d.set(handleLength, forKey: K.length) } }
@@ -509,6 +541,7 @@ final class PolaSettings: ObservableObject {
         trayWidthRatio = double(K.trayWidthRatio, TrayLayout.defaultWidthRatio, TrayLayout.widthRatioRange)
         cardSize = CardSizePreset(rawValue: d.string(forKey: K.cardSize) ?? "") ?? .default
         trayGripSide = TrayGripSide(rawValue: d.string(forKey: K.trayGripSide) ?? "") ?? .default
+        photoPaperStyle = PhotoPaperStyle(rawValue: d.string(forKey: K.photoPaperStyle) ?? "") ?? .default
         verticalCenter = double(K.center, 0.5, EdgeHandleConfig.verticalCenterRange)
         handleLength = double(K.length, 0.5, EdgeHandleConfig.handleLengthRange)
         hitWidth = double(K.hitWidth, 16, EdgeHandleConfig.hitWidthRange)

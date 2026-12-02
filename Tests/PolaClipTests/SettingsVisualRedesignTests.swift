@@ -156,6 +156,129 @@ final class SettingsVisualRedesignTests: XCTestCase {
             }
         }
     }
+
+    @MainActor
+    func testPhotoPaperStylesAndVisualPickerRenderCleanly() throws {
+        let suiteName = "polaclip.test.photoPaper.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = PolaSettings(defaults: defaults)
+        XCTAssertEqual(settings.photoPaperStyle, .leicaWhite)
+        for style in PhotoPaperStyle.allCases {
+            settings.photoPaperStyle = style
+            XCTAssertEqual(PolaSettings(defaults: defaults).photoPaperStyle, style)
+        }
+
+        // Create a scenic test photo for realistic 2× Retina verification of all 4 styles
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("polaclip-paper-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let imgURL = tmpDir.appendingPathComponent("seascape.png")
+        let img = NSImage(size: NSSize(width: 480, height: 480))
+        img.lockFocus()
+        let sky = NSGradient(colors: [
+            NSColor(srgbRed: 0.96, green: 0.72, blue: 0.56, alpha: 1),
+            NSColor(srgbRed: 0.44, green: 0.63, blue: 0.78, alpha: 1),
+            NSColor(srgbRed: 0.12, green: 0.25, blue: 0.38, alpha: 1),
+        ])!
+        sky.draw(in: NSRect(x: 0, y: 0, width: 480, height: 480), angle: -90)
+        // Warm golden horizon sun glow
+        NSColor(srgbRed: 1.0, green: 0.88, blue: 0.66, alpha: 0.88).setFill()
+        NSBezierPath(ovalIn: NSRect(x: 290, y: 255, width: 76, height: 76)).fill()
+        // Coastal headland silhouette
+        NSColor(srgbRed: 0.14, green: 0.20, blue: 0.27, alpha: 0.90).setFill()
+        let cliff = NSBezierPath()
+        cliff.move(to: NSPoint(x: 0, y: 205))
+        cliff.line(to: NSPoint(x: 185, y: 262))
+        cliff.line(to: NSPoint(x: 285, y: 205))
+        cliff.line(to: NSPoint(x: 0, y: 205))
+        cliff.close()
+        cliff.fill()
+        // Ocean surf lines
+        NSColor(white: 0.98, alpha: 0.62).setFill()
+        NSBezierPath(rect: NSRect(x: 0, y: 126, width: 480, height: 10)).fill()
+        NSBezierPath(rect: NSRect(x: 70, y: 82, width: 410, height: 7)).fill()
+        img.unlockFocus()
+        let tiff = try XCTUnwrap(img.tiffRepresentation)
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: tiff))
+        let pngData = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        try pngData.write(to: imgURL)
+        _ = Thumbnails.image(for: imgURL, maxPixel: 720)
+
+        let model = DrawerModel()
+        let prevStyle = PolaSettings.shared.photoPaperStyle
+        defer { PolaSettings.shared.photoPaperStyle = prevStyle }
+
+        let exportDir = ProcessInfo.processInfo.environment["POLACLIP_SNAPSHOT_DIR"]
+        if let exportDir {
+            try FileManager.default.createDirectory(atPath: exportDir, withIntermediateDirectories: true)
+        }
+
+        var renderedCards: [NSImage] = []
+        for (idx, style) in PhotoPaperStyle.allCases.enumerated() {
+            PolaSettings.shared.photoPaperStyle = style
+            let item = ClipItem(
+                kind: .image,
+                text: nil,
+                imageURL: imgURL,
+                imageSize: CGSize(width: 1082, height: 1068),
+                sender: ClipSender(name: "本机", id: "", platform: "macos"),
+                isRemote: false,
+                sourceApp: "PolaClip",
+                contentHash: "test-paper-\(idx)"
+            )
+            let card = PolaroidCardView(item: item, model: model, index: idx, width: 196, fixedHeight: 236)
+                .padding(14)
+                .background(Color(red: 0.89, green: 0.90, blue: 0.92))
+                .environment(\.colorScheme, .light)
+            let renderer = ImageRenderer(content: card)
+            renderer.scale = 2.0
+            let cg = try XCTUnwrap(renderer.cgImage, "Must render style \(style.rawValue)")
+            XCTAssertGreaterThanOrEqual(cg.width, 380)
+            renderedCards.append(NSImage(cgImage: cg, size: NSSize(width: cg.width / 2, height: cg.height / 2)))
+        }
+
+        if let exportDir {
+            let strip = HStack(spacing: 0) {
+                ForEach(Array(renderedCards.enumerated()), id: \.offset) { _, cardImg in
+                    Image(nsImage: cardImg)
+                        .resizable()
+                        .frame(width: cardImg.size.width, height: cardImg.size.height)
+                }
+            }
+            let stripRenderer = ImageRenderer(content: strip)
+            stripRenderer.scale = 2.0
+            let stripCG = try XCTUnwrap(stripRenderer.cgImage)
+            let stripPNG = try XCTUnwrap(NSBitmapImageRep(cgImage: stripCG).representation(using: .png, properties: [:]))
+            try stripPNG.write(to: URL(fileURLWithPath: exportDir, isDirectory: true).appendingPathComponent("polaroid_4styles_v3.png"))
+
+            settings.photoPaperStyle = .leicaWhite
+            let pickerView = PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("图片相纸画框")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Spacer()
+                        Text("自由切换暗盒中图片卡的装裱相纸风格")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    PhotoPaperStyleVisualPicker(settings: settings)
+                }
+            }
+            .padding(16)
+            .frame(width: 580)
+            .background(SettingsCanvasPalette.canvas(.light))
+            .environment(\.colorScheme, .light)
+            let pickerRenderer = ImageRenderer(content: pickerView)
+            pickerRenderer.scale = 2.0
+            let pickerCG = try XCTUnwrap(pickerRenderer.cgImage)
+            let pickerPNG = try XCTUnwrap(NSBitmapImageRep(cgImage: pickerCG).representation(using: .png, properties: [:]))
+            try pickerPNG.write(to: URL(fileURLWithPath: exportDir, isDirectory: true).appendingPathComponent("settings_paper_picker_v3.png"))
+        }
+    }
 }
 
 private struct MockSidebarForSnapshot: View {
