@@ -165,35 +165,35 @@ enum SettingsCatalog {
 
         SettingsSearchItem(
             id: "feedback.shutterSoundStyle",
-            tab: .general,
+            tab: .edge,
             title: "截图快门声",
             subtitle: "独立选择并试听徕卡、拍立得、系统轻响或静音",
             keywords: "声效主题 音效 快门 徕卡 拍立得 截屏 截图 声音 shutter sound theme"
         ),
         SettingsSearchItem(
             id: "feedback.copySoundStyle",
-            tab: .general,
+            tab: .edge,
             title: "复制内容声",
             subtitle: "独立选择并试听纸笔、印章、系统轻响或静音",
             keywords: "声效主题 音效 复制 纸笔 盖章 声音 copy sound theme"
         ),
         SettingsSearchItem(
             id: "appearance.screenshotAnimationStyle",
-            tab: .general,
+            tab: .edge,
             title: "截屏出片动效",
             subtitle: ScreenshotAnimationStyle.detail,
             keywords: "灵动岛收片 快门拍照动效 截图 动效 拍立得 镜头 dynamic island shutter animation"
         ),
         SettingsSearchItem(
             id: "appearance.accentTheme",
-            tab: .general,
+            tab: .edge,
             title: "主题色",
             subtitle: "徕卡橙、光学钴蓝、胶片森绿、暗房琥珀、徕卡酒红、极简石墨",
             keywords: "主题色 配色 徕卡橙 蓝色 绿色 琥珀 酒红 石墨 theme accent color"
         ),
         SettingsSearchItem(
             id: "appearance.highContrast",
-            tab: .general,
+            tab: .edge,
             title: "高对比度增强",
             subtitle: "增强卡片、悬浮预览、暗盒和设置行的边框与次级文字对比度",
             keywords: "高对比度 contrast border ink card preview settings"

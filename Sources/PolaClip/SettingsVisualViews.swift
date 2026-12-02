@@ -2423,3 +2423,344 @@ private struct PhotoPaperStyleMiniPrint: View {
         }
     }
 }
+
+// MARK: - Screenshot Eject Animation Visual Picker (Toggle + 2 Illustrated Cards)
+
+/// Master toggle + 2-card visual selector (`灵动岛收片` / `快门拍照动效`) + live preview button.
+/// Shared by 外观样式 and 声音动效 so users can find and preview it immediately.
+struct ScreenshotAnimationVisualSection: View {
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject var settings: PolaSettings
+    @State private var lastActiveStyle: ScreenshotAnimationStyle = .dynamicIsland
+
+    private var isEnabled: Bool {
+        settings.screenshotAnimationStyle != .off
+    }
+
+    private var enabledBinding: Binding<Bool> {
+        Binding(
+            get: { settings.screenshotAnimationStyle != .off },
+            set: { turnOn in
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                    if turnOn {
+                        settings.screenshotAnimationStyle = lastActiveStyle == .off ? .dynamicIsland : lastActiveStyle
+                    } else {
+                        if settings.screenshotAnimationStyle != .off {
+                            lastActiveStyle = settings.screenshotAnimationStyle
+                        }
+                        settings.screenshotAnimationStyle = .off
+                    }
+                }
+            }
+        )
+    }
+
+    private var activeSubtitle: String {
+        switch settings.screenshotAnimationStyle {
+        case .dynamicIsland:
+            return "截图后在屏幕顶边展开灵动岛收片胶囊（普通屏自动收紧为顶部精致小长条）"
+        case .ghostLens:
+            return "截图后在屏幕顶部浮现拍立得镜头机身，闪光瞬间吐出相纸入盒"
+        case .off:
+            return "已关闭，截图静默收纳进暗盒（打开开关即可选择灵动岛或快门拍照动效）"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text("截屏出片动效")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                    Text(activeSubtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                if isEnabled {
+                    PolaSettingsActionButton(
+                        title: "试看",
+                        symbol: "camera.aperture",
+                        action: {
+                            NotificationCenter.default.post(name: .polaPreviewScreenshotAnimation, object: nil)
+                        }
+                    )
+                }
+                PolaMinimalSwitch(isOn: enabledBinding)
+            }
+
+            if isEnabled {
+                HStack(spacing: 10) {
+                    PolaVisualChoiceCard(
+                        title: "灵动岛收片",
+                        subtitle: "刘海屏沿两侧展开，普通屏收紧为顶部精致小胶囊",
+                        selected: settings.screenshotAnimationStyle == .dynamicIsland,
+                        action: {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                lastActiveStyle = .dynamicIsland
+                                settings.screenshotAnimationStyle = .dynamicIsland
+                            }
+                        }
+                    ) {
+                        ScreenshotDynamicIslandMiniPreview()
+                    }
+
+                    PolaVisualChoiceCard(
+                        title: "快门拍照动效",
+                        subtitle: "顶部现身拍立得相机快门，按下瞬间吐出相纸入盒",
+                        selected: settings.screenshotAnimationStyle == .ghostLens,
+                        action: {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                lastActiveStyle = .ghostLens
+                                settings.screenshotAnimationStyle = .ghostLens
+                            }
+                        }
+                    ) {
+                        ScreenshotShutterCameraMiniPreview()
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .onAppear {
+            if settings.screenshotAnimationStyle != .off {
+                lastActiveStyle = settings.screenshotAnimationStyle
+            }
+        }
+        .onChange(of: settings.screenshotAnimationStyle) { _, newValue in
+            if newValue != .off {
+                lastActiveStyle = newValue
+            }
+        }
+    }
+}
+
+/// Miniature Retina vector preview of the Dynamic Island screenshot intake animation.
+struct ScreenshotDynamicIslandMiniPreview: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            // Soft desktop monitor canvas
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: scheme == .dark
+                            ? [Color(red: 0.14, green: 0.15, blue: 0.18), Color(red: 0.10, green: 0.11, blue: 0.14)]
+                            : [Color(red: 0.90, green: 0.92, blue: 0.95), Color(red: 0.95, green: 0.96, blue: 0.98)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
+
+            // Subtle desktop menu bar strip
+            Rectangle()
+                .fill(scheme == .dark ? Color.white.opacity(0.05) : Color.white.opacity(0.62))
+                .frame(height: 12)
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10))
+
+            // Subtle ambient intake halo under the expanded island
+            Capsule()
+                .fill(Paper.vermilion.opacity(scheme == .dark ? 0.24 : 0.16))
+                .frame(width: 112, height: 14)
+                .blur(radius: 7)
+                .padding(.top, 16)
+
+            // Expanded Dynamic Island pill docked at screen top
+            HStack(spacing: 8) {
+                // Incoming mini screenshot thumbnail on the left wing
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.45, green: 0.72, blue: 0.94),
+                                Color(red: 0.24, green: 0.44, blue: 0.68)
+                            ],
+                            startPoint: .topLeading, endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 22, height: 15)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.45), lineWidth: 0.6)
+                    )
+
+                // Center camera notch space
+                Circle()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(width: 5, height: 5)
+
+                // Right wing: shutter indicator + tiny status waveform
+                HStack(spacing: 3.5) {
+                    Circle()
+                        .fill(Paper.vermilion)
+                        .frame(width: 5.5, height: 5.5)
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Color.white.opacity(0.75))
+                        .frame(width: 14, height: 2.2)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(
+                Capsule()
+                    .fill(Color(red: 0.075, green: 0.078, blue: 0.088))
+                    .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
+            )
+            .padding(.top, 4)
+
+            // Subtle intake motion arcs below the pill
+            VStack(spacing: 3) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
+                    .frame(width: 72, height: 4)
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(scheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.04))
+                    .frame(width: 48, height: 4)
+            }
+            .padding(.top, 48)
+        }
+        .frame(height: 82)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.6)
+        )
+    }
+}
+
+/// Miniature Retina vector preview of the Polaroid/Leica shutter camera eject animation.
+/// Isolated as its own view so future chassis restyles can swap in directly.
+struct ScreenshotShutterCameraMiniPreview: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            // Soft studio desktop canvas
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: scheme == .dark
+                            ? [Color(red: 0.14, green: 0.15, blue: 0.18), Color(red: 0.10, green: 0.11, blue: 0.14)]
+                            : [Color(red: 0.90, green: 0.92, blue: 0.95), Color(red: 0.95, green: 0.96, blue: 0.98)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
+
+            // Subtle desktop menu bar strip
+            Rectangle()
+                .fill(scheme == .dark ? Color.white.opacity(0.05) : Color.white.opacity(0.62))
+                .frame(height: 12)
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10))
+
+            // Ejected miniature Polaroid print sliding down from the camera slot
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.72, green: 0.80, blue: 0.89),
+                        Color(red: 0.42, green: 0.58, blue: 0.72),
+                        Color(red: 0.21, green: 0.34, blue: 0.46)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(width: 30, height: 22)
+                .padding(.top, 3)
+
+                Spacer(minLength: 0)
+            }
+            .frame(width: 36, height: 32)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .strokeBorder(Color.black.opacity(0.10), lineWidth: 0.5)
+            )
+            .shadow(color: .black.opacity(0.20), radius: 4, y: 2)
+            .offset(x: -10, y: 42)
+
+            // Miniature Polaroid / Leica camera body docked near top
+            ZStack {
+                // Warm-white sculpted camera chassis
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.97, green: 0.965, blue: 0.955), Color(red: 0.89, green: 0.885, blue: 0.875)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.black.opacity(0.14), lineWidth: 0.7)
+                    )
+                    .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
+
+                // Fresnel flash + viewfinder + Leica red dot on upper deck
+                HStack(spacing: 0) {
+                    // Horizontal Fresnel flash window with subtle warm flash glow
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(Color(red: 0.99, green: 0.95, blue: 0.84))
+                            .frame(width: 18, height: 7.5)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                    .strokeBorder(Color.black.opacity(0.18), lineWidth: 0.5)
+                            )
+                            .shadow(color: Color.orange.opacity(0.45), radius: 3)
+                    }
+                    Spacer()
+                    // Viewfinder + red shutter dot
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(Color(red: 0.16, green: 0.17, blue: 0.20))
+                            .frame(width: 7, height: 7)
+                        Circle()
+                            .fill(Paper.vermilion)
+                            .frame(width: 5.5, height: 5.5)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 22)
+
+                // Sculpted circular lens ring in center
+                ZStack {
+                    Circle()
+                        .fill(Color(red: 0.14, green: 0.15, blue: 0.17))
+                        .frame(width: 24, height: 24)
+                    Circle()
+                        .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
+                        .frame(width: 20, height: 20)
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [Color(red: 0.28, green: 0.40, blue: 0.54), Color(red: 0.08, green: 0.09, blue: 0.12)],
+                                center: .topLeading, startRadius: 1, endRadius: 9
+                            )
+                        )
+                        .frame(width: 13, height: 13)
+                    Circle()
+                        .fill(Color.white.opacity(0.65))
+                        .frame(width: 2.5, height: 2.5)
+                        .offset(x: -2.5, y: -2.5)
+                }
+                .offset(y: 2)
+
+                // Film ejection slot lip on bottom-left
+                Capsule()
+                    .fill(Color.black.opacity(0.55))
+                    .frame(width: 38, height: 2.4)
+                    .offset(x: -10, y: 17.5)
+            }
+            .frame(width: 92, height: 40)
+            .padding(.top, 5)
+        }
+        .frame(height: 82)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.6)
+        )
+    }
+}

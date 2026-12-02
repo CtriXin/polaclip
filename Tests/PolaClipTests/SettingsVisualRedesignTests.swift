@@ -481,6 +481,43 @@ final class SettingsVisualRedesignTests: XCTestCase {
         XCTAssertTrue(WindowPlacement.shouldReposition(isNew: true, isVisible: false))
         XCTAssertTrue(WindowPlacement.shouldReposition(isNew: false, isVisible: false))
         XCTAssertFalse(WindowPlacement.shouldReposition(isNew: false, isVisible: true))
+
+        // 4. ScreenshotAnimationVisualSection renders cleanly for off, dynamicIsland & ghostLens,
+        //    and SettingsCatalog search jumps straight to .edge (外观与唤出).
+        let suiteName = "polaclip.test.shotAnim.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let testSettings = PolaSettings(defaults: defaults)
+
+        testSettings.screenshotAnimationStyle = .off
+        let offCard = PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            ScreenshotAnimationVisualSection(settings: testSettings)
+        }
+        .frame(width: 560)
+        .environment(\.colorScheme, .light)
+        let offCG = try XCTUnwrap(ImageRenderer(content: offCard).cgImage)
+
+        testSettings.screenshotAnimationStyle = .dynamicIsland
+        let onCard = PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            ScreenshotAnimationVisualSection(settings: testSettings)
+        }
+        .frame(width: 560)
+        .environment(\.colorScheme, .light)
+        let onRenderer = ImageRenderer(content: onCard)
+        onRenderer.scale = 2.0
+        let onCG = try XCTUnwrap(onRenderer.cgImage)
+        XCTAssertGreaterThan(onCG.height, offCG.height)
+
+        testSettings.screenshotAnimationStyle = .ghostLens
+        let shutterCard = PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            ScreenshotAnimationVisualSection(settings: testSettings)
+        }
+        .frame(width: 560)
+        .environment(\.colorScheme, .light)
+        XCTAssertNotNil(ImageRenderer(content: shutterCard).cgImage)
+
+        let hits = SettingsCatalog.search("截屏出片动效")
+        XCTAssertEqual(hits.first(where: { $0.id == "appearance.screenshotAnimationStyle" })?.tab, .edge)
     }
 }
 

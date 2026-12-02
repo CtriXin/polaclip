@@ -1817,6 +1817,12 @@ struct EdgeTriggerTab: View {
             }
         }
 
+        // Island 3: Screenshot Eject Animation (Master Toggle + 2 Visual Cards)
+        PolaSettingsSectionLabel(title: "截屏出片动效")
+        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            ScreenshotAnimationVisualSection(settings: settings)
+        }
+
         if settings.placement == .top {
             traySection
         }
@@ -2036,18 +2042,7 @@ struct EdgeTriggerTab: View {
 
             PolaSettingsDivider()
 
-            PolaSettingsRow(title: "截屏出片动效", subtitle: ScreenshotAnimationStyle.detail) {
-                HStack(spacing: 8) {
-                    PolaSelectMenu(selection: $settings.screenshotAnimationStyle,
-                                   options: ScreenshotAnimationStyle.allCases,
-                                   label: "截屏出片动效",
-                                   title: \.title,
-                                   minWidth: 156)
-                    PolaSettingsActionButton(title: "试看", symbol: "camera.aperture",
-                                            action: { NotificationCenter.default.post(name: .polaPreviewScreenshotAnimation, object: nil) },
-                                            disabled: settings.screenshotAnimationStyle == .off)
-                }
-            }
+            ScreenshotAnimationVisualSection(settings: settings)
 
             if settings.advancedSettingsMode {
                 PolaSettingsDivider()
