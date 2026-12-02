@@ -698,10 +698,10 @@ struct PolaroidCardView: View {
         let stubHeight: CGFloat = 25
         let footHeight: CGFloat = 24
         let bodyHeight = max(36, frontHeight - stubHeight - footHeight)
-        let primaryText = isDarkPaper ? Color(red: 0.94, green: 0.93, blue: 0.90) : Color(red: 0.12, green: 0.12, blue: 0.13)
-        let mutedText = isDarkPaper ? Color(red: 0.66, green: 0.64, blue: 0.60) : Color(red: 0.48, green: 0.48, blue: 0.50)
-        let dashColor = isDarkPaper ? Color.white.opacity(0.16) : Color.black.opacity(0.14)
-        let stampTint = pinTint ?? (isDarkPaper ? Color(red: 0.92, green: 0.76, blue: 0.44) : Paper.vermilion)
+        let primaryText = isDarkPaper ? Color(red: 0.96, green: 0.96, blue: 0.94) : Color(red: 0.08, green: 0.08, blue: 0.09)
+        let mutedText = isDarkPaper ? Color(red: 0.72, green: 0.70, blue: 0.66) : Color(red: 0.44, green: 0.44, blue: 0.47)
+        let dashColor = isDarkPaper ? Color.white.opacity(0.18) : Color.black.opacity(0.12)
+        let stampTint = pinTint ?? (isDarkPaper ? Color(red: 0.94, green: 0.78, blue: 0.45) : Paper.vermilion)
 
         return ZStack(alignment: .topLeading) {
             photoPaperBackground(for: style)
@@ -727,8 +727,8 @@ struct PolaroidCardView: View {
 
                 ZStack(alignment: .topLeading) {
                     Text(displayedText.replacingOccurrences(of: "\t", with: "  "))
-                        .font(.system(size: compact ? 10.2 : 10.8, weight: .regular))
-                        .foregroundStyle(primaryText.opacity(settings.highContrastMode ? 0.99 : 0.92))
+                        .font(.system(size: compact ? 10.4 : 11.0, weight: .regular))
+                        .foregroundStyle(primaryText)
                         .lineSpacing(2.6)
                         .multilineTextAlignment(.leading)
                         .lineLimit(max(2, Int((bodyHeight - 10) / 15.5)))
@@ -848,7 +848,6 @@ struct PolaroidCardView: View {
             }
         }
         .frame(width: width, height: frontHeight, alignment: .topLeading)
-        .developing(since: item.arrivedAt)
         .clipShape(RoundedRectangle(cornerRadius: style == .leicaWhite ? 2.0 : 2.5, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: style == .leicaWhite ? 2.0 : 2.5, style: .continuous)
