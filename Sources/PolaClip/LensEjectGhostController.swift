@@ -406,13 +406,13 @@ private struct LensEjectStage: View {
 
                 switch islandLayout.mode {
                 case .splitAroundCutout(let cutoutWidth, _):
-                    let redDotX = size.width / 2 + cutoutWidth / 2 + 24
-                    let thumbStartX = size.width / 2 - cutoutWidth / 2 + 2
-                    let thumbEndX = size.width / 2 - cutoutWidth / 2 - 28
+                    // Vermilion red dot on LEFT notch flank; Polaroid photo glides out cleanly on RIGHT flank (zero notch crossing!)
+                    let redDotX = size.width / 2 - cutoutWidth / 2 - 24
+                    let thumbStartX = size.width / 2 + cutoutWidth / 2 - 2
+                    let thumbEndX = size.width / 2 + cutoutWidth / 2 + 28
                     let thumbX = thumbStartX + (thumbEndX - thumbStartX) * ejectProgress
 
                     ZStack {
-                        // Ultra-minimalist vermilion shutter red dot on the right notch flank (no lens circle or flash bar)
                         shutterButton(diameter: 7.5, press: shutterPress, glow: flashIntensity)
                             .position(x: redDotX, y: size.height / 2)
                             .opacity(contentAlpha)
@@ -420,24 +420,24 @@ private struct LensEjectStage: View {
                         if t >= 0.12 {
                             LensEjectPrint(imageURL: cue.imageURL, size: CGSize(width: 28, height: 22), border: 1.5)
                                 .scaleEffect(0.42 + 0.58 * ejectProgress)
-                                .rotationEffect(.degrees(Double((1 - ejectProgress) * -6)))
+                                .rotationEffect(.degrees(Double((1 - ejectProgress) * 6)))
                                 .opacity(ejectAlpha * contentRetire)
                                 .position(x: thumbX, y: size.height / 2)
                         }
                     }
 
                 case .compactBar:
-                    // Sleek compact black bar on plain external monitors: photo emerges cleanly beside a quiet vermilion dot
-                    let redDotX = size.width - 22
-                    let thumbStartX = redDotX - 4
-                    let thumbEndX: CGFloat = 28
+                    // Sleek compact black bar on plain external monitors: red dot on left, photo glides out on right
+                    let redDotX: CGFloat = 22
+                    let thumbStartX = redDotX + 4
+                    let thumbEndX = size.width - 28
                     let thumbX = thumbStartX + (thumbEndX - thumbStartX) * ejectProgress
 
                     ZStack {
                         if t >= 0.12 {
                             LensEjectPrint(imageURL: cue.imageURL, size: CGSize(width: 28, height: 22), border: 1.5)
                                 .scaleEffect(0.26 + 0.74 * ejectProgress)
-                                .rotationEffect(.degrees(Double((1 - ejectProgress) * -7)))
+                                .rotationEffect(.degrees(Double((1 - ejectProgress) * 7)))
                                 .opacity(ejectAlpha * contentRetire)
                                 .position(x: thumbX, y: size.height / 2)
                         }
@@ -526,16 +526,17 @@ private struct LensEjectStage: View {
             case .compactBar: return false
             }
         }()
+        // Dock on the RIGHT flank of the physical notch so the photo arcs smoothly upward without ever crossing behind the hardware camera cutout!
         let dockX: CGFloat = {
             switch islandLayout.mode {
             case .splitAroundCutout(let cutoutWidth, _):
-                return islandRect.midX - cutoutWidth / 2 - 26
+                return islandRect.midX + cutoutWidth / 2 + 26
             case .compactBar:
-                return islandRect.midX - 24
+                return islandRect.midX + 24
             }
         }()
         let dockY: CGFloat = islandRect.midY
-        let tuckEndX: CGFloat = islandRect.midX - 8
+        let tuckEndX: CGFloat = islandRect.midX + 8
         let slitFitScale = min(0.72, max(0.46, (optics.slotWidth * 0.80) / max(1, cardSize.width)))
         let notchThumbScale = min(26.0 / max(1, cardSize.width), 21.0 / max(1, cardSize.height))
 
@@ -576,8 +577,8 @@ private struct LensEjectStage: View {
             let p1X = emt * emt * startX + 2 * emt * emerge * emergeCtrlX + emerge * emerge * restX
             let p1Y = emt * emt * startY + 2 * emt * emerge * emergeCtrlY + emerge * emerge * restY
 
-            let flyCtrlX = (restX + dockX) * 0.50 - 16
-            let flyCtrlY = min(restY, dockY) + 10
+            let flyCtrlX = (restX + dockX) * 0.50 + 18
+            let flyCtrlY = min(restY, dockY) + 14
             let fmt = 1 - fly
             let p2X = fmt * fmt * p1X + 2 * fmt * fly * flyCtrlX + fly * fly * dockX
             let p2Y = fmt * fmt * p1Y + 2 * fmt * fly * flyCtrlY + fly * fly * dockY
@@ -662,11 +663,11 @@ private struct LensEjectStage: View {
 
                         if case .splitAroundCutout(let cutoutWidth, _) = islandLayout.mode {
                             shutterButton(diameter: 7.0, press: 0, glow: CGFloat(dockGlow))
-                                .position(x: islandRect.width / 2 + cutoutWidth / 2 + 24, y: islandRect.height / 2)
+                                .position(x: islandRect.width / 2 - cutoutWidth / 2 - 24, y: islandRect.height / 2)
                                 .opacity(Double(notchExpand))
                         } else {
                             shutterButton(diameter: 7.0, press: 0, glow: CGFloat(dockGlow))
-                                .position(x: islandRect.width - 22, y: islandRect.height / 2)
+                                .position(x: 22, y: islandRect.height / 2)
                                 .opacity(Double(notchExpand))
                         }
                     }

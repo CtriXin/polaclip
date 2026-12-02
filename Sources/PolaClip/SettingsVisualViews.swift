@@ -2567,9 +2567,18 @@ struct ScreenshotDynamicIslandMiniPreview: View {
                 .blur(radius: 7)
                 .padding(.top, 16)
 
-            // Expanded Dynamic Island pill docked at screen top (minimalist Polaroid thumbnail + single vermilion red dot)
+            // Expanded Dynamic Island pill docked at screen top (red dot on LEFT, Polaroid thumbnail on RIGHT)
             HStack(spacing: 14) {
-                // Incoming mini Polaroid screenshot thumbnail on the left wing
+                // Left wing: single signature vermilion shutter dot
+                Circle()
+                    .fill(Paper.vermilion)
+                    .frame(width: 6.5, height: 6.5)
+                    .shadow(color: Paper.vermilion.opacity(0.65), radius: 3)
+
+                // Subtle center notch gap
+                Color.clear.frame(width: 18, height: 1)
+
+                // Incoming mini Polaroid screenshot thumbnail on the right wing (never occluded by notch)
                 VStack(spacing: 0) {
                     LinearGradient(
                         colors: [
@@ -2586,15 +2595,6 @@ struct ScreenshotDynamicIslandMiniPreview: View {
                 .frame(width: 22, height: 16)
                 .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 2.5, style: .continuous))
-
-                // Subtle center notch gap
-                Color.clear.frame(width: 18, height: 1)
-
-                // Right wing: single signature vermilion shutter dot (no gray lens circle or flash bar)
-                Circle()
-                    .fill(Paper.vermilion)
-                    .frame(width: 6.5, height: 6.5)
-                    .shadow(color: Paper.vermilion.opacity(0.65), radius: 3)
             }
             .padding(.horizontal, 9)
             .frame(height: 24)
@@ -2676,13 +2676,13 @@ struct ScreenshotShutterCameraMiniPreview: View {
                 .offset(x: 24, y: 12)
                 .opacity(0.86)
 
-            // Top Notch / Dynamic Island receiver waiting cleanly at top center (minimalist red dot on right flank)
+            // Top Notch / Dynamic Island receiver waiting cleanly at top center (red dot on LEFT flank, photo docks on RIGHT)
             HStack(spacing: 12) {
-                Color.clear.frame(width: 12, height: 1)
-                Color.clear.frame(width: 14, height: 1)
                 Circle()
                     .fill(Paper.vermilion)
                     .frame(width: 4.5, height: 4.5)
+                Color.clear.frame(width: 14, height: 1)
+                Color.clear.frame(width: 12, height: 1)
             }
             .padding(.horizontal, 7)
             .frame(height: 15)
@@ -2696,11 +2696,11 @@ struct ScreenshotShutterCameraMiniPreview: View {
                 .fill(Color(red: 0.07, green: 0.075, blue: 0.085))
             )
 
-            // Subtle warm arc hint: bottom slot -> left-shoulder hero print -> curving up to dock at the top notch!
+            // Subtle warm arc hint: bottom slot -> left-shoulder hero print -> curving up to dock on RIGHT notch flank!
             Path { p in
                 p.move(to: CGPoint(x: 112, y: 69))
                 p.addQuadCurve(to: CGPoint(x: 68, y: 50), control: CGPoint(x: 86, y: 71))
-                p.addQuadCurve(to: CGPoint(x: 84, y: 12), control: CGPoint(x: 60, y: 24))
+                p.addQuadCurve(to: CGPoint(x: 108, y: 12), control: CGPoint(x: 92, y: 24))
             }
             .stroke(
                 LinearGradient(
