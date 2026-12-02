@@ -1477,7 +1477,7 @@ struct QuickAnnotatorView: View {
                             .foregroundStyle(Color.white.opacity(0.62))
                     }
                     .padding(.horizontal, 8)
-                    .frame(height: 26)
+                    .frame(height: 28)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(model.showToolOptionsPopover ? Color.white.opacity(0.14) : Color.white.opacity(0.06))
@@ -1493,12 +1493,13 @@ struct QuickAnnotatorView: View {
                 .help(model.isTextStyleContext ? "展开/收起文字颜色、字号与底色设置" : "展开/收起颜色与线宽设置")
             }
 
-            // Subtle, unobtrusive darkroom memo tip (non-blocking: empty area remains draggable)
+            // Subtle, unobtrusive darkroom memo tip bottom-aligned with the toolbar controls (non-blocking: empty area remains draggable)
             Text(toolbarMemoTip)
                 .font(.system(size: 11, weight: .regular))
-                .foregroundStyle(model.isShiftPressed ? Paper.vermilion.opacity(0.95) : Color.white.opacity(0.40))
+                .foregroundStyle(model.isShiftPressed ? Paper.vermilion.opacity(0.95) : Color.white.opacity(0.42))
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .frame(height: 28, alignment: .bottom)
                 .allowsHitTesting(false)
 
             Spacer(minLength: 12)

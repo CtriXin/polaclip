@@ -666,7 +666,6 @@ struct TopTrayView: View {
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
             }
         }
-        .help("⌘ 点击多选 · ⇧ 连选 · 鼠标滚轮左右滚动 · ⌘1–9 复制 · ←→ 选择 · Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组 · ⌥ 翻看密钥 · 右键收入常驻 · Esc 收起")
     }
 }
 
@@ -1478,7 +1477,6 @@ struct CameraControlGrip: View {
                 }
             }
             .frame(maxHeight: .infinity)
-            .help("Tab / ⇧Tab 或 ⌘[ / ⌘] 切换分组 · 分组过多时可在此处上下滚动 · 把卡片拖到分组即可收入常驻")
 
             Rectangle()
                 .fill(Color.primary.opacity(0.08))
