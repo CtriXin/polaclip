@@ -121,28 +121,31 @@ final class LensEjectGhostController {
                                                      hardwareAnchor: hardware,
                                                      glow: glow)
         let isIsland = style == .dynamicIsland
+        let extraBottomPad: CGFloat = isIsland ? 0 : 64
         let frame: CGRect
         if isIsland {
             frame = islandLayout.frame
         } else {
             let span = settings.topConfig.span
             let anchorX = screen.frame.minX + screen.frame.width * CGFloat((span.left + span.right) / 2)
-            frame = trayFrame ?? TopGeometry.trayFrame(
+            let base = trayFrame ?? TopGeometry.trayFrame(
                 visibleFrame: screen.visibleFrame,
                 screenFrame: screen.frame,
                 anchorX: anchorX,
                 widthRatio: settings.trayWidthRatio,
                 cardSize: settings.cardSize
             )
+            // Extend ghost panel slightly downward so 3D film emerging out of the bottom ejection slot is never clipped
+            frame = CGRect(x: base.minX, y: base.minY - extraBottomPad, width: base.width, height: base.height + extraBottomPad)
         }
 
         let content = LensEjectStage(cue: cue, island: isIsland, islandLayout: islandLayout,
-                                     size: frame.size, cardSize: settings.cardSize.size)
+                                     size: frame.size, extraBottomPad: extraBottomPad, cardSize: settings.cardSize.size)
         panel.contentView = NSHostingView(rootView: content)
         panel.setFrame(frame, display: true)
         panel.orderFrontRegardless()
         dismissTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(isIsland ? 920 : 680)) }
+            do { try await Task.sleep(for: .milliseconds(isIsland ? 920 : 1080)) }
             catch { return }
             self?.cancel()
         }
@@ -306,6 +309,7 @@ private struct LensEjectStage: View {
     let island: Bool
     let islandLayout: IslandEjectLayout
     let size: CGSize
+    var extraBottomPad: CGFloat = 0
     let cardSize: CGSize
     @ObservedObject private var settings = PolaSettings.shared
     @State private var startedAt = Date()
@@ -320,7 +324,7 @@ private struct LensEjectStage: View {
         .accessibilityHidden(true)
         .task(id: cue.id) {
             startedAt = Date()
-            try? await Task.sleep(for: .milliseconds(island ? 920 : 680))
+            try? await Task.sleep(for: .milliseconds(island ? 920 : 1080))
         }
     }
 
@@ -438,56 +442,111 @@ private struct LensEjectStage: View {
             .shadow(color: settings.accentTheme.color(for: .dark).opacity(0.28 + 0.52 * glow), radius: 1.5 + 3.5 * glow)
     }
 
+    /// 60fps 4-beat full-camera 3D film-ejection showcase (`快门拍照动效`):
+    /// 1. 0.00s..0.14s: Zero-delay Fresnel xenon flash + subtle iris shutter wink.
+    /// 2. 0.11s..0.44s: Polaroid print feeds smoothly OUT of the bottom horizontal ejection slot in 3D perspective
+    ///                  (tilted horizontally ~76° along the X-axis as if sliding out toward the viewer in Z-depth).
+    /// 3. 0.42s..0.72s: Print lifts upright (76° -> 0°, face-forward!), clears its milky developing haze,
+    ///                  and glides smoothly leftward toward the tray's first card slot.
+    /// 4. 0.72s..1.05s: Clean confirmation hold, then ghost camera & print dissolve effortlessly.
     private var trayStage: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
-            let t = min(0.68, max(0, context.date.timeIntervalSince(startedAt)))
+            let t = min(1.06, max(0, context.date.timeIntervalSince(startedAt)))
             GeometryReader { geometry in
-                let bodySize = CGSize(width: max(1, geometry.size.width - TopTrayView.gripWidth - 0.75),
-                                      height: max(1, geometry.size.height - TrayLayout.topBarHeight))
+                let trayHeight = max(1, geometry.size.height - extraBottomPad)
+                let bodyWidth = max(1, geometry.size.width - TopTrayView.gripWidth - 0.75)
+                let bodyHeight = max(1, trayHeight - TrayLayout.topBarHeight)
+                let bodyOriginX: CGFloat = settings.trayGripSide == .leading ? (TopTrayView.gripWidth + 0.75) : 0
+                let bodySize = CGSize(width: bodyWidth, height: bodyHeight)
                 let optics = PolaroidOptics(stripSize: bodySize)
-                let lensCenter = CGPoint(x: optics.lensCenter.x,
-                                         y: TrayLayout.topBarHeight + optics.lensCenter.y)
-                let coreDiam = optics.lensDiam * 0.386
-                // Beat 1 (0.00s..0.13s): Zero-delay Fresnel flash right at screenshot completion (photo not visible yet)
-                let isFlashing = t <= 0.13
-                // Beat 2 (0.10s..0.22s): Photo develops / materializes cleanly at full scale as flash fades
-                let develop = smoothStep((t - 0.10) / 0.12)
-                // Beat 3 (0.21s..0.50s): Developed photo shrinks smoothly large (1.04x) -> small (0.14x) into center gray lens core
-                let absorb = smoothStep((t - 0.21) / 0.29)
-                let filmScale = 1.04 - 0.90 * absorb
-                let filmY = lensCenter.y + 10 * (1 - absorb)
-                let filmDisappear = 1 - smoothStep((t - 0.43) / 0.08)
-                // Subtle aperture catch ring pulse right when photo lands inside the small center circle
-                let catchIn = smoothStep((t - 0.44) / 0.06)
-                let catchOut = 1 - smoothStep((t - 0.50) / 0.10)
-                let catchRing = catchIn * catchOut
-                // Beat 4 (0.53s..0.67s): Lens + flash silhouette gently fades away
-                let fade = 1 - smoothStep((t - 0.53) / 0.14)
+
+                let slotPt = CGPoint(
+                    x: bodyOriginX + optics.slotCenter.x,
+                    y: TrayLayout.topBarHeight + optics.slotCenter.y
+                )
+                let slotTargetX = bodyOriginX + 22 + cardSize.width / 2
+                let slotTargetY = TrayLayout.topBarHeight + TrayLayout.stripTopPadding + cardSize.height / 2
+
+                // Beat 1: Fresnel flash + iris shutter wink
+                let isFlashing = t <= 0.15
+
+                // Beat 2 (0.11..0.44s): Emerging horizontally out of the bottom slit (3D Z/X feed)
+                let feed = easeOutCubic((t - 0.11) / 0.33)
+                // Beat 3 (0.42..0.74s): Rotating upright face-forward + gliding to Slot #1
+                let standUp = easeInOutCubic((t - 0.42) / 0.30)
+                let glide = easeOutCubic((t - 0.46) / 0.30)
+
+                // Slot glow pulse while film feeds out
+                let slotGlow = smoothStep((t - 0.10) / 0.08) * (1 - smoothStep((t - 0.42) / 0.14))
+
+                // 3D X-axis pitch: emerges flat at 76° -> tilts slightly to 62° as paper protrudes -> stands fully upright 0°
+                let pitchX: Double = (76.0 - 14.0 * Double(feed)) * Double(1 - standUp)
+                // Gentle Y-axis bank during leftward glide
+                let bankY: Double = -9.0 * sin(.pi * Double(glide))
+
+                // Position: starts tucked at slot lip, slides out & slightly downward in 3D perspective, then rises & glides to Slot #1
+                let emergeY = slotPt.y + 4 + 26 * feed
+                let posX = slotPt.x + (slotTargetX - slotPt.x) * glide
+                let posY = emergeY + (slotTargetY - emergeY) * standUp
+
+                // Scale: begins sized to match the ejection slit width, then expands smoothly to full Polaroid print scale
+                let slitFitScale = min(0.76, max(0.50, (optics.slotWidth * 0.84) / max(1, cardSize.width)))
+                let scale = slitFitScale + (1.0 - slitFitScale) * (0.32 * feed + 0.68 * standUp)
+
+                // Developing Polaroid milky haze clears smoothly as it stands face-forward
+                let developHaze = max(0.0, 0.46 * (1 - Double(feed) * 0.42) * (1 - Double(standUp) * 0.96))
+
+                // Fade-in cleanly at slot emergence, gentle dissolve at end
+                let printFadeIn = smoothStep((t - 0.11) / 0.07)
+                let wholeFade = 1 - smoothStep((t - 0.84) / 0.21)
 
                 ZStack {
-                    PolaroidBodyEtch(itemCount: 0, limit: 0, flashPulse: isFlashing,
-                                     showSpec: false)
+                    PolaroidBodyEtch(itemCount: 0, limit: 0, flashPulse: isFlashing, showSpec: false)
                         .frame(width: bodySize.width, height: bodySize.height)
-                        .position(x: bodySize.width / 2,
+                        .position(x: bodyOriginX + bodySize.width / 2,
                                   y: TrayLayout.topBarHeight + bodySize.height / 2)
-                        .opacity(fade)
+                        .opacity(wholeFade)
 
-                    Circle()
-                        .strokeBorder(Paper.accent.opacity(0.68 * catchRing), lineWidth: 1.6)
-                        .frame(width: coreDiam, height: coreDiam)
-                        .scaleEffect(0.86 + 0.22 * catchIn)
-                        .position(lensCenter)
+                    // Subtle warm slit lip glow as photo feeds out of the horizontal slot
+                    Capsule()
+                        .fill(Paper.accent.opacity(0.45 * Double(slotGlow)))
+                        .frame(width: optics.slotWidth * 0.86, height: 3.5)
+                        .blur(radius: 3.5)
+                        .position(slotPt)
 
-                    if t >= 0.095 {
-                        LensEjectPrint(imageURL: cue.imageURL, size: cardSize, rounded: absorb < 0.62, border: 7)
-                            .scaleEffect(filmScale)
-                            .opacity(develop * filmDisappear)
-                            .shadow(color: .black.opacity(0.22 * Double(1 - absorb)), radius: 10, y: 4)
-                            .position(x: lensCenter.x, y: filmY)
+                    if t >= 0.105 {
+                        LensEjectPrint(imageURL: cue.imageURL, size: cardSize, rounded: true, border: 7)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color.white.opacity(developHaze))
+                                    .allowsHitTesting(false)
+                            )
+                            .rotation3DEffect(.degrees(pitchX), axis: (x: 1, y: 0, z: 0), anchor: .top, perspective: 0.58)
+                            .rotation3DEffect(.degrees(bankY), axis: (x: 0, y: 1, z: 0), anchor: .center, perspective: 0.58)
+                            .scaleEffect(scale)
+                            .shadow(
+                                color: .black.opacity(0.24 * Double(printFadeIn * wholeFade)),
+                                radius: 6 + 10 * standUp,
+                                y: 3 + 7 * standUp
+                            )
+                            .opacity(Double(printFadeIn * wholeFade))
+                            .position(x: posX, y: posY)
+                            // Clip above the slit lip during initial emergence so the photo physically feeds OUT of the slot!
+                            .mask {
+                                if standUp < 0.05 {
+                                    VStack(spacing: 0) {
+                                        Color.clear.frame(height: max(0, slotPt.y - 1))
+                                        Color.white
+                                    }
+                                    .frame(width: geometry.size.width, height: geometry.size.height)
+                                } else {
+                                    Color.white
+                                        .frame(width: geometry.size.width, height: geometry.size.height)
+                                }
+                            }
                     }
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
-                .clipped()
             }
         }
     }

@@ -1345,8 +1345,8 @@ final class TopHandlePanel: NSPanel {
 struct PolaroidOptics {
     let stripSize: CGSize
     var h: CGFloat { max(140, stripSize.height) }
-    var lensDiam: CGFloat { (h * 0.67).rounded() }
-    var trailingPad: CGFloat { max(56, (h * 0.29).rounded()) }
+    var lensDiam: CGFloat { (h * 0.745).rounded() }
+    var trailingPad: CGFloat { max(56, (h * 0.27).rounded()) }
     var lensCenter: CGPoint {
         CGPoint(
             x: stripSize.width - trailingPad - lensDiam / 2,
@@ -1354,35 +1354,35 @@ struct PolaroidOptics {
         )
     }
     var flashSize: CGSize {
-        CGSize(width: max(46, (lensDiam * 0.48).rounded()), height: max(20, (lensDiam * 0.215).rounded()))
+        CGSize(width: max(46, (lensDiam * 0.45).rounded()), height: max(20, (lensDiam * 0.205).rounded()))
     }
     var flashCenter: CGPoint {
         CGPoint(
-            x: lensCenter.x - (lensDiam * 0.98).rounded(),
-            y: lensCenter.y - (lensDiam * 0.14).rounded()
+            x: lensCenter.x - (lensDiam * 0.93).rounded(),
+            y: lensCenter.y - (lensDiam * 0.145).rounded()
         )
     }
     var flashLeftX: CGFloat {
         flashCenter.x - flashSize.width / 2
     }
     var viewfinderSize: CGFloat {
-        max(16, (lensDiam * 0.165).rounded())
+        max(16, (lensDiam * 0.155).rounded())
     }
     var viewfinderCenter: CGPoint {
         CGPoint(
             x: flashCenter.x - flashSize.width * 0.10,
-            y: lensCenter.y + (lensDiam * 0.19).rounded()
+            y: lensCenter.y + (lensDiam * 0.185).rounded()
         )
     }
     /// Bottom film ejection slot shifted cleanly lower & left so there is generous breathing room
-    /// below the lens barrel and 30pt+ clear air before the bottom-right PolaClip version stamp.
+    /// below the larger flagship lens barrel and wide-open air before the bottom-right PolaClip version stamp.
     var slotWidth: CGFloat {
-        max(104, (lensDiam * 0.96).rounded())
+        max(106, (lensDiam * 0.94).rounded())
     }
     var slotCenter: CGPoint {
         CGPoint(
-            x: lensCenter.x - (lensDiam * 0.58).rounded(),
-            y: h - 14
+            x: lensCenter.x - (lensDiam * 0.56).rounded(),
+            y: h - 13
         )
     }
 }
