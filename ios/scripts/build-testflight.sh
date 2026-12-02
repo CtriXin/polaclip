@@ -18,6 +18,22 @@ if [[ -z "${DEVELOPMENT_TEAM:-}" ]]; then
   exit 1
 fi
 
+# Auto-load local untracked App Store Connect API credentials (~/.config/polaclip/asc.env, 0600)
+# so xcodebuild never fails with "Failed to Use Accounts" or prompts interactively.
+if [[ -z "${ASC_KEY_PATH:-}" && -f "$HOME/.config/polaclip/asc.env" ]]; then
+  # shellcheck disable=SC1090
+  source "$HOME/.config/polaclip/asc.env"
+fi
+
+ASC_AUTH_ARGS=()
+if [[ -n "${ASC_KEY_PATH:-}" && -f "${ASC_KEY_PATH}" && -n "${ASC_KEY_ID:-}" && -n "${ASC_ISSUER_ID:-}" ]]; then
+  ASC_AUTH_ARGS=(
+    -authenticationKeyPath "${ASC_KEY_PATH}"
+    -authenticationKeyID "${ASC_KEY_ID}"
+    -authenticationKeyIssuerID "${ASC_ISSUER_ID}"
+  )
+fi
+
 if command -v xcodegen >/dev/null; then
   xcodegen generate
 elif /usr/bin/grep -Fq 'scripts/prepare-app-info.sh' PolaClip.xcodeproj/project.pbxproj 2>/dev/null; then
@@ -59,15 +75,21 @@ xcodebuild \
   -destination "generic/platform=iOS" \
   -archivePath build/PolaClip.xcarchive \
   -allowProvisioningUpdates \
+  "${ASC_AUTH_ARGS[@]}" \
   DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM}" \
   archive
+
+if [[ -x tests/check-keyboard-binary.sh ]]; then
+  bash tests/check-keyboard-binary.sh build/PolaClip.xcarchive
+fi
 
 xcodebuild \
   -exportArchive \
   -archivePath build/PolaClip.xcarchive \
   -exportOptionsPlist build/ExportOptions.plist \
   -exportPath build/export \
-  -allowProvisioningUpdates
+  -allowProvisioningUpdates \
+  "${ASC_AUTH_ARGS[@]}"
 
 if [[ "${UPLOAD}" -eq 1 ]]; then
   printf '%s\n' 'Uploaded PolaClip to App Store Connect / TestFlight.'

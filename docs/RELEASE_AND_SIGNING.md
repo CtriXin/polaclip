@@ -1,6 +1,12 @@
 # PolaClip 四端构建、签名、公证与发布运维手册
 
-> **安全声明**：本文档严格脱敏，不包含任何原始 IP、SSH 用户名、Apple Team/Key/Issuer ID、`.p8` 私钥路径或 keystore 密码。所有远端操作统一使用本机 `~/.ssh/config` 别名（`office-mini`、`home-mini`、`syd-oracle`）或 Tailscale 主机名（`xin-pc`）。
+> **安全声明**：本文档严格脱敏，不包含任何原始 IP、SSH 用户名、Apple Team/Key/Issuer ID、`.p8` 私钥路径或 keystore 密码。所有远端操作统一使用本机 `~/.ssh/config` 免密别名（`office-mini`、`home-mini`、`syd-oracle`、`xin-pc` / `win`），本机私有凭据统一存放在不入库的 `~/.config/polaclip/`（`0600` 权限）。
+>
+> **零交互一键脚本入口**（详见根目录 [`AGENTS.md`](../AGENTS.md)）：
+> - **macOS**：`bash scripts/build-app.sh` + `python3 build/run_notary33_remote.py`（直连超时兜底）
+> - **iOS TestFlight**：`bash ios/scripts/build-testflight.sh --upload`
+> - **Android 稳定签名出包**：`bash scripts/build-android-remote.sh`
+> - **Windows 编译并热部署到 `xin-pc`**：`bash scripts/deploy-windows.sh`
 
 ---
 
@@ -96,16 +102,20 @@ bash ios/tests/check-keyboard-binary.sh ios/build/PolaClip-b<N>.xcarchive
 
 ### 3. TestFlight 签名与无交互上传
 - **签名方式**：Automatic Signing（`Apple Distribution` 证书），配置见 `ios/build/ExportOptions.plist`（`method: app-store-connect`、`destination: upload`、`stripSwiftSymbols: true`）。
-- **无交互上传（推荐）**：直接通过 App Store Connect API Key 参数调用 `xcodebuild -exportArchive`（避免 Xcode 账号会话失效报 `Failed to Use Accounts`）：
+- **无交互一键上传（推荐）**：直接执行脚本（已自动读取 `ios/Local.xcconfig` 的 `DEVELOPMENT_TEAM` 与本机 `0600` 权限的 `~/.config/polaclip/asc.env`，自动执行 `check-keyboard-binary.sh`，彻底避免 Xcode 账号会话失效报 `Failed to Use Accounts`）：
+  ```bash
+  bash ios/scripts/build-testflight.sh --upload
+  ```
+- 若需手动指定 ASC API Key 参数调用 `xcodebuild -exportArchive`：
   ```bash
   xcodebuild -exportArchive \
     -archivePath ios/build/PolaClip-b<N>.xcarchive \
     -exportPath ios/build/export-b<N> \
     -exportOptionsPlist ios/build/ExportOptions.plist \
     -allowProvisioningUpdates \
-    -authenticationKeyPath "<LOCAL_P8_PATH>" \
-    -authenticationKeyID "<ASC_KEY_ID>" \
-    -authenticationKeyIssuerID "<ASC_ISSUER_UUID>"
+    -authenticationKeyPath "$ASC_KEY_PATH" \
+    -authenticationKeyID "$ASC_KEY_ID" \
+    -authenticationKeyIssuerID "$ASC_ISSUER_ID"
   ```
 - 确认日志出现 `Upload succeeded` 与 `** EXPORT SUCCEEDED **` 即完成提交。
 
@@ -114,8 +124,13 @@ bash ios/tests/check-keyboard-binary.sh ios/build/PolaClip-b<N>.xcarchive
 ## 四、Android：零 Gradle 构建、稳定签名、离线 OCR 模型包与发布
 
 ### 1. 构建链路与环境
-- **构建方式**：零 Gradle 纯 SDK 脚本 [android/build.sh](../android/build.sh)（`aapt2` → `javac --release 11` → `d8 --min-api 26` → `zip` → `zipalign -p 4` → `apksigner`）。
-- **构建主机**：`home-mini`（执行前加载本地 Android SDK 环境脚本 `source "$ANDROID_SDK_ENV"`）。
+- **一键远端构建、稳定签名与校验（推荐）**：
+  ```bash
+  bash scripts/build-android-remote.sh
+  # 跳过单测仅快速打包：bash scripts/build-android-remote.sh --skip-tests
+  ```
+  脚本会自动打包 `android/` + `relay/` + `spec/` 传至 `home-mini`，加载 `~/android-sdk-niuma/env.sh`，调用零 Gradle 构建脚本 [android/build.sh](../android/build.sh)（`aapt2` → `javac --release 11` → `d8 --min-api 26` → `zip` → `zipalign -p 4` → `apksigner`），强制校验签名指纹与 `0` 个 `.onnx`，并将最终签好的 APK 拉回 `android/build/PolaClip.apk`。
+- **构建主机**：`home-mini`（`source "$HOME/android-sdk-niuma/env.sh"`；本机 MBP 无 Android SDK）。
 - **测试命令**（需确保 staging 同级包含 `android/`、`relay/`、`spec/`）：
   ```bash
   bash android/tests/run-tests.sh
@@ -153,9 +168,14 @@ bash ios/tests/check-keyboard-binary.sh ios/build/PolaClip-b<N>.xcarchive
   ```
 
 ### 2. `xin-pc` 原生编译、WPF 冒烟与热部署
-- 通过 Tailscale 连接 `xin-pc`，在隔离 staging 目录运行 `windows/build.ps1` 生成原生 `PolaClip.exe`（要求 `0 errors / 0 warnings`）。
-- 使用独立隔离存储的 WPF 冒烟测试校验 `SettingsWindow` 全部 5 个分页与 `FloatingStickyNoteWindow` 浅/深色模式 `0 exceptions`。
-- **热部署**：备份原 `PolaClip.exe`，停止旧进程，仅替换 `PolaClip.exe`（严禁动配置/密钥/常驻库），通过 `schtasks` 在交互桌面 **Session 1** 拉起并核验运行中进程二进制 SHA-256。
+- **免密通道**：本机 `~/.ssh/config` 已配置 `Host win xin-pc`（免密直连，无需密码卡片）。
+- **一键原生编译 + 备份 + Session 1 热部署（推荐）**：
+  ```bash
+  bash scripts/deploy-windows.sh
+  # 仅编译并回传 windows/build/PolaClip.exe：bash scripts/deploy-windows.sh --build-only
+  ```
+- 脚本会在 `xin-pc` 隔离 staging 目录运行 `windows/build.ps1` 生成原生 `PolaClip.exe`，备份原 `%LOCALAPPDATA%\PolaClip\PolaClip.exe`，停止旧进程，仅替换 `PolaClip.exe` 与图标（严禁动 `%APPDATA%\PolaClip` 配置/密钥/常驻库），通过一次性 `schtasks` 在交互桌面 **Session 1** 拉起并核验运行中进程二进制 SHA-256。
+- 使用独立隔离存储的 WPF 冒烟测试可校验 `SettingsWindow` 全部 5 个分页与 `FloatingStickyNoteWindow` 浅/深色模式 `0 exceptions`。
 - **公网分发**：将 `PolaClip.exe`、`PolaClip.ico`、`Install-PolaClip.cmd`、`Uninstall-PolaClip.cmd`、`install.ps1`、`uninstall.ps1`、`使用说明.txt` 打包为 `PolaClip-Windows.zip`，原子发布到 `syd-oracle` 并校验 HTTP 200 与 SHA-256。
 
 ---
