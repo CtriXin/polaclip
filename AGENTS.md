@@ -21,6 +21,10 @@
      1. 导出本版关键改动的 2× 真实界面截图，上传至 `syd-oracle` 的 `https://polaclip.evilsngx.ccwu.cc/downloads/releases/b<N>/`（先上传并校验 HTTP 200）；
      2. 在 `updates.json` 对应版本的 `releases` 条目中写入 `highlights: [{ title, caption, imageUrl, badge }]`，让应用内「发现新版本 / 更新记录」直接图文并茂展示（兼容老版本自动降级纯文字）；
      3. 在 **GitHub Release Notes** 中同样以 Markdown 图片嵌入这些 2× 截图，让用户和开发者都能一眼看清每一版改了什么。
+   - **GitHub 主下载 + 官网 Lag-2 备用稳定镜像铁律**：
+     1. **主下载与自动更新统一走 GitHub Releases**：官网主下载按钮及 `updates.json` 中各端 `url` 均指向 `https://github.com/CtriXin/polaclip/releases/download/...`，最大化引导用户使用 GitHub 最新版并完整归因下载量；
+     2. **官网 `/downloads/PolaClip-1.0.0.dmg` 刻意落后 2 个版本作为稳定备用镜像**，日常发版**不要**手工把最新 DMG 覆盖到 `syd-oracle`；发完 GitHub Release 后运行 `python3 scripts/sync-site-release.py`（`publish-github-release.sh` 已自动串联）即可按 Lag-2 策略按需滚动备用包、更新 `updates.json` 与 `site-stats.json`、同步官网页面；
+     3. **跨渠道归因与埋点看板**：运行 `python3 scripts/polaclip-metrics.py` 查看 GitHub 累计下载、各 Release 分端下载、官网分渠道漏斗（`?from=&c=` 与自动 Referer 识别）、分包/目标渠道/按钮位埋点点击及镜像下载；`syd-oracle` 定时任务每 30 分钟自动刷新 `/downloads/site-stats.json` 供官网实时展示。
 3. **本地保护红线**：
    - **不要覆盖**本机 MBP 的 `/Applications/PolaClip.app`（保留给用户实测应用内自动升级）。
    - **不要触碰**同级目录 `clipline`，**不要**暂存/提交/还原本地既有的 `build/updates.json` 或 `android/evidence/`。

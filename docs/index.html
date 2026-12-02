@@ -602,19 +602,42 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   height:38px;padding:0 18px;border-radius:var(--r-pill);
   background:var(--ink);color:#fff;
   font-size:13.5px;font-weight:600;
-  display:inline-flex;align-items:center;justify-content:center;
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
   transition:background .16s,transform .14s;
 }
+.dl-btn svg{width:15px;height:15px;flex-shrink:0}
 .dl-btn:hover{background:#282C36}
 .dl-btn:active{transform:scale(.98)}
 .dl-row.recommended .dl-btn{background:var(--vermilion-cta)}
 .dl-row.recommended .dl-btn:hover{background:var(--vermilion-hover)}
 .dl-mirror{
-  font-size:13px;font-weight:550;color:var(--ink-3);
+  font-size:12.5px;font-weight:500;color:var(--ink-3);
   text-decoration:underline;text-underline-offset:3px;
   transition:color .16s;
 }
 .dl-mirror:hover{color:var(--vermilion-cta)}
+.cta-tag{
+  display:inline-flex;align-items:center;
+  padding:2px 7px;margin-left:2px;border-radius:var(--r-pill);
+  background:rgba(255,255,255,.22);color:#fff;
+  font-size:11.5px;font-weight:700;letter-spacing:.01em;
+}
+.hero-dl-meta{
+  margin-top:12px;
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  font-size:12.5px;color:var(--ink-3);line-height:1.5;
+}
+.hero-dl-meta a{color:var(--ink-2);text-decoration:underline;text-underline-offset:3px}
+.hero-dl-meta a:hover{color:var(--vermilion-cta)}
+.hero-dl-meta strong{color:var(--ink);font-weight:650}
+.dl-stats-bar{
+  display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap;
+  margin-top:10px;padding:6px 12px;border-radius:var(--r-pill);
+  background:var(--surface);border:1px solid var(--line);
+  font-size:12.5px;color:var(--ink-2);
+}
+.dl-stats-bar strong{color:var(--ink);font-weight:700}
+.dl-stats-bar .sep{opacity:.35}
 @media(max-width:940px){
   .dl-row{grid-template-columns:minmax(0,1fr);gap:8px;padding:18px 20px}
   .dl-act{justify-content:flex-start;margin-top:4px}
@@ -762,7 +785,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       <a href="#download" data-i="nav_dl">下载</a>
     </nav>
     <div class="nav-actions">
-      <a class="nav-star" id="navStarLink" href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener" aria-label="在 GitHub 上给 PolaClip 点 Star">
+      <a class="nav-star" id="navStarLink" data-pos="nav_star" href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener" aria-label="在 GitHub 上给 PolaClip 点 Star">
         <svg class="star-svg" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
         <span class="star-txt" data-i="nav_star">Star</span>
         <span class="cnt nums" data-star-count>13</span>
@@ -794,18 +817,23 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
         <p class="hero-lede" data-i="hero_lede">截完图只在刘海静默收片，绝不弹窗抢焦点；鼠标滑到顶边，纤薄磨砂暗盒顺滑落下——成叠拖出发图、拖到桌面原地炸词、随手打码一气呵成。</p>
 
         <div class="hero-actions">
-          <a class="btn-primary" id="primaryDl" href="https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg">
-            <span id="primaryDlLabel" data-i="cta_mac">下载 macOS 版</span>
+          <a class="btn-primary" id="primaryDl" data-pos="hero" href="https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.18 1.18a11.05 11.05 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
+            <span id="primaryDlLabel" data-i="cta_mac">GitHub 下载 macOS 最新版</span>
+            <span class="cta-tag nums" id="primaryDlTag">b49</span>
           </a>
           <button class="btn-film" id="openFilmBtn" type="button">
             <span class="play-dot" aria-hidden="true"><svg viewBox="0 0 12 12"><polygon points="3,1.8 10.2,6 3,10.2"/></svg></span>
             <span data-i="cta_film">观看 42s 演示短片</span>
           </button>
-          <a class="btn-star" href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener">
+          <a class="btn-star" data-pos="hero_star" href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener">
             <svg class="star-svg" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
             <span data-i="cta_star">GitHub 点 Star</span>
-            <span class="cnt nums" data-star-count>13</span>
+            <span class="cnt nums" data-star-count>18</span>
           </a>
+        </div>
+        <div class="hero-dl-meta nums">
+          <span data-ih="hero_dl_meta">直连 <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener" data-pos="hero_rel">GitHub Releases</a> 获取最新公证版 · 已分发 <strong data-dl-total>64+</strong> 次 · <a href="#download">查看四端与备用稳定版</a></span>
         </div>
       </div>
 
@@ -971,47 +999,54 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     <div class="frame">
       <div class="sec-head">
         <h2 data-i="dl_h2">下载安装</h2>
-        <p data-ih="dl_sub">主下载走 <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener">GitHub Releases 全球 CDN</a>（附 SHA-256 校验），每行均保留国内备用直链。</p>
+        <p data-ih="dl_sub">推荐直接下载 <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener" data-pos="dl_sub">GitHub Releases 最新版</a>（全球 CDN、功能最新、附 SHA-256 校验）；官网备用镜像保持落后约 2 个版本作为稳定兜底，安装后可应用内一键升至最新。</p>
+        <div class="dl-stats-bar nums" id="dlStatsBar">
+          <span><span data-i="st_latest">当前最新</span> <strong id="stLatestTag">v1.0.0 · b49</strong></span>
+          <span class="sep">·</span>
+          <span><span data-i="st_total">全端累计下载</span> <strong data-dl-total>64+</strong></span>
+          <span class="sep">·</span>
+          <span id="stMirrorNote" data-i="st_mirror">官网备用：稳定版 b47</span>
+        </div>
       </div>
 
       <div class="ledger nums">
         <div class="dl-row" data-os="mac">
           <div class="dl-os"><span>macOS</span><span class="dl-here" data-i="dl_here">当前设备</span></div>
-          <div class="dl-ver"><strong>v1.0.0 · 2026-12-02</strong>macOS 14+ · 10.5 MB</div>
-          <div class="dl-note" data-i="dl_mac">Apple 芯片与 Intel 通用，已通过 Apple 公证，支持应用内一键更新。</div>
+          <div class="dl-ver" data-ver-os="mac"><strong>v1.0.0 · b49 · 2026-12-02</strong>macOS 14+ · 11.1 MB</div>
+          <div class="dl-note" data-i="dl_mac">Apple 芯片与 Intel 通用，已通过 Apple 公证，支持应用内一键更新至 GitHub 最新版。</div>
           <div class="dl-act">
-            <a class="dl-btn" href="https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg" rel="noopener" data-i="dl_act_mac">下载 DMG</a>
-            <a class="dl-mirror" href="/downloads/PolaClip-1.0.0.dmg" data-i="dl_mirror">备用直链</a>
+            <a class="dl-btn" data-pos="ledger" data-pkg="PolaClip-1.0.0.dmg" data-bld="49" href="https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.18 1.18a11.05 11.05 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg><span data-i="dl_act_mac">GitHub 最新版 (DMG)</span></a>
+            <a class="dl-mirror" id="macMirrorLink" data-pos="ledger" data-pkg="PolaClip-1.0.0.dmg" data-bld="47" href="/downloads/PolaClip-1.0.0.dmg" data-i="dl_mirror_mac">备用稳定版 (b47)</a>
           </div>
         </div>
 
         <div class="dl-row" data-os="win">
           <div class="dl-os"><span>Windows</span><span class="dl-here" data-i="dl_here">当前设备</span></div>
-          <div class="dl-ver"><strong>v1.0.0 · 2026-11-29</strong>Windows 10/11 · 698 KB</div>
+          <div class="dl-ver" data-ver-os="win"><strong>v1.0.0 · 2026-11-29</strong>Windows 10/11 · 698 KB</div>
           <div class="dl-note" data-i="dl_win">解压双击 Install-PolaClip.cmd 自动装好，免管理员，休眠重连自动补齐历史。</div>
           <div class="dl-act">
-            <a class="dl-btn" href="https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-Windows.zip" rel="noopener" data-i="dl_act_win">下载 Zip</a>
-            <a class="dl-mirror" href="/downloads/PolaClip-Windows.zip" data-i="dl_mirror">备用直链</a>
+            <a class="dl-btn" data-pos="ledger" data-pkg="PolaClip-Windows.zip" data-bld="1" href="https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-Windows.zip" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.18 1.18a11.05 11.05 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg><span data-i="dl_act_win">GitHub 最新版 (Zip)</span></a>
+            <a class="dl-mirror" data-pos="ledger" data-pkg="PolaClip-Windows.zip" data-bld="1" href="/downloads/PolaClip-Windows.zip" data-i="dl_mirror">备用稳定版</a>
           </div>
         </div>
 
         <div class="dl-row" data-os="and">
           <div class="dl-os"><span>Android</span><span class="dl-here" data-i="dl_here">当前设备</span></div>
-          <div class="dl-ver"><strong>v1.0.0 · 2026-11-30</strong>Android 8+ · 19 MB</div>
+          <div class="dl-ver" data-ver-os="and"><strong>v1.0.0 · b18 · 2026-11-30</strong>Android 8+ · 18.6 MB</div>
           <div class="dl-note" data-i="dl_and">适配折叠屏双栏，支持离线 OCR 与短信验证码提取送电脑（60 秒自焚）。</div>
           <div class="dl-act">
-            <a class="dl-btn" href="https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip.apk" rel="noopener" data-i="dl_act_and">下载 APK</a>
-            <a class="dl-mirror" href="/downloads/PolaClip.apk" data-i="dl_mirror">备用直链</a>
+            <a class="dl-btn" data-pos="ledger" data-pkg="PolaClip.apk" data-bld="18" href="https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip.apk" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.18 1.18a11.05 11.05 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg><span data-i="dl_act_and">GitHub 最新版 (APK)</span></a>
+            <a class="dl-mirror" data-pos="ledger" data-pkg="PolaClip.apk" data-bld="18" href="/downloads/PolaClip.apk" data-i="dl_mirror">备用稳定版</a>
           </div>
         </div>
 
         <div class="dl-row" data-os="ios">
           <div class="dl-os"><span>iOS</span><span class="dl-here" data-i="dl_here">当前设备</span></div>
-          <div class="dl-ver"><strong>v1.0.0 · 2026-12-02</strong>iOS 17+ · TestFlight</div>
+          <div class="dl-ver" data-ver-os="ios"><strong>v1.0.0 · 2026-12-02</strong>iOS 17+ · TestFlight</div>
           <div class="dl-note" data-i="dl_ios">含拍立得主应用、系统分享菜单、本机识字朗读与离线隐私粘贴键盘。</div>
           <div class="dl-act">
-            <a class="dl-btn" href="https://testflight.apple.com/" target="_blank" rel="noopener" data-i="dl_act_ios">打开 TestFlight</a>
-            <a class="dl-mirror" href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener" data-i="dl_all_rel">全部发布</a>
+            <a class="dl-btn" data-pos="ledger" data-pkg="testflight" data-bld="0" href="https://testflight.apple.com/" target="_blank" rel="noopener" data-i="dl_act_ios">打开 TestFlight</a>
+            <a class="dl-mirror" data-pos="dl_all_rel" href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener" data-i="dl_all_rel">GitHub 全部发布</a>
           </div>
         </div>
       </div>
@@ -1026,18 +1061,18 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       <div>
         <h2 data-ih="foot_h2">顺手的话，去点颗 Star</h2>
         <p class="close-note" data-i="foot_note">受够了传统剪贴板又丑又爱弹窗才自己动手写的，完全免费开源、没有广告。用着有不爽的地方欢迎直接来 GitHub 提 Issue。</p>
-        <a class="btn-primary" href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener">
+        <a class="btn-primary" data-pos="footer_star" href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener">
           <svg class="star-svg" viewBox="0 0 24 24" aria-hidden="true" style="fill:#FDE68A"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
           <span data-i="foot_star">去 GitHub 点 Star</span>
-          <span class="nums" data-star-count>13</span>
+          <span class="nums" data-star-count>18</span>
         </a>
       </div>
 
       <div class="close-links">
-        <a href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener" data-i="fl_repo">GitHub 源码仓库</a>
-        <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener" data-i="fl_rel">Releases 历史版本</a>
-        <a href="https://github.com/CtriXin/polaclip/blob/main/PROTOCOL_V3.md" target="_blank" rel="noopener" data-i="fl_proto">Protocol v3 加密说明</a>
-        <a href="https://github.com/CtriXin/polaclip/tree/main/relay" target="_blank" rel="noopener" data-i="fl_relay">自建私有中继文档</a>
+        <a data-pos="footer_link" href="https://github.com/CtriXin/polaclip" target="_blank" rel="noopener" data-i="fl_repo">GitHub 源码仓库</a>
+        <a data-pos="footer_rel" href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener" data-i="fl_rel">Releases 历史版本</a>
+        <a data-pos="footer_link" href="https://github.com/CtriXin/polaclip/blob/main/PROTOCOL_V3.md" target="_blank" rel="noopener" data-i="fl_proto">Protocol v3 加密说明</a>
+        <a data-pos="footer_link" href="https://github.com/CtriXin/polaclip/tree/main/relay" target="_blank" rel="noopener" data-i="fl_relay">自建私有中继文档</a>
       </div>
     </div>
 
@@ -1093,8 +1128,9 @@ var I18N={
     hero_pill:"免费开源 · 免注册账号 · Mac / Windows / iPhone / Android",
     hero_h1:'<span class="keep-line">平时隐身，抬手即得的</span> <span class="select-box">拍立得剪贴板'+BOX_HANDLES+'</span>',
     hero_lede:"截完图只在刘海静默收片，绝不弹窗抢焦点；鼠标滑到顶边，纤薄磨砂暗盒顺滑落下——成叠拖出发图、拖到桌面原地炸词、随手打码一气呵成。",
-    cta_mac:"下载 macOS 版",cta_win:"下载 Windows 版",cta_and:"下载 Android APK",cta_ios:"打开 TestFlight",
+    cta_mac:"GitHub 下载 macOS 最新版",cta_win:"GitHub 下载 Windows 最新版",cta_and:"GitHub 下载 Android APK",cta_ios:"打开 TestFlight",
     cta_film:"观看 42s 演示短片",cta_star:"GitHub 点 Star",
+    hero_dl_meta:'直连 <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener" data-pos="hero_rel">GitHub Releases</a> 获取最新公证版 · 已分发 <strong data-dl-total>64+</strong> 次 · <a href="#download">查看四端与备用稳定版</a>',
     th_light:"浅色画廊",th_dark:"深夜暗房",
     chip_1:"顶边一滑即出 · 迷你屏调热区",chip_2:"多选成叠直拖飞书 / 微信",chip_3:"同 Wi-Fi 局域网高速直连",
     gal_h2:"每张截图与灵感，都装裱成干净相纸",
@@ -1122,14 +1158,15 @@ var I18N={
     dev_sum:"开发者选项：一键自建私有中继（可选）",
     dev_p:"中继服务端同样 MIT 开源。需要纯内网或个人 VPS 部署时，运行单文件 Go 程序并在客户端设置中填入地址即可。",
     copy_cmd:"复制启动命令",copied_cmd:"已复制自建中继命令",
-    dl_h2:"下载安装",dl_sub:'主下载走 <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener">GitHub Releases 全球 CDN</a>（附 SHA-256 校验），每行均保留国内备用直链。',
+    dl_h2:"下载安装",dl_sub:'推荐直接下载 <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener" data-pos="dl_sub">GitHub Releases 最新版</a>（全球 CDN、功能最新、附 SHA-256 校验）；官网备用镜像保持落后约 2 个版本作为稳定兜底，安装后可应用内一键升至最新。',
+    st_latest:"当前最新",st_total:"全端累计下载",st_mirror:"官网备用：稳定版 b47",
     dl_here:"当前设备",
-    dl_mac:"Apple 芯片与 Intel 通用，已通过 Apple 公证，支持应用内一键更新。",
+    dl_mac:"Apple 芯片与 Intel 通用，已通过 Apple 公证，支持应用内一键更新至 GitHub 最新版。",
     dl_win:"解压双击 Install-PolaClip.cmd 自动装好，免管理员，休眠重连自动补齐历史。",
     dl_and:"适配折叠屏双栏，支持离线 OCR 与短信验证码提取送电脑（60 秒自焚）。",
     dl_ios:"含拍立得主应用、系统分享菜单、本机识字朗读与离线隐私粘贴键盘。",
-    dl_act_mac:"下载 DMG",dl_act_win:"下载 Zip",dl_act_and:"下载 APK",dl_act_ios:"打开 TestFlight",
-    dl_mirror:"备用直链",dl_all_rel:"全部发布",
+    dl_act_mac:"GitHub 最新版 (DMG)",dl_act_win:"GitHub 最新版 (Zip)",dl_act_and:"GitHub 最新版 (APK)",dl_act_ios:"打开 TestFlight",
+    dl_mirror:"备用稳定版",dl_mirror_mac:"备用稳定版 (b47)",dl_all_rel:"GitHub 全部发布",
     foot_h2:"顺手的话，去点颗 Star",
     foot_note:"受够了传统剪贴板又丑又爱弹窗才自己动手写的，完全免费开源、没有广告。用着有不爽的地方欢迎直接来 GitHub 提 Issue。",
     foot_star:"去 GitHub 点 Star",
@@ -1149,8 +1186,9 @@ var I18N={
     hero_pill:"Free & MIT Open Source · No Account · Mac / Windows / iPhone / Android",
     hero_h1:'Invisible until needed — your <span class="select-box">Polaroid clipboard'+BOX_HANDLES+'</span>',
     hero_lede:"Captures tuck quietly into the notch without popups or focus stealing. Glide to the top edge to drop a slim frosted tray — batch-drag stacks to chat, split words on floating sticky notes, and annotate in seconds.",
-    cta_mac:"Download for macOS",cta_win:"Download for Windows",cta_and:"Download APK",cta_ios:"Open TestFlight",
+    cta_mac:"Download macOS on GitHub",cta_win:"Download Windows on GitHub",cta_and:"Download APK on GitHub",cta_ios:"Open TestFlight",
     cta_film:"Watch 42s Film",cta_star:"Star on GitHub",
+    hero_dl_meta:'Latest notarized build from <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener" data-pos="hero_rel">GitHub Releases</a> · <strong data-dl-total>64+</strong> installs · <a href="#download">All platforms &amp; fallback mirror</a>',
     th_light:"Light Gallery",th_dark:"Darkroom",
     chip_1:"Top-edge glide · 1:1 trigger mini-map",chip_2:"⌘ Multi-select stack drag",chip_3:"Auto LAN direct on same Wi-Fi",
     gal_h2:"Every capture framed on crisp gallery paper",
@@ -1178,14 +1216,15 @@ var I18N={
     dev_sum:"For developers: Self-host your own private relay (optional)",
     dev_p:"Run the MIT-licensed single-binary Go relay on your intranet or VPS and point PolaClip Settings to your URL.",
     copy_cmd:"Copy command",copied_cmd:"Relay command copied",
-    dl_h2:"Download",dl_sub:'Primary downloads run on <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener">GitHub Releases CDN</a> with SHA-256 sums, plus a direct mirror on each row.',
+    dl_h2:"Download",dl_sub:'Recommended: grab the latest notarized build from <a href="https://github.com/CtriXin/polaclip/releases/latest" target="_blank" rel="noopener" data-pos="dl_sub">GitHub Releases CDN</a> (with SHA-256). The site mirror intentionally stays ~2 builds behind as a stable fallback and auto-updates in-app.',
+    st_latest:"Latest",st_total:"Total installs",st_mirror:"Site fallback: stable b47",
     dl_here:"This device",
-    dl_mac:"Apple Silicon & Intel universal, Apple notarized with built-in updater.",
+    dl_mac:"Apple Silicon & Intel universal, Apple notarized, 1-click in-app updates from GitHub.",
     dl_win:"Unzip and run Install-PolaClip.cmd — no admin rights, automatic offline catch-up.",
     dl_and:"Foldable two-column layout, offline OCR, and 60s self-burning SMS OTP sync.",
     dl_ios:"Main Polaroid app, Share extension, on-device OCR, and offline-isolated keyboard.",
-    dl_act_mac:"Download DMG",dl_act_win:"Download Zip",dl_act_and:"Download APK",dl_act_ios:"Open TestFlight",
-    dl_mirror:"Direct mirror",dl_all_rel:"All releases",
+    dl_act_mac:"GitHub Latest (DMG)",dl_act_win:"GitHub Latest (Zip)",dl_act_and:"GitHub Latest (APK)",dl_act_ios:"Open TestFlight",
+    dl_mirror:"Stable mirror",dl_mirror_mac:"Stable mirror (b47)",dl_all_rel:"All GitHub releases",
     foot_h2:"Like it? Drop a Star on GitHub",
     foot_note:"Built out of frustration with ugly, noisy clipboards — 100% free, MIT open source, zero ads. Feedback and issues are genuinely welcome.",
     foot_star:"Star on GitHub",
@@ -1225,6 +1264,7 @@ function showToast(msg,linkText,linkHref,ms){
   if(linkText&&linkHref){
     var a=document.createElement("a");
     a.href=linkHref;a.target="_blank";a.rel="noopener";
+    a.setAttribute("data-pos","toast_star");
     a.textContent=linkText;
     el.appendChild(a);
   }
@@ -1242,12 +1282,88 @@ function detectOS(){
 }
 var GH_REL="https://github.com/CtriXin/polaclip/releases/latest/download/";
 var OS_MAP={
-  mac:{href:GH_REL+"PolaClip-1.0.0.dmg",key:"cta_mac"},
-  win:{href:GH_REL+"PolaClip-Windows.zip",key:"cta_win"},
-  and:{href:GH_REL+"PolaClip.apk",key:"cta_and"},
-  ios:{href:"https://testflight.apple.com/",key:"cta_ios"}
+  mac:{href:GH_REL+"PolaClip-1.0.0.dmg",key:"cta_mac",pkg:"PolaClip-1.0.0.dmg",bld:"49"},
+  win:{href:GH_REL+"PolaClip-Windows.zip",key:"cta_win",pkg:"PolaClip-Windows.zip",bld:"1"},
+  and:{href:GH_REL+"PolaClip.apk",key:"cta_and",pkg:"PolaClip.apk",bld:"18"},
+  ios:{href:"https://testflight.apple.com/",key:"cta_ios",pkg:"testflight",bld:"0"}
 };
 var visitorOS=detectOS();
+var liveManifest=null;
+var liveStats=null;
+
+function fmtBytes(n){
+  if(!n||isNaN(n)) return "";
+  if(n>=1048576) return (n/1048576).toFixed(1)+" MB";
+  return Math.round(n/1024)+" KB";
+}
+function renderLiveMeta(){
+  if(liveManifest){
+    var m=liveManifest;
+    var mac=m.macos||{}, win=m.windows||{}, and=m.android||{}, ios=m.ios||{};
+    var relDate=(m.releases&&m.releases[0]&&m.releases[0].date)||"";
+    var macBld=mac.latestBuild||49;
+    var macVer=mac.latestVersion||"1.0.0";
+    var macUrl=mac.url||(GH_REL+"PolaClip-1.0.0.dmg");
+    var mirrorBld=(m.siteMirror&&m.siteMirror.macos&&m.siteMirror.macos.build)||Math.max(1,macBld-2);
+
+    OS_MAP.mac.href=macUrl;OS_MAP.mac.bld=String(macBld);
+    if(win.url){OS_MAP.win.href=win.url;}
+    if(win.latestBuild){OS_MAP.win.bld=String(win.latestBuild);}
+    if(and.url){OS_MAP.and.href=and.url;}
+    if(and.latestBuild){OS_MAP.and.bld=String(and.latestBuild);}
+
+    var vMac=$('[data-ver-os="mac"]');
+    if(vMac){
+      vMac.innerHTML="<strong>v"+macVer+" · b"+macBld+(relDate?" · "+relDate:"")+"</strong>macOS 14+ · "+(fmtBytes(mac.sizeBytes)||"11.1 MB");
+    }
+    var macBtn=$('.dl-row[data-os="mac"] .dl-btn');
+    if(macBtn){macBtn.href=macUrl;macBtn.setAttribute("data-bld",String(macBld));}
+    var macMir=$("#macMirrorLink");
+    if(macMir){
+      macMir.setAttribute("data-bld",String(mirrorBld));
+      macMir.textContent=lang==="en"?("Stable mirror (b"+mirrorBld+")"):("备用稳定版 (b"+mirrorBld+")");
+    }
+    if(win.sizeBytes||win.date){
+      var vWin=$('[data-ver-os="win"]');
+      if(vWin){
+        vWin.innerHTML="<strong>v"+(win.latestVersion||"1.0.0")+(win.latestBuild?" · b"+win.latestBuild:"")+(win.date?" · "+win.date:"")+"</strong>Windows 10/11 · "+(fmtBytes(win.sizeBytes)||"698 KB");
+      }
+      var winBtn=$('.dl-row[data-os="win"] .dl-btn');
+      if(winBtn&&win.url){winBtn.href=win.url;if(win.latestBuild)winBtn.setAttribute("data-bld",String(win.latestBuild));}
+    }
+    if(and.sizeBytes||and.latestBuild){
+      var vAnd=$('[data-ver-os="and"]');
+      if(vAnd){
+        vAnd.innerHTML="<strong>v"+(and.latestVersion||"1.0.0")+(and.latestBuild?" · b"+and.latestBuild:"")+(and.date?" · "+and.date:"")+"</strong>Android 8+ · "+(fmtBytes(and.sizeBytes)||"18.6 MB");
+      }
+      var andBtn=$('.dl-row[data-os="and"] .dl-btn');
+      if(andBtn&&and.url){andBtn.href=and.url;if(and.latestBuild)andBtn.setAttribute("data-bld",String(and.latestBuild));}
+    }
+    if(ios.date||ios.latestBuild){
+      var vIos=$('[data-ver-os="ios"]');
+      if(vIos){
+        vIos.innerHTML="<strong>v"+(ios.latestVersion||"1.0.0")+(ios.latestBuild?" · b"+ios.latestBuild:"")+(ios.date?" · "+ios.date:"")+"</strong>iOS 17+ · TestFlight";
+      }
+    }
+    var stLatest=$("#stLatestTag");
+    if(stLatest) stLatest.textContent="v"+macVer+" · b"+macBld;
+    var stMir=$("#stMirrorNote");
+    if(stMir) stMir.textContent=lang==="en"?("Site fallback: stable b"+mirrorBld):("官网备用：稳定版 b"+mirrorBld);
+
+    var cur=OS_MAP[visitorOS]||OS_MAP.mac;
+    var pDl=$("#primaryDl");
+    if(pDl){pDl.href=cur.href;pDl.setAttribute("data-pkg",cur.pkg);pDl.setAttribute("data-bld",cur.bld);}
+    var pTag=$("#primaryDlTag");
+    if(pTag){
+      if(cur.bld&&cur.bld!=="0"){pTag.textContent="b"+cur.bld;pTag.style.display="";}
+      else{pTag.style.display="none";}
+    }
+  }
+  if(liveStats&&typeof liveStats.totalDownloads==="number"&&liveStats.totalDownloads>0){
+    var txt=liveStats.totalDownloads>=1000?(liveStats.totalDownloads/1000).toFixed(1).replace(/\.0$/,"")+"k+":(String(liveStats.totalDownloads)+"+");
+    $$("[data-dl-total]").forEach(function(el){el.textContent=txt;});
+  }
+}
 
 /* Hero Light / Dark Tray Toggle */
 $$("[data-hero-theme]").forEach(function(btn){
@@ -1356,11 +1472,20 @@ function applyLang(){
     if(nextAlt) img.setAttribute("alt",nextAlt);
   });
   var dl=OS_MAP[visitorOS]||OS_MAP.mac;
-  $("#primaryDl").href=dl.href;
+  var pDl=$("#primaryDl");
+  pDl.href=dl.href;
+  pDl.setAttribute("data-pkg",dl.pkg);
+  pDl.setAttribute("data-bld",dl.bld);
   $("#primaryDlLabel").textContent=t[dl.key];
+  var pTag=$("#primaryDlTag");
+  if(pTag){
+    if(dl.bld&&dl.bld!=="0"){pTag.textContent="b"+dl.bld;pTag.style.display="";}
+    else{pTag.style.display="none";}
+  }
   $$(".dl-row").forEach(function(r){
     r.classList.toggle("recommended",r.getAttribute("data-os")===visitorOS);
   });
+  renderLiveMeta();
   syncWf();
 }
 
@@ -1421,9 +1546,30 @@ $$("#primaryDl, .dl-row[data-os='mac'] .dl-btn, .dl-row[data-os='win'] .dl-btn, 
   }
 })();
 
-/* Zero-cookie channel attribution beacon (sends to /_e 204 on click only) */
+/* Live release manifest + aggregated download counter (same-origin, zero PII) */
 (function(){
-  function cleanTag(v,max){return String(v||"").toLowerCase().replace(/[^a-z0-9_-]/g,"").slice(0,max||24);}
+  if(!window.fetch) return;
+  fetch("/downloads/updates.json",{cache:"default"})
+    .then(function(r){return r.ok?r.json():null;})
+    .then(function(d){if(d){liveManifest=d;renderLiveMeta();}})
+    .catch(function(){});
+  fetch("/downloads/site-stats.json",{cache:"default"})
+    .then(function(r){return r.ok?r.json():null;})
+    .then(function(d){
+      if(d){
+        liveStats=d;
+        if(typeof d.githubStars==="number"&&d.githubStars>0){
+          var txt=d.githubStars>=1000?(d.githubStars/1000).toFixed(1).replace(/\.0$/,"")+"k":String(d.githubStars);
+          $$("[data-star-count]").forEach(function(el){el.textContent=txt;});
+        }
+        renderLiveMeta();
+      }
+    }).catch(function(){});
+})();
+
+/* Zero-cookie channel attribution & click telemetry beacon (sends to /_e 204) */
+(function(){
+  function cleanTag(v,max){return String(v||"").toLowerCase().replace(/[^a-z0-9._-]/g,"").slice(0,max||32);}
   function detectSrc(){
     var q=new URLSearchParams(location.search);
     var p=cleanTag(q.get("from")||q.get("utm_source")||q.get("ref"),24);
@@ -1442,6 +1588,14 @@ $$("#primaryDl, .dl-row[data-os='mac'] .dl-btn, .dl-row[data-os='win'] .dl-btn, 
     if(!host||host===location.hostname){src="direct";}
     else if(/(^|\.)(t\.co|x\.com|twitter\.com)$/.test(host)){src="x";}
     else if(/(^|\.)(xiaohongshu\.com|xhslink\.com)$/.test(host)){src="xhs";}
+    else if(/(^|\.)v2ex\.com$/.test(host)){src="v2ex";}
+    else if(/(^|\.)(okjike\.com|jike\.city)$/.test(host)){src="jike";}
+    else if(/(^|\.)zhihu\.com$/.test(host)){src="zhihu";}
+    else if(/(^|\.)(bilibili\.com|b23\.tv)$/.test(host)){src="bilibili";}
+    else if(/(^|\.)(weixin\.qq\.com|mp\.weixin\.qq\.com)$/.test(host)){src="wechat";}
+    else if(/(^|\.)news\.ycombinator\.com$/.test(host)){src="hn";}
+    else if(/(^|\.)reddit\.com$/.test(host)){src="reddit";}
+    else if(/(^|\.)producthunt\.com$/.test(host)){src="ph";}
     else if(/(^|\.)github\.com$/.test(host)){src="github";}
     else if(/(google\.|bing\.com|baidu\.com|duckduckgo\.com|sogou\.com|so\.com|yandex\.)/.test(host)){src="search";}
     else{src="ref_"+cleanTag(host.replace(/^www\./,""),20);}
@@ -1460,18 +1614,29 @@ $$("#primaryDl, .dl-row[data-os='mac'] .dl-btn, .dl-row[data-os='win'] .dl-btn, 
     try{fetch(url,{method:"GET",keepalive:true,credentials:"omit"}).catch(function(){});}catch(e){}
   }
   document.addEventListener("click",function(ev){
-    var a=ev.target&&ev.target.closest?ev.target.closest("a[href]"):null;
+    var target=ev.target;
+    if(target&&target.closest){
+      if(target.closest("#openFilmBtn")){ping({a:"film",pos:"hero"});return;}
+      if(target.closest("#copyCmdBtn")){ping({a:"copy",pos:"relay"});return;}
+    }
+    var a=target&&target.closest?target.closest("a[href]"):null;
     if(!a) return;
     var href=a.getAttribute("href")||"";
+    var pos=cleanTag(a.getAttribute("data-pos")||"",20);
     var row=a.closest(".dl-row");
-    if(a.id==="primaryDl"||a.classList.contains("dl-btn")||a.classList.contains("dl-mirror")){
+    if(a.id==="primaryDl"||(a.hasAttribute("data-pkg")&&(a.classList.contains("dl-btn")||a.classList.contains("dl-mirror")))){
       var os=row?(row.getAttribute("data-os")||visitorOS):visitorOS;
       var ch=/testflight\.apple\.com/.test(href)?"tf":(/\/downloads\//.test(href)?"mirror":"gh");
-      ping({a:"dl",os:os,ch:ch});
+      var pkg=cleanTag(a.getAttribute("data-pkg")||(href.split("/").pop()||""),40);
+      var bld=cleanTag(a.getAttribute("data-bld")||"",12);
+      var payload={a:"dl",os:os,ch:ch,pos:pos||(a.id==="primaryDl"?"hero":"ledger")};
+      if(pkg) payload.pkg=pkg;
+      if(bld) payload.bld=bld;
+      ping(payload);
     }else if(/testflight\.apple\.com/.test(href)){
-      ping({a:"dl",os:"ios",ch:"tf"});
+      ping({a:"dl",os:"ios",ch:"tf",pkg:"testflight",pos:pos||"other"});
     }else if(/github\.com\/CtriXin\/polaclip/.test(href)){
-      ping({a:"gh"});
+      ping({a:"gh",pos:pos||"other"});
     }
   },true);
 })();

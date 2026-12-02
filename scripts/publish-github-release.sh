@@ -70,3 +70,8 @@ fi
 
 echo "== Published assets on $REPO ($TAG) =="
 gh release view "$TAG" -R "$REPO" --json url,assets --jq '.url, (.assets[] | "  - \(.name) (\(.size) bytes)")'
+
+if [ "${SKIP_SITE_SYNC:-0}" != "1" ] && [ -f "$(dirname "$0")/sync-site-release.py" ]; then
+  echo "== Syncing official site metadata, Lag-2 fallback mirror & live stats =="
+  python3 "$(dirname "$0")/sync-site-release.py" || echo "[WARN] site sync failed; run: python3 scripts/sync-site-release.py"
+fi
