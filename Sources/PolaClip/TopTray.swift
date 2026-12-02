@@ -1314,7 +1314,7 @@ struct PolaroidBodyEtch: View {
                             .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.18 : 0.15))
                         Text(
                             lensCapClosed
-                                ? "SAFE · \(compactVersionLabel)"
+                                ? "ENCRYPT · \(compactVersionLabel)"
                                 : String(format: "%@ · %02d/%02d", compactVersionLabel, itemCount, limit)
                         )
                         .font(.system(size: 8.3, weight: .semibold, design: .monospaced))
