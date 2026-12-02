@@ -415,6 +415,13 @@ struct TopTrayView: View {
             BrandMark().frame(width: 16, height: 16)
             DevicePortsBar(model: model, sync: sync, store: store)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            BackToLatestTopBarPill(
+                edgeState: stripEdgeState,
+                unseenCount: unseenWhileScrolled
+            ) {
+                unseenWhileScrolled = 0
+                model.stripScroller.scroll(to: 0, duration: 0.28)
+            }
             if model.shelf == .recent {
                 KindSwitcher(model: model, isOpen: $kindMenuOpen)
                     .anchorPreference(key: KindMenuAnchorPreferenceKey.self, value: .bounds) { $0 }
