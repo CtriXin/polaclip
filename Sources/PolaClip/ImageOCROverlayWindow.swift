@@ -111,12 +111,13 @@ final class ImageOCROverlayWindow: NSObject, NSWindowDelegate {
 
     private var panel: NSPanel?
 
-    func present(url: URL, toast: ((String, String, String?) -> Void)? = nil) {
+    func present(url: URL, initialLoupeEnabled: Bool = false, toast: ((String, String, String?) -> Void)? = nil) {
         let model = ImageOCROverlayModel()
-        let host = NSHostingController(rootView: ImageOCROverlayView(model: model, url: url, toast: toast) { [weak self] in
+        let host = NSHostingController(rootView: ImageOCROverlayView(model: model, url: url, initialLoupeEnabled: initialLoupeEnabled, toast: toast) { [weak self] in
             self?.close()
         })
         let panel = self.panel ?? makePanel()
+        panel.title = initialLoupeEnabled ? "7×7 光学像素取色镜 · 框选识字" : "框选文字 · 实时炸词"
         panel.contentViewController = host
         panel.setContentSize(NSSize(width: 1040, height: 660))
         panel.center()
@@ -200,6 +201,7 @@ private struct ImageOCROverlayView: View {
     @ObservedObject var model: ImageOCROverlayModel
     @ObservedObject private var speaker = SystemSpeechSpeaker.shared
     let url: URL
+    let initialLoupeEnabled: Bool
     let toast: ((String, String, String?) -> Void)?
     let onClose: () -> Void
     @State private var selected: Set<Int> = []
@@ -215,6 +217,28 @@ private struct ImageOCROverlayView: View {
     @State private var hoveredLineID: Int? = nil
     @State private var hoveredBlockIndices: Set<Int> = []
 
+    // 7x7 Optical Pixel Color Loupe state
+    @State private var loupeEnabled: Bool
+    @State private var pixelSampler: OpticalPixelSampler? = nil
+    @State private var loupeCursor: CGPoint? = nil
+    @State private var loupeReading: OpticalLoupeReading? = nil
+    @State private var recentPickedHexes: [String] = []
+
+    init(
+        model: ImageOCROverlayModel,
+        url: URL,
+        initialLoupeEnabled: Bool = false,
+        toast: ((String, String, String?) -> Void)?,
+        onClose: @escaping () -> Void
+    ) {
+        self.model = model
+        self.url = url
+        self.initialLoupeEnabled = initialLoupeEnabled
+        self.toast = toast
+        self.onClose = onClose
+        _loupeEnabled = State(initialValue: initialLoupeEnabled)
+    }
+
     private var activeStructuredLines: [ImageOCR.StructuredLine] {
         ImageOCR.layoutLines(from: model.blocks, selectedIndices: selected.isEmpty ? nil : selected)
     }
@@ -224,6 +248,9 @@ private struct ImageOCROverlayView: View {
     }
 
     private var headerHint: String {
+        if loupeEnabled {
+            return "光学 7×7 取色镜已开启 · 移动准星取样，点击复制 Hex（按住 ⇧ 复制 RGB）"
+        }
         if model.isLoading {
             return "正在离线识别图上文字，右侧将同步展开分词…"
         }
@@ -234,6 +261,31 @@ private struct ImageOCROverlayView: View {
             return "左侧点选或拖框筛选区域 · 右侧已按原图换行实时炸开"
         }
         return "左侧已框选 \(selected.count) 处 · 右侧同步聚焦对应段落"
+    }
+
+    private func pickLoupeColor(_ reading: OpticalLoupeReading) {
+        let copyRGB = NSEvent.modifierFlags.contains(.shift)
+        let payload = copyRGB ? reading.center.rgbString : reading.center.hexString
+        let hex = reading.center.hexString
+        copyText(
+            payload,
+            title: "已复制色值 \(payload)",
+            subtitle: "像素 (\(reading.pixelX), \(reading.pixelY))"
+        )
+        recentPickedHexes.removeAll { $0 == hex }
+        recentPickedHexes.insert(hex, at: 0)
+        if recentPickedHexes.count > 6 {
+            recentPickedHexes = Array(recentPickedHexes.prefix(6))
+        }
+    }
+
+    private static func swatchColor(from hex: String) -> Color {
+        let clean = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard clean.count == 6, let val = UInt32(clean, radix: 16) else { return .gray }
+        let r = Double((val >> 16) & 0xFF) / 255.0
+        let g = Double((val >> 8) & 0xFF) / 255.0
+        let b = Double(val & 0xFF) / 255.0
+        return Color(.sRGB, red: r, green: g, blue: b, opacity: 1.0)
     }
 
     private func copyText(_ text: String, title: String, subtitle: String? = nil) {
@@ -292,7 +344,23 @@ private struct ImageOCROverlayView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer()
-                if !model.blocks.isEmpty {
+                Button {
+                    loupeEnabled.toggle()
+                    if !loupeEnabled {
+                        loupeCursor = nil
+                        loupeReading = nil
+                    } else {
+                        marquee = nil
+                    }
+                } label: {
+                    Label(loupeEnabled ? "退出取色" : "7×7 取色镜", systemImage: "eyedropper")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .keyboardShortcut("i", modifiers: .command)
+                .help("开启/关闭 7×7 光学像素取色镜（⌘I），点击图片复制 Hex 色值")
+
+                if !model.blocks.isEmpty && !loupeEnabled {
                     Button("全选图区") {
                         selected = Set(model.blocks.indices)
                     }
@@ -372,10 +440,11 @@ private struct ImageOCROverlayView: View {
                         )
                         .frame(width: max(8, rect.width), height: max(8, rect.height))
                         .position(x: rect.midX, y: rect.midY)
+                        .opacity(loupeEnabled ? 0.14 : 1.0)
                         .allowsHitTesting(false)
                 }
 
-                if let marquee {
+                if let marquee, !loupeEnabled {
                     Rectangle()
                         .fill(Paper.vermilion.opacity(0.14))
                         .overlay(Rectangle().stroke(Paper.vermilion, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
@@ -385,7 +454,7 @@ private struct ImageOCROverlayView: View {
                 }
 
                 // Minimal floating copy pill ONLY when specific boxes are selected on the image
-                if !selected.isEmpty {
+                if !selected.isEmpty && !loupeEnabled {
                     VStack {
                         HStack(spacing: 6) {
                             Button { copySelection() } label: {
@@ -420,6 +489,56 @@ private struct ImageOCROverlayView: View {
                     }
                 }
 
+                // Live 7x7 optical pixel magnifier when loupe mode is active
+                if loupeEnabled, let cursor = loupeCursor, let reading = loupeReading {
+                    OpticalColorLoupeView(
+                        reading: reading,
+                        cursor: cursor,
+                        containerSize: proxy.size
+                    )
+                }
+
+                // Compact recent-picked color swatches along the bottom edge
+                if !recentPickedHexes.isEmpty {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Image(systemName: "eyedropper")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.65))
+                            ForEach(recentPickedHexes, id: \.self) { hex in
+                                Button {
+                                    copyText(hex, title: "已复制色值 \(hex)", subtitle: nil)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Circle()
+                                            .fill(Self.swatchColor(from: hex))
+                                            .frame(width: 10, height: 10)
+                                            .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.7))
+                                        Text(hex)
+                                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(.white.opacity(0.92))
+                                    }
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3.5)
+                                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                                }
+                                .buttonStyle(.plain)
+                                .help("点击重新复制 \(hex)")
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule()
+                                .fill(Color(red: 0.08, green: 0.09, blue: 0.11).opacity(0.92))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+                                .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                        )
+                        .padding(.bottom, 12)
+                    }
+                }
+
                 if let errorMessage = model.errorMessage {
                     Text(errorMessage)
                         .font(.system(size: 13, weight: .medium))
@@ -428,9 +547,25 @@ private struct ImageOCROverlayView: View {
             }
             .contentShape(Rectangle())
             .coordinateSpace(name: "ocr-image")
+            .onContinuousHover(coordinateSpace: .named("ocr-image")) { phase in
+                guard loupeEnabled else { return }
+                switch phase {
+                case .active(let pt):
+                    loupeCursor = pt
+                    loupeReading = pixelSampler?.sample(at: pt, in: imageRect)
+                case .ended:
+                    loupeCursor = nil
+                    loupeReading = nil
+                }
+            }
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .named("ocr-image"))
                     .onChanged { value in
+                        if loupeEnabled {
+                            loupeCursor = value.location
+                            loupeReading = pixelSampler?.sample(at: value.location, in: imageRect)
+                            return
+                        }
                         let travel = hypot(value.translation.width, value.translation.height)
                         if travel >= 5 {
                             marquee = CGRect(
@@ -442,6 +577,14 @@ private struct ImageOCROverlayView: View {
                         }
                     }
                     .onEnded { value in
+                        if loupeEnabled {
+                            if let reading = pixelSampler?.sample(at: value.location, in: imageRect) {
+                                loupeCursor = value.location
+                                loupeReading = reading
+                                pickLoupeColor(reading)
+                            }
+                            return
+                        }
                         let travel = hypot(value.translation.width, value.translation.height)
                         if travel < 5 {
                             marquee = nil
@@ -462,7 +605,11 @@ private struct ImageOCROverlayView: View {
                     }
             )
             .onAppear {
-                image = NSImage(contentsOf: url)
+                let loaded = NSImage(contentsOf: url)
+                image = loaded
+                if let loaded {
+                    pixelSampler = OpticalPixelSampler(image: loaded)
+                }
             }
         }
     }

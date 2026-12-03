@@ -948,6 +948,11 @@ struct FloatingStickyNoteView: View {
     @State private var ocrRecognizing = false
     @State private var ocrMode: ImageStickyOCRMode = .image
     @State private var ocrMarquee: CGRect? = nil
+    // 7x7 Optical Pixel Color Loupe state for floating image sticky notes
+    @State private var loupeSampler: OpticalPixelSampler? = nil
+    @State private var loupeCursor: CGPoint? = nil
+    @State private var loupeReading: OpticalLoupeReading? = nil
+    @State private var recentPickedHexes: [String] = []
     /// Live card width so header/footer/OCR controls scale smoothly when the user drags a sticky note larger.
     @State private var cardWidth: CGFloat = 320
 
@@ -959,7 +964,7 @@ struct FloatingStickyNoteView: View {
     }
 
     private enum ImageStickyOCRMode {
-        case image, overlay, explode, paragraph
+        case image, overlay, explode, paragraph, loupe
     }
 
     private var ocrStructuredLines: [ImageOCR.StructuredLine] {
@@ -1274,6 +1279,8 @@ struct FloatingStickyNoteView: View {
         if item.kind == .image {
             if forSnapshot {
                 imageBody(forSnapshot: true)
+            } else if ocrMode == .loupe {
+                imageLoupeBody
             } else if ocrMode == .explode && !ocrBlocks.isEmpty {
                 explodeBody
             } else if ocrMode == .paragraph && !ocrBlocks.isEmpty {
@@ -1378,6 +1385,24 @@ struct FloatingStickyNoteView: View {
                         footerActionChip("标注", symbol: "pencil.tip", action: onAnnotate)
                             .help("快速标注（红框 / 箭头 / 马赛克 / 文字）")
                     }
+                    if item.imageURL != nil {
+                        footerActionChip(
+                            ocrMode == .loupe ? "退出取色" : "取色",
+                            symbol: "eyedropper",
+                            active: ocrMode == .loupe
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.14)) {
+                                if ocrMode == .loupe {
+                                    ocrMode = .image
+                                    loupeCursor = nil
+                                    loupeReading = nil
+                                } else {
+                                    ocrMode = .loupe
+                                }
+                            }
+                        }
+                        .help("原地开启 7×7 光学像素取色镜，悬停查看像素格，点击复制 Hex（按 ⇧ 复制 RGB）")
+                    }
                     if !ocrBlocks.isEmpty {
                         HStack(spacing: 1) {
                             modeSegment("原图", active: ocrMode == .image) {
@@ -1455,22 +1480,180 @@ struct FloatingStickyNoteView: View {
         .padding(.vertical, 5 * uiScale)
     }
 
-    private func footerActionChip(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+    private func footerActionChip(_ title: String, symbol: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         let s = uiScale
         return Button(action: action) {
             HStack(spacing: 3 * s) {
                 Image(systemName: symbol).font(.system(size: 8.5 * s, weight: .semibold))
                 Text(title).font(.system(size: 8.5 * s, weight: .semibold)).lineLimit(1)
             }
-            .foregroundStyle(cardInk.opacity(0.84))
+            .foregroundStyle(active ? Paper.vermilion : cardInk.opacity(0.84))
             .padding(.horizontal, 6.5 * s)
             .padding(.vertical, 3 * s)
-            .background(Capsule().fill(isSecret ? Color.white.opacity(0.10) : Color.primary.opacity(0.06)))
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+            .background(Capsule().fill(active ? Paper.vermilion.opacity(0.14) : (isSecret ? Color.white.opacity(0.10) : Color.primary.opacity(0.06))))
+            .overlay(Capsule().strokeBorder(active ? Paper.vermilion.opacity(0.45) : Color.primary.opacity(0.10), lineWidth: 0.6))
             .contentShape(Capsule())
             .fixedSize()
         }
         .buttonStyle(.plain)
+    }
+
+    private func copyStickyLoupeColor(_ reading: OpticalLoupeReading) {
+        let copyRGB = NSEvent.modifierFlags.contains(.shift)
+        let payload = copyRGB ? reading.center.rgbString : reading.center.hexString
+        let hex = reading.center.hexString
+        let pb = AppIdentity.pasteboard
+        pb.clearContents()
+        pb.setString(payload, forType: .string)
+        ClipboardWatcher.ownChangeCount = pb.changeCount
+        SoundEngine.shared.playCopyText()
+        onToast("eyedropper", "已复制色值 \(payload)", "像素 (\(reading.pixelX), \(reading.pixelY))")
+        recentPickedHexes.removeAll { $0 == hex }
+        recentPickedHexes.insert(hex, at: 0)
+        if recentPickedHexes.count > 4 {
+            recentPickedHexes = Array(recentPickedHexes.prefix(4))
+        }
+    }
+
+    private static func stickySwatchColor(from hex: String) -> Color {
+        let clean = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard clean.count == 6, let val = UInt32(clean, radix: 16) else { return .gray }
+        return Color(
+            .sRGB,
+            red: Double((val >> 16) & 0xFF) / 255.0,
+            green: Double((val >> 8) & 0xFF) / 255.0,
+            blue: Double(val & 0xFF) / 255.0,
+            opacity: 1.0
+        )
+    }
+
+    /// In-place 7x7 optical pixel color loupe directly inside a floating image sticky note.
+    private var imageLoupeBody: some View {
+        let displayImg = item.imageURL.flatMap {
+            Thumbnails.cachedImage(for: $0, maxPixel: 1000) ?? stickyImage ?? Thumbnails.cachedImage(for: $0, maxPixel: 720) ?? NSImage(contentsOf: $0)
+        }
+        return GeometryReader { proxy in
+            let pad: CGFloat = 6
+            let innerSize = CGSize(width: max(1, proxy.size.width - pad * 2), height: max(1, proxy.size.height - pad * 2))
+            let imgSize = displayImg?.size ?? item.imageSize
+            let fitted = ImageOCR.aspectFitImageRect(
+                imageSize: imgSize.width > 0 && imgSize.height > 0 ? imgSize : CGSize(width: 1, height: 1),
+                in: CGRect(origin: CGPoint(x: pad, y: pad), size: innerSize)
+            )
+            ZStack {
+                if let img = displayImg {
+                    Image(nsImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(pad)
+                }
+
+                if let cursor = loupeCursor, let reading = loupeReading {
+                    OpticalColorLoupeView(
+                        reading: reading,
+                        cursor: cursor,
+                        containerSize: proxy.size
+                    )
+                } else {
+                    VStack {
+                        HStack(spacing: 5) {
+                            Image(systemName: "eyedropper")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("移到图上取色 · 点击复制 Hex（⇧ 复制 RGB）")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(Color.black.opacity(0.76))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
+                        )
+                        .padding(.top, 10)
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
+                }
+
+                if !recentPickedHexes.isEmpty {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 5) {
+                            ForEach(recentPickedHexes, id: \.self) { hex in
+                                Button {
+                                    let pb = AppIdentity.pasteboard
+                                    pb.clearContents()
+                                    pb.setString(hex, forType: .string)
+                                    ClipboardWatcher.ownChangeCount = pb.changeCount
+                                    SoundEngine.shared.playCopyText()
+                                    onToast("eyedropper", "已复制色值 \(hex)", nil)
+                                } label: {
+                                    HStack(spacing: 3.5) {
+                                        Circle()
+                                            .fill(Self.stickySwatchColor(from: hex))
+                                            .frame(width: 9, height: 9)
+                                            .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.6))
+                                        Text(hex)
+                                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(.white.opacity(0.92))
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                                }
+                                .buttonStyle(.plain)
+                                .help("点击重新复制 \(hex)")
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(Color(red: 0.08, green: 0.09, blue: 0.11).opacity(0.90))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.15), lineWidth: 0.7))
+                        )
+                        .padding(.bottom, 8)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .coordinateSpace(name: "sticky-loupe")
+            .onContinuousHover(coordinateSpace: .named("sticky-loupe")) { phase in
+                switch phase {
+                case .active(let pt):
+                    loupeCursor = pt
+                    loupeReading = loupeSampler?.sample(at: pt, in: fitted)
+                case .ended:
+                    loupeCursor = nil
+                    loupeReading = nil
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("sticky-loupe"))
+                    .onChanged { value in
+                        loupeCursor = value.location
+                        loupeReading = loupeSampler?.sample(at: value.location, in: fitted)
+                    }
+                    .onEnded { value in
+                        if let reading = loupeSampler?.sample(at: value.location, in: fitted) {
+                            loupeCursor = value.location
+                            loupeReading = reading
+                            copyStickyLoupeColor(reading)
+                        }
+                    }
+            )
+            .task(id: item.imageURL) {
+                guard loupeSampler == nil, let url = item.imageURL else { return }
+                let loaded = await Task.detached(priority: .userInitiated) {
+                    NSImage(contentsOf: url).flatMap { OpticalPixelSampler(image: $0) }
+                }.value
+                if !Task.isCancelled {
+                    loupeSampler = loaded
+                }
+            }
+        }
     }
 
     private func imageBody(forSnapshot: Bool) -> some View {

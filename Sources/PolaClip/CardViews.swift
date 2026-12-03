@@ -1146,6 +1146,24 @@ struct PolaroidCardView: View {
                     }
                     .buttonStyle(.plain)
                     .help("在图片上点击或拖动框选 OCR 文字（复杂排版建议用框选核查）")
+
+                    Rectangle()
+                        .fill(Color.white.opacity(0.28))
+                        .frame(width: 0.75, height: 13)
+
+                    Button {
+                        model.openColorLoupe(item)
+                    } label: {
+                        Image(systemName: "eyedropper")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.95))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.62))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("打开 7×7 光学像素取色镜，悬停查看像素格并点击复制 Hex 色值")
                 }
                 .clipShape(Capsule())
                 .overlay(

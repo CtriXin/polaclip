@@ -259,6 +259,10 @@ final class DrawerController {
             guard let self, let url = item.imageURL else { return }
             ImageOCROverlayWindow.shared.present(url: url, toast: self.toast)
         }
+        model.onColorLoupe = { [weak self] item in
+            guard let self, let url = item.imageURL else { return }
+            ImageOCROverlayWindow.shared.present(url: url, initialLoupeEnabled: true, toast: self.toast)
+        }
         model.onAnnotateImage = { [weak self] item in self?.annotateImage(item) }
         model.onHover = { [weak self] item, inside, frame in self?.hoverChanged(item, inside: inside, cardFrame: frame) }
         model.onSendToDevice = { [weak self] item, dev in self?.send(item, to: dev) }

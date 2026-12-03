@@ -644,6 +644,7 @@ struct CardPinMenu: View {
             Button("快速标注（红框 / 箭头 / 马赛克）") { model.annotateImage(item) }
             Button("识别文字并复制（OCR）") { model.recognizeText(item) }
             Button("框选文字") { model.recognizeBlocks(item) }
+            Button("7×7 光学像素取色镜") { model.openColorLoupe(item) }
             Button("识别为 Markdown（离线排版）") { model.recognizeMarkdown(item) }
             Divider()
         }

@@ -67,6 +67,7 @@ final class DrawerModel: ObservableObject {
     var onOCR: ((ClipItem) -> Void)?
     var onOCRMarkdown: ((ClipItem) -> Void)?
     var onOCRBlocks: ((ClipItem) -> Void)?
+    var onColorLoupe: ((ClipItem) -> Void)?
     var onAnnotateImage: ((ClipItem) -> Void)?
     var onHover: ((ClipItem, Bool, CGRect) -> Void)?
     var onSendToDevice: ((ClipItem, CrossSync.RemoteDevice) -> Void)?
@@ -154,6 +155,10 @@ final class DrawerModel: ObservableObject {
 
     func recognizeBlocks(_ item: ClipItem) {
         onOCRBlocks?(item)
+    }
+
+    func openColorLoupe(_ item: ClipItem) {
+        onColorLoupe?(item)
     }
 
     func annotateImage(_ item: ClipItem) {
