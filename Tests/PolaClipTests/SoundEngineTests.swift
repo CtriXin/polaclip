@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import PolaClip
 
@@ -126,5 +127,67 @@ final class CaptureFeedbackSettingsTests: XCTestCase {
 
         // Unstructured plain prose must NOT fabricate fake Markdown.
         XCTAssertNil(RichToMarkdown.convert(text: "今天天气真不错，下午去喝咖啡吧。", htmlData: nil, rtfData: nil))
+    }
+
+    @MainActor
+    func testMotionOffSwitchesPersistAndOverrideIndependentlyAndGlobally() throws {
+        let suite = "polaclip.test.motion-switches.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = PolaSettings(defaults: defaults)
+        // Defaults: master off-switch is false; individual effects are enabled
+        XCTAssertFalse(settings.reduceAllMotion)
+        XCTAssertTrue(settings.stickyBurnAnimationEnabled)
+        XCTAssertTrue(settings.trayMicroAnimationsEnabled)
+        XCTAssertTrue(settings.effectiveStickyBurnAnimation)
+        XCTAssertTrue(settings.effectiveTrayMicroAnimations)
+        XCTAssertEqual(settings.effectiveScreenshotAnimationStyle, .dynamicIsland)
+
+        // Independent per-effect off-switches
+        settings.stickyBurnAnimationEnabled = false
+        XCTAssertFalse(settings.effectiveStickyBurnAnimation)
+        XCTAssertTrue(settings.effectiveTrayMicroAnimations)
+
+        settings.trayMicroAnimationsEnabled = false
+        XCTAssertFalse(settings.effectiveTrayMicroAnimations)
+
+        // Re-enable individual switches, then flip global `reduceAllMotion` master switch
+        settings.stickyBurnAnimationEnabled = true
+        settings.trayMicroAnimationsEnabled = true
+        settings.reduceAllMotion = true
+        XCTAssertFalse(settings.effectiveStickyBurnAnimation)
+        XCTAssertFalse(settings.effectiveTrayMicroAnimations)
+        XCTAssertEqual(settings.effectiveScreenshotAnimationStyle, .off)
+
+        // While `reduceAllMotion` is ON, capture resolution must return `.off` without consuming showcase
+        let suppressed = settings.resolveScreenshotAnimationForCapture()
+        XCTAssertEqual(suppressed.style, .off)
+        XCTAssertFalse(suppressed.isFirstShowcase)
+        XCTAssertFalse(settings.shutterShowcaseSeen)
+
+        // Reload from UserDefaults verifies persistence
+        settings.stickyBurnAnimationEnabled = false
+        let reloaded = PolaSettings(defaults: defaults)
+        XCTAssertTrue(reloaded.reduceAllMotion)
+        XCTAssertFalse(reloaded.stickyBurnAnimationEnabled)
+        XCTAssertTrue(reloaded.trayMicroAnimationsEnabled)
+
+        // Verify SettingsCatalog exposes searchable entries for motion off-switches
+        XCTAssertTrue(SettingsCatalog.entries.contains(where: { $0.toggleKey == .reduceAllMotion }))
+        XCTAssertTrue(SettingsCatalog.entries.contains(where: { $0.toggleKey == .stickyBurnAnimationEnabled }))
+        XCTAssertTrue(SettingsCatalog.entries.contains(where: { $0.toggleKey == .trayMicroAnimationsEnabled }))
+
+        // Verify left-aligned TopTrayEditorialEmptyState renders cleanly for Recent, Secret Vault & Pinned Group
+        for mode in [
+            TopTrayEditorialEmptyState.Mode.recent(filter: nil),
+            .recent(filter: .image),
+            .secretVault,
+            .pinnedGroup(name: "常用", sideWord: "左侧")
+        ] {
+            let r = ImageRenderer(content: TopTrayEditorialEmptyState(mode: mode).padding(16).environment(\.colorScheme, .light))
+            r.scale = 2.0
+            XCTAssertNotNil(r.cgImage)
+        }
     }
 }

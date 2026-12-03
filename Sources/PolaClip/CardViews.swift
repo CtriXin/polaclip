@@ -1480,6 +1480,7 @@ struct DevelopingModifier: ViewModifier {
     /// Where the saturation starts: matte, not black and white.
     static let startSaturation: Double = 0.18
     static let warmGrey = Color(red: 0.72, green: 0.68, blue: 0.63)
+    @ObservedObject private var settings = PolaSettings.shared
     @State private var finished: Bool
 
     init(since: Date) {
@@ -1488,7 +1489,7 @@ struct DevelopingModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        if finished {
+        if finished || !settings.effectiveTrayMicroAnimations {
             content
         } else {
             TimelineView(.animation(paused: finished)) { ctx in

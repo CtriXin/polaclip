@@ -1492,7 +1492,7 @@ struct SettingsHomeTab: View {
     @State private var walkthroughIndex: Int? = nil
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
+        ScrollView(.vertical, showsIndicators: false) {
             pageContent
         }
         .background(homeAmbientBackground)
@@ -2030,7 +2030,7 @@ struct SettingsSkillsTab: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
+        ScrollView(.vertical, showsIndicators: false) {
             pageContent
         }
         .background(SettingsCanvasPalette.canvas(scheme))
@@ -2063,17 +2063,32 @@ struct SettingsSkillsTab: View {
             skillCard(
                 id: "sticky",
                 title: "桌面便利贴 · 复制后自动阅后即焚",
-                description: "拖出卡片变成置顶便利贴；开启后复制完自动火焰焚毁，关闭则继续留在桌面。",
-                tags: ["逐行复制", "分词炸词", "火焰焚毁"],
-                liveBadge: settings.stickyAutoBurnOnCopy ? "复制即焚" : "手动焚毁",
+                description: settings.effectiveStickyBurnAnimation
+                    ? "拖出卡片变成置顶便利贴；开启后复制完自动火焰焚毁，关闭则继续留在桌面。"
+                    : "拖出卡片变成置顶便利贴；开启后复制完自动极简收起（已关闭火焰动效），关闭则留在桌面。",
+                tags: ["逐行复制", "分词炸词", settings.effectiveStickyBurnAnimation ? "火焰焚毁" : "极简收起"],
+                liveBadge: settings.stickyAutoBurnOnCopy
+                    ? (settings.effectiveStickyBurnAnimation ? "复制即焚" : "复制即收")
+                    : (settings.effectiveStickyBurnAnimation ? "手动焚毁" : "手动关闭"),
                 isOn: $settings.stickyAutoBurnOnCopy
             ) {
-                StickyBurnMiniPreview(autoBurn: settings.stickyAutoBurnOnCopy)
-                    .padding(10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(SettingsCanvasPalette.subtleSurface(scheme))
-                    )
+                VStack(alignment: .leading, spacing: 12) {
+                    StickyBurnMiniPreview(autoBurn: settings.stickyAutoBurnOnCopy)
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(SettingsCanvasPalette.subtleSurface(scheme))
+                        )
+                    PolaSettingsDivider()
+                    PolaSettingsRow(
+                        title: "销毁时播放火焰燃烧动效",
+                        subtitle: "关闭后仍保留自动或手动清理能力，视觉改为 0.15s 极简淡出消失"
+                    ) {
+                        PolaMinimalSwitch(isOn: $settings.stickyBurnAnimationEnabled)
+                    }
+                    .disabled(settings.reduceAllMotion)
+                    .opacity(settings.reduceAllMotion ? 0.5 : 1.0)
+                }
             }
 
             // Skill 2: Screenshot Ingest + OCR & Darkroom Annotator
@@ -2427,6 +2442,137 @@ private struct PhotoPaperStyleMiniPrint: View {
                 ],
                 startPoint: .topLeading, endPoint: .bottomTrailing
             )
+        }
+    }
+}
+
+// MARK: - Unified Motion Master & Per-Channel Visual Controls
+
+struct MotionVisualChannelsSection: View {
+    @ObservedObject var settings: PolaSettings
+    var onChanged: () -> Void = {}
+    @Environment(\.colorScheme) private var scheme
+
+    private var arrivalGlowMasterBinding: Binding<Bool> {
+        Binding(
+            get: { settings.flashOnLocalText || settings.flashOnLocalImage || settings.flashOnRemoteArrival },
+            set: { enabled in
+                settings.flashOnLocalText = enabled
+                settings.flashOnLocalImage = enabled
+                settings.flashOnRemoteArrival = enabled
+            }
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            masterSwitchIsland
+            perChannelIsland
+        }
+    }
+
+    private var masterSwitchIsland: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PolaSettingsSectionLabel(title: "动效总控")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                PolaSettingsRow(
+                    title: "关闭全部视觉动效（极简模式）",
+                    subtitle: "一键关闭拍照收片、便利贴火焰燃烧、相纸显影与顶边流光，仅保留核心功能与瞬时切换"
+                ) {
+                    PolaMinimalSwitch(isOn: $settings.reduceAllMotion)
+                }
+            }
+        }
+    }
+
+    private var perChannelIsland: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PolaSettingsSectionLabel(title: "分项视觉动效")
+            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                VStack(alignment: .leading, spacing: 14) {
+                    if settings.reduceAllMotion {
+                        reducedMotionBanner
+                    }
+                    channelControlsStack
+                        .disabled(settings.reduceAllMotion)
+                        .opacity(settings.reduceAllMotion ? 0.45 : 1.0)
+                }
+            }
+        }
+    }
+
+    private var reducedMotionBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sparkles.slash")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+            Text("已开启全局「极简模式」，下方所有视觉动画均已静默暂停；关闭上方总控即可单独开启任意动效。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(SettingsCanvasPalette.subtleSurface(scheme))
+        )
+    }
+
+    private var channelControlsStack: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ScreenshotAnimationVisualSection(settings: settings)
+            PolaSettingsDivider()
+            individualSwitchRows
+            topGlowStyleSubsection
+        }
+    }
+
+    private var individualSwitchRows: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PolaSettingsRow(
+                title: "桌面便利贴火焰燃烧动效",
+                subtitle: "关闭后保留「阅后即焚」与手动关闭，改为干净的 0.15s 极简淡出，不冒火飘灰"
+            ) {
+                PolaMinimalSwitch(isOn: $settings.stickyBurnAnimationEnabled)
+            }
+            PolaSettingsDivider()
+            PolaSettingsRow(
+                title: "拍立得显影与镜头微动效",
+                subtitle: "控制新卡片 0.38s 相纸显影、暗盒闪光灯脉冲、6 叶光圈旋转闭合与卡片入场弹性"
+            ) {
+                PolaMinimalSwitch(isOn: $settings.trayMicroAnimationsEnabled)
+            }
+            PolaSettingsDivider()
+            PolaSettingsRow(
+                title: "新内容到达顶边流光提示",
+                subtitle: "复制文字、截图或收到跨设备内容时在屏幕顶边轻闪反馈"
+            ) {
+                PolaMinimalSwitch(isOn: arrivalGlowMasterBinding)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var topGlowStyleSubsection: some View {
+        if settings.placement == .top && arrivalGlowMasterBinding.wrappedValue {
+            PolaSettingsDivider()
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("顶边提示样式")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SettingsCanvasPalette.ink(scheme))
+                    Spacer()
+                    Text("截图或复制入盒时的顶边反馈形态")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                }
+                TopGlowVisualPicker(settings: settings, onChanged: onChanged)
+            }
+        }
+        if settings.advancedSettingsMode {
+            PolaSettingsDivider()
+            FeedbackModePicker(settings: settings)
         }
     }
 }

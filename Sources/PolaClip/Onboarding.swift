@@ -913,7 +913,7 @@ private struct OCRBigBangPlaygroundStep: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
             } else {
-                ScrollView {
+                ScrollView(showsIndicators: false) {
                     GuideChipFlowLayout(spacing: 6, lineSpacing: 6) {
                         ForEach(tokens) { tok in
                             let picked = selectedIDs.contains(tok.id)
@@ -1132,7 +1132,7 @@ private struct StickyNotePlaygroundStep: View {
 
                 case .explode:
                     VStack(alignment: .leading, spacing: 8) {
-                        ScrollView {
+                        ScrollView(showsIndicators: false) {
                             GuideChipFlowLayout(spacing: 6, lineSpacing: 6) {
                                 ForEach(explodeTokens) { tok in
                                     let picked = explodeSelected.contains(tok.id)

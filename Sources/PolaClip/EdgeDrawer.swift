@@ -1139,7 +1139,7 @@ final class DrawerController {
     }
 
     func previewScreenshotAnimation() {
-        let style = settings.screenshotAnimationStyle
+        let style = settings.effectiveScreenshotAnimationStyle
         guard style != .off else { return }
         SoundEngine.shared.playShutter()
         let pointer = NSEvent.mouseLocation
@@ -1168,7 +1168,7 @@ final class DrawerController {
         if isOpen, !closing, model.layout == .top {
             lensEjectGhost.cancel()
             shutterShowcaseBanner.cancel()
-            if settings.screenshotAnimationStyle != .off {
+            if settings.effectiveScreenshotAnimationStyle != .off && settings.effectiveTrayMicroAnimations {
                 model.lensEjectCue = LensEjectCue(imageURL: item.imageURL)
             } else {
                 model.lensEjectCue = nil

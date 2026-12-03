@@ -115,7 +115,7 @@ final class ImageOCROverlayWindow: NSObject, NSWindowDelegate {
         let model = ImageOCROverlayModel()
         let host = NSHostingController(rootView: ImageOCROverlayView(model: model, url: url, initialLoupeEnabled: initialLoupeEnabled, toast: toast) { [weak self] in
             self?.close()
-        })
+        }.polaTint())
         let panel = self.panel ?? makePanel()
         panel.title = initialLoupeEnabled ? "7×7 光学像素取色镜 · 框选识字" : "框选文字 · 实时炸词"
         panel.contentViewController = host
@@ -753,7 +753,7 @@ private struct ImageOCROverlayView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView(.vertical, showsIndicators: true) {
+                ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(lines.enumerated()), id: \.element.id) { pos, line in
                             let lineTokens = tokensByLine[line.id] ?? []

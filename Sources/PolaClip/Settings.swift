@@ -203,6 +203,9 @@ final class PolaSettings: ObservableObject {
         static let copySoundStyle = "feedback.copySoundStyle"
         static let screenshotAnimationStyle = "appearance.screenshotAnimationStyle"
         static let shutterShowcaseSeen = "appearance.shutterShowcaseSeen"
+        static let reduceAllMotion = "motion.reduceAll"
+        static let stickyBurnAnimation = "motion.stickyBurnAnimation"
+        static let trayMicroAnimations = "motion.trayMicroAnimations"
         static let accentTheme = "appearance.accentTheme"
         static let highContrast = "appearance.highContrast"
         static let hideMenuBarIcon = "ui.hideMenuBarIcon"
@@ -514,6 +517,18 @@ final class PolaSettings: ObservableObject {
     @Published var autoDownloadUpdates: Bool {
         didSet { d.set(autoDownloadUpdates, forKey: K.autoDownloadUpdates) }
     }
+    /// Global one-click off-switch for all decorative/skeuomorphic motion effects (burn fire, shutter ghost/island, developing haze, iris spin, arrival glow).
+    @Published var reduceAllMotion: Bool {
+        didSet { d.set(reduceAllMotion, forKey: K.reduceAllMotion) }
+    }
+    /// Independent toggle for sticky-note 120fps Metal fire & ash disintegration (OFF = clean 0.15s minimal fade-out while keeping auto-burn cleanup intact).
+    @Published var stickyBurnAnimationEnabled: Bool {
+        didSet { d.set(stickyBurnAnimationEnabled, forKey: K.stickyBurnAnimation) }
+    }
+    /// Independent toggle for tray micro-animations (0.38s Polaroid developing haze, shutter flash pulse, 6-blade iris spin, card spring entrance).
+    @Published var trayMicroAnimationsEnabled: Bool {
+        didSet { d.set(trayMicroAnimationsEnabled, forKey: K.trayMicroAnimations) }
+    }
 
     /// `defaults` is injectable so tests use a throwaway suite, never the
     /// app's real preferences.
@@ -600,6 +615,9 @@ final class PolaSettings: ObservableObject {
         shutterShowcaseSeen = d.object(forKey: K.shutterShowcaseSeen) != nil
             ? d.bool(forKey: K.shutterShowcaseSeen)
             : (savedAnimationRaw != nil)
+        reduceAllMotion = bool(K.reduceAllMotion, false)
+        stickyBurnAnimationEnabled = bool(K.stickyBurnAnimation, true)
+        trayMicroAnimationsEnabled = bool(K.trayMicroAnimations, true)
         accentTheme = d.string(forKey: K.accentTheme).flatMap(AccentTheme.init(rawValue:)) ?? .leicaOrange
         highContrastMode = bool(K.highContrast, false)
         hideMenuBarIcon = bool(K.hideMenuBarIcon, false)
@@ -624,10 +642,28 @@ final class PolaSettings: ObservableObject {
         if defaults === AppIdentity.defaults { ClipStore.shared.limit = historyLimit }
     }
 
+    /// Effective screenshot animation style respecting both the global `reduceAllMotion` master switch and per-feature choice.
+    var effectiveScreenshotAnimationStyle: ScreenshotAnimationStyle {
+        reduceAllMotion ? .off : screenshotAnimationStyle
+    }
+
+    /// Effective sticky-note fire & ash burn animation flag (false = crisp minimal fade-out).
+    var effectiveStickyBurnAnimation: Bool {
+        !reduceAllMotion && stickyBurnAnimationEnabled
+    }
+
+    /// Effective Polaroid tray micro-animations flag (developing haze, shutter flash pulse, 6-blade iris spin, spring entrance).
+    var effectiveTrayMicroAnimations: Bool {
+        !reduceAllMotion && trayMicroAnimationsEnabled
+    }
+
     /// Resolves the animation style for an incoming real screenshot.
     /// On the user's first default-mode capture, showcases the full Polaroid camera shutter once
     /// while automatically returning to zero-burden `.dynamicIsland` from the 2nd screenshot onward.
     func resolveScreenshotAnimationForCapture() -> (style: ScreenshotAnimationStyle, isFirstShowcase: Bool) {
+        if reduceAllMotion || screenshotAnimationStyle == .off {
+            return (.off, false)
+        }
         if screenshotAnimationStyle == .dynamicIsland && !shutterShowcaseSeen {
             shutterShowcaseSeen = true
             return (.ghostLens, true)

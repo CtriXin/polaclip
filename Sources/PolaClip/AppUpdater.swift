@@ -1665,7 +1665,7 @@ struct ReleaseNotesListView: View {
 
     var body: some View {
         ZStack {
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 releaseBodyContent
             }
 

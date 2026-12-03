@@ -318,8 +318,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let plan = DiscreetFeedback.plan(for: event, mode: settings.syncFeedbackMode,
                                          showPlaintextOTP: settings.showPlaintextOTPInToast,
                                          drawerOpen: drawer.isOpen)
-        if plan.absorbPulse { edge.absorbPulse() }
-        let kind = screenshotIngested ? nil : NotchFeedback.kind(for: event, mode: settings.syncFeedbackMode, drawerOpen: drawer.isOpen)
+        if plan.absorbPulse && !settings.reduceAllMotion { edge.absorbPulse() }
+        let rawKind = screenshotIngested ? nil : NotchFeedback.kind(for: event, mode: settings.syncFeedbackMode, drawerOpen: drawer.isOpen)
+        let kind: NotchAnimationKind? = {
+            guard !settings.reduceAllMotion, let k = rawKind else { return nil }
+            if k == .shutter && settings.effectiveScreenshotAnimationStyle == .off { return nil }
+            return k
+        }()
         if let kind { playShutter(kind) }
         guard let c = plan.capsule else { return }
         if kind == .shutter && settings.placement == .top {

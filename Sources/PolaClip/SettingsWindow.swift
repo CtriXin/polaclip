@@ -882,7 +882,7 @@ struct SettingsSearchResultsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView(.vertical, showsIndicators: true) {
+            ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
                     PolaSettingsPageHeader(
                         title: "搜索结果",
@@ -1008,6 +1008,12 @@ struct SettingsSearchResultsView: View {
             return Binding(get: { settings.flashOnLocalImage }, set: { settings.flashOnLocalImage = $0; ack() })
         case .flashOnRemoteArrival:
             return Binding(get: { settings.flashOnRemoteArrival }, set: { settings.flashOnRemoteArrival = $0; ack() })
+        case .reduceAllMotion:
+            return Binding(get: { settings.reduceAllMotion }, set: { settings.reduceAllMotion = $0; ack() })
+        case .stickyBurnAnimationEnabled:
+            return Binding(get: { settings.stickyBurnAnimationEnabled }, set: { settings.stickyBurnAnimationEnabled = $0; ack() })
+        case .trayMicroAnimationsEnabled:
+            return Binding(get: { settings.trayMicroAnimationsEnabled }, set: { settings.trayMicroAnimationsEnabled = $0; ack() })
         }
     }
 }
@@ -1060,7 +1066,7 @@ struct GeneralTab: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
+        ScrollView(.vertical, showsIndicators: false) {
             generalContent
         }
         .background(SettingsCanvasPalette.canvas(scheme))
@@ -1524,7 +1530,7 @@ struct AboutTab: View {
     @State private var copiedVersion = false
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
+        ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 18) {
                 // Centered brand hero (authentic PolaClip BrandMark)
                 VStack(spacing: 10) {
@@ -1688,7 +1694,7 @@ struct EdgeTriggerTab: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
+        ScrollView(.vertical, showsIndicators: false) {
             edgeContent
         }
         .background(SettingsCanvasPalette.canvas(scheme))
@@ -2003,32 +2009,7 @@ struct EdgeTriggerTab: View {
 
     @ViewBuilder
     private var soundPane: some View {
-        // Island 1: Motion & Top-Edge Feedback (截屏与入盒动效)
-        PolaSettingsSectionLabel(title: "截屏与入盒动效")
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
-            ScreenshotAnimationVisualSection(settings: settings)
-
-            if settings.placement == .top {
-                PolaSettingsDivider()
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("顶边提示样式")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-                        Spacer()
-                        Text("截图或复制入盒时的顶边反馈形态")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                    }
-                    TopGlowVisualPicker(settings: settings, onChanged: onChanged)
-                }
-            }
-
-            if settings.advancedSettingsMode {
-                PolaSettingsDivider()
-                FeedbackModePicker(settings: settings)
-            }
-        }
+        MotionVisualChannelsSection(settings: settings, onChanged: onChanged)
 
         // Island 2: Shutter & Interaction Sounds (交互音效)
         PolaSettingsSectionLabel(title: "交互音效")
@@ -2346,7 +2327,7 @@ struct SyncTab: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
+        ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 PolaSettingsPageHeader(
                     title: "多设备",
@@ -3911,7 +3892,7 @@ struct PinboardTab: View {
     @ObservedObject var sync: CrossSync
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
+        ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 PolaSettingsPageHeader(
                     title: "钉板",
@@ -3936,7 +3917,7 @@ struct PrivacyTab: View {
     @State private var appDropTargeted = false
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
+        ScrollView(.vertical, showsIndicators: false) {
             privacyContent
         }
         .background(SettingsCanvasPalette.canvas(scheme))

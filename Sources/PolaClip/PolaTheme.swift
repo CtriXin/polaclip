@@ -11,6 +11,7 @@ private struct ReactivePolaTint: ViewModifier {
         content
             .tint(accent)
             .accentColor(accent)
+            .scrollIndicators(.never)
     }
 }
 

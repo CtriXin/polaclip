@@ -525,13 +525,21 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
                     SoundEngine.shared.playCopyText()
                 }
                 if burnAfter {
-                    self?.onToast?("flame.fill", "已复制并阅后即焚", isSecret ? "原密码本仍安全留在「密钥」" : nil)
+                    if PolaSettings.shared.effectiveStickyBurnAnimation {
+                        self?.onToast?("flame.fill", "已复制并阅后即焚", isSecret ? "原密码本仍安全留在「密钥」" : nil)
+                    } else {
+                        self?.onToast?("checkmark.circle.fill", "已复制并自动关闭", isSecret ? "原密码本仍安全留在「密钥」" : nil)
+                    }
                 }
             },
             onCopyImage: { [weak self] burnAfter in
                 ClipboardWatcher.copy(item)
                 if burnAfter {
-                    self?.onToast?("flame.fill", "已复制图片并阅后即焚", nil)
+                    if PolaSettings.shared.effectiveStickyBurnAnimation {
+                        self?.onToast?("flame.fill", "已复制图片并阅后即焚", nil)
+                    } else {
+                        self?.onToast?("checkmark.circle.fill", "已复制图片并自动关闭", nil)
+                    }
                 }
             },
             onOCR: item.kind == .image ? { [weak self] in self?.onOCR?(item) } : nil,
@@ -540,7 +548,8 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
                 self?.onToast?(symbol, title, detail)
             },
             onBurnComplete: { [weak self] in
-                self?.remove(id: noteID)
+                let fade = !PolaSettings.shared.effectiveStickyBurnAnimation && !PolaSettings.shared.reduceAllMotion
+                self?.dismiss(id: noteID, fadeOut: fade)
             }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -571,33 +580,54 @@ final class FloatingStickyNoteManager: NSObject, NSWindowDelegate {
 
         entries[noteID] = Entry(id: noteID, isSecret: isSecret, panel: p)
 
-        // Silky GPU pop-in entrance (scale + fade, zero frame jitter)
+        // Silky GPU pop-in entrance (respecting motion preferences)
         p.contentView?.wantsLayer = true
-        p.alphaValue = 0
-        p.orderFrontRegardless()
-        if let layer = p.contentView?.layer {
-            let b = layer.bounds
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-            layer.position = CGPoint(x: b.midX, y: b.midY)
-            layer.transform = CATransform3DIdentity
-            CATransaction.commit()
-            let spring = CASpringAnimation(keyPath: "transform")
-            spring.fromValue = NSValue(caTransform3D: CATransform3DMakeScale(0.93, 0.93, 1))
-            spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-            spring.mass = 1.0
-            spring.stiffness = 380
-            spring.damping = 28
-            spring.duration = spring.settlingDuration
-            layer.add(spring, forKey: "stickyPopIn")
-        }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.16
-            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-            p.animator().alphaValue = 1
+        if PolaSettings.shared.reduceAllMotion {
+            p.alphaValue = 1
+            p.orderFrontRegardless()
+        } else {
+            p.alphaValue = 0
+            p.orderFrontRegardless()
+            if PolaSettings.shared.effectiveTrayMicroAnimations, let layer = p.contentView?.layer {
+                let b = layer.bounds
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+                layer.position = CGPoint(x: b.midX, y: b.midY)
+                layer.transform = CATransform3DIdentity
+                CATransaction.commit()
+                let spring = CASpringAnimation(keyPath: "transform")
+                spring.fromValue = NSValue(caTransform3D: CATransform3DMakeScale(0.93, 0.93, 1))
+                spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+                spring.mass = 1.0
+                spring.stiffness = 380
+                spring.damping = 28
+                spring.duration = spring.settlingDuration
+                layer.add(spring, forKey: "stickyPopIn")
+            }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.15
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                p.animator().alphaValue = 1
+            }
         }
         return noteID
+    }
+
+    func dismiss(id: UUID, fadeOut: Bool) {
+        guard fadeOut, let entry = entries[id] else {
+            remove(id: id)
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.15
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            entry.panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in
+                self?.remove(id: id)
+            }
+        })
     }
 
     func remove(id: UUID) {
@@ -1244,23 +1274,32 @@ struct FloatingStickyNoteView: View {
                     handleTextCopy(item.text ?? "", lineID: -1)
                 }
             }
+            let fireStyle = settings.effectiveStickyBurnAnimation
             Button { triggerBurn() } label: {
                 HStack(spacing: 2.5 * s) {
-                    Image(systemName: "flame.fill")
-                        .font(.system(size: 10 * s, weight: .bold))
-                    Text("焚毁")
+                    Image(systemName: fireStyle ? "flame.fill" : "xmark")
+                        .font(.system(size: (fireStyle ? 10 : 9.2) * s, weight: .bold))
+                    Text(fireStyle ? "焚毁" : "关闭")
                         .font(.system(size: 10 * s, weight: .bold))
                         .lineLimit(1)
                 }
-                .foregroundStyle(Paper.vermilion)
+                .foregroundStyle(fireStyle ? Paper.vermilion : cardInk.opacity(0.76))
                 .padding(.horizontal, 6.5 * s)
                 .padding(.vertical, 3 * s)
-                .background(Capsule().fill(Paper.vermilion.opacity(isSecret ? 0.22 : 0.13)))
+                .background(
+                    Capsule().fill(
+                        fireStyle
+                            ? Paper.vermilion.opacity(isSecret ? 0.22 : 0.13)
+                            : (isSecret ? Color.white.opacity(0.11) : Color.primary.opacity(0.075))
+                    )
+                )
                 .contentShape(Capsule())
                 .fixedSize()
             }
             .buttonStyle(.plain)
-            .help("阅后即焚：立即销毁这张临时便利贴（原内容保留在暗盒中）")
+            .help(fireStyle
+                  ? "阅后即焚：立即销毁这张临时便利贴（原内容保留在暗盒中）"
+                  : "关闭这张临时便利贴（原内容保留在暗盒中）")
         }
         .padding(.horizontal, 11 * s)
         .padding(.vertical, 8 * s)
@@ -1954,7 +1993,7 @@ struct FloatingStickyNoteView: View {
             Divider().opacity(isSecret ? 0.14 : 0.08)
 
             // Paint-swipeable Big-Bang token canvas (preserving paragraph gaps, indentation & explicit line breaks)
-            ScrollView(.vertical, showsIndicators: true) {
+            ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(groupedLines.enumerated()), id: \.element.lineIndex) { pos, group in
                         let isNewParagraph = pos > 0 && group.paragraphIndex != groupedLines[pos - 1].paragraphIndex
@@ -2065,7 +2104,7 @@ struct FloatingStickyNoteView: View {
 
     private var wholeTextBody: some View {
         let fullText = activeBodyText
-        return ScrollView(.vertical, showsIndicators: initiallyOverflowing) {
+        return ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(fullText)
                     .font(.system(size: 12, weight: .regular, design: .monospaced))
@@ -2098,7 +2137,7 @@ struct FloatingStickyNoteView: View {
     }
 
     private var textLinesBody: some View {
-        ScrollView(.vertical, showsIndicators: initiallyOverflowing) {
+        ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(visibleLines) { line in
                     let isLineBurning = burningLineIDs.contains(line.id)
@@ -2204,12 +2243,26 @@ struct FloatingStickyNoteView: View {
         }
         switch outcome {
         case .burnWholeCard:
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { triggerBurn() }
+            let delay: TimeInterval = settings.effectiveStickyBurnAnimation ? 0.12 : 0.04
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { triggerBurn() }
         case .burnLineOnly:
-            burningLineIDs.insert(lineID)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-                burnedLineIDs.insert(lineID)
-                burningLineIDs.remove(lineID)
+            if settings.effectiveStickyBurnAnimation {
+                burningLineIDs.insert(lineID)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                    burnedLineIDs.insert(lineID)
+                    burningLineIDs.remove(lineID)
+                    if visibleLines.isEmpty {
+                        triggerBurn()
+                    }
+                }
+            } else {
+                if settings.reduceAllMotion {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) { _ = burnedLineIDs.insert(lineID) }
+                } else {
+                    withAnimation(.easeOut(duration: 0.14)) { _ = burnedLineIDs.insert(lineID) }
+                }
                 if visibleLines.isEmpty {
                     triggerBurn()
                 }
@@ -2224,6 +2277,11 @@ struct FloatingStickyNoteView: View {
 
     private func triggerBurn() {
         guard !burning else { return }
+        guard settings.effectiveStickyBurnAnimation else {
+            burning = true
+            onBurnComplete()
+            return
+        }
         burnStartedAt = Date()
         burnSeed = Float.random(in: 0.7...23.9)
         let metrics = readCardMetrics?() ?? (size: CGSize(width: 340, height: 240), scale: NSScreen.main?.backingScaleFactor ?? 2.0)

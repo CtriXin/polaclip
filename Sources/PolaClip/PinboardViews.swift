@@ -471,7 +471,7 @@ struct SecretInspectorOverlay: View {
 
             Divider().opacity(0.6)
 
-            ScrollView(.vertical, showsIndicators: true) {
+            ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(lines) { line in
                         HStack(alignment: .center, spacing: 8) {

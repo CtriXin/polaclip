@@ -1331,7 +1331,7 @@ struct PreviewView: View {
                     }
                 }
             case .text, .link, .secret:
-                ScrollView {
+                ScrollView(showsIndicators: false) {
                     Text(previewText)
                         .font(.system(size: 12, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)

@@ -27,6 +27,9 @@ enum SettingsToggleKey: String, Equatable, Hashable {
     case flashOnLocalText
     case flashOnLocalImage
     case flashOnRemoteArrival
+    case reduceAllMotion
+    case stickyBurnAnimationEnabled
+    case trayMicroAnimationsEnabled
 }
 
 /// One searchable Settings entry, optionally carrying a Tesla-style per-item blue-dot badge.
@@ -182,7 +185,31 @@ enum SettingsCatalog {
             tab: .edge,
             title: "截屏出片动效",
             subtitle: ScreenshotAnimationStyle.detail,
-            keywords: "灵动岛收片 快门拍照动效 截图 动效 拍立得 镜头 dynamic island shutter animation"
+            keywords: "灵动岛收片 快门拍照动效 截图 动效 拍立得 镜头 关闭 dynamic island shutter animation off"
+        ),
+        SettingsSearchItem(
+            id: "motion.reduceAll",
+            tab: .edge,
+            title: "关闭全部视觉动效（极简无动画模式）",
+            subtitle: "一键关闭拍照快门、便利贴火焰燃烧、相纸显影与顶边流光等装饰动效",
+            keywords: "关闭动效 减弱动画 极简 无动画 燃烧 拍照 显影 reduce motion animation off",
+            toggleKey: .reduceAllMotion
+        ),
+        SettingsSearchItem(
+            id: "motion.stickyBurnAnimation",
+            tab: .edge,
+            title: "便利贴火焰燃烧动效",
+            subtitle: "关闭后保留阅后即焚与销毁功能，但改为干净的极简淡出消失，不再冒火飘灰",
+            keywords: "便利贴 火焰 燃烧 灰烬 阅后即焚 动效 关闭 sticky burn fire animation",
+            toggleKey: .stickyBurnAnimationEnabled
+        ),
+        SettingsSearchItem(
+            id: "motion.trayMicroAnimations",
+            tab: .edge,
+            title: "拍立得显影与镜头微动效",
+            subtitle: "控制新卡片相纸白雾显影、暗盒闪光灯脉冲、6 叶光圈开合与卡片入场弹性动画",
+            keywords: "显影 光圈 闪光灯 弹跳 微动效 拍立得 developing iris flash animation",
+            toggleKey: .trayMicroAnimationsEnabled
         ),
         SettingsSearchItem(
             id: "appearance.accentTheme",

@@ -629,6 +629,7 @@ struct TopTrayView: View {
         let slotCount = items.count + (model.shelf.groupName != nil ? 1 : 0)
         let expectedWidth = Self.stripContentWidth(itemCount: slotCount, cardWidth: card.width)
         let mouseControls = model.prefersMouseScrollControls
+        let microAnim = settings.effectiveTrayMicroAnimations
         return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .center, spacing: 18) {
@@ -636,30 +637,35 @@ struct TopTrayView: View {
                         AddPinnedCard(width: card.width, height: card.height) { model.beginManualAdd(group: group) }
                         if items.isEmpty {
                             let sideWord = settings.trayGripSide == .leading ? "左侧" : "右侧"
-                            Text("右键「最近」里的卡片 › 收入常驻分组，\n或直接把卡片拖到\(sideWord)的分组标签上")
-                                .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.leading)
-                                .frame(height: card.height)
+                            TopTrayEditorialEmptyState(
+                                mode: group == Pinboard.secretGroupName ? .secretVault : .pinnedGroup(name: group, sideWord: sideWord)
+                            )
+                            .padding(.leading, 8)
+                            .frame(height: card.height)
                         }
                     } else if items.isEmpty {
-                        EmptyDrawer().frame(width: max(200, visibleW - 52), height: card.height)
+                        TopTrayEditorialEmptyState(mode: .recent(filter: model.kindFilter))
+                            .padding(.leading, 14)
+                            .frame(height: card.height)
                     }
                     ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                         PolaroidCardView(item: item, model: model, index: idx, width: card.width, fixedHeight: card.height)
                             .background(DemoAnchor(key: DemoMode.cardAnchor(idx)))
                             .id(item.id)
                             .opacity(model.presented ? 1 : 0)
-                            .offset(y: model.presented ? 0 : -6)
-                            .scaleEffect(model.presented ? 1 : 0.98, anchor: .top)
-                            .animation(.spring(response: 0.22, dampingFraction: 0.86).delay(Double(min(idx, 6)) * 0.014),
+                            .offset(y: microAnim ? (model.presented ? 0 : -6) : 0)
+                            .scaleEffect(microAnim ? (model.presented ? 1 : 0.98) : 1, anchor: .top)
+                            .animation(microAnim ? .spring(response: 0.22, dampingFraction: 0.86).delay(Double(min(idx, 6)) * 0.014) : nil,
                                        value: model.presented)
-                            .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity),
-                                                    removal: .opacity))
+                            .transition(microAnim
+                                        ? .asymmetric(insertion: .move(edge: .leading).combined(with: .opacity), removal: .opacity)
+                                        : .identity)
                     }
                 }
                 .padding(.horizontal, 22)
                 .padding(.top, TrayLayout.stripTopPadding)
                 .padding(.bottom, TrayLayout.stripBottomPadding)
-                .animation(.spring(response: 0.34, dampingFraction: 0.84), value: items.map(\.id))
+                .animation(microAnim ? .spring(response: 0.34, dampingFraction: 0.84) : nil, value: items.map(\.id))
                 .background(EnclosingScrollViewFinder { sv in
                     let edgeState = stripEdgeState
                     model.stripScroller.onMetricsChange = { [weak edgeState] offset, contentW, svVisibleW in
@@ -683,10 +689,11 @@ struct TopTrayView: View {
                 PolaroidBodyEtch(
                     itemCount: items.count,
                     limit: store.limit,
-                    flashPulse: shutterFlashing,
+                    flashPulse: microAnim && shutterFlashing,
                     lensCapClosed: isSecretVault,
                     cardsOccupiedWidth: occupiedWidth,
-                    explicitScheme: colorScheme
+                    explicitScheme: colorScheme,
+                    animateOptics: microAnim
                 )
                 .equatable()
                 .drawingGroup()
@@ -774,6 +781,156 @@ struct TopTrayView: View {
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
             }
+        }
+    }
+}
+
+/// Left-aligned gallery-style empty state inside `TopTrayView` so 14-inch screens keep
+/// generous breathing room on the right for the frosted Polaroid camera silhouette without collision.
+struct TopTrayEditorialEmptyState: View {
+    enum Mode: Equatable {
+        case recent(filter: ClipKind?)
+        case secretVault
+        case pinnedGroup(name: String, sideWord: String)
+    }
+
+    let mode: Mode
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let spec = contentSpec
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Paper.accent)
+                        .frame(width: 22, height: 22)
+                    Image(systemName: spec.symbol)
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(PolaSettings.shared.accentTheme.onAccentForeground(for: scheme))
+                }
+                Text(spec.title)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.primary.opacity(0.88))
+            }
+
+            Text(spec.body)
+                .font(.system(size: 12, weight: .regular))
+                .lineSpacing(3.2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 7) {
+                ForEach(spec.tags, id: \.text) { tag in
+                    Text(tag.text)
+                        .font(.system(size: 10.5, weight: .semibold, design: tag.monospaced ? .monospaced : .default))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 9.5)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule()
+                                .fill(Color.primary.opacity(scheme == .dark ? 0.11 : 0.055))
+                        )
+                }
+            }
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: 420, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private struct TagItem: Hashable {
+        let text: String
+        var monospaced: Bool = false
+    }
+
+    private struct Spec {
+        let symbol: String
+        let title: String
+        let body: String
+        let tags: [TagItem]
+    }
+
+    private var contentSpec: Spec {
+        switch mode {
+        case .recent(let filter):
+            switch filter {
+            case .none:
+                return Spec(
+                    symbol: "camera.aperture",
+                    title: "还没有拍立贴 · 随时定格灵感",
+                    body: "复制文字、屏幕截图，或直接把图片与文件拖进来；\n其它已连接设备复制的内容也会自动出现在这里。",
+                    tags: [
+                        TagItem(text: "⌘C 复制即入盒"),
+                        TagItem(text: "截屏自动收集"),
+                        TagItem(text: "跨设备端到端同步")
+                    ]
+                )
+            case .some(.secret):
+                return Spec(
+                    symbol: "lock.shield.fill",
+                    title: "最近记录中暂无密钥",
+                    body: "复制 API Key、Token 或密码时会自动识别打码；\n按住 ⌥ 键可临时显影查看明文。",
+                    tags: [
+                        TagItem(text: "自动打码防窥"),
+                        TagItem(text: "按住 ⌥ 预览明文")
+                    ]
+                )
+            case .some(.image):
+                return Spec(
+                    symbol: "photo.on.rectangle.angled",
+                    title: "还没有图片拍立贴",
+                    body: "系统截屏、复制图片或把图片文件拖入暗盒，\n即可直接进行原地 OCR 炸词或暗房标注。",
+                    tags: [
+                        TagItem(text: "截屏秒入盒"),
+                        TagItem(text: "OCR 分词炸词"),
+                        TagItem(text: "暗房标注")
+                    ]
+                )
+            case .some(.link):
+                return Spec(
+                    symbol: "link",
+                    title: "还没有链接拍立贴",
+                    body: "在浏览器或聊天中复制网址链接，会自动归类到这里方便随时回查。",
+                    tags: [
+                        TagItem(text: "自动识别链接"),
+                        TagItem(text: "双击直接打开")
+                    ]
+                )
+            case .some(.text):
+                return Spec(
+                    symbol: "doc.plaintext",
+                    title: "还没有文本拍立贴",
+                    body: "在任意应用中按 ⌘C 复制文字片段，即可自动留存并支持拖出贴在桌面。",
+                    tags: [
+                        TagItem(text: "⌘C 自动留存"),
+                        TagItem(text: "拖出变桌面便利贴")
+                    ]
+                )
+            }
+        case .secretVault:
+            return Spec(
+                symbol: "lock.shield.fill",
+                title: "密钥保险库 · 端到端加密",
+                body: "切入密钥分组后，6 叶光学光圈平滑闭合为加密锁态；\n默认打码防窥，按住 ⌥ 键瞬间翻看明文，也可点击左侧「+」手动录入。",
+                tags: [
+                    TagItem(text: "ENCRYPT · E2EE", monospaced: true),
+                    TagItem(text: "6-Blade Iris Lock", monospaced: true),
+                    TagItem(text: "按住 ⌥ 预览明文")
+                ]
+            )
+        case .pinnedGroup(let name, let sideWord):
+            return Spec(
+                symbol: "pin.fill",
+                title: "「\(name)」还没有常驻卡片",
+                body: "右键「最近」里的卡片选择收入分组，\n或直接把卡片拖到\(sideWord)的「\(name)」标签上即可长期留存。",
+                tags: [
+                    TagItem(text: "点击左侧 + 新建"),
+                    TagItem(text: "拖拽卡片归档"),
+                    TagItem(text: "清空最近不受影响")
+                ]
+            )
         }
     }
 }
@@ -1565,6 +1722,7 @@ struct PolaroidBodyEtch: View, Equatable {
     var cardsOccupiedWidth: CGFloat = 0
     var showSpec = true
     var explicitScheme: ColorScheme? = nil
+    var animateOptics = true
     @Environment(\.colorScheme) private var envScheme
 
     private var scheme: ColorScheme { explicitScheme ?? envScheme }
@@ -1576,6 +1734,7 @@ struct PolaroidBodyEtch: View, Equatable {
         lhs.lensCapClosed == rhs.lensCapClosed &&
         lhs.cardsOccupiedWidth == rhs.cardsOccupiedWidth &&
         lhs.showSpec == rhs.showSpec &&
+        lhs.animateOptics == rhs.animateOptics &&
         lhs.explicitScheme == rhs.explicitScheme
     }
 
@@ -1660,9 +1819,9 @@ struct PolaroidBodyEtch: View, Equatable {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
-            .animation(.spring(response: 0.44, dampingFraction: 0.80), value: targetIrisOpenness)
-            .animation(.easeOut(duration: 0.22), value: flashOccluded)
-            .animation(.easeOut(duration: 0.22), value: lensOccluded)
+            .animation(animateOptics ? .spring(response: 0.44, dampingFraction: 0.80) : nil, value: targetIrisOpenness)
+            .animation(animateOptics ? .easeOut(duration: 0.22) : nil, value: flashOccluded)
+            .animation(animateOptics ? .easeOut(duration: 0.22) : nil, value: lensOccluded)
         }
     }
 
