@@ -137,6 +137,7 @@ namespace PolaClip
     sealed class DrawerWindow : ScreenWindow
     {
         public const double SideWidthDip = 376;
+        const double GripWidthDip = 112.0;
         const double MarginDip = 10;
         const double ShadowPad = 18;
 
@@ -145,6 +146,7 @@ namespace PolaClip
         public Func<IList<RemoteDevice>> GetDevices;
         public Func<PinboardStore> GetPinboard;
         public Func<EdgeConfig> GetConfig;
+        public Action<EdgeConfig> ApplyConfig;
         StickyDropDockWindow stickyDock;
         bool stripHasCards;
         public Action ClearRecent;
@@ -153,6 +155,7 @@ namespace PolaClip
         public Action<IDataObject, RemoteDevice> DropExternal;
         public Func<long, ClipItem> FindItem;
         public Action OpenSettings;
+        public Action OpenUpdateWindow;
         public Action<bool> PinnedChanged;
         public Action<ClipItem> RemoveHistoryItem;
         public Action<string> ShowToast;
@@ -185,7 +188,14 @@ namespace PolaClip
         FrameworkElement hoverCard;
         readonly DropShadowEffect shadow = new DropShadowEffect { Color = Colors.Black, ShadowDepth = 6, Direction = 270 };
 
-        Border leftPageBtn, rightPageBtn;
+        Border leftPageBtn, rightPageBtn, backToStartBtn;
+        readonly Image chassisImage = new Image { IsHitTestVisible = false, Stretch = Stretch.Fill, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom };
+        readonly Grid chassisCrop = new Grid { ClipToBounds = true, IsHitTestVisible = false };
+        bool chassisFlashPulse;
+        DispatcherTimer chassisFlashTimer;
+        int unseenArrivalsWhileScrolled;
+        double lastCardsOccupiedWidth;
+        int lastVisibleItemCount;
         CardFactory cards;
         IntPtr hwnd;
 
@@ -239,18 +249,31 @@ namespace PolaClip
             var inner = new Grid();
             inner.Children.Add(topGlassSheen);
             inner.Children.Add(topGlassRim);
-            var lens = BuildMacroLens();
-            var lensCrop = new Grid { ClipToBounds = true, IsHitTestVisible = false };
-            lensCrop.Children.Add(lens);
-            lensCrop.SizeChanged += delegate { UpdateMacroLensGeometry(lens, lensCrop.ActualWidth, lensCrop.ActualHeight); };
-            inner.Children.Add(lensCrop);
+            chassisCrop.Children.Add(chassisImage);
+            RenderOptions.SetBitmapScalingMode(chassisImage, BitmapScalingMode.HighQuality);
+            chassisCrop.SizeChanged += delegate { RefreshChassisArtwork(); };
+            inner.Children.Add(chassisCrop);
             inner.Children.Add(layout);
             inner.Children.Add(dropOverlay);
             panel.Child = inner;
             Content = new Grid { Children = { panel } };
 
+            PreviewMouseDown += delegate
+            {
+                hoverTimer.Stop();
+                hoverPreview.Dismiss();
+            };
+
             scroller.PreviewMouseWheel += OnScrollerMouseWheel;
-            scroller.ScrollChanged += delegate { UpdatePageButtons(); };
+            scroller.ScrollChanged += delegate
+            {
+                UpdatePageButtons();
+                if (scroller.HorizontalOffset <= 12 && unseenArrivalsWhileScrolled > 0)
+                {
+                    unseenArrivalsWhileScrolled = 0;
+                    Rebuild();
+                }
+            };
 
             closeTimer.Tick += delegate { closeTimer.Stop(); if (!Pinned && !dragging && !menuOpen) Close(false); };
             hoverTimer.Tick += delegate
@@ -290,7 +313,96 @@ namespace PolaClip
             ApplyTheme();
         }
 
-        bool IsTopMode { get { return Zone != null && Zone.Side == EdgeSide.Top; } }
+        public bool IsTopMode { get { return Zone != null && Zone.Side == EdgeSide.Top; } }
+
+        public void TriggerLensFlash()
+        {
+            if (!IsOpen) return;
+            chassisFlashPulse = true;
+            RefreshChassisArtwork();
+            if (chassisFlashTimer == null)
+            {
+                chassisFlashTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+                chassisFlashTimer.Tick += delegate
+                {
+                    chassisFlashTimer.Stop();
+                    chassisFlashPulse = false;
+                    RefreshChassisArtwork();
+                };
+            }
+            chassisFlashTimer.Stop();
+            chassisFlashTimer.Start();
+        }
+
+        public void NotifyNewArrival()
+        {
+            if (IsOpen && IsTopMode && activeShelf == PinboardStore.RecentTabName && scroller.HorizontalOffset > 24.0)
+            {
+                unseenArrivalsWhileScrolled++;
+                Rebuild();
+            }
+        }
+
+        bool IsGripLeading
+        {
+            get
+            {
+                var cfg = GetConfig == null ? null : GetConfig();
+                return cfg == null || cfg.GripSide == TrayGripSide.Leading;
+            }
+        }
+
+        void ToggleGripSide()
+        {
+            var cfg = GetConfig == null ? EdgeConfig.Load() : GetConfig();
+            cfg.GripSide = cfg.GripSide == TrayGripSide.Leading ? TrayGripSide.Trailing : TrayGripSide.Leading;
+            cfg.Save();
+            if (ApplyConfig != null) ApplyConfig(cfg);
+            Rebuild();
+            RefreshChassisArtwork();
+            if (ShowToast != null) ShowToast(cfg.GripSide == TrayGripSide.Leading ? "功能栏已移至左侧" : "功能栏已移至右侧");
+        }
+
+        void RefreshChassisArtwork()
+        {
+            if (!IsTopMode)
+            {
+                chassisImage.Visibility = Visibility.Collapsed;
+                return;
+            }
+            double totalW = chassisCrop.ActualWidth;
+            double totalH = chassisCrop.ActualHeight;
+            if (totalW < 200 || totalH < 120) return;
+
+            const double topBarH = 42.0;
+            bool gripLeft = IsGripLeading;
+            double bodyW = Math.Max(220.0, totalW - GripWidthDip);
+            double bodyH = Math.Max(140.0, totalH - topBarH);
+
+            var pb = GetPinboard == null ? null : GetPinboard();
+            var group = pb == null ? null : pb.FindGroup(activeShelf);
+            bool isSecretVault = group != null && group.IsSecretGroup;
+            double dpiScale = (Zone != null && Zone.Scale > 0) ? Zone.Scale : 1.0;
+
+            chassisImage.Visibility = Visibility.Visible;
+            chassisImage.Width = bodyW;
+            chassisImage.Height = bodyH;
+            chassisImage.HorizontalAlignment = gripLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            chassisImage.Margin = gripLeft
+                ? new Thickness(GripWidthDip, topBarH, 0, 0)
+                : new Thickness(0, topBarH, GripWidthDip, 0);
+            chassisImage.Source = PolaroidChassis.RenderCached(
+                bodyW,
+                bodyH,
+                theme.Dark,
+                isSecretVault,
+                chassisFlashPulse,
+                lastCardsOccupiedWidth,
+                true,
+                lastVisibleItemCount,
+                60,
+                dpiScale);
+        }
 
         protected override void OnSourceInitialized(EventArgs e)
         {
@@ -329,7 +441,8 @@ namespace PolaClip
                 Color.FromArgb(theme.Dark ? (byte)0x20 : (byte)0x48, 0xFF, 0xFF, 0xFF),
                 Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 90);
 
-            shadow.Opacity = theme.Dark ? 0.62 : 0.24;
+            shadow.BlurRadius = 16;
+            shadow.Opacity = theme.Dark ? 0.42 : 0.16;
             cards = new CardFactory(theme, OnCopyCard, OnCardContextMenu, OnDragState, OnCardHover, OnOcrClick, id => recognizingIds.Contains(id), item => selection.Contains(item.Id), OnCardSelect);
             cards.IsSelectionMode = () => selectionMode || selection.Count > 0;
             cards.OnToggleSelect = OnToggleCardSelect;
@@ -345,6 +458,7 @@ namespace PolaClip
         public void RefreshTheme()
         {
             ApplyTheme();
+            RefreshChassisArtwork();
             if (IsOpen) Rebuild();
         }
 
@@ -494,27 +608,27 @@ namespace PolaClip
             int token = ++animToken;
             bool top = side == EdgeSide.Top;
             double dirX = side == EdgeSide.Left ? -1 : (side == EdgeSide.Right ? 1 : 0);
+            panel.CornerRadius = new CornerRadius(22);
+            panel.CacheMode = new BitmapCache { RenderAtScale = 1.0, EnableClearType = true };
             var start = DateTime.UtcNow;
             EventHandler tick = null;
             tick = delegate
             {
-                if (token != animToken) { CompositionTarget.Rendering -= tick; return; }
-                double t = Math.Min(1, (DateTime.UtcNow - start).TotalMilliseconds / 185.0);
+                if (token != animToken) { CompositionTarget.Rendering -= tick; panel.CacheMode = null; return; }
+                double t = Math.Min(1, (DateTime.UtcNow - start).TotalMilliseconds / 160.0);
                 double p = CaptureAnimationMath.EaseOutCubic(t);
-                panel.CornerRadius = new CornerRadius(top ? 22 : (6 + 16 * p));
-                panelScale.ScaleX = top ? (0.985 + 0.015 * p) : (0.96 + 0.04 * p);
-                panelScale.ScaleY = top ? (0.965 + 0.035 * p) : (0.985 + 0.015 * p);
-                panelShift.X = dirX * 24 * (1 - p);
-                panelShift.Y = top ? -18 * (1 - p) : 0;
+                panelScale.ScaleX = top ? (0.985 + 0.015 * p) : (0.97 + 0.03 * p);
+                panelScale.ScaleY = top ? (0.975 + 0.025 * p) : (0.988 + 0.012 * p);
+                panelShift.X = dirX * 20 * (1 - p);
+                panelShift.Y = top ? -14 * (1 - p) : 0;
                 panel.Opacity = Math.Min(1, p * 1.45);
-                shadow.BlurRadius = 8 + 16 * p;
                 if (t >= 1)
                 {
                     CompositionTarget.Rendering -= tick;
-                    panel.CornerRadius = new CornerRadius(22);
                     panelScale.ScaleX = panelScale.ScaleY = 1;
                     panelShift.X = panelShift.Y = 0;
                     panel.Opacity = 1;
+                    panel.CacheMode = null;
                 }
             };
             CompositionTarget.Rendering += tick;
@@ -525,21 +639,23 @@ namespace PolaClip
             int token = ++animToken;
             bool top = side == EdgeSide.Top;
             double dirX = side == EdgeSide.Left ? -1 : (side == EdgeSide.Right ? 1 : 0);
+            panel.CacheMode = new BitmapCache { RenderAtScale = 1.0, EnableClearType = true };
             var start = DateTime.UtcNow;
             EventHandler tick = null;
             tick = delegate
             {
-                if (token != animToken) { CompositionTarget.Rendering -= tick; return; }
-                double t = Math.Min(1, (DateTime.UtcNow - start).TotalMilliseconds / 140.0);
+                if (token != animToken) { CompositionTarget.Rendering -= tick; panel.CacheMode = null; return; }
+                double t = Math.Min(1, (DateTime.UtcNow - start).TotalMilliseconds / 120.0);
                 double p = CaptureAnimationMath.EaseInOutCubic(t);
-                panelScale.ScaleX = top ? (1 - 0.015 * p) : (1 - 0.04 * p);
-                panelScale.ScaleY = top ? (1 - 0.04 * p) : 1;
-                panelShift.X = dirX * 20 * p;
-                panelShift.Y = top ? -14 * p : 0;
+                panelScale.ScaleX = top ? (1 - 0.015 * p) : (1 - 0.03 * p);
+                panelScale.ScaleY = top ? (1 - 0.025 * p) : 1;
+                panelShift.X = dirX * 16 * p;
+                panelShift.Y = top ? -12 * p : 0;
                 panel.Opacity = 1 - p;
                 if (t >= 1)
                 {
                     CompositionTarget.Rendering -= tick;
+                    panel.CacheMode = null;
                     Hide();
                 }
             };
@@ -618,19 +734,37 @@ namespace PolaClip
                 layout.Children.Add(sep);
 
                 var stripHost = BuildHorizontalStrip(pinboard);
+                var grip = BuildCameraControlGrip(pinboard);
+                bool gripLeft = IsGripLeading;
                 var topBody = new Grid();
-                topBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                topBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(116) });
-                topBody.Children.Add(stripHost);
-                topBody.Children.Add(new Border
+                var divider = new Border
                 {
                     Width = 0.75,
                     Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00)),
                     HorizontalAlignment = HorizontalAlignment.Right
-                });
-                var grip = BuildCameraControlGrip(pinboard);
-                Grid.SetColumn(grip, 1);
-                topBody.Children.Add(grip);
+                };
+                if (gripLeft)
+                {
+                    topBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(GripWidthDip) });
+                    topBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    Grid.SetColumn(grip, 0);
+                    Grid.SetColumn(divider, 0);
+                    Grid.SetColumn(stripHost, 1);
+                    topBody.Children.Add(grip);
+                    topBody.Children.Add(divider);
+                    topBody.Children.Add(stripHost);
+                }
+                else
+                {
+                    topBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    topBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(GripWidthDip) });
+                    Grid.SetColumn(stripHost, 0);
+                    Grid.SetColumn(divider, 0);
+                    Grid.SetColumn(grip, 1);
+                    topBody.Children.Add(stripHost);
+                    topBody.Children.Add(divider);
+                    topBody.Children.Add(grip);
+                }
                 Grid.SetRow(topBody, 3);
                 layout.Children.Add(topBody);
             }
@@ -919,9 +1053,16 @@ namespace PolaClip
 
         FrameworkElement BuildCameraControlGrip(PinboardStore pinboard)
         {
-            var root = new Grid { Width = 116, Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x0C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x0A, 0x00, 0x00, 0x00)) };
+            var root = new Grid { Width = GripWidthDip, Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x0C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x0A, 0x00, 0x00, 0x00)) };
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var gripMenu = new ContextMenu();
+            gripMenu.Opened += delegate { menuOpen = true; };
+            gripMenu.Closed += delegate { menuOpen = false; };
+            var swapItem = new MenuItem { Header = IsGripLeading ? "将功能栏移到右侧（经典）" : "将功能栏移到左侧（推荐 · 近首卡）" };
+            swapItem.Click += delegate { ToggleGripSide(); };
+            gripMenu.Items.Add(swapItem);
+            root.ContextMenu = gripMenu;
             var shelves = new StackPanel { Margin = new Thickness(8, 8, 8, 6) };
             shelves.Children.Add(MakeGripShelf("clock", "最近", Feedback.AccentHex(AccentPalette.CurrentTheme, theme.Dark), activeShelf == PinboardStore.RecentTabName, null, delegate
             {
@@ -957,19 +1098,38 @@ namespace PolaClip
                 shelves.Children.Add(add);
             }
             var shelfScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = shelves };
+            mt.ApplyModernScrollBar(shelfScroll);
             Grid.SetRow(shelfScroll, 0);
             root.Children.Add(shelfScroll);
-            var sep = new Border { Height = 0.75, Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00)), Margin = new Thickness(8, 0, 8, 0) };
+            var sep = new Border { Height = 0.75, Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00)), Margin = new Thickness(8, 0, 8, 0), VerticalAlignment = VerticalAlignment.Top };
             Grid.SetRow(sep, 1);
             root.Children.Add(sep);
-            var shot = new Grid { Height = 58, Margin = new Thickness(6, 0, 6, 4), Cursor = Cursors.Hand };
+            var shot = new Grid { Height = 58, Margin = new Thickness(6, 0, 6, 4), Cursor = Cursors.Hand, Background = Brushes.Transparent, ToolTip = "快门截图（右键功能栏可切换左/右侧）" };
             var shotRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             var shutterStops = AccentPalette.ShutterGradient(AccentPalette.CurrentTheme);
-            var coreBrush = new RadialGradientBrush { Center = new Point(0.2, 0.2), GradientOrigin = new Point(0.2, 0.2), RadiusX = 0.8, RadiusY = 0.8 };
+            var coreBrush = new RadialGradientBrush { Center = new Point(0.32, 0.28), GradientOrigin = new Point(0.32, 0.28), RadiusX = 0.78, RadiusY = 0.78 };
             coreBrush.GradientStops.Add(new GradientStop(shutterStops[0], 0));
             coreBrush.GradientStops.Add(new GradientStop(shutterStops[1], 0.55));
             coreBrush.GradientStops.Add(new GradientStop(shutterStops[2], 1));
-            var outer = new Border { Width = 36, Height = 36, CornerRadius = new CornerRadius(18), Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF)), BorderBrush = ModernTheme.B(theme.Dark ? Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x40, 0x00, 0x00, 0x00)), BorderThickness = new Thickness(1.2), Child = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = coreBrush } };
+            var coreScale = new ScaleTransform(1.0, 1.0);
+            var coreDot = new Border
+            {
+                Width = 24, Height = 24, CornerRadius = new CornerRadius(12),
+                Background = coreBrush,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = coreScale
+            };
+            var outer = new Border
+            {
+                Width = 36, Height = 36, CornerRadius = new CornerRadius(18),
+                Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF)),
+                BorderBrush = ModernTheme.B(theme.Dark ? Color.FromArgb(0x60, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x30, 0x00, 0x00, 0x00)),
+                BorderThickness = new Thickness(1.1),
+                Child = coreDot
+            };
+            shot.MouseEnter += delegate { coreScale.ScaleX = 1.07; coreScale.ScaleY = 1.07; };
+            shot.MouseLeave += delegate { coreScale.ScaleX = 1.0; coreScale.ScaleY = 1.0; };
+            shot.MouseLeftButtonDown += delegate { coreScale.ScaleX = 0.90; coreScale.ScaleY = 0.90; };
             shotRow.Children.Add(outer);
             var shotText = new StackPanel { Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             shotText.Children.Add(new TextBlock { Text = "截屏", FontFamily = ModernTheme.UiFont, FontSize = 10.5, FontWeight = FontWeights.Bold, Foreground = ModernTheme.B(theme.Ink) });
@@ -977,7 +1137,7 @@ namespace PolaClip
             shotText.Children.Add(new TextBlock { Text = count.ToString("00", CultureInfo.InvariantCulture) + "/60", FontFamily = ModernTheme.MonoFont, FontSize = 8.5, Foreground = ModernTheme.B(theme.Muted) });
             shotRow.Children.Add(shotText);
             shot.Children.Add(shotRow);
-            shot.MouseLeftButtonUp += delegate { CaptureInteractiveScreenshot(); };
+            shot.MouseLeftButtonUp += delegate { coreScale.ScaleX = 1.0; coreScale.ScaleY = 1.0; CaptureInteractiveScreenshot(); };
             Grid.SetRow(shot, 1);
             root.Children.Add(shot);
             return root;
@@ -1059,8 +1219,31 @@ namespace PolaClip
             Grid.SetColumn(mid, 1);
             bar.Children.Add(mid);
 
-            // Right: Kind filter, transport badge, shelves and camera controls
+            // Right: Unseen arrivals pill (strictly when scrolled deep & new clips arrive), kind filter, tools
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+            if (activeShelf == PinboardStore.RecentTabName && unseenArrivalsWhileScrolled > 0)
+            {
+                var unseenPill = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(8, 3, 8, 3),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    Background = ModernTheme.B(theme.Brand),
+                    Cursor = Cursors.Hand,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "有 " + unseenArrivalsWhileScrolled + " 条新内容到达，点击回到最新",
+                    Child = new TextBlock
+                    {
+                        Text = "↑ +" + unseenArrivalsWhileScrolled.ToString(CultureInfo.InvariantCulture) + " 新内容",
+                        FontFamily = ModernTheme.UiFont,
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ModernTheme.B(AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, theme.Dark))
+                    }
+                };
+                unseenPill.MouseLeftButtonUp += delegate { ScrollBackToStart(); };
+                right.Children.Add(unseenPill);
+            }
             if (activeShelf == PinboardStore.RecentTabName)
                 right.Children.Add(BuildKindPill());
             IList<ClipItem> recent = GetHistory == null ? new List<ClipItem>() : GetHistory();
@@ -1077,6 +1260,7 @@ namespace PolaClip
                 Rebuild();
             }));
             right.Children.Add(MakeIconButton("pin", Pinned ? "已锁钉：暗盒常驻" : "锁钉：保持暗盒展开", Pinned, () => TogglePinned()));
+            right.Children.Add(MakeUpdateTopBarControl());
             right.Children.Add(MakeSettingsIconButton());
             Grid.SetColumn(right, 2);
             bar.Children.Add(right);
@@ -1113,6 +1297,7 @@ namespace PolaClip
                 Rebuild();
             }));
             tools.Children.Add(MakeIconButton("pin", "锁钉常驻", Pinned, () => TogglePinned()));
+            tools.Children.Add(MakeUpdateTopBarControl());
             tools.Children.Add(MakeSettingsIconButton());
             Grid.SetColumn(tools, 1);
             row1.Children.Add(tools);
@@ -1138,6 +1323,70 @@ namespace PolaClip
             WireHorizontalWheel(portsScroll);
             stack.Children.Add(portsScroll);
             return stack;
+        }
+
+        /// Quiet topbar update indicator matching macOS: subtle ✓ when up-to-date, vermilion pill when update available or ready.
+        FrameworkElement MakeUpdateTopBarControl()
+        {
+            var u = AppUpdaterHost.Shared;
+            string label = u.TopBarLabel;
+            bool highlight = u.State == AppUpdateState.ReadyToInstall || u.State == AppUpdateState.Available;
+            if (!string.IsNullOrEmpty(label))
+            {
+                Color bg = highlight ? theme.Brand : (theme.Dark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x12, 0x00, 0x00, 0x00));
+                Color fg = highlight ? AccentPalette.OnAccentForeground(AccentPalette.CurrentTheme, theme.Dark) : theme.Ink;
+                var pill = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(7, 3, 7, 3),
+                    Margin = new Thickness(4, 0, 0, 0),
+                    Background = ModernTheme.B(bg),
+                    Cursor = Cursors.Hand,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = u.IsReadyToInstall ? "新版本已校验就绪，点击重启并更新" : "发现新版本，点击查看更新详情",
+                    Child = new TextBlock
+                    {
+                        Text = label,
+                        FontFamily = ModernTheme.UiFont,
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ModernTheme.B(fg)
+                    }
+                };
+                pill.MouseLeftButtonUp += delegate
+                {
+                    if (OpenUpdateWindow != null) OpenUpdateWindow();
+                };
+                return pill;
+            }
+            var quiet = new Border
+            {
+                Width = 24,
+                Height = 24,
+                CornerRadius = new CornerRadius(7),
+                Margin = new Thickness(3, 0, 0, 0),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "当前已是最新版本（点击检查软件更新）",
+                Child = new TextBlock
+                {
+                    Text = "✓",
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ModernTheme.B(theme.Muted),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            quiet.MouseEnter += delegate { quiet.Background = ModernTheme.B(theme.Dark ? Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x10, 0x00, 0x00, 0x00)); };
+            quiet.MouseLeave += delegate { quiet.Background = Brushes.Transparent; };
+            quiet.MouseLeftButtonUp += delegate
+            {
+                if (OpenUpdateWindow != null) OpenUpdateWindow();
+            };
+            return quiet;
         }
 
         /// Vermilion circular shutter button with crisp outer camera ring: closes the tray and invokes native Windows crosshair snip (Win+Shift+S).
@@ -1704,12 +1953,27 @@ namespace PolaClip
             if (prev != null) prev.Children.Remove(scroller);
         }
 
+        void ScrollBackToStart()
+        {
+            unseenArrivalsWhileScrolled = 0;
+            scrollTarget = 0;
+            ScrollHorizontal(-Math.Max(1.0, scroller.HorizontalOffset));
+            if (IsOpen) Rebuild();
+        }
+
         FrameworkElement BuildHorizontalStrip(PinboardStore pinboard)
         {
+            bool sameShelfForScroll = string.Equals(prevSlotShelf, activeShelf, StringComparison.Ordinal);
+            double preservedOffset = sameShelfForScroll ? scroller.HorizontalOffset : 0.0;
+            if (!sameShelfForScroll) unseenArrivalsWhileScrolled = 0;
             DetachScroller();
             double cw, ch;
             GetCardSizeDip(out cw, out ch);
             var items = VisibleItems(pinboard);
+            lastVisibleItemCount = items.Count;
+            double addCardW = (activeShelf != PinboardStore.RecentTabName && pinboard != null) ? (cw + 12.0) : 0.0;
+            lastCardsOccupiedWidth = items.Count == 0 && addCardW == 0 ? 0.0 : (16.0 + addCardW + items.Count * (cw + 12.0));
+            RefreshChassisArtwork();
 
             var hStack = new StackPanel
             {
@@ -1764,11 +2028,27 @@ namespace PolaClip
             host.Children.Add(scroller);
 
             leftPageBtn = MakePageButton("‹", HorizontalAlignment.Left, () => ScrollHorizontal(-cw * 2.1));
+            backToStartBtn = MakePageButton("⇤", HorizontalAlignment.Left, ScrollBackToStart);
+            backToStartBtn.Margin = new Thickness(38, 0, 0, 0);
+            backToStartBtn.ToolTip = "回到最新";
             rightPageBtn = MakePageButton("›", HorizontalAlignment.Right, () => ScrollHorizontal(cw * 2.1));
             host.Children.Add(leftPageBtn);
+            host.Children.Add(backToStartBtn);
             host.Children.Add(rightPageBtn);
 
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(UpdatePageButtons));
+            if (preservedOffset > 24.0)
+            {
+                double restore = preservedOffset;
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate
+                {
+                    scroller.ScrollToHorizontalOffset(Math.Min(restore, scroller.ScrollableWidth));
+                    UpdatePageButtons();
+                }));
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(UpdatePageButtons));
+            }
             return host;
         }
 
@@ -1812,7 +2092,7 @@ namespace PolaClip
             scroller.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             scroller.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroller.Content = vStack;
-            leftPageBtn = rightPageBtn = null;
+            leftPageBtn = rightPageBtn = backToStartBtn = null;
             return scroller;
         }
 
@@ -1904,7 +2184,10 @@ namespace PolaClip
         void UpdatePageButtons()
         {
             if (leftPageBtn == null || rightPageBtn == null) return;
-            leftPageBtn.Visibility = stripHasCards && scroller.HorizontalOffset > 4 ? Visibility.Visible : Visibility.Collapsed;
+            bool canLeft = stripHasCards && scroller.HorizontalOffset > 4;
+            leftPageBtn.Visibility = canLeft ? Visibility.Visible : Visibility.Collapsed;
+            if (backToStartBtn != null)
+                backToStartBtn.Visibility = (stripHasCards && scroller.HorizontalOffset > 24) ? Visibility.Visible : Visibility.Collapsed;
             rightPageBtn.Visibility = stripHasCards && (scroller.ScrollableWidth - scroller.HorizontalOffset) > 4 ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -1928,11 +2211,33 @@ namespace PolaClip
 
         // ------------------------------------------------------------------ Pinboard prompts
 
-        void PromptNewGroup(PinboardStore pinboard)
+        void RunModalDialog(Action show)
         {
             menuOpen = true;
             closeTimer.Stop();
+            bool prevTop = Topmost;
             try
+            {
+                // Yield topmost while the modal prompt is open so it always rises in front
+                // and claims keyboard focus even from a WS_EX_NOACTIVATE drawer.
+                Topmost = false;
+                if (show != null) show();
+            }
+            finally
+            {
+                Topmost = prevTop;
+                if (IsOpen && hwnd != IntPtr.Zero)
+                {
+                    Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, 0, 0, 0, 0,
+                        Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+                }
+                menuOpen = false;
+            }
+        }
+
+        void PromptNewGroup(PinboardStore pinboard)
+        {
+            RunModalDialog(delegate
             {
                 string name, unused;
                 if (ModernTheme.ShowInputDialog(null, "新建常驻分组", "分组名称（最多 12 字）", "", "例如：地址 / 代码 / 话术", null, null, null, out name, out unused))
@@ -1941,15 +2246,12 @@ namespace PolaClip
                     var created = pinboard.AddGroup(name, color);
                     if (created != null) { activeShelf = created.Name; Rebuild(); }
                 }
-            }
-            finally { menuOpen = false; }
+            });
         }
 
         void PromptManualPin(PinboardStore pinboard, string groupName)
         {
-            menuOpen = true;
-            closeTimer.Stop();
-            try
+            RunModalDialog(delegate
             {
                 string title, body;
                 if (ModernTheme.ShowInputDialog(null, "添加到「" + groupName + "」", "标题（可留空自动生成）", "", "例如：公司抬头 / SSH 命令", "内容", "", "粘贴或输入要常驻保存的内容…", out title, out body))
@@ -1972,8 +2274,7 @@ namespace PolaClip
                         Rebuild();
                     }
                 }
-            }
-            finally { menuOpen = false; }
+            });
         }
 
         /// Small clean WPF dialog for a secret remark title (备注名): pre-filled suggestion,
@@ -2114,35 +2415,22 @@ namespace PolaClip
 
         void ShowOcrRegions(byte[] png)
         {
-            if (png == null || png.Length == 0 || !WindowsOcr.IsAvailable) return;
-            ThreadPool.QueueUserWorkItem(delegate
+            if (png == null || png.Length == 0) return;
+            if (!WindowsOcr.IsAvailable)
             {
-                try
+                if (ShowToast != null) ShowToast(WindowsOcr.MissingLanguageMessage);
+                return;
+            }
+            ImageOcrOverlayWindow.Present(
+                png,
+                delegate(string text) { OpenBigBang(new ClipItem { Kind = ClipKind.Text, Text = text, IsLocal = true, SourceApp = "OCR 框选" }); },
+                delegate(string text)
                 {
-                    IList<OcrRegion> regions = WindowsOcr.RecognizeRegions(png);
-                    Dispatcher.BeginInvoke(new Action(delegate
-                    {
-                        var overlay = new ImageOcrOverlayWindow(
-                            png,
-                            regions,
-                            delegate(string text) { OpenBigBang(new ClipItem { Kind = ClipKind.Text, Text = text, IsLocal = true, SourceApp = "OCR 选区" }); },
-                            delegate(string text)
-                            {
-                                bool secret = SecretDetector.LooksSecret(text) && !Privacy.IsNotSecret(text);
-                                SecureClipboard.WriteText(text, secret, secret ? SecretCopyPolicy.BurnSeconds : 0);
-                                if (ShowToast != null) ShowToast("已复制 OCR 选区");
-                            });
-                        overlay.ShowDialog();
-                    }));
-                }
-                catch (Exception ex)
-                {
-                    Dispatcher.BeginInvoke(new Action(delegate
-                    {
-                        if (ShowToast != null) ShowToast("OCR 选区失败：" + ex.Message);
-                    }));
-                }
-            });
+                    bool secret = SecretDetector.LooksSecret(text) && !Privacy.IsNotSecret(text);
+                    SecureClipboard.WriteText(text, secret, secret ? SecretCopyPolicy.BurnSeconds : 0);
+                    if (ShowToast != null) ShowToast("已复制 OCR 选区");
+                },
+                ShowToast);
         }
 
         void ShowOcrRegionsForItem(ClipItem item)
@@ -2298,12 +2586,15 @@ namespace PolaClip
                     var rename = new MenuItem { Header = "重命名标题…" };
                     rename.Click += delegate
                     {
-                        string nextTitle, unused;
-                        if (ModernTheme.ShowInputDialog(null, "重命名常驻条目", "新标题", item.Title, "输入标题…", null, null, null, out nextTitle, out unused))
+                        RunModalDialog(delegate
                         {
-                            pinboard.RenameItem(item.PinnedId, nextTitle);
-                            Rebuild();
-                        }
+                            string nextTitle, unused;
+                            if (ModernTheme.ShowInputDialog(null, "重命名常驻条目", "新标题", item.Title, "输入标题…", null, null, null, out nextTitle, out unused))
+                            {
+                                pinboard.RenameItem(item.PinnedId, nextTitle);
+                                Rebuild();
+                            }
+                        });
                     };
                     menu.Items.Add(rename);
 

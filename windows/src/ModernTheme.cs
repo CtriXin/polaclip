@@ -134,16 +134,16 @@ namespace PolaClip
                 return new ModernTheme
                 {
                     Dark = true,
-                    Canvas = Color.FromRgb(0x16, 0x18, 0x1D),
-                    Card = Color.FromRgb(0x20, 0x23, 0x2B),
-                    CardSubtle = Color.FromRgb(0x28, 0x2C, 0x36),
-                    Border = hc ? Color.FromRgb(0x52, 0x5B, 0x6E) : Color.FromRgb(0x2F, 0x34, 0x41),
-                    Divider = Color.FromArgb(hc ? (byte)0x42 : (byte)0x22, 0xFF, 0xFF, 0xFF),
-                    InputBg = Color.FromRgb(0x18, 0x1B, 0x22),
-                    NavBg = Color.FromRgb(0x1C, 0x1F, 0x26),
-                    TextPrimary = Color.FromRgb(0xF3, 0xF4, 0xF6),
-                    TextSecondary = hc ? Color.FromRgb(0xC5, 0xCB, 0xD6) : Color.FromRgb(0x9C, 0xA3, 0xAF),
-                    TextMuted = hc ? Color.FromRgb(0x9A, 0xA2, 0xB2) : Color.FromRgb(0x6B, 0x72, 0x80),
+                    Canvas = Color.FromRgb(0x16, 0x16, 0x18),
+                    Card = Color.FromRgb(0x23, 0x23, 0x27),
+                    CardSubtle = Color.FromRgb(0x2C, 0x2C, 0x31),
+                    Border = hc ? Color.FromArgb(0x45, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF),
+                    Divider = Color.FromArgb(hc ? (byte)0x38 : (byte)0x14, 0xFF, 0xFF, 0xFF),
+                    InputBg = Color.FromRgb(0x1D, 0x1D, 0x21),
+                    NavBg = Color.FromRgb(0x1B, 0x1B, 0x1E),
+                    TextPrimary = Color.FromRgb(0xF5, 0xF5, 0xF7),
+                    TextSecondary = hc ? Color.FromRgb(0xC8, 0xCA, 0xD2) : Color.FromRgb(0x9E, 0x9E, 0xA8),
+                    TextMuted = hc ? Color.FromRgb(0x9A, 0x9C, 0xA6) : Color.FromRgb(0x78, 0x78, 0x82),
                     Brand = brand,
                     BrandHover = brandHover,
                     BrandPressed = brandPressed,
@@ -156,22 +156,22 @@ namespace PolaClip
                     Warning = Color.FromRgb(0xF5, 0xA6, 0x23),
                     Danger = Color.FromRgb(0xF0, 0x5A, 0x5A),
                     DangerSoft = Color.FromArgb(0x28, 0xF0, 0x5A, 0x5A),
-                    SwitchOff = Color.FromRgb(0x3D, 0x44, 0x54)
+                    SwitchOff = Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF)
                 };
             }
             return new ModernTheme
             {
                 Dark = false,
-                Canvas = Color.FromRgb(0xF5, 0xF6, 0xF8),
+                Canvas = Color.FromRgb(0xF5, 0xF5, 0xF7),
                 Card = Color.FromRgb(0xFF, 0xFF, 0xFF),
-                CardSubtle = Color.FromRgb(0xF0, 0xF2, 0xF5),
-                Border = hc ? Color.FromRgb(0xB4, 0xBC, 0xCA) : Color.FromRgb(0xE6, 0xE8, 0xEE),
-                Divider = hc ? Color.FromRgb(0xC8, 0xCF, 0xDC) : Color.FromRgb(0xEC, 0xEE, 0xF3),
+                CardSubtle = Color.FromRgb(0xF3, 0xF3, 0xF5),
+                Border = hc ? Color.FromArgb(0x36, 0x00, 0x00, 0x00) : Color.FromArgb(0x0F, 0x00, 0x00, 0x00),
+                Divider = hc ? Color.FromArgb(0x2E, 0x00, 0x00, 0x00) : Color.FromArgb(0x0E, 0x00, 0x00, 0x00),
                 InputBg = Color.FromRgb(0xFF, 0xFF, 0xFF),
-                NavBg = Color.FromRgb(0xEB, 0xEE, 0xF3),
-                TextPrimary = Color.FromRgb(0x1A, 0x1D, 0x24),
-                TextSecondary = hc ? Color.FromRgb(0x3F, 0x46, 0x54) : Color.FromRgb(0x6B, 0x72, 0x80),
-                TextMuted = hc ? Color.FromRgb(0x5F, 0x67, 0x76) : Color.FromRgb(0x9C, 0xA3, 0xAF),
+                NavBg = Color.FromRgb(0xF1, 0xF1, 0xF4),
+                TextPrimary = Color.FromRgb(0x18, 0x18, 0x1B),
+                TextSecondary = hc ? Color.FromRgb(0x3F, 0x42, 0x4C) : Color.FromRgb(0x71, 0x71, 0x7A),
+                TextMuted = hc ? Color.FromRgb(0x5B, 0x5E, 0x68) : Color.FromRgb(0x8E, 0x8E, 0x98),
                 Brand = brand,
                 BrandHover = brandHover,
                 BrandPressed = brandPressed,
@@ -182,9 +182,9 @@ namespace PolaClip
                 Cobalt = brand,
                 Success = Color.FromRgb(0x22, 0xA0, 0x62),
                 Warning = Color.FromRgb(0xD9, 0x77, 0x06),
-                Danger = Color.FromRgb(0xDC, 0x26, 0x26),
-                DangerSoft = Color.FromArgb(0x18, 0xDC, 0x26, 0x26),
-                SwitchOff = Color.FromRgb(0xD1, 0xD5, 0xDB)
+                Danger = Color.FromRgb(0xE0, 0x3E, 0x2D),
+                DangerSoft = Color.FromArgb(0x18, 0xE0, 0x3E, 0x2D),
+                SwitchOff = Color.FromRgb(0xE3, 0xE3, 0xE8)
             };
         }
 
@@ -213,17 +213,17 @@ namespace PolaClip
             {
                 Background = B(Card),
                 BorderBrush = B(Border),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-                Padding = padding ?? new Thickness(16, 14, 16, 14),
-                Margin = margin ?? new Thickness(0, 0, 0, 12),
-                Effect = Dark ? null : new DropShadowEffect
+                BorderThickness = new Thickness(0.75),
+                CornerRadius = new CornerRadius(18),
+                Padding = padding ?? new Thickness(18, 16, 18, 16),
+                Margin = margin ?? new Thickness(0, 0, 0, 14),
+                Effect = new DropShadowEffect
                 {
                     Color = Colors.Black,
-                    BlurRadius = 16,
+                    BlurRadius = Dark ? 16 : 12,
                     ShadowDepth = 2,
                     Direction = 270,
-                    Opacity = 0.08
+                    Opacity = Dark ? 0.24 : 0.042
                 },
                 Child = child
             };
@@ -271,7 +271,11 @@ namespace PolaClip
 
         public Button PrimaryButton(string text, Action onClick, double height = 34)
         {
-            return StyledButton(text, onClick, Brand, BrandHover, BrandPressed, OnBrand, Brand, height, FontWeights.SemiBold);
+            Color bg = Dark ? Colors.White : Color.FromRgb(0x18, 0x18, 0x1B);
+            Color hover = Dark ? Color.FromRgb(0xE8, 0xE8, 0xED) : Color.FromRgb(0x2D, 0x2D, 0x33);
+            Color press = Dark ? Color.FromRgb(0xD4, 0xD4, 0xDC) : Color.FromRgb(0x0F, 0x0F, 0x12);
+            Color fg = Dark ? Color.FromRgb(0x14, 0x14, 0x17) : Colors.White;
+            return StyledButton(text, onClick, bg, hover, press, fg, bg, height, FontWeights.SemiBold);
         }
 
         /// Clean single-chevron custom dropdown pill with native WPF ContextMenu (no double arrows).
@@ -355,12 +359,16 @@ namespace PolaClip
 
         public Button SecondaryButton(string text, Action onClick, double height = 32)
         {
-            return StyledButton(text, onClick, Card, CardSubtle, Border, TextPrimary, Border, height, FontWeights.Medium);
+            Color bg = Dark ? Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF) : Colors.White;
+            Color hover = Dark ? Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF) : Color.FromRgb(0xF6, 0xF6, 0xF9);
+            Color press = Dark ? Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF) : Color.FromRgb(0xEC, 0xEC, 0xF1);
+            Color border = Dark ? Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Color.FromRgb(0xDE, 0xE0, 0xE6);
+            return StyledButton(text, onClick, bg, hover, press, TextPrimary, border, height, FontWeights.Medium);
         }
 
         public Button DangerButton(string text, Action onClick, double height = 32)
         {
-            return StyledButton(text, onClick, DangerSoft, Color.FromArgb(0x40, Danger.R, Danger.G, Danger.B), DangerSoft, Danger, Color.FromArgb(0x55, Danger.R, Danger.G, Danger.B), height, FontWeights.SemiBold);
+            return StyledButton(text, onClick, DangerSoft, Color.FromArgb(0x36, Danger.R, Danger.G, Danger.B), DangerSoft, Danger, Color.FromArgb(0x46, Danger.R, Danger.G, Danger.B), height, FontWeights.SemiBold);
         }
 
         Button StyledButton(string text, Action onClick, Color bg, Color hoverBg, Color pressBg, Color fg, Color border, double height, FontWeight weight)
@@ -370,14 +378,14 @@ namespace PolaClip
                 Content = text,
                 Height = height,
                 MinWidth = 64,
-                Padding = new Thickness(14, 0, 14, 0),
+                Padding = new Thickness(15, 0, 15, 0),
                 FontFamily = UiFont,
-                FontSize = 12.5,
+                FontSize = 12.2,
                 FontWeight = weight,
                 Foreground = B(fg),
                 Background = B(bg),
                 BorderBrush = B(border),
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(0.9),
                 Cursor = Cursors.Hand,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 HorizontalContentAlignment = HorizontalAlignment.Center
@@ -386,7 +394,7 @@ namespace PolaClip
             var tpl = new ControlTemplate(typeof(Button));
             var bd = new FrameworkElementFactory(typeof(WpfBorder));
             bd.Name = "bd";
-            bd.SetValue(WpfBorder.CornerRadiusProperty, new CornerRadius(8));
+            bd.SetValue(WpfBorder.CornerRadiusProperty, new CornerRadius(height * 0.5));
             bd.SetValue(WpfBorder.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
             bd.SetValue(WpfBorder.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
             bd.SetValue(WpfBorder.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
@@ -432,16 +440,16 @@ namespace PolaClip
             var track = new FrameworkElementFactory(typeof(WpfBorder));
             track.Name = "track";
             track.SetValue(WpfBorder.WidthProperty, 38.0);
-            track.SetValue(WpfBorder.HeightProperty, 20.0);
-            track.SetValue(WpfBorder.CornerRadiusProperty, new CornerRadius(10));
+            track.SetValue(WpfBorder.HeightProperty, 22.0);
+            track.SetValue(WpfBorder.CornerRadiusProperty, new CornerRadius(11));
             track.SetValue(WpfBorder.BackgroundProperty, B(SwitchOff));
-            track.SetValue(WpfBorder.PaddingProperty, new Thickness(3));
+            track.SetValue(WpfBorder.PaddingProperty, new Thickness(2));
             track.SetValue(WpfBorder.SnapsToDevicePixelsProperty, true);
 
             var knob = new FrameworkElementFactory(typeof(Ellipse));
             knob.Name = "knob";
-            knob.SetValue(Ellipse.WidthProperty, 14.0);
-            knob.SetValue(Ellipse.HeightProperty, 14.0);
+            knob.SetValue(Ellipse.WidthProperty, 18.0);
+            knob.SetValue(Ellipse.HeightProperty, 18.0);
             knob.SetValue(Ellipse.FillProperty, Brushes.White);
             knob.SetValue(Ellipse.HorizontalAlignmentProperty, HorizontalAlignment.Left);
             knob.SetValue(Ellipse.VerticalAlignmentProperty, VerticalAlignment.Center);
@@ -449,8 +457,10 @@ namespace PolaClip
 
             tpl.VisualTree = track;
 
+            // Match macOS PolaMinimalSwitch: matte charcoal #18181B in light mode, Brand in dark mode!
+            Color onTrack = Dark ? Brand : Color.FromRgb(0x18, 0x18, 0x1B);
             var tChecked = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
-            tChecked.Setters.Add(new Setter(WpfBorder.BackgroundProperty, B(Brand), "track"));
+            tChecked.Setters.Add(new Setter(WpfBorder.BackgroundProperty, B(onTrack), "track"));
             tChecked.Setters.Add(new Setter(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right, "knob"));
             tpl.Triggers.Add(tChecked);
 
@@ -595,29 +605,32 @@ namespace PolaClip
 
         public Border SegmentedControl(string[] labels, int selectedIndex, Action<int> onSelect)
         {
+            Color trackBg = Dark ? Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF) : Color.FromRgb(0xEE, 0xEF, 0xF3);
+            Color activeBg = Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Colors.White;
             var outer = new Border
             {
-                Background = B(NavBg),
-                CornerRadius = new CornerRadius(9),
+                Background = B(trackBg),
+                CornerRadius = new CornerRadius(15),
                 Padding = new Thickness(3),
-                BorderBrush = B(Border),
-                BorderThickness = new Thickness(1)
+                BorderThickness = new Thickness(0)
             };
             var grid = new Grid();
-            var buttons = new List<Border>();
+            var pillBgs = new List<Border>();
             var texts = new List<TextBlock>();
             int active = Math.Max(0, Math.Min(labels.Length - 1, selectedIndex));
 
             Action<int> paint = idx =>
             {
                 active = idx;
-                for (int i = 0; i < buttons.Count; i++)
+                for (int i = 0; i < pillBgs.Count; i++)
                 {
                     bool on = i == active;
-                    buttons[i].Background = on ? B(Brand) : Brushes.Transparent;
-                    buttons[i].BorderBrush = on ? B(Brand) : Brushes.Transparent;
-                    texts[i].Foreground = on ? Brushes.White : B(TextSecondary);
-                    texts[i].FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+                    pillBgs[i].Background = on ? B(activeBg) : Brushes.Transparent;
+                    pillBgs[i].Effect = on
+                        ? new DropShadowEffect { Color = Colors.Black, BlurRadius = 6, ShadowDepth = 1, Direction = 270, Opacity = Dark ? 0.28 : 0.08 }
+                        : null;
+                    texts[i].Foreground = on ? B(TextPrimary) : B(TextSecondary);
+                    texts[i].FontWeight = on ? FontWeights.SemiBold : FontWeights.Medium;
                 }
             };
 
@@ -625,28 +638,30 @@ namespace PolaClip
             {
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 int captured = i;
+                var pillBg = new Border
+                {
+                    CornerRadius = new CornerRadius(12),
+                    BorderThickness = new Thickness(0),
+                    IsHitTestVisible = false
+                };
                 var tb = new TextBlock
                 {
-                    Text = labels[i], FontFamily = UiFont, FontSize = 12,
+                    Text = labels[i], FontFamily = UiFont, FontSize = 11.8,
                     HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(10, 5.5, 10, 5.5),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 };
-                var item = new Border
-                {
-                    CornerRadius = new CornerRadius(6.5),
-                    Padding = new Thickness(8, 5, 8, 5),
-                    BorderThickness = new Thickness(1),
-                    Cursor = Cursors.Hand,
-                    Child = tb
-                };
-                item.MouseLeftButtonUp += delegate
+                var cell = new Grid { Cursor = Cursors.Hand, Background = Brushes.Transparent };
+                cell.Children.Add(pillBg);
+                cell.Children.Add(tb);
+                cell.MouseLeftButtonUp += delegate
                 {
                     paint(captured);
                     if (onSelect != null) onSelect(captured);
                 };
-                Grid.SetColumn(item, i);
-                grid.Children.Add(item);
-                buttons.Add(item);
+                Grid.SetColumn(cell, i);
+                grid.Children.Add(cell);
+                pillBgs.Add(pillBg);
                 texts.Add(tb);
             }
             paint(active);
@@ -771,6 +786,37 @@ namespace PolaClip
             Native.ExcludeFromCapture(h);
         }
 
+        static void PrepareModalForeground(Window dlg, Window owner, Action onReady)
+        {
+            // When launched from a WS_EX_NOACTIVATE / Topmost drawer (owner == null),
+            // a non-topmost dialog opens behind the drawer and looks frozen during ShowDialog().
+            if (owner == null || !owner.IsVisible || owner.Topmost)
+                dlg.Topmost = true;
+            dlg.Loaded += delegate
+            {
+                try
+                {
+                    var h = new WindowInteropHelper(dlg).Handle;
+                    if (h != IntPtr.Zero)
+                    {
+                        if (dlg.Topmost)
+                            Native.SetWindowPos(h, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE);
+                        Native.SetForegroundWindow(h);
+                    }
+                    dlg.Activate();
+                }
+                catch (Exception) { }
+                if (onReady != null)
+                {
+                    dlg.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(delegate
+                    {
+                        try { dlg.Activate(); } catch (Exception) { }
+                        onReady();
+                    }));
+                }
+            };
+        }
+
         /// Modern styled confirmation dialog (Win11 Acrylic glass + #FF5A36 vermilion accent + WDA_EXCLUDEFROMCAPTURE).
         public static bool ShowConfirm(Window owner, string title, string headline, string detail, string confirmLabel, bool danger)
         {
@@ -814,6 +860,7 @@ namespace PolaClip
             var glassHost = new Border { Child = root };
             dlg.SourceInitialized += delegate { ApplyGlassBackdrop(dlg, glassHost, t.Dark); };
             dlg.Content = glassHost;
+            PrepareModalForeground(dlg, owner, delegate { ok.Focus(); });
             dlg.KeyDown += (s, e) => { if (e.Key == Key.Escape) { accepted = false; dlg.Close(); } };
             dlg.ShowDialog();
             return accepted;
@@ -880,7 +927,7 @@ namespace PolaClip
             var glassHost = new Border { Child = root };
             dlg.SourceInitialized += delegate { ApplyGlassBackdrop(dlg, glassHost, t.Dark); };
             dlg.Content = glassHost;
-            dlg.Loaded += delegate { tb1.Focus(); tb1.SelectAll(); };
+            PrepareModalForeground(dlg, owner, delegate { tb1.Focus(); Keyboard.Focus(tb1); tb1.SelectAll(); });
             dlg.KeyDown += (s, e) =>
             {
                 if (e.Key == Key.Escape) dlg.Close();
@@ -895,6 +942,100 @@ namespace PolaClip
             val1 = r1;
             val2 = r2;
             return okClicked;
+        }
+
+        /// Authentic PolaClip BrandMark matching macOS Settings & About hero (dark squircle + crisp white ring + vermilion lens dot).
+        public static FrameworkElement BuildBrandMark(double size)
+        {
+            double s = Math.Max(16, size);
+            double radius = Math.Round(s * 0.25);
+            double ringSize = Math.Round(s * 0.60);
+            double ringStroke = Math.Max(1.6, Math.Round(s * 0.085, 1));
+            double dotSize = Math.Round(s * 0.28);
+
+            var grid = new Grid { Width = s, Height = s };
+            grid.Children.Add(new WpfBorder
+            {
+                Width = s,
+                Height = s,
+                CornerRadius = new CornerRadius(radius),
+                Background = B(Color.FromRgb(0x18, 0x18, 0x1B)),
+                BorderBrush = B(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(0.8)
+            });
+            grid.Children.Add(new Ellipse
+            {
+                Width = ringSize,
+                Height = ringSize,
+                Stroke = Brushes.White,
+                StrokeThickness = ringStroke,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            grid.Children.Add(new Ellipse
+            {
+                Width = dotSize,
+                Height = dotSize,
+                Fill = B(Color.FromRgb(0xFF, 0x54, 0x36)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            return grid;
+        }
+
+        public WpfBorder HairlineDivider(Thickness? margin = null)
+        {
+            return new WpfBorder
+            {
+                Height = 1,
+                Background = B(Dark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00)),
+                Margin = margin ?? new Thickness(0, 10, 0, 10)
+            };
+        }
+
+        /// Replaces classic Win32 gray scrollbar with a sleek 6px macOS-style rounded overlay scrollbar (no arrow buttons).
+        public void ApplyModernScrollBar(ScrollViewer sv)
+        {
+            if (sv == null) return;
+            string thumbHex = Dark ? "#44FFFFFF" : "#30000000";
+            string thumbHoverHex = Dark ? "#70FFFFFF" : "#55000000";
+            string xaml =
+                "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ScrollBar'>" +
+                "<Setter Property='Width' Value='8'/>" +
+                "<Setter Property='MinWidth' Value='8'/>" +
+                "<Setter Property='Background' Value='Transparent'/>" +
+                "<Setter Property='Margin' Value='0,6,3,6'/>" +
+                "<Setter Property='Template'>" +
+                "<Setter.Value>" +
+                "<ControlTemplate TargetType='ScrollBar'>" +
+                "<Grid Background='Transparent'>" +
+                "<Track x:Name='PART_Track' IsDirectionReversed='True'>" +
+                "<Track.Thumb>" +
+                "<Thumb>" +
+                "<Thumb.Template>" +
+                "<ControlTemplate TargetType='Thumb'>" +
+                "<Border x:Name='tb' Width='5' CornerRadius='2.5' Background='" + thumbHex + "' HorizontalAlignment='Right'/>" +
+                "<ControlTemplate.Triggers>" +
+                "<Trigger Property='IsMouseOver' Value='True'><Setter TargetName='tb' Property='Background' Value='" + thumbHoverHex + "'/></Trigger>" +
+                "<Trigger Property='IsDragging' Value='True'><Setter TargetName='tb' Property='Background' Value='" + thumbHoverHex + "'/></Trigger>" +
+                "</ControlTemplate.Triggers>" +
+                "</ControlTemplate>" +
+                "</Thumb.Template>" +
+                "</Thumb>" +
+                "</Track.Thumb>" +
+                "</Track>" +
+                "</Grid>" +
+                "</ControlTemplate>" +
+                "</Setter.Value>" +
+                "</Setter>" +
+                "</Style>";
+            try
+            {
+                var style = (Style)XamlReader.Parse(xaml);
+                sv.Resources[typeof(ScrollBar)] = style;
+            }
+            catch (Exception) { }
         }
     }
 }

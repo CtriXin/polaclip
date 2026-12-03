@@ -9,7 +9,7 @@ namespace PolaClip
     {
         public const string AppName = "PolaClip";
         public const string Version = "1.0.0";
-        public const string Build = "9";
+        public const string Build = "49";
         public const string BundleId = "io.github.ctrixin.polaclip";
         public const string Protocol = "Protocol v3 · 端到端加密";
         public static string VersionDisplay { get { return "v" + Version + " (Build " + Build + ")"; } }
@@ -23,6 +23,8 @@ namespace PolaClip
     enum SideTriggerMode { Hover, Zipper }
 
     enum TrayCardSize { Small, Medium, Large }
+
+    enum TrayGripSide { Leading, Trailing }
 
     enum GlowScreenScope { Pointer, All }
 
@@ -152,6 +154,7 @@ namespace PolaClip
 
         // Tray geometry & top glow bar appearance
         public TrayCardSize CardSize = TrayCardSize.Medium;
+        public TrayGripSide GripSide = TrayGripSide.Leading;
         public double TrayWidthPct = 68;     // 40..90 (% screen width)
         public double GlowBarWidthDip = 148; // 80..360 dip
         public double GlowLineWidthDip = 3.2; // 1.5..6.0 dip
@@ -211,6 +214,8 @@ namespace PolaClip
 
             string cs = (Settings.GetString("tray.cardSize") ?? "medium").Trim().ToLowerInvariant();
             c.CardSize = cs == "small" ? TrayCardSize.Small : (cs == "large" ? TrayCardSize.Large : TrayCardSize.Medium);
+            string gs = (Settings.GetString("tray.gripSide") ?? "leading").Trim().ToLowerInvariant();
+            c.GripSide = gs == "trailing" ? TrayGripSide.Trailing : TrayGripSide.Leading;
             c.TrayWidthPct = Clamp(Settings.GetDouble("tray.widthPct", 68), 40, 90);
             c.GlowBarWidthDip = Clamp(Settings.GetDouble("glow.barWidthDip", 148), 80, 360);
             c.GlowLineWidthDip = Clamp(Settings.GetDouble("glow.lineWidthDip", 3.2), 1.5, 6.0);
@@ -234,6 +239,7 @@ namespace PolaClip
             Settings.Set("edge.inner", InnerEdges);
 
             Settings.SetString("tray.cardSize", CardSize == TrayCardSize.Small ? "small" : (CardSize == TrayCardSize.Large ? "large" : "medium"));
+            Settings.SetString("tray.gripSide", GripSide == TrayGripSide.Trailing ? "trailing" : "leading");
             Settings.SetDouble("tray.widthPct", TrayWidthPct);
             Settings.SetDouble("glow.barWidthDip", GlowBarWidthDip);
             Settings.SetDouble("glow.lineWidthDip", GlowLineWidthDip);
@@ -246,7 +252,7 @@ namespace PolaClip
             SideMode = SideTriggerMode.Hover;
             TopCenterPct = 50; TopWidthPct = 28; DwellMs = 160; TopHitHeightDip = 8;
             CenterPct = 50; LengthPct = 50; HitWidthDip = 16; TriggerDip = 56; InnerEdges = false;
-            CardSize = TrayCardSize.Medium; TrayWidthPct = 68; GlowBarWidthDip = 148; GlowLineWidthDip = 3.2;
+            CardSize = TrayCardSize.Medium; GripSide = TrayGripSide.Leading; TrayWidthPct = 68; GlowBarWidthDip = 148; GlowLineWidthDip = 3.2;
             SecretRevealSeconds = 3;
         }
 

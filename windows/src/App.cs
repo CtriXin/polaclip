@@ -35,6 +35,7 @@ namespace PolaClip
         readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
         readonly DispatcherTimer otpBurn = new DispatcherTimer();
         readonly DispatcherTimer cacheCleanupTimer = new DispatcherTimer(DispatcherPriority.Background);
+        readonly DispatcherTimer updateCheckTimer = new DispatcherTimer(DispatcherPriority.Background);
         readonly CrossSync sync = CrossSync.Instance;
         readonly CustomTriggerSettings customTriggers = CustomTriggerSettings.Load(new AppSettingsStore());
         readonly ScreenCornerDetector cornerDetector;
@@ -51,7 +52,7 @@ namespace PolaClip
         int tickCount;
         string otpCode;
         bool otpCopied;
-        Forms.ToolStripMenuItem pinItem, edgeItem, captureItem, loginItem;
+        Forms.ToolStripMenuItem pinItem, edgeItem, captureItem, loginItem, updateItem;
         System.Drawing.Icon badgedIcon;
         bool trayBadge;
         TimeSpan lastCacheCleanup;
@@ -81,11 +82,13 @@ namespace PolaClip
             drawer.GetDevices = () => sync.OnlineDevices.Where(d => !IsSelf(d)).ToList();
             drawer.GetPinboard = () => pinboard;
             drawer.GetConfig = () => cfg;
+            drawer.ApplyConfig = ApplyEdgeConfig;
             drawer.CopyItem = CopyToClipboard;
             drawer.SendItem = SendItem;
             drawer.DropExternal = HandleExternalDrop;
             drawer.FindItem = id => history.FirstOrDefault(i => i.Id == id);
             drawer.OpenSettings = () => SettingsWindow.ShowSingleton(this, 0);
+            drawer.OpenUpdateWindow = () => UpdateWindow.ShowSingleton(this, !AppUpdaterHost.Shared.HasUpdate);
             drawer.PinnedChanged = on => { if (pinItem != null) pinItem.Checked = on; };
             drawer.RemoveHistoryItem = item => { if (item != null) { history.RemoveAll(x => x.Id == item.Id); drawer.Refresh(); } };
             drawer.ShowToast = msg => capsule.Present(PreferredZone(), msg, 2600);
@@ -200,6 +203,30 @@ namespace PolaClip
             cacheCleanupTimer.Tick += MaybeRunCacheCleanup;
             cacheCleanupTimer.Start();
             Application.Current.Activated += MaybeRunCacheCleanup;
+
+            AppUpdaterHost.Shared.StateChanged += OnUpdaterStateChanged;
+            After(15.0, delegate { AppUpdaterHost.Shared.CheckForUpdatesAsync(false); });
+            updateCheckTimer.Interval = TimeSpan.FromHours(4);
+            updateCheckTimer.Tick += delegate { AppUpdaterHost.Shared.CheckForUpdatesAsync(false); };
+            updateCheckTimer.Start();
+        }
+
+        void OnUpdaterStateChanged(object sender, EventArgs e)
+        {
+            Dispatch(delegate
+            {
+                drawer.Refresh();
+                RefreshUpdateMenuItem();
+            });
+        }
+
+        void RefreshUpdateMenuItem()
+        {
+            if (updateItem == null) return;
+            var u = AppUpdaterHost.Shared;
+            if (u.IsReadyToInstall) updateItem.Text = "↑ 新版本已就绪，重启并更新…";
+            else if (u.HasUpdate) updateItem.Text = "↑ 发现新版本，查看更新…";
+            else updateItem.Text = "检查软件更新…";
         }
 
         void ShowAutomaticGuide(GuideLaunchAction action)
@@ -225,6 +252,8 @@ namespace PolaClip
         {
             poll.Stop();
             cacheCleanupTimer.Stop();
+            updateCheckTimer.Stop();
+            AppUpdaterHost.Shared.StateChanged -= OnUpdaterStateChanged;
             Application.Current.Activated -= MaybeRunCacheCleanup;
             sync.Stop();
             watcher.Dispose();
@@ -265,6 +294,7 @@ namespace PolaClip
         {
             cfg = next;
             RebuildHandles();
+            if (drawer != null && drawer.IsOpen) drawer.RefreshTheme();
         }
 
         public bool ApplyCustomTriggerSettings(CustomTriggerSettings next)
@@ -333,6 +363,18 @@ namespace PolaClip
         public void PreviewTopGlow()
         {
             topGlow.Trigger(Privacy.GlowScreens, cfg.GlowBarWidthDip, cfg.GlowLineWidthDip, cfg.TopCenterPct);
+        }
+
+        public void PreviewScreenshotAnimation()
+        {
+            var animStyle = Settings.ScreenshotAnimation;
+            Sounds.PreviewShutter();
+            if (drawer.IsOpen && drawer.IsTopMode)
+            {
+                drawer.TriggerLensFlash();
+                return;
+            }
+            captureOverlay.PlayDemo(animStyle, Screens.UnderPointer(), cfg, drawer.OpenTrayBoundsPx());
         }
 
         public void RefreshCaptureProtection()
@@ -497,7 +539,7 @@ namespace PolaClip
                 new System.Drawing.Point(p.X, p.Y), customTriggers.Corners, !down && !drawer.IsOpen);
             if (corner != ScreenCorner.None)
             {
-                OpenAtDefaultZone();
+                OpenAtCorner(screen, corner);
                 return true;
             }
             if (!customTriggers.BottomEdge || drawer.IsOpen) return false;
@@ -586,6 +628,25 @@ namespace PolaClip
             OpenDrawer(cfg.MakeZone(screen, side, Screens.ScaleOf(screen)), false);
         }
 
+        void OpenAtCorner(Forms.Screen screen, ScreenCorner corner)
+        {
+            var targetScreen = screen ?? Screens.UnderPointer();
+            EdgeSide side = WindowsTriggerStrategy.IsRightCorner(corner) ? EdgeSide.Right : EdgeSide.Left;
+            OpenDrawer(cfg.MakeZone(targetScreen, side, Screens.ScaleOf(targetScreen)), false);
+        }
+
+        public int HistoryCount { get { return history.Count; } }
+        public int ImageHistoryCount
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < history.Count; i++)
+                    if (history[i].Kind == ClipKind.Image) n++;
+                return n;
+            }
+        }
+
         void ToggleDrawer()
         {
             Dispatch(() =>
@@ -648,6 +709,7 @@ namespace PolaClip
         void AddHistory(ClipItem item)
         {
             HistoryDedup.Promote(history, item, ContentKey, MaxHistory);
+            drawer.NotifyNewArrival();
             drawer.Refresh();
         }
 
@@ -725,11 +787,12 @@ namespace PolaClip
         void HandleLocalText(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
+            string appName = Native.ForegroundProcessName();
+            if (Privacy.IsProcessExcluded(appName)) return;
             bool isSecret = SecretDetector.LooksSecret(text) && !Privacy.IsNotSecret(text);
             var probe = new ClipItem { Kind = ClipKind.Text, Text = text, Secret = isSecret };
             if (IsRecentRemoteKey(ContentKey(probe))) return;
             TempSession.Shared.SendText(text, false);
-            string appName = Native.ForegroundProcessName();
             var top = history.FirstOrDefault();
             if (top == null || !(top.IsLocal && top.Kind == ClipKind.Text && top.Text == text))
             {
@@ -755,10 +818,11 @@ namespace PolaClip
 
         void HandleLocalImage(byte[] png)
         {
+            string appName = Native.ForegroundProcessName();
+            if (Privacy.IsProcessExcluded(appName)) return;
             string imgKey = HistoryDedup.ContentKey("image", null, png);
             if (IsRecentRemoteKey(imgKey)) return;
             TempSession.Shared.SendImage(png, "image/png", false);
-            string appName = Native.ForegroundProcessName();
             var item = new ClipItem
             {
                 Kind = ClipKind.Image,
@@ -780,7 +844,11 @@ namespace PolaClip
                 var animStyle = Settings.ScreenshotAnimation;
                 if (animStyle != ScreenshotAnimationStyle.Off)
                 {
-                    captureOverlay.Play(png, animStyle, Screens.UnderPointer(), cfg, drawer.OpenTrayBoundsPx());
+                    // Align with macOS 3b76824: when top tray is already open, flash the real tray lens instead of stacking an overlay.
+                    if (drawer.IsOpen && drawer.IsTopMode)
+                        drawer.TriggerLensFlash();
+                    else
+                        captureOverlay.Play(png, animStyle, Screens.UnderPointer(), cfg, drawer.OpenTrayBoundsPx());
                 }
             }
             AddHistory(item);
@@ -1079,6 +1147,9 @@ namespace PolaClip
             add("跨设备 E2EE 同步 / 配对…", () => Dispatch(() => SettingsWindow.ShowSingleton(this, 2)));
             add("重新观看引导教程", () => Dispatch(() => OnboardingGuideWindow.ShowManual(this, 0)));
             add("查看本版更新亮点", () => Dispatch(() => WhatsNewWindow.Show(this, true)));
+            updateItem = new Forms.ToolStripMenuItem("检查软件更新…");
+            updateItem.Click += delegate { Dispatch(() => UpdateWindow.ShowSingleton(this, !AppUpdaterHost.Shared.HasUpdate)); };
+            menu.Items.Add(updateItem);
             var outboundItem = new Forms.ToolStripMenuItem("将本机复制同步到其他设备");
             outboundItem.Click += delegate { Privacy.OutboundSyncEnabled = !Privacy.OutboundSyncEnabled; outboundItem.Checked = Privacy.OutboundSyncEnabled; };
             menu.Items.Add(outboundItem);
@@ -1111,6 +1182,7 @@ namespace PolaClip
                 edgeItem.Checked = Settings.Get("edge.enabled", true);
                 captureItem.Checked = Privacy.ExcludeFromCapture;
                 outboundItem.Checked = Privacy.OutboundSyncEnabled;
+                RefreshUpdateMenuItem();
             };
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add(new Forms.ToolStripMenuItem("PolaClip " + AppVersionInfo.VersionDisplay) { Enabled = false });
@@ -1132,6 +1204,37 @@ namespace PolaClip
                 try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "polaclip-selftest.txt"), (ok ? "PASS: " : "FAIL: ") + detail); }
                 catch (Exception) { }
                 Environment.Exit(ok ? 0 : 1);
+                return;
+            }
+
+            if (args != null && args.Length >= 2 && args[0] == "--dump-ui")
+            {
+                string outDir = args[1];
+                Screens.Init();
+                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                int exitCode = 1;
+                app.Startup += delegate
+                {
+                    Controller c = null;
+                    try
+                    {
+                        c = new Controller();
+                        SettingsWindow.DumpAuditScreenshots(c, outDir);
+                        exitCode = 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        try { Directory.CreateDirectory(outDir); File.WriteAllText(Path.Combine(outDir, "error.txt"), ex.ToString()); } catch (Exception) { }
+                        exitCode = 1;
+                    }
+                    finally
+                    {
+                        if (c != null) try { c.Shutdown(); } catch (Exception) { }
+                        app.Shutdown(exitCode);
+                    }
+                };
+                app.Run();
+                Environment.Exit(exitCode);
                 return;
             }
 

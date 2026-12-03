@@ -167,6 +167,13 @@ namespace PolaClip
             set { SetString("feedback.screenshotAnimationStyle", Feedback.ScreenshotAnimationKey(value)); }
         }
 
+        /// Silent background resumable auto-update prefetch (default ON, matches macOS AppUpdater).
+        public static bool AutoDownloadUpdates
+        {
+            get { return Get(AppUpdaterEngine.AutoDownloadSettingKey, true); }
+            set { Set(AppUpdaterEngine.AutoDownloadSettingKey, value); }
+        }
+
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
         public static bool OpensAtLogin
@@ -357,6 +364,76 @@ namespace PolaClip
         {
             get { return Settings.Get("privacy.excludeFromCapture", false); }
             set { Settings.Set("privacy.excludeFromCapture", value); }
+        }
+
+        /// Process names excluded from clipboard recording ("不记录这些 App").
+        public static string ExcludedAppsRaw
+        {
+            get { return Settings.GetString(ExcludedAppMatcher.SettingsKey) ?? ""; }
+            set { Settings.SetString(ExcludedAppMatcher.SettingsKey, value ?? ""); }
+        }
+
+        public static List<string> ExcludedApps
+        {
+            get { return ExcludedAppMatcher.ParseList(ExcludedAppsRaw); }
+            set { ExcludedAppsRaw = ExcludedAppMatcher.SerializeList(value); }
+        }
+
+        public static bool IsProcessExcluded(string processName)
+        {
+            return ExcludedAppMatcher.IsExcluded(processName, ExcludedAppsRaw);
+        }
+    }
+
+    /// Singleton host for Windows HTTP Range resumable + silent background auto-updater.
+    static class AppUpdaterHost
+    {
+        static readonly string cacheRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "PolaClip", "UpdateCache");
+
+        public static readonly AppUpdaterEngine Shared = CreateEngine();
+
+        static AppUpdaterEngine CreateEngine()
+        {
+            int buildNum;
+            if (!int.TryParse(AppVersionInfo.Build, NumberStyles.Integer, CultureInfo.InvariantCulture, out buildNum))
+                buildNum = 1;
+            return new AppUpdaterEngine(new AppSettingsStore(), cacheRoot, AppVersionInfo.Version, buildNum);
+        }
+
+        public static bool TryInstallAndRelaunch(out string error)
+        {
+            error = "";
+            if (!Shared.IsReadyToInstall || !File.Exists(Shared.ReadyFilePath))
+            {
+                error = "安装包未就绪或已失效，请重新下载。";
+                return false;
+            }
+            try
+            {
+                string currentExe = System.Reflection.Assembly.GetEntryAssembly().Location;
+                int pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+                string script = AppUpdaterEngine.BuildSwapScript(currentExe, Shared.ReadyFilePath, pid);
+                string encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
+                Shared.MarkInstalling();
+                var psi = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + encoded,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                System.Diagnostics.Process.Start(psi);
+                var app = Application.Current;
+                if (app != null) app.Dispatcher.BeginInvoke(new Action(delegate { app.Shutdown(); }));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = "启动自动更新失败：" + ex.Message;
+                return false;
+            }
         }
     }
 

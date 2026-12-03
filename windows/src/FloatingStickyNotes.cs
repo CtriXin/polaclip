@@ -93,12 +93,18 @@ namespace PolaClip
     sealed class FloatingStickyNoteWindow : Window
     {
         const int BurnMilliseconds = 310;
+        static readonly Random burnRng = new Random();
         readonly ClipItem item;
         readonly List<SecretLine> lines;
         readonly StickyBurnState burn;
         readonly int originalLineCount;
+        readonly Grid shell = new Grid();
         readonly FrameworkElement frame;
         readonly Grid root = new Grid();
+        EventHandler burnTick;
+        PaperBurnEngine burnEngine;
+        Image burnOverlay;
+        DateTime burnStartUtc;
         readonly StackPanel rows = new StackPanel();
         readonly TextBlock status = new TextBlock();
         readonly Brush ink;
@@ -162,10 +168,17 @@ namespace PolaClip
                 },
                 Child = root
             };
-            var shell = new Grid();
             shell.Children.Add(frame);
             AddResizeHandles(shell, workWidth);
             Content = shell;
+            Closed += delegate
+            {
+                if (burnTick != null)
+                {
+                    CompositionTarget.Rendering -= burnTick;
+                    burnTick = null;
+                }
+            };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -188,6 +201,7 @@ namespace PolaClip
             root.Children.Add(header);
 
             var body = new ScrollViewer { Content = rows, Margin = new Thickness(12, 0, 12, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            ModernTheme.Current().ApplyModernScrollBar(body);
             Grid.SetRow(body, 1);
             root.Children.Add(body);
             if (item.Kind == ClipKind.Image) AddImage();
@@ -716,7 +730,74 @@ namespace PolaClip
         {
             if (animating) return;
             animating = true;
-            AnimateBurn(root, frame, Close);
+            try
+            {
+                float seed = (float)(1.15 + burnRng.NextDouble() * 88.0);
+                burnEngine = PaperBurnEngine.CreateFromVisual(frame, seed);
+            }
+            catch (Exception)
+            {
+                burnEngine = null;
+            }
+            if (burnEngine == null)
+            {
+                AnimateBurn(root, frame, Close);
+                return;
+            }
+
+            // Disable hit-testing and replace live card with 60fps 2D FBM burning paper overlay
+            IsHitTestVisible = false;
+            var scale = new ScaleTransform(1.0, 1.0);
+            var drift = new TranslateTransform(0.0, 0.0);
+            var tg = new TransformGroup();
+            tg.Children.Add(scale);
+            tg.Children.Add(drift);
+
+            burnOverlay = new Image
+            {
+                Source = burnEngine.Bitmap,
+                Stretch = Stretch.Fill,
+                Margin = frame.Margin,
+                Width = frame.ActualWidth,
+                Height = frame.ActualHeight,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+                IsHitTestVisible = false,
+                RenderTransformOrigin = new Point(0.5, 0.15),
+                RenderTransform = tg
+            };
+            RenderOptions.SetBitmapScalingMode(burnOverlay, BitmapScalingMode.Linear);
+            shell.Children.Add(burnOverlay);
+            frame.Visibility = Visibility.Hidden;
+
+            burnStartUtc = DateTime.UtcNow;
+            burnTick = delegate
+            {
+                double elapsed = (DateTime.UtcNow - burnStartUtc).TotalSeconds;
+                float progress = (float)Math.Max(0.0, Math.Min(1.0, elapsed / PaperBurnEngine.DurationSeconds));
+                try
+                {
+                    burnEngine.RenderFrame(progress, (float)elapsed);
+                    double sc = 1.0 - 0.035 * progress;
+                    scale.ScaleX = sc;
+                    scale.ScaleY = sc;
+                    drift.Y = -7.0 * progress;
+                }
+                catch (Exception)
+                {
+                    progress = 1.0f;
+                }
+                if (progress >= 1.0f)
+                {
+                    if (burnTick != null)
+                    {
+                        CompositionTarget.Rendering -= burnTick;
+                        burnTick = null;
+                    }
+                    try { Close(); } catch (Exception) { }
+                }
+            };
+            CompositionTarget.Rendering += burnTick;
         }
 
         static void AnimateBurn(Grid target, FrameworkElement surface, Action done)

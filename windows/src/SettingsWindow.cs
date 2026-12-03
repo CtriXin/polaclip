@@ -19,6 +19,14 @@ namespace PolaClip
     {
         static SettingsWindow current;
 
+        const int PageHome = 0;
+        const int PageSkills = 1;
+        const int PageAppearance = 2;
+        const int PageSync = 3;
+        const int PagePinboard = 4;
+        const int PageGeneral = 5;
+        const int PageAbout = 6;
+
         readonly Controller ctl;
         readonly CrossSync sync = CrossSync.Instance;
         ModernTheme mt = ModernTheme.Current();
@@ -26,6 +34,9 @@ namespace PolaClip
         CustomTriggerSettings customTriggers;
         bool loading;
         int activeTab;
+        int appearanceSubTab;
+        int generalSubTab;
+        readonly HashSet<string> expandedSkills = new HashSet<string>(StringComparer.Ordinal);
         bool recordingHotkey;
         bool recordingCapture;
         Border recordingPill;
@@ -91,12 +102,28 @@ namespace PolaClip
         bool showPublicRelayTerms = true;
         TextBox selfHostRelayBox;
 
+        static int MapLegacyTab(int tab)
+        {
+            switch (tab)
+            {
+                case 0: return PageHome;
+                case 1: return PageAppearance;
+                case 2: return PageSync;
+                case 3: return PagePinboard;
+                case 4: return PageGeneral;
+                default: return Math.Max(PageHome, Math.Min(PageAbout, tab));
+            }
+        }
+
         public static void ShowSingleton(Controller ctl, int tab)
         {
+            int mapped = MapLegacyTab(tab);
             if (current != null)
             {
                 if (current.WindowState == WindowState.Minimized) current.WindowState = WindowState.Normal;
-                current.SwitchTab(tab);
+                if (tab == 1) current.appearanceSubTab = 2;
+                if (tab == 4) current.generalSubTab = 1;
+                current.SwitchTab(mapped);
                 current.Show();
                 current.BringToFront();
                 return;
@@ -135,6 +162,167 @@ namespace PolaClip
         /// Used by --selftest-ui to instantiate and verify every tab cleanly.
         public void SelectTabForTest(int tab) { SwitchTab(tab); }
 
+        /// Silent offscreen 2x PNG audit dump for visual parity verification against macOS screenshots.
+        public static void DumpAuditScreenshots(Controller ctl, string outDir)
+        {
+            System.IO.Directory.CreateDirectory(outDir);
+
+            // 1. Dump PolaroidChassis light & dark on realistic frosted top-tray card backdrop (640x240 @ 2x)
+            Action<bool, string> dumpChassis = (dark, name) =>
+            {
+                var bg = new Border
+                {
+                    Width = 620,
+                    Height = 250,
+                    CornerRadius = new CornerRadius(22),
+                    Background = ModernTheme.B(dark ? Color.FromArgb(0xEE, 0x1D, 0x1E, 0x22) : Color.FromArgb(0xF6, 0xF7, 0xF7, 0xF9)),
+                    BorderBrush = ModernTheme.B(dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00)),
+                    BorderThickness = new Thickness(1),
+                    ClipToBounds = true
+                };
+                var g = new Grid();
+                var bmp = PolaroidChassis.RenderCached(620, 210, dark, false, false, 0, true, 0, 60, 2.0);
+                var img = new Image { Source = bmp, Width = 620, Height = 210, VerticalAlignment = VerticalAlignment.Bottom, Stretch = Stretch.Fill };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                g.Children.Add(img);
+                bg.Child = g;
+                SaveElementPng(bg, 620, 250, System.IO.Path.Combine(outDir, name));
+            };
+            dumpChassis(false, "chassis-light.png");
+            dumpChassis(true, "chassis-dark.png");
+
+            // 2. Dump SettingsWindow Home, Skills (expanded), Appearance (Style + Motion), About
+            var win = new SettingsWindow(ctl, 0);
+            win.Width = 880;
+            win.Height = 720;
+            Action<int, int, bool, string> dumpTab = (tab, sub, expandAll, file) =>
+            {
+                win.appearanceSubTab = sub;
+                win.expandedSkills.Clear();
+                if (expandAll)
+                {
+                    win.expandedSkills.Add("sticky");
+                    win.expandedSkills.Add("screenshot");
+                    win.expandedSkills.Add("shield");
+                    win.expandedSkills.Add("markdown");
+                }
+                win.SwitchTab(tab);
+                var fe = win.Content as FrameworkElement;
+                if (fe != null) SaveElementPng(fe, 880, 720, System.IO.Path.Combine(outDir, file));
+            };
+            dumpTab(PageHome, 0, false, "settings-home.png");
+            dumpTab(PageSkills, 0, true, "settings-skills.png");
+            dumpTab(PageAppearance, 0, false, "settings-appearance-paper.png");
+            dumpTab(PageAppearance, 1, false, "settings-appearance-motion.png");
+            dumpTab(PageAppearance, 2, false, "settings-appearance-trigger.png");
+            dumpTab(PageAbout, 0, false, "settings-about.png");
+
+            // Dump real 2D FBM PaperBurn mid-burn sticky note preview (progress=0.45)
+            try
+            {
+                var sampleCard = new Border
+                {
+                    Width = 340,
+                    Height = 196,
+                    CornerRadius = new CornerRadius(14),
+                    Background = ModernTheme.B(Color.FromRgb(0xF9, 0xF6, 0xF0)),
+                    BorderBrush = ModernTheme.B(Color.FromArgb(0x66, 0xFF, 0x5A, 0x36)),
+                    BorderThickness = new Thickness(1.2),
+                    Padding = new Thickness(16, 12, 16, 12)
+                };
+                var sp = new StackPanel();
+                sp.Children.Add(new TextBlock { Text = "📌 桌面置顶 · 临时密钥", FontFamily = ModernTheme.UiFont, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(Color.FromRgb(0x6E, 0x6A, 0x64)), Margin = new Thickness(0, 0, 0, 10) });
+                sp.Children.Add(new TextBlock { Text = "HOST   relay.polaclip.internal", FontFamily = ModernTheme.MonoFont, FontSize = 13, Foreground = ModernTheme.B(Color.FromRgb(0x26, 0x24, 0x22)), Margin = new Thickness(0, 0, 0, 6) });
+                sp.Children.Add(new TextBlock { Text = "TOKEN  pk_live_984a7c2e...", FontFamily = ModernTheme.MonoFont, FontSize = 13, Foreground = ModernTheme.B(Color.FromRgb(0x26, 0x24, 0x22)), Margin = new Thickness(0, 0, 0, 12) });
+                sp.Children.Add(new TextBlock { Text = "● 复制后自动触发 2D FBM 焦化焚毁", FontFamily = ModernTheme.UiFont, FontSize = 11, Foreground = ModernTheme.B(Color.FromRgb(0xFF, 0x5A, 0x36)) });
+                sampleCard.Child = sp;
+                sampleCard.Measure(new Size(340, 196));
+                sampleCard.Arrange(new Rect(0, 0, 340, 196));
+                sampleCard.UpdateLayout();
+
+                var eng = PaperBurnEngine.CreateFromVisual(sampleCard, 3.41f);
+                if (eng != null)
+                {
+                    eng.RenderFrame(0.45f, 0.48f);
+                    var stage = new Border
+                    {
+                        Width = 380,
+                        Height = 236,
+                        Background = ModernTheme.B(Color.FromRgb(0x1C, 0x1E, 0x24)),
+                        Padding = new Thickness(20),
+                        Child = new Image { Source = eng.Bitmap, Stretch = Stretch.Fill }
+                    };
+                    SaveElementPng(stage, 380, 236, System.IO.Path.Combine(outDir, "sticky-burn.png"));
+                }
+            }
+            catch (Exception) { }
+
+            // Dump real CardFactory image card with hovered unified [识字 | 框选] OCR split capsule
+            try
+            {
+                byte[] demoPng;
+                using (var bmp = new System.Drawing.Bitmap(320, 200))
+                using (var g = System.Drawing.Graphics.FromImage(bmp))
+                using (var ms = new System.IO.MemoryStream())
+                {
+                    using (var br = new System.Drawing.Drawing2D.LinearGradientBrush(
+                        new System.Drawing.Rectangle(0, 0, 320, 200),
+                        System.Drawing.Color.FromArgb(24, 28, 42),
+                        System.Drawing.Color.FromArgb(236, 140, 52), 35f))
+                    {
+                        g.FillRectangle(br, 0, 0, 320, 200);
+                    }
+                    bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                    demoPng = ms.ToArray();
+                }
+                var cf = new CardFactory(Theme.Current(), null, null, null, null, null, null, null, null);
+                cf.ShowOcrRegions = delegate { };
+                var imgItem = new ClipItem { Kind = ClipKind.Image, Png = demoPng, IsLocal = true, SourceApp = "explorer" };
+                var cardFe = cf.Build(imgItem, 0, true, 172, 200, false) as Border;
+                if (cardFe != null)
+                {
+                    // Reveal OCR split capsule to inspect hovered layout
+                    var rootGrid = cardFe.Child as Grid;
+                    if (rootGrid != null)
+                    {
+                        foreach (UIElement el in rootGrid.Children)
+                        {
+                            var cg = el as Grid;
+                            if (cg != null && cg.Children.Count > 0)
+                            {
+                                var photoGrid = cg.Children[0] as FrameworkElement;
+                                var pill = photoGrid == null ? null : photoGrid.Tag as Border;
+                                if (pill != null) pill.Opacity = 1.0;
+                            }
+                        }
+                    }
+                    var cardStage = new Border
+                    {
+                        Width = 220,
+                        Height = 240,
+                        Background = ModernTheme.B(Color.FromRgb(0xD8, 0xDC, 0xE2)),
+                        Padding = new Thickness(24, 20, 24, 20),
+                        Child = cardFe
+                    };
+                    SaveElementPng(cardStage, 220, 240, System.IO.Path.Combine(outDir, "ocr-card-pill.png"));
+                }
+            }
+            catch (Exception) { }
+        }
+
+        static void SaveElementPng(FrameworkElement fe, double width, double height, string path)
+        {
+            fe.Measure(new Size(width, height));
+            fe.Arrange(new Rect(0, 0, width, height));
+            fe.UpdateLayout();
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                (int)Math.Round(width * 1.5), (int)Math.Round(height * 1.5), 144, 144, PixelFormats.Pbgra32);
+            rtb.Render(fe);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            using (var fs = System.IO.File.Create(path)) enc.Save(fs);
+        }
+
         SettingsWindow(Controller ctl, int tab)
         {
             this.ctl = ctl;
@@ -142,12 +330,24 @@ namespace PolaClip
             customTriggers = ctl.CustomTriggers;
 
             Title = "PolaClip 设置";
-            Width = 780;
-            Height = 640;
-            MinWidth = 680;
-            MinHeight = 560;
+            Width = 880;
+            Height = 720;
+            MinWidth = 760;
+            MinHeight = 600;
             ResizeMode = ResizeMode.CanResize;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            try
+            {
+                var scr = Screens.UnderPointer();
+                double sc = Screens.ScaleOf(scr);
+                var wa = scr.WorkingArea;
+                Left = (wa.Left / sc) + Math.Max(0, ((wa.Width / sc) - Width) * 0.5);
+                Top = (wa.Top / sc) + Math.Max(0, ((wa.Height / sc) - Height) * 0.5);
+            }
+            catch (Exception)
+            {
+                WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            }
             Background = ModernTheme.B(mt.Canvas);
             Foreground = ModernTheme.B(mt.TextPrimary);
             FontFamily = ModernTheme.UiFont;
@@ -159,7 +359,7 @@ namespace PolaClip
             catch (Exception) { }
 
             var root = new Grid();
-            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(188) });
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(204) });
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var navBar = BuildTopNavBar();
@@ -170,9 +370,10 @@ namespace PolaClip
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Padding = new Thickness(24, 20, 24, 24),
+                Padding = new Thickness(32, 26, 32, 28),
                 Content = pageHost
             };
+            mt.ApplyModernScrollBar(scroll);
             var contentCanvas = new Border
             {
                 Background = ModernTheme.B(mt.Canvas),
@@ -187,16 +388,37 @@ namespace PolaClip
             {
                 ModernTheme.ApplyGlassBackdrop(this, glassHost, mt.Dark);
             };
-            Loaded += delegate { SwitchTab(tab); };
+            Loaded += delegate
+            {
+                if (tab == 1) appearanceSubTab = 2;
+                if (tab == 4) generalSubTab = 1;
+                SwitchTab(MapLegacyTab(tab));
+                // Align with macOS 05b4dc2: prevent searchBox from grabbing focus flash on first open.
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate
+                {
+                    try { Keyboard.ClearFocus(); } catch (Exception) { }
+                }));
+            };
             Closed += delegate
             {
                 ctl.SetAdjustMode(false);
                 sync.Changed -= OnSyncChanged;
+                AppUpdaterHost.Shared.StateChanged -= OnUpdaterChanged;
                 if (syncTicker != null) syncTicker.Stop();
                 if (revealTimer != null) revealTimer.Stop();
             };
             sync.Changed += OnSyncChanged;
+            AppUpdaterHost.Shared.StateChanged += OnUpdaterChanged;
             PreviewKeyDown += OnShortcutKeyDown;
+        }
+
+        void OnUpdaterChanged(object sender, EventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (activeTab == PageAbout)
+                    pageHost.Content = BuildAboutTab();
+            }));
         }
 
         void OnShortcutKeyDown(object sender, KeyEventArgs e)
@@ -222,7 +444,7 @@ namespace PolaClip
             {
                 customTriggers = ctl.CustomTriggers;
                 StopShortcutRecording();
-                pageHost.Content = BuildTriggerTab();
+                SwitchTab(activeTab);
             }
             e.Handled = true;
         }
@@ -295,7 +517,7 @@ namespace PolaClip
                 else next.DrawerHotkey = new ShortcutHotkey();
                 ctl.ApplyCustomTriggerSettings(next);
                 customTriggers = ctl.CustomTriggers;
-                pageHost.Content = BuildTriggerTab();
+                SwitchTab(activeTab);
             };
             clear.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
             {
@@ -305,7 +527,7 @@ namespace PolaClip
                 if (ctl.ApplyCustomTriggerSettings(next))
                 {
                     customTriggers = ctl.CustomTriggers;
-                    pageHost.Content = BuildTriggerTab();
+                    SwitchTab(activeTab);
                 }
                 e.Handled = true;
             };
@@ -372,7 +594,7 @@ namespace PolaClip
                 else if (index == 7) next.MouseButton = MouseTriggerOption.XButton1;
                 else if (index == 8) next.MouseButton = MouseTriggerOption.XButton2;
                 else if (index == 9) next.MouseButton = MouseTriggerOption.MiddleLongPress;
-                if (ctl.ApplyCustomTriggerSettings(next)) { customTriggers = ctl.CustomTriggers; pageHost.Content = BuildTriggerTab(); }
+                if (ctl.ApplyCustomTriggerSettings(next)) { customTriggers = ctl.CustomTriggers; SwitchTab(activeTab); }
             });
             Grid.SetColumn(quickBox, 1);
             quickRow.Children.Add(quickBox);
@@ -396,11 +618,11 @@ namespace PolaClip
         {
             var rail = new Border
             {
-                Width = 188,
+                Width = 204,
                 Background = ModernTheme.B(mt.NavBg),
                 BorderBrush = ModernTheme.B(mt.Border),
                 BorderThickness = new Thickness(0, 0, 1, 0),
-                Padding = new Thickness(14, 16, 12, 14)
+                Padding = new Thickness(14, 20, 14, 16)
             };
             var layout = new Grid();
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -408,35 +630,48 @@ namespace PolaClip
             layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var brand = new StackPanel();
-            brand.Children.Add(new TextBlock
+            var brand = new StackPanel { Margin = new Thickness(2, 0, 0, 14) };
+            var brandRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var mark = ModernTheme.BuildBrandMark(26);
+            mark.Margin = new Thickness(0, 0, 9, 0);
+            brandRow.Children.Add(mark);
+            brandRow.Children.Add(new TextBlock
             {
                 Text = "PolaClip",
                 FontFamily = ModernTheme.UiFont,
                 FontSize = 15.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = ModernTheme.B(mt.TextPrimary)
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                VerticalAlignment = VerticalAlignment.Center
             });
-            brand.Children.Add(new TextBlock
-            {
-                Text = "拍立得剪贴板",
-                FontFamily = ModernTheme.UiFont,
-                FontSize = 10.5,
-                Foreground = ModernTheme.B(mt.TextMuted),
-                Margin = new Thickness(0, 1, 0, 0)
-            });
-            var stripe = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 9, 0, 13) };
-            Color[] stripeColors = { Color.FromRgb(0xFF, 0x5A, 0x36), Color.FromRgb(0xF2, 0xB1, 0x34), Color.FromRgb(0x2B, 0xB6, 0x73), Color.FromRgb(0x3D, 0x8F, 0xFF), Color.FromRgb(0x8B, 0x5C, 0xF6) };
-            for (int i = 0; i < stripeColors.Length; i++)
-                stripe.Children.Add(new Border { Width = 27, Height = 2.5, Background = ModernTheme.B(stripeColors[i]), Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0) });
-            brand.Children.Add(stripe);
+            brand.Children.Add(brandRow);
             Grid.SetRow(brand, 0);
             layout.Children.Add(brand);
 
-            var searchWrap = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-            var searchBorder = mt.RoundedInput(out searchBox, "搜索设置…", 32, false);
+            var searchWrap = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+            var searchBorder = mt.RoundedInput(out searchBox, "搜索设置…", 31, false);
+            searchBorder.CornerRadius = new CornerRadius(9);
+            searchBorder.Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x0D, 0x00, 0x00, 0x00));
+            searchBorder.BorderThickness = new Thickness(0);
+            searchBorder.Padding = new Thickness(18, 0, 20, 0);
+            searchBox.Padding = new Thickness(10, 0, 4, 0);
             searchBox.TextChanged += delegate { OnSearchChanged(); };
             searchWrap.Children.Add(searchBorder);
+            searchWrap.Children.Add(new Path
+            {
+                Data = Geometry.Parse("M5.2,1.2 A4,4 0 1 0 5.2,9.2 A4,4 0 1 0 5.2,1.2 M8.2,8.2 L11,11"),
+                Stroke = ModernTheme.B(mt.TextMuted),
+                StrokeThickness = 1.35,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                Width = 11.5,
+                Height = 11.5,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 0, 0),
+                IsHitTestVisible = false
+            });
             searchClearBtn = new Button
             {
                 Content = "×",
@@ -459,19 +694,30 @@ namespace PolaClip
             layout.Children.Add(searchWrap);
 
             var navStack = new StackPanel();
-            string[] titles = { "通用", "触发区域", "跨设备同步", "收藏分组", "隐私与提示" };
+            string[] titles = { "首页", "能力", "外观与唤出", "多设备", "钉板", "通用", "关于" };
             string[] geometries =
             {
-                "M2,2 L10,2 L10,10 L2,10 Z M4,4 L8,4 L8,8 L4,8 Z",
+                "M2,6 L6,2 L10,6 M3,5.5 L3,10.5 L9,10.5 L9,5.5",
+                "M2,2 L5.2,2 L5.2,5.2 L2,5.2 Z M6.8,2 L10,2 L10,5.2 L6.8,5.2 Z M2,6.8 L5.2,6.8 L5.2,10 L2,10 Z M6.8,6.8 L10,6.8 L10,10 L6.8,10 Z",
                 "M6,1 L9,5 L7,6 L8,11 L4,11 L5,6 L3,5 Z",
                 "M1,4 L5,4 L5,2 L9,6 L5,10 L5,8 L1,8 Z M11,4 L7,4 L7,2 L3,6 L7,10 L7,8 L11,8 Z",
                 "M6,1 L7.4,4.3 L11,4.6 L8.2,7 L9,10.5 L6,8.7 L3,10.5 L3.8,7 L1,4.6 L4.6,4.3 Z",
-                "M6,1 L10,3 L10,7 C10,9.2 8.5,10.7 6,11 C3.5,10.7 2,9.2 2,7 L2,3 Z M4.5,6 L5.6,7.1 L7.8,4.8"
+                "M6,2 L7.2,2 L7.6,3.4 L8.9,3.9 L10.1,3.2 L10.9,4.1 L10.2,5.3 L10.2,6.7 L10.9,7.9 L10.1,8.8 L8.9,8.1 L7.6,8.6 L7.2,10 L6,10 L5.6,8.6 L4.3,8.1 L3.1,8.8 L2.3,7.9 L3,6.7 L3,5.3 L2.3,4.1 L3.1,3.2 L4.3,3.9 L5.6,3.4 Z",
+                "M6,1.5 A4.5,4.5 0 1 1 5.99,1.5 Z M6,5.2 L6,8.5 M6,3.6 L6,3.9"
             };
             for (int i = 0; i < titles.Length; i++)
             {
+                if (i == PagePinboard)
+                {
+                    navStack.Children.Add(new Border
+                    {
+                        Height = 1,
+                        Background = ModernTheme.B(mt.Divider),
+                        Margin = new Thickness(8, 8, 8, 8)
+                    });
+                }
                 int idx = i;
-                var row = new Grid { Height = 38, Cursor = Cursors.Hand };
+                var row = new Grid { Height = 35, Cursor = Cursors.Hand };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -481,9 +727,9 @@ namespace PolaClip
                     Stroke = ModernTheme.B(mt.TextSecondary),
                     StrokeThickness = 1.25,
                     Fill = Brushes.Transparent,
-                    Width = 14,
-                    Height = 14,
-                    Stretch = Stretch.Fill,
+                    Width = 13.5,
+                    Height = 13.5,
+                    Stretch = Stretch.Uniform,
                     VerticalAlignment = VerticalAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Left
                 };
@@ -504,8 +750,8 @@ namespace PolaClip
                     Width = 5.5,
                     Height = 5.5,
                     Fill = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)),
-                    Visibility = Privacy.HasUnreadUpdateBadges(i) ? Visibility.Visible : Visibility.Collapsed,
-                    ToolTip = "此页有新改动",
+                    Visibility = HasUnreadForPage(i) ? Visibility.Visible : Visibility.Collapsed,
+                    ToolTip = "此页有待看提示",
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 Grid.SetColumn(dot, 2);
@@ -513,7 +759,8 @@ namespace PolaClip
                 var hit = new Border
                 {
                     CornerRadius = new CornerRadius(9),
-                    Padding = new Thickness(8, 0, 8, 0),
+                    Padding = new Thickness(9, 0, 9, 0),
+                    Margin = new Thickness(0, 1, 0, 1),
                     Child = row,
                     Cursor = Cursors.Hand,
                     Background = Brushes.Transparent
@@ -541,31 +788,60 @@ namespace PolaClip
             unreadPillText = new TextBlock
             {
                 FontFamily = ModernTheme.UiFont,
-                FontSize = 10.5,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
                 Foreground = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)),
-                Margin = new Thickness(2, 10, 0, 6)
+                VerticalAlignment = VerticalAlignment.Center
             };
+            var unreadRow = new DockPanel();
+            var unreadChev = new TextBlock { Text = "›", FontSize = 12, Foreground = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(unreadChev, Dock.Right);
+            unreadRow.Children.Add(unreadChev);
+            var unreadLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            unreadLeft.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF)), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
+            unreadLeft.Children.Add(unreadPillText);
+            unreadRow.Children.Add(unreadLeft);
             unreadPill = new Border
             {
                 CornerRadius = new CornerRadius(9),
-                Background = ModernTheme.B(Color.FromArgb(0x18, 0x0A, 0x84, 0xFF)),
-                Padding = new Thickness(8, 4, 8, 4),
+                Background = ModernTheme.B(Color.FromArgb(mt.Dark ? (byte)0x26 : (byte)0x16, 0x0A, 0x84, 0xFF)),
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 8, 0, 0),
+                Cursor = Cursors.Hand,
                 Visibility = Visibility.Collapsed,
-                Child = unreadPillText
+                Child = unreadRow
             };
             unreadPill.MouseLeftButtonUp += delegate
             {
                 var unread = SettingsCatalog.UnreadEntries(Privacy.SeenUpdateBadges, null);
-                if (unread.Count > 0) SwitchTab(unread[0].TabIndex);
+                if (unread.Count > 0) NavigateToCatalogEntry(unread[0]);
             };
             bottom.Children.Add(unreadPill);
+            var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 10, 0, 2), VerticalAlignment = VerticalAlignment.Center };
+            statusRow.Children.Add(new Ellipse
+            {
+                Width = 7, Height = 7,
+                Fill = ModernTheme.B(mt.Success),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
+            int onlineOther = sync.OnlineDevices.Count;
+            statusRow.Children.Add(new TextBlock
+            {
+                Text = (sync.IsPaired && onlineOther > 0) ? ("已连接 · " + onlineOther + " 台在线") : "本机运行中",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 11.2,
+                Foreground = ModernTheme.B(mt.TextSecondary),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            bottom.Children.Add(statusRow);
             bottom.Children.Add(new TextBlock
             {
                 Text = AppVersionInfo.VersionDisplay,
                 FontFamily = ModernTheme.MonoFont,
-                FontSize = 10,
+                FontSize = 9.5,
                 Foreground = ModernTheme.B(mt.TextMuted),
-                Margin = new Thickness(2, 4, 0, 0)
+                Margin = new Thickness(15, 2, 0, 0)
             });
             Grid.SetRow(bottom, 3);
             layout.Children.Add(bottom);
@@ -616,12 +892,10 @@ namespace PolaClip
             host.Children.Add(modeAdvBtn);
             return new Border
             {
-                CornerRadius = new CornerRadius(8.5),
-                Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x99, 0x16, 0x18, 0x1D) : Color.FromArgb(0xB0, 0xEB, 0xEE, 0xF3)),
-                BorderBrush = ModernTheme.B(mt.Border),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(2),
-                Margin = new Thickness(8, 0, 0, 0),
+                CornerRadius = new CornerRadius(10),
+                Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x0E, 0x00, 0x00, 0x00)),
+                Padding = new Thickness(2.5),
+                Margin = new Thickness(0, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = host
             };
@@ -631,11 +905,12 @@ namespace PolaClip
         {
             if (modeBasicBtn == null || modeAdvBtn == null) return;
             bool adv = Privacy.AdvancedSettingsMode;
-            modeBasicBtn.Background = !adv ? ModernTheme.B(mt.Card) : Brushes.Transparent;
+            Color activeBg = mt.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Colors.White;
+            modeBasicBtn.Background = !adv ? ModernTheme.B(activeBg) : Brushes.Transparent;
             modeBasicLbl.Foreground = !adv ? ModernTheme.B(mt.TextPrimary) : ModernTheme.B(mt.TextSecondary);
             modeBasicLbl.FontWeight = !adv ? FontWeights.SemiBold : FontWeights.Normal;
-            modeAdvBtn.Background = adv ? ModernTheme.B(mt.Brand) : Brushes.Transparent;
-            modeAdvLbl.Foreground = adv ? Brushes.White : ModernTheme.B(mt.TextSecondary);
+            modeAdvBtn.Background = adv ? ModernTheme.B(activeBg) : Brushes.Transparent;
+            modeAdvLbl.Foreground = adv ? ModernTheme.B(mt.TextPrimary) : ModernTheme.B(mt.TextSecondary);
             modeAdvLbl.FontWeight = adv ? FontWeights.SemiBold : FontWeights.Normal;
         }
 
@@ -702,10 +977,72 @@ namespace PolaClip
             return mt.CardBox(grid, new Thickness(14, 11, 14, 11));
         }
 
+        bool HasUnreadForPage(int page)
+        {
+            switch (page)
+            {
+                case PageAppearance: return Privacy.HasUnreadUpdateBadges(1);
+                case PageSync: return Privacy.HasUnreadUpdateBadges(2);
+                case PagePinboard: return Privacy.HasUnreadUpdateBadges(3);
+                case PageGeneral: return Privacy.HasUnreadUpdateBadges(0) || Privacy.HasUnreadUpdateBadges(4);
+                default: return false;
+            }
+        }
+
+        void NavigateToCatalogEntry(SettingsSearchEntry entry)
+        {
+            if (entry == null) { SwitchTab(PageHome); return; }
+            if (entry.Id == "general.accentTheme" || entry.Id == "general.highContrast" || entry.Id == "general.photoPaperStyle")
+            {
+                appearanceSubTab = 0;
+                SwitchTab(PageAppearance);
+                return;
+            }
+            if (entry.Id == "general.sound")
+            {
+                appearanceSubTab = 1;
+                SwitchTab(PageAppearance);
+                return;
+            }
+            if (entry.Id == "trigger.edge" || entry.TabIndex == 1)
+            {
+                appearanceSubTab = 2;
+                SwitchTab(PageAppearance);
+                return;
+            }
+            if (entry.Id == "about.autoDownloadUpdates")
+            {
+                SwitchTab(PageAbout);
+                return;
+            }
+            if (entry.Id == "general.stripMarkdown")
+            {
+                expandedSkills.Add("markdown");
+                SwitchTab(PageSkills);
+                return;
+            }
+            if (entry.Id == "general.stickyAutoBurn")
+            {
+                expandedSkills.Add("sticky");
+                SwitchTab(PageSkills);
+                return;
+            }
+            if (entry.TabIndex == 2) { SwitchTab(PageSync); return; }
+            if (entry.TabIndex == 3) { SwitchTab(PagePinboard); return; }
+            if (entry.TabIndex == 4)
+            {
+                generalSubTab = 1;
+                SwitchTab(PageGeneral);
+                return;
+            }
+            generalSubTab = 0;
+            SwitchTab(PageGeneral);
+        }
+
         void RefreshNavBadges()
         {
             for (int i = 0; i < navDots.Count; i++)
-                navDots[i].Visibility = Privacy.HasUnreadUpdateBadges(i) ? Visibility.Visible : Visibility.Collapsed;
+                navDots[i].Visibility = HasUnreadForPage(i) ? Visibility.Visible : Visibility.Collapsed;
             int total = Privacy.UnreadUpdateBadgeCount;
             bool searching = searchBox != null && !string.IsNullOrWhiteSpace(searchBox.Text);
             if (unreadPill != null)
@@ -821,7 +1158,7 @@ namespace PolaClip
                     }
                     RefreshNavBadges();
                     searchBox.Text = "";
-                    SwitchTab(entry.TabIndex);
+                    NavigateToCatalogEntry(entry);
                 }, 26);
                 jumpBtn.FontSize = 11;
                 jumpBtn.Padding = new Thickness(10, 0, 10, 0);
@@ -855,6 +1192,9 @@ namespace PolaClip
                 case "glowLocalText": return Privacy.GlowOnLocalText;
                 case "glowLocalImage": return Privacy.GlowOnLocalImage;
                 case "glowRemoteArrival": return Privacy.GlowOnRemoteArrival;
+                case "loadFavicons": return Privacy.LoadFavicons;
+                case "appearance.highContrast": return Settings.HighContrast;
+                case "autoDownloadUpdates": return Settings.AutoDownloadUpdates;
                 default: return false;
             }
         }
@@ -879,6 +1219,12 @@ namespace PolaClip
                 case "glowLocalText": Privacy.GlowOnLocalText = v; break;
                 case "glowLocalImage": Privacy.GlowOnLocalImage = v; break;
                 case "glowRemoteArrival": Privacy.GlowOnRemoteArrival = v; break;
+                case "loadFavicons": Privacy.LoadFavicons = v; break;
+                case "appearance.highContrast": Settings.HighContrast = v; ctl.RefreshAppearance(); break;
+                case "autoDownloadUpdates":
+                    Settings.AutoDownloadUpdates = v;
+                    AppUpdaterHost.Shared.HandleAutoDownloadPreferenceChanged(v);
+                    break;
             }
         }
 
@@ -1029,30 +1375,1165 @@ namespace PolaClip
 
         void SwitchTab(int tab)
         {
-            activeTab = PrivacySettingsRules.ClampTab(tab);
+            activeTab = Math.Max(PageHome, Math.Min(PageAbout, tab));
+            Color activeNavBg = mt.Dark ? Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF) : Colors.White;
             for (int i = 0; i < navButtons.Count; i++)
             {
                 bool on = i == activeTab;
-                navButtons[i].Background = on ? ModernTheme.B(mt.Brand) : Brushes.Transparent;
-                navButtons[i].BorderBrush = on ? ModernTheme.B(mt.Brand) : Brushes.Transparent;
-                navLabels[i].Foreground = on ? ModernTheme.B(mt.OnBrand) : ModernTheme.B(mt.TextSecondary);
+                navButtons[i].CornerRadius = new CornerRadius(11);
+                navButtons[i].Background = on ? ModernTheme.B(activeNavBg) : Brushes.Transparent;
+                navButtons[i].BorderBrush = on ? ModernTheme.B(mt.Border) : Brushes.Transparent;
+                navButtons[i].BorderThickness = new Thickness(on ? 0.75 : 0);
+                navButtons[i].Effect = on
+                    ? new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 10, ShadowDepth = 1.5, Direction = 270, Opacity = mt.Dark ? 0.28 : 0.06 }
+                    : null;
+                navLabels[i].Foreground = on ? ModernTheme.B(mt.TextPrimary) : ModernTheme.B(mt.TextSecondary);
                 navLabels[i].FontWeight = on ? FontWeights.SemiBold : FontWeights.Medium;
                 if (i < navIcons.Count)
-                    navIcons[i].Stroke = ModernTheme.B(on ? mt.OnBrand : mt.TextSecondary);
+                    navIcons[i].Stroke = ModernTheme.B(on ? mt.TextPrimary : mt.TextSecondary);
                 if (i < navDots.Count)
-                    navDots[i].Fill = on ? ModernTheme.B(mt.OnBrand) : ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF));
+                    navDots[i].Fill = ModernTheme.B(Color.FromRgb(0x0A, 0x84, 0xFF));
             }
 
-            ctl.SetAdjustMode(activeTab == 1);
+            ctl.SetAdjustMode(activeTab == PageAppearance && appearanceSubTab == 2);
 
             switch (activeTab)
             {
-                case 0: pageHost.Content = BuildPage("通用", "外观、复制行为、缓存与系统集成", BuildGeneralTab()); break;
-                case 1: pageHost.Content = BuildPage("触发区域", "调整暗盒出现的位置、尺寸与边缘手势", BuildTriggerTab()); break;
-                case 2: pageHost.Content = BuildPage("跨设备同步", "Protocol v3 端到端加密、配对与设备状态", BuildSyncTab()); RefreshSyncFromModel(); break;
-                case 3: pageHost.Content = BuildPage("收藏分组", "管理常驻条目、密钥暗盒与分组保留策略", BuildPinboardTab()); break;
-                case 4: pageHost.Content = BuildPage("隐私与提示", "防投屏、同步边界、显影时长与提示反馈", BuildPrivacyTab()); break;
+                case PageHome:
+                    pageHost.Content = BuildHomeTab();
+                    break;
+                case PageSkills:
+                    pageHost.Content = BuildSkillsTab();
+                    break;
+                case PageAppearance:
+                    pageHost.Content = BuildPage("外观与唤出", "主题配色、4 款画廊相纸、声音动效与 Windows 防遮挡唤出方式", BuildAppearanceAndTriggerTab());
+                    break;
+                case PageSync:
+                    pageHost.Content = BuildPage("多设备", "Protocol v3 端到端加密、配对与局域网高速直连", BuildSyncTab());
+                    RefreshSyncFromModel();
+                    break;
+                case PagePinboard:
+                    pageHost.Content = BuildPage("钉板", "管理常驻条目、密钥暗盒与加密备份策略", BuildPinboardTab());
+                    break;
+                case PageGeneral:
+                    pageHost.Content = BuildPage("通用", "全局快捷键、开机启动、录屏隐私与本机临时缓存", BuildGeneralUnifiedTab());
+                    break;
+                case PageAbout:
+                    pageHost.Content = BuildAboutTab();
+                    break;
             }
+        }
+
+        UIElement BuildPillSubTabs(string[] labels, int selectedIndex, Action<int> onSelect)
+        {
+            Color trackBg = mt.Dark ? Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF) : Color.FromRgb(0xEE, 0xEF, 0xF3);
+            Color activeBg = mt.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Colors.White;
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            for (int i = 0; i < labels.Length; i++)
+            {
+                int idx = i;
+                bool active = idx == selectedIndex;
+                var pill = new Border
+                {
+                    CornerRadius = new CornerRadius(14),
+                    Padding = new Thickness(14, 6, 14, 6),
+                    Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0),
+                    Background = active ? ModernTheme.B(activeBg) : Brushes.Transparent,
+                    Effect = active
+                        ? new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 6, ShadowDepth = 1.5, Direction = 270, Opacity = mt.Dark ? 0.28 : 0.08 }
+                        : null,
+                    Cursor = Cursors.Hand,
+                    Child = new TextBlock
+                    {
+                        Text = labels[i],
+                        FontFamily = ModernTheme.UiFont,
+                        FontSize = 12.2,
+                        FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium,
+                        Foreground = ModernTheme.B(active ? mt.TextPrimary : mt.TextSecondary)
+                    }
+                };
+                pill.MouseLeftButtonUp += delegate
+                {
+                    if (idx != selectedIndex && onSelect != null) onSelect(idx);
+                };
+                row.Children.Add(pill);
+            }
+            return new Border
+            {
+                CornerRadius = new CornerRadius(17),
+                Padding = new Thickness(3),
+                Margin = new Thickness(0, 0, 0, 14),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Background = ModernTheme.B(trackBg),
+                Child = row
+            };
+        }
+
+        string CurrentTriggerSummary()
+        {
+            var parts = new List<string>();
+            if (Settings.Get("edge.enabled", true))
+            {
+                if (cfg.Placement == PlacementMode.Right) parts.Add("右侧贴边");
+                else if (cfg.Placement == PlacementMode.Left) parts.Add("左侧贴边");
+                else if (cfg.Placement == PlacementMode.Both) parts.Add("左右双侧");
+                else parts.Add("顶部正中");
+            }
+            if (customTriggers.Corners != ScreenCorner.None)
+                parts.Add("屏幕边角");
+            if (parts.Count == 0)
+                parts.Add(ShortcutDisplay.Label(customTriggers.DrawerHotkey));
+            return string.Join(" + ", parts.ToArray());
+        }
+
+        UIElement BuildHomeTab()
+        {
+            var root = new StackPanel();
+
+            // Flagship seamless radial ambient glow hero (centered softly inside bounds so alpha hits 0 before any edge)
+            var heroBrush = new RadialGradientBrush
+            {
+                Center = new Point(0.5, 0.38),
+                GradientOrigin = new Point(0.5, 0.30),
+                RadiusX = 0.48,
+                RadiusY = 0.60
+            };
+            heroBrush.GradientStops.Add(new GradientStop(mt.Dark ? Color.FromArgb(0x26, mt.Brand.R, mt.Brand.G, mt.Brand.B) : Color.FromArgb(0x1C, mt.Brand.R, mt.Brand.G, mt.Brand.B), 0.0));
+            heroBrush.GradientStops.Add(new GradientStop(mt.Dark ? Color.FromArgb(0x0C, mt.Brand.R, mt.Brand.G, mt.Brand.B) : Color.FromArgb(0x09, mt.Brand.R, mt.Brand.G, mt.Brand.B), 0.50));
+            heroBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, mt.Brand.R, mt.Brand.G, mt.Brand.B), 0.96));
+            var heroWrap = new Border
+            {
+                Background = heroBrush,
+                Padding = new Thickness(14, 16, 14, 14),
+                Margin = new Thickness(0, -8, 0, 10)
+            };
+            var heroStack = new StackPanel();
+            heroStack.Children.Add(new TextBlock
+            {
+                Text = "PolaClip",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 28,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+            heroStack.Children.Add(new TextBlock
+            {
+                Text = "像拍立得一样，随手定格每一条灵感与截图",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 12.2,
+                Foreground = ModernTheme.B(mt.TextSecondary),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 4, 0, 16)
+            });
+
+            // 4-column borderless airy metrics bar
+            var statsGrid = new Grid();
+            for (int i = 0; i < 4; i++)
+                statsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            int pinCount = 0;
+            foreach (var g in ctl.Pinboard.Groups) pinCount += ctl.Pinboard.CountIn(g.Name);
+            int devCount = Math.Max(1, sync.IsPaired ? sync.OnlineDevices.Count : 1);
+            string[,] stats =
+            {
+                { "暗盒记录", ctl.HistoryCount.ToString(CultureInfo.InvariantCulture) + " 条" },
+                { "截图定格", ctl.ImageHistoryCount.ToString(CultureInfo.InvariantCulture) + " 张" },
+                { "常驻钉板", pinCount.ToString(CultureInfo.InvariantCulture) + " 项" },
+                { "在线设备", devCount.ToString(CultureInfo.InvariantCulture) + " 台" }
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                var col = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                col.Children.Add(new TextBlock
+                {
+                    Text = stats[i, 0],
+                    FontSize = 11,
+                    Foreground = ModernTheme.B(mt.TextMuted),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+                col.Children.Add(new TextBlock
+                {
+                    Text = stats[i, 1],
+                    FontSize = 19,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = ModernTheme.B(mt.TextPrimary),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 4, 0, 0)
+                });
+                Grid.SetColumn(col, i);
+                statsGrid.Children.Add(col);
+            }
+            heroStack.Children.Add(statsGrid);
+            heroWrap.Child = heroStack;
+            root.Children.Add(heroWrap);
+
+            // 3 floating quick cards in 1 row (matches macOS Home: 唤出暗盒 / 桌面便利贴 / 截图与轻标注)
+            var quick3 = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            quick3.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            quick3.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            quick3.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            quick3.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            quick3.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var settingsStore = new AppSettingsStore();
+            bool stickyBurn = StickySettings.GetAutoBurn(settingsStore);
+            var c1 = MakeHomeQuickCard(
+                "唤出暗盒",
+                "滑向边缘 / 边角或按快捷键",
+                new[] { CurrentTriggerSummary(), ShortcutDisplay.Label(customTriggers.DrawerHotkey) },
+                delegate { appearanceSubTab = 2; SwitchTab(PageAppearance); });
+            Grid.SetColumn(c1, 0);
+            quick3.Children.Add(c1);
+
+            var c2 = MakeHomeQuickCard(
+                "桌面便利贴",
+                "把卡片拖出暗盒即置顶",
+                new[] { "拖出松手", stickyBurn ? "复制即焚" : "手动焚毁" },
+                delegate { expandedSkills.Add("sticky"); SwitchTab(PageSkills); });
+            Grid.SetColumn(c2, 2);
+            quick3.Children.Add(c2);
+
+            var c3 = MakeHomeQuickCard(
+                "截图与轻标注",
+                "截完秒入，悬停可 OCR 识字",
+                new[] { "自动收集", "OCR 炸词" },
+                delegate { expandedSkills.Add("screenshot"); SwitchTab(PageSkills); });
+            Grid.SetColumn(c3, 4);
+            quick3.Children.Add(c3);
+            root.Children.Add(quick3);
+
+            // Full-width island toggle row matching macOS Home
+            var mainToggleStack = new StackPanel();
+            CheckBox homeSyncSw;
+            mainToggleStack.Children.Add(mt.ToggleRow(
+                "自动同步剪贴板与新截图",
+                "在任意应用中复制文字、链接或系统截屏，自动安静收入暗盒并按需加密同步",
+                Privacy.OutboundSyncEnabled,
+                v => { Privacy.OutboundSyncEnabled = v; },
+                out homeSyncSw));
+            root.Children.Add(mt.CardBox(mainToggleStack, new Thickness(16, 12, 16, 12), new Thickness(0, 0, 0, 14)));
+
+            // Section header: 常用玩法 + ▶ 试演一次收纸效果
+            var playHead = new DockPanel { Margin = new Thickness(2, 0, 2, 10) };
+            var demoLink = new StackPanel { Orientation = Orientation.Horizontal, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
+            demoLink.Children.Add(new Border
+            {
+                Width = 16, Height = 16, CornerRadius = new CornerRadius(8),
+                Background = ModernTheme.B(mt.Brand),
+                Margin = new Thickness(0, 0, 5, 0),
+                Child = new TextBlock { Text = "▶", FontSize = 8, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(1, 0, 0, 0) }
+            });
+            demoLink.Children.Add(new TextBlock
+            {
+                Text = "试演一次收纸效果",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.Brand),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            demoLink.MouseLeftButtonUp += delegate { ctl.PreviewScreenshotAnimation(); };
+            DockPanel.SetDock(demoLink, Dock.Right);
+            playHead.Children.Add(demoLink);
+            playHead.Children.Add(new TextBlock
+            {
+                Text = "常用玩法",
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextSecondary),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            root.Children.Add(playHead);
+
+            // Bottom 2 studio-gradient scenario cards (matches raw-settings-home-flagship.png)
+            var sceneGrid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            sceneGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            sceneGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            sceneGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var scene1 = BuildHomeScenarioCard(
+                mt.Dark ? Color.FromRgb(0x36, 0x26, 0x20) : Color.FromRgb(0xFC, 0xEA, 0xE0),
+                mt.Dark ? Color.FromRgb(0x2A, 0x23, 0x20) : Color.FromRgb(0xFA, 0xF2, 0xEC),
+                BuildMiniStickyScenarioArtwork(),
+                "拖成桌面便利贴",
+                "核对截图或账号密码时拖到桌面置顶，原地 OCR 识字，用完一键焚毁。",
+                delegate { OnboardingGuideWindow.ShowManual(ctl, 2); });
+            Grid.SetColumn(scene1, 0);
+            sceneGrid.Children.Add(scene1);
+
+            var scene2 = BuildHomeScenarioCard(
+                mt.Dark ? Color.FromRgb(0x1E, 0x29, 0x3A) : Color.FromRgb(0xDD, 0xE9, 0xF8),
+                mt.Dark ? Color.FromRgb(0x20, 0x25, 0x30) : Color.FromRgb(0xED, 0xF2, 0xF9),
+                BuildMiniAnnotatorScenarioArtwork(true),
+                "发图前顺手标两笔",
+                "不打断默认截屏流，悬停卡片即可 OCR 框选炸词、涂鸦圈选与马赛克打码。",
+                delegate { OnboardingGuideWindow.ShowManual(ctl, 1); });
+            Grid.SetColumn(scene2, 2);
+            sceneGrid.Children.Add(scene2);
+            root.Children.Add(sceneGrid);
+            return root;
+        }
+
+        Border BuildHomeScenarioCard(Color gradTop, Color gradBottom, UIElement artwork, string title, string desc, Action onClick)
+        {
+            var outer = new Border
+            {
+                Background = ModernTheme.B(mt.Card),
+                BorderBrush = ModernTheme.B(mt.Border),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(16),
+                ClipToBounds = true,
+                Cursor = Cursors.Hand
+            };
+            var sp = new StackPanel();
+            var stage = new Border
+            {
+                Height = 112,
+                Padding = new Thickness(14, 12, 14, 12),
+                Background = new LinearGradientBrush(gradTop, gradBottom, 90),
+                Child = artwork
+            };
+            sp.Children.Add(stage);
+            var body = new StackPanel { Margin = new Thickness(15, 12, 15, 14) };
+            body.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 14,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.B(mt.TextPrimary)
+            });
+            body.Children.Add(new TextBlock
+            {
+                Text = desc,
+                FontSize = 11.2,
+                Foreground = ModernTheme.B(mt.TextSecondary),
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 16.5,
+                Margin = new Thickness(0, 4, 0, 0)
+            });
+            sp.Children.Add(body);
+            outer.Child = sp;
+            outer.MouseEnter += delegate { outer.BorderBrush = ModernTheme.B(mt.Brand); };
+            outer.MouseLeave += delegate { outer.BorderBrush = ModernTheme.B(mt.Border); };
+            outer.MouseLeftButtonUp += delegate { if (onClick != null) onClick(); };
+            return outer;
+        }
+
+        UIElement BuildMiniStickyScenarioArtwork()
+        {
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Background = ModernTheme.B(mt.Dark ? Color.FromRgb(0x26, 0x28, 0x2F) : Colors.White),
+                BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00)),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 8, 10, 8),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var sp = new StackPanel();
+            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var pill = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = ModernTheme.B(mt.CardSubtle),
+                Padding = new Thickness(6, 2, 6, 2),
+                Child = new TextBlock { Text = "常驻桌面", FontSize = 9, Foreground = ModernTheme.B(mt.TextMuted) }
+            };
+            DockPanel.SetDock(pill, Dock.Right);
+            top.Children.Add(pill);
+            top.Children.Add(new TextBlock { Text = "📌 临时便利贴", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+            sp.Children.Add(top);
+
+            string[,] lines = { { "HOST  relay.polaclip", "复制" }, { "KEY   pk_984a•••", "复制" } };
+            for (int i = 0; i < 2; i++)
+            {
+                var r = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
+                var act = new TextBlock { Text = lines[i, 1], FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(mt.Brand) };
+                DockPanel.SetDock(act, Dock.Right);
+                r.Children.Add(act);
+                r.Children.Add(new TextBlock { Text = lines[i, 0], FontFamily = ModernTheme.MonoFont, FontSize = 9.5, Foreground = ModernTheme.B(mt.TextPrimary) });
+                sp.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF) : Color.FromRgb(0xF6, 0xF7, 0xF9)),
+                    Padding = new Thickness(6, 3, 6, 3),
+                    Margin = new Thickness(0, 2, 0, 0),
+                    Child = r
+                });
+            }
+            card.Child = sp;
+            return card;
+        }
+
+        UIElement BuildMiniAnnotatorScenarioArtwork(bool active)
+        {
+            var frame = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                Background = ModernTheme.B(active ? Color.FromRgb(0x1C, 0x1D, 0x22) : Color.FromRgb(0x52, 0x55, 0x5E)),
+                Padding = new Thickness(8, 7, 8, 8),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var sp = new StackPanel();
+            var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var pill = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                Background = ModernTheme.B(active ? mt.Brand : Color.FromRgb(0x6E, 0x71, 0x7A)),
+                Padding = new Thickness(7, 2, 7, 2),
+                Child = new TextBlock { Text = active ? "✓ 秒入暗盒" : "仅手动截屏", FontSize = 9, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White }
+            };
+            DockPanel.SetDock(pill, Dock.Right);
+            bar.Children.Add(pill);
+
+            var tools = new StackPanel { Orientation = Orientation.Horizontal };
+            string[] icons = { "□", "↗", "▒", "T" };
+            for (int i = 0; i < icons.Length; i++)
+            {
+                tools.Children.Add(new Border
+                {
+                    Width = 17, Height = 17, CornerRadius = new CornerRadius(4),
+                    Background = ModernTheme.B(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
+                    BorderBrush = i == 0 && active ? ModernTheme.B(mt.Brand) : Brushes.Transparent,
+                    BorderThickness = new Thickness(1),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    Child = new TextBlock { Text = icons[i], FontSize = 9.5, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                });
+            }
+            bar.Children.Add(tools);
+            sp.Children.Add(bar);
+
+            var canvas = new Border
+            {
+                Height = 40,
+                CornerRadius = new CornerRadius(6),
+                Background = ModernTheme.B(active ? Colors.White : Color.FromRgb(0xC8, 0xCB, 0xD2)),
+                Padding = new Thickness(8, 6, 8, 6)
+            };
+            var cg = new DockPanel();
+            var mosaic = new Border
+            {
+                Width = 42, Height = 20, CornerRadius = new CornerRadius(3),
+                Background = ModernTheme.B(Color.FromRgb(0xB8, 0xBC, 0xC6)),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(mosaic, Dock.Right);
+            cg.Children.Add(mosaic);
+            cg.Children.Add(new Border
+            {
+                Width = 54, Height = 22, CornerRadius = new CornerRadius(4),
+                BorderBrush = ModernTheme.B(active ? mt.Brand : Color.FromRgb(0x88, 0x8B, 0x94)),
+                BorderThickness = new Thickness(1.6),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            canvas.Child = cg;
+            sp.Children.Add(canvas);
+            frame.Child = sp;
+            return frame;
+        }
+
+        Border MakeHomeQuickCard(string title, string subtitle, string[] tags, Action onClick)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 14.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextPrimary)
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 11.2,
+                Foreground = ModernTheme.B(mt.TextSecondary),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 10)
+            });
+            // Crisp tactile white keycap pills matching raw-settings-home-flagship.png
+            var pills = new WrapPanel();
+            for (int i = 0; i < tags.Length; i++)
+            {
+                pills.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF) : Colors.White),
+                    BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1C, 0x00, 0x00, 0x00)),
+                    BorderThickness = new Thickness(0.8),
+                    Padding = new Thickness(9, 4, 9, 4),
+                    Margin = new Thickness(0, 0, 6, 4),
+                    Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 3, ShadowDepth = 1, Direction = 270, Opacity = mt.Dark ? 0.25 : 0.05 },
+                    Child = new TextBlock
+                    {
+                        Text = tags[i],
+                        FontSize = 10.8,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = ModernTheme.B(mt.TextPrimary)
+                    }
+                });
+            }
+            stack.Children.Add(pills);
+
+            var card = new Border
+            {
+                Background = ModernTheme.B(mt.Card),
+                BorderBrush = ModernTheme.B(mt.Border),
+                BorderThickness = new Thickness(0.75),
+                CornerRadius = new CornerRadius(18),
+                Padding = new Thickness(16, 14, 16, 14),
+                Cursor = Cursors.Hand,
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = mt.Dark ? 16 : 12,
+                    ShadowDepth = 2,
+                    Direction = 270,
+                    Opacity = mt.Dark ? 0.24 : 0.042
+                },
+                Child = stack
+            };
+            card.MouseEnter += delegate { card.BorderBrush = ModernTheme.B(mt.Brand); };
+            card.MouseLeave += delegate { card.BorderBrush = ModernTheme.B(mt.Border); };
+            card.MouseLeftButtonUp += delegate { if (onClick != null) onClick(); };
+            return card;
+        }
+
+        UIElement BuildCollapsibleSkillCard(string id, string title, string subtitle, string[] tags, string badge, bool isOn, Action<bool> onToggle, Func<UIElement> buildBody)
+        {
+            bool expanded = expandedSkills.Contains(id);
+            var wrap = new StackPanel();
+            var head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            left.MouseLeftButtonUp += delegate
+            {
+                if (expandedSkills.Contains(id)) expandedSkills.Remove(id);
+                else expandedSkills.Add(id);
+                SwitchTab(PageSkills);
+            };
+            var titleRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            if (!string.IsNullOrEmpty(badge))
+            {
+                titleRow.Children.Add(MakePreviewChip(
+                    badge,
+                    isOn ? mt.Brand : mt.TextMuted,
+                    isOn ? Color.FromArgb(0x20, mt.Brand.R, mt.Brand.G, mt.Brand.B) : mt.CardSubtle));
+            }
+            left.Children.Add(titleRow);
+            left.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 11.4,
+                Foreground = ModernTheme.B(mt.TextSecondary),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 0)
+            });
+
+            var tagBar = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+            var toggleDetails = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Background = ModernTheme.B(mt.CardSubtle),
+                Padding = new Thickness(9, 3, 9, 3),
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = expanded ? "收起详情 ⌃" : "展开详情 ⌄",
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = ModernTheme.B(mt.TextSecondary)
+                }
+            };
+            toggleDetails.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                if (expandedSkills.Contains(id)) expandedSkills.Remove(id);
+                else expandedSkills.Add(id);
+                SwitchTab(PageSkills);
+            };
+            DockPanel.SetDock(toggleDetails, Dock.Right);
+            tagBar.Children.Add(toggleDetails);
+
+            var tagWrap = new WrapPanel();
+            if (tags != null)
+            {
+                for (int i = 0; i < tags.Length; i++)
+                {
+                    tagWrap.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(6),
+                        Background = ModernTheme.B(mt.CardSubtle),
+                        Padding = new Thickness(7, 2.5, 7, 2.5),
+                        Margin = new Thickness(0, 0, 6, 2),
+                        Child = new TextBlock { Text = tags[i], FontSize = 10.2, Foreground = ModernTheme.B(mt.TextSecondary) }
+                    });
+                }
+            }
+            tagBar.Children.Add(tagWrap);
+            left.Children.Add(tagBar);
+            head.Children.Add(left);
+
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
+            if (onToggle != null)
+            {
+                var sw = mt.ToggleSwitch(isOn, v =>
+                {
+                    onToggle(v);
+                    expandedSkills.Add(id);
+                    SwitchTab(PageSkills);
+                });
+                right.Children.Add(sw);
+            }
+            Grid.SetColumn(right, 1);
+            head.Children.Add(right);
+
+            wrap.Children.Add(head);
+
+            if (expanded && buildBody != null)
+            {
+                wrap.Children.Add(mt.Hairline(new Thickness(0, 12, 0, 12)));
+                wrap.Children.Add(buildBody());
+            }
+            return mt.CardBox(wrap, new Thickness(16, 14, 16, 14));
+        }
+
+        UIElement BuildSkillsTab()
+        {
+            var root = new StackPanel();
+            var settings = new AppSettingsStore();
+            string[] allSkillIds = { "sticky", "screenshot", "shield", "arrival", "markdown" };
+            bool anyExpanded = expandedSkills.Count > 0;
+
+            // Single unified macOS Skills header + top-right "全部收起 / 展开全部预览" button
+            var topActionBar = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
+            var toggleAllBtn = mt.SecondaryButton(anyExpanded ? "⌃ 全部收起" : "⌄ 展开全部预览", delegate
+            {
+                if (expandedSkills.Count > 0) expandedSkills.Clear();
+                else
+                {
+                    for (int i = 0; i < allSkillIds.Length; i++) expandedSkills.Add(allSkillIds[i]);
+                }
+                SwitchTab(PageSkills);
+            }, 30);
+            toggleAllBtn.VerticalAlignment = VerticalAlignment.Bottom;
+            DockPanel.SetDock(toggleAllBtn, Dock.Right);
+            topActionBar.Children.Add(toggleAllBtn);
+            var skillsHead = new StackPanel();
+            skillsHead.Children.Add(new TextBlock
+            {
+                Text = "能力",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 22,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                Margin = new Thickness(0, 0, 0, 3)
+            });
+            skillsHead.Children.Add(new TextBlock
+            {
+                Text = "拨动开关即刻看到开与关的实际效果，熟悉后可一键折起图示",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 12,
+                Foreground = ModernTheme.B(mt.TextSecondary)
+            });
+            topActionBar.Children.Add(skillsHead);
+            root.Children.Add(topActionBar);
+
+            bool stickyOn = StickySettings.GetAutoBurn(settings);
+            bool shotSyncOn = Privacy.SyncScreenshots;
+            bool shieldOn = Privacy.ExcludeFromCapture;
+            bool arrivalOn = Privacy.GlowOnLocalText || Privacy.GlowOnLocalImage || Privacy.GlowOnRemoteArrival;
+            bool mdOn = Privacy.StripMarkdownByDefault;
+
+            // Skill 1: Sticky Note & Auto-Burn
+            root.Children.Add(BuildCollapsibleSkillCard(
+                "sticky",
+                "桌面便利贴 · 复制后自动阅后即焚",
+                "拖出卡片变成置顶便利贴；开启后复制完自动火焰焚毁，关闭则继续留在桌面。",
+                new[] { "逐行复制", "分词炸词", "火焰焚毁" },
+                stickyOn ? "复制即焚" : "手动焚毁",
+                stickyOn,
+                v => { StickySettings.SetAutoBurn(settings, v); },
+                delegate { return BuildStickyBurnPreview(StickySettings.GetAutoBurn(settings)); }));
+
+            // Skill 2: Screenshot Ingest + OCR & Darkroom Annotator
+            root.Children.Add(BuildCollapsibleSkillCard(
+                "screenshot",
+                "自动收集新截图 · OCR 炸词与暗房标注",
+                "系统截屏（Win+Shift+S）自动收入暗盒并按需加密同步；悬停可原位 OCR 框选炸词。",
+                new[] { "自动收集", "OCR 左图右炸", "圆/方框选", "棋盘打码" },
+                shotSyncOn ? "秒入并同步" : "仅本机入盒",
+                shotSyncOn,
+                v => { Privacy.SyncScreenshots = v; },
+                delegate
+                {
+                    var box = new StackPanel();
+                    var head = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+                    var tag = MakePreviewChip(shotSyncOn ? "自动收录中" : "仅本机保留", shotSyncOn ? mt.Success : mt.TextMuted,
+                        shotSyncOn ? Color.FromArgb(0x20, mt.Success.R, mt.Success.G, mt.Success.B) : mt.CardSubtle);
+                    DockPanel.SetDock(tag, Dock.Right);
+                    head.Children.Add(tag);
+                    head.Children.Add(new TextBlock
+                    {
+                        Text = shotSyncOn ? "● 开启效果：系统截图秒入暗盒并跨端同步，悬停可 OCR 识字" : "● 关闭跨端同步：截图仅留在本机暗盒，仍可随时 OCR 识字",
+                        FontSize = 11.2,
+                        Foreground = ModernTheme.B(mt.TextPrimary),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    box.Children.Add(head);
+                    box.Children.Add(BuildMiniAnnotatorScenarioArtwork(shotSyncOn));
+                    return box;
+                }));
+
+            // Skill 3: Password & Secret Shield (with inline reveal duration!)
+            root.Children.Add(BuildCollapsibleSkillCard(
+                "shield",
+                "密码与密钥防窥盾",
+                "自动识别密码与 API Key 并打码遮挡，录屏与会议投屏时可一键隐身。",
+                new[] { "自动遮挡", "限时显影", "录屏隐身" },
+                shieldOn ? "录屏隐身" : "自动打码",
+                shieldOn,
+                v => { Privacy.ExcludeFromCapture = v; ctl.RefreshCaptureProtection(); },
+                delegate
+                {
+                    var box = new StackPanel();
+                    var previewHost = new ContentControl { Margin = new Thickness(0, 0, 0, 10) };
+                    bool rev = false;
+                    Action refresh = null;
+                    refresh = delegate
+                    {
+                        previewHost.Content = BuildSecretShieldLivePreview(rev, delegate { rev = !rev; if (refresh != null) refresh(); });
+                    };
+                    refresh();
+                    box.Children.Add(previewHost);
+
+                    box.Children.Add(new TextBlock
+                    {
+                        Text = "显影后保持时间",
+                        FontSize = 12,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = ModernTheme.B(mt.TextPrimary),
+                        Margin = new Thickness(0, 2, 0, 6)
+                    });
+                    int revealIndex = cfg.SecretRevealSeconds == 0 ? 3 : (cfg.SecretRevealSeconds == 5 ? 1 : (cfg.SecretRevealSeconds == 7 ? 2 : 0));
+                    var revealSeg = mt.SegmentedControl(new[] { "3 秒", "5 秒", "7 秒", "永久" }, revealIndex, idx =>
+                    {
+                        cfg.SecretRevealSeconds = idx == 3 ? 0 : (idx == 2 ? 7 : (idx == 1 ? 5 : 3));
+                        CommitTrigger();
+                    });
+                    revealSeg.Margin = new Thickness(0, 0, 0, 10);
+                    box.Children.Add(revealSeg);
+
+                    CheckBox secSw;
+                    box.Children.Add(mt.ToggleRow("允许跨设备同步密钥 / Token 内容", "默认关闭：密码与 API Key 仅留在本机暗盒", Privacy.SyncSecrets, v =>
+                    {
+                        Privacy.SyncSecrets = v;
+                        refresh();
+                    }, out secSw));
+                    return box;
+                }));
+
+            // Skill 4: New Content Arrival Feedback (with 3 visual mini-desk cards + screen scope + 3 toggles)
+            string fbTag = !arrivalOn ? "已关闭" : (Privacy.Mode == SyncFeedbackMode.BreathOnly ? "顶边微光" : (Privacy.Mode == SyncFeedbackMode.Capsule ? "脱敏胶囊" : "完全静音"));
+            root.Children.Add(BuildCollapsibleSkillCard(
+                "arrival",
+                "新内容到达提示",
+                "控制本机复制、截图或远端同步到达时的克制呼吸光带与脱敏胶囊提示。",
+                new[] { "顶边呼吸", "脱敏胶囊", "零打扰" },
+                fbTag,
+                arrivalOn,
+                v =>
+                {
+                    Privacy.GlowOnLocalText = v && Privacy.GlowOnLocalText;
+                    Privacy.GlowOnLocalImage = v;
+                    Privacy.GlowOnRemoteArrival = v;
+                },
+                delegate
+                {
+                    var box = new StackPanel();
+                    // 3 visual mini-desk mode selector cards
+                    var modeGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+                    SyncFeedbackMode[] modes = { SyncFeedbackMode.BreathOnly, SyncFeedbackMode.Capsule, SyncFeedbackMode.Silent };
+                    string[] modeTitles = { "顶边微光呼吸", "微光 + 脱敏胶囊", "完全静音" };
+                    string[] modeSubs = { "推荐 · 零遮挡", "显示来源摘要", "无光效无弹窗" };
+                    for (int i = 0; i < 3; i++)
+                    {
+                        modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        SyncFeedbackMode m = modes[i];
+                        bool sel = Privacy.Mode == m;
+                        var mStack = new StackPanel();
+                        mStack.Children.Add(BuildFeedbackModeLivePreview(m));
+                        mStack.Children.Add(new TextBlock
+                        {
+                            Text = modeTitles[i],
+                            FontSize = 11.2,
+                            FontWeight = sel ? FontWeights.SemiBold : FontWeights.Medium,
+                            Foreground = ModernTheme.B(sel ? mt.Brand : mt.TextPrimary),
+                            Margin = new Thickness(0, 6, 0, 1)
+                        });
+                        mStack.Children.Add(new TextBlock
+                        {
+                            Text = modeSubs[i],
+                            FontSize = 9.8,
+                            Foreground = ModernTheme.B(mt.TextMuted)
+                        });
+                        var tile = new Border
+                        {
+                            CornerRadius = new CornerRadius(10),
+                            Padding = new Thickness(7),
+                            Margin = new Thickness(i == 0 ? 0 : 4, 0, i == 2 ? 0 : 4, 0),
+                            Background = ModernTheme.B(sel ? Color.FromArgb(mt.Dark ? (byte)0x20 : (byte)0x12, mt.Brand.R, mt.Brand.G, mt.Brand.B) : mt.CardSubtle),
+                            BorderBrush = ModernTheme.B(sel ? mt.Brand : mt.Border),
+                            BorderThickness = new Thickness(sel ? 1.5 : 1),
+                            Cursor = Cursors.Hand,
+                            Child = mStack
+                        };
+                        tile.MouseLeftButtonUp += delegate
+                        {
+                            Privacy.Mode = m;
+                            SwitchTab(PageSkills);
+                        };
+                        Grid.SetColumn(tile, i);
+                        modeGrid.Children.Add(tile);
+                    }
+                    box.Children.Add(modeGrid);
+
+                    int scIdx = Privacy.GlowScreens == GlowScreenScope.All ? 1 : 0;
+                    var scRow = new DockPanel { Margin = new Thickness(0, 2, 0, 8) };
+                    var scSeg = mt.SegmentedControl(new[] { "当前鼠标屏", "所有屏幕" }, scIdx, idx =>
+                    {
+                        Privacy.GlowScreens = idx == 1 ? GlowScreenScope.All : GlowScreenScope.Pointer;
+                    });
+                    DockPanel.SetDock(scSeg, Dock.Right);
+                    scRow.Children.Add(scSeg);
+                    scRow.Children.Add(new TextBlock { Text = "提示显示在", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+                    box.Children.Add(scRow);
+
+                    CheckBox gText, gImg, gRem;
+                    box.Children.Add(mt.ToggleRow("本机复制文字时轻闪", "默认关闭，写作打字零打扰", Privacy.GlowOnLocalText, v => Privacy.GlowOnLocalText = v, out gText));
+                    box.Children.Add(mt.Hairline());
+                    box.Children.Add(mt.ToggleRow("本机截图 / 复制图片时轻闪", "默认开启：屏幕顶边轻柔呼吸主题色光带", Privacy.GlowOnLocalImage, v => Privacy.GlowOnLocalImage = v, out gImg));
+                    box.Children.Add(mt.Hairline());
+                    box.Children.Add(mt.ToggleRow("远端同步到达时轻闪", "默认开启：不弹出暗盒、不抢焦点", Privacy.GlowOnRemoteArrival, v => Privacy.GlowOnRemoteArrival = v, out gRem));
+
+                    var testBtn = mt.SecondaryButton("预览顶边微光呼吸", () => ctl.PreviewTopGlow(), 28);
+                    testBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                    testBtn.Margin = new Thickness(0, 8, 0, 0);
+                    box.Children.Add(testBtn);
+                    return box;
+                }));
+
+            // Skill 5: Markdown Auto-Strip
+            root.Children.Add(BuildCollapsibleSkillCard(
+                "markdown",
+                "Markdown 自动去格式",
+                "复制带星号、井号和反引号的文本时，粘贴出去自动变成干净纯文本。",
+                new[] { "纯文本粘贴", "聊天无乱码" },
+                mdOn ? "自动剥离" : "保留原符号",
+                mdOn,
+                v => { Privacy.StripMarkdownByDefault = v; },
+                delegate { return BuildMarkdownStripPreview(Privacy.StripMarkdownByDefault); }));
+
+            return root;
+        }
+
+        UIElement BuildAppearanceAndTriggerTab()
+        {
+            var root = new StackPanel();
+            root.Children.Add(BuildPillSubTabs(new[] { "外观与相纸", "动效与声音", "唤出方式" }, appearanceSubTab, idx =>
+            {
+                appearanceSubTab = idx;
+                SwitchTab(PageAppearance);
+            }));
+
+            if (appearanceSubTab == 0)
+            {
+                root.Children.Add(BuildAppearanceThemeCard());
+                var cardPaper = new StackPanel();
+                cardPaper.Children.Add(mt.SectionHeader("画廊相纸画框与卡片尺寸"));
+                cardPaper.Children.Add(mt.SubText("选择 4 款相纸风格，图片卡装裱与文字卡收纳袋实时联动。"));
+
+                var paperHost = new ContentControl { Margin = new Thickness(0, 2, 0, 12) };
+                paperHost.Content = BuildPhotoPaperStylePicker(paperHost);
+                cardPaper.Children.Add(paperHost);
+
+                cardPaper.Children.Add(new TextBlock { Text = "暗盒卡片尺寸", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextSecondary), Margin = new Thickness(0, 2, 0, 6) });
+                int szIdx = cfg.CardSize == TrayCardSize.Small ? 0 : (cfg.CardSize == TrayCardSize.Large ? 2 : 1);
+                var sizeSeg = mt.SegmentedControl(new[] { "小 · 紧凑", "中 · 推荐", "大 · 舒展" }, szIdx, idx =>
+                {
+                    cfg.CardSize = idx == 0 ? TrayCardSize.Small : (idx == 2 ? TrayCardSize.Large : TrayCardSize.Medium);
+                    CommitTrigger();
+                });
+                cardPaper.Children.Add(sizeSeg);
+                root.Children.Add(mt.CardBox(cardPaper));
+                return root;
+            }
+            if (appearanceSubTab == 1)
+            {
+                root.Children.Add(BuildSoundAndAnimationCard());
+                return root;
+            }
+            root.Children.Add(BuildTriggerTab());
+            return root;
+        }
+
+        UIElement BuildGeneralUnifiedTab()
+        {
+            var root = new StackPanel();
+            root.Children.Add(BuildPillSubTabs(new[] { "快捷键与启动", "隐私与排除", "临时缓存" }, generalSubTab, idx =>
+            {
+                generalSubTab = idx;
+                SwitchTab(PageGeneral);
+            }));
+
+            if (generalSubTab == 0)
+            {
+                var banner = BuildTabUpdateBanner(0);
+                if (banner != null) root.Children.Add(banner);
+                root.Children.Add(BuildShortcutCard());
+
+                var cSys = new StackPanel();
+                cSys.Children.Add(mt.SectionHeader("系统启动与剪贴板行为"));
+                CheckBox tLogin, tNonClob, tOtp;
+                cSys.Children.Add(mt.ToggleRow("开机自动启动 PolaClip", "仅当前用户生效，无需管理员权限", Settings.OpensAtLogin, v => { try { Settings.OpensAtLogin = v; } catch (Exception) { } }, out tLogin));
+                if (Privacy.AdvancedSettingsMode)
+                {
+                    cSys.Children.Add(mt.Hairline());
+                    cSys.Children.Add(mt.ToggleRow("远端内容仅进暗盒，不覆盖本机剪贴板", "默认开启：避免远端同步打断正在粘贴的内容", Settings.Get("sync.nonClobber", true), v => Settings.Set("sync.nonClobber", v), out tNonClob));
+                    cSys.Children.Add(mt.Hairline());
+                    cSys.Children.Add(mt.ToggleRow("验证码自动写入剪贴板并 60 秒后焚毁", "附带隐私排除标记，不写入 Win+V 与云历史", Settings.Get("otp.autoCopy", true), v => Settings.Set("otp.autoCopy", v), out tOtp));
+                }
+                cSys.Children.Add(mt.Hairline());
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 2) };
+                var openBtn = mt.PrimaryButton("立即呼出暗盒", () => { AcknowledgeBadge(SettingsCatalog.BadgeOnboardShortcut, false); ctl.OpenDrawerDemo(); }, 32);
+                openBtn.Margin = new Thickness(0, 0, 8, 0);
+                row.Children.Add(openBtn);
+                row.Children.Add(mt.SecondaryButton("打开数据目录", () =>
+                {
+                    try { System.IO.Directory.CreateDirectory(Settings.Dir); Process.Start("explorer.exe", Settings.Dir); }
+                    catch (Exception) { }
+                }, 32));
+                cSys.Children.Add(row);
+                root.Children.Add(mt.CardBox(cSys));
+                if (!Privacy.AdvancedSettingsMode)
+                    root.Children.Add(BuildExpandAdvancedCard("高级微调包含：远端不覆盖本机剪贴板、验证码自动写入与 60 秒焚毁。"));
+                return root;
+            }
+            if (generalSubTab == 1)
+            {
+                root.Children.Add(BuildPrivacyTab());
+                return root;
+            }
+            root.Children.Add(BuildCacheHealthCard());
+            var clearRecentCard = new StackPanel();
+            clearRecentCard.Children.Add(mt.SectionHeader("历史记录清理"));
+            clearRecentCard.Children.Add(mt.SubText("清空本机暗盒「最近」标签中的所有临时记录，不影响钉板中的「常用」与「密钥」。"));
+            var clrBtn = mt.DangerButton("清空最近…", () => ConfirmClearRecent(this, ctl.ClearRecentHistory), 32);
+            clrBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            clearRecentCard.Children.Add(clrBtn);
+            root.Children.Add(mt.CardBox(clearRecentCard));
+            return root;
+        }
+
+        UIElement BuildAboutTab()
+        {
+            var root = new StackPanel();
+            var updater = AppUpdaterHost.Shared;
+
+            // Centered Brand Hero matching macOS AboutTab (authentic BrandMark)
+            var hero = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 16) };
+            hero.Children.Add(new Border
+            {
+                Width = 72, Height = 72, CornerRadius = new CornerRadius(18),
+                Background = ModernTheme.B(mt.Card),
+                BorderBrush = ModernTheme.B(mt.Border),
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Child = ModernTheme.BuildBrandMark(44)
+            });
+            hero.Children.Add(new TextBlock
+            {
+                Text = "PolaClip",
+                FontSize = 26,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 10, 0, 0)
+            });
+            hero.Children.Add(new TextBlock
+            {
+                Text = "像拍立得一样，随手定格每一条灵感与截图",
+                FontSize = 12.2,
+                Foreground = ModernTheme.B(mt.TextSecondary),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 4, 0, 0)
+            });
+            root.Children.Add(hero);
+
+            // Card 1: Version & Silent Resumable Auto-Update (1:1 macOS AboutTab)
+            var cVer = new StackPanel();
+            var verRow = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            string updateBtnTitle = updater.IsReadyToInstall
+                ? "立即重启并更新"
+                : (updater.State == AppUpdateState.Downloading
+                    ? ("下载中 " + ((int)Math.Round(updater.DownloadProgress * 100.0)).ToString(CultureInfo.InvariantCulture) + "%")
+                    : (updater.HasUpdate ? "发现新版本，查看更新" : (updater.State == AppUpdateState.Checking ? "检查中…" : "检查并更新")));
+            Button updateBtn = (updater.HasUpdate || updater.IsReadyToInstall)
+                ? mt.PrimaryButton(updateBtnTitle, delegate
+                {
+                    if (updater.IsReadyToInstall)
+                    {
+                        string err;
+                        if (!AppUpdaterHost.TryInstallAndRelaunch(out err))
+                            UpdateWindow.ShowSingleton(ctl, false);
+                    }
+                    else
+                    {
+                        UpdateWindow.ShowSingleton(ctl, false);
+                    }
+                }, 30)
+                : mt.SecondaryButton(updateBtnTitle, delegate { UpdateWindow.ShowSingleton(ctl, true); }, 30);
+            DockPanel.SetDock(updateBtn, Dock.Right);
+            verRow.Children.Add(updateBtn);
+            var verLeft = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            verLeft.Children.Add(new TextBlock
+            {
+                Text = "当前版本：" + AppVersionInfo.VersionDisplay,
+                FontSize = 13.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ModernTheme.B(mt.TextPrimary)
+            });
+            if (!string.IsNullOrEmpty(updater.DownloadStatusNote))
+            {
+                verLeft.Children.Add(new TextBlock
+                {
+                    Text = updater.DownloadStatusNote,
+                    FontSize = 10.8,
+                    Foreground = ModernTheme.B(updater.IsReadyToInstall ? mt.Success : mt.TextSecondary),
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+            }
+            else if (updater.State == AppUpdateState.UpToDate && !string.IsNullOrEmpty(updater.LastCheckedAt))
+            {
+                verLeft.Children.Add(new TextBlock
+                {
+                    Text = "✓ 已是最新版本 · 上次检查 " + updater.LastCheckedAt,
+                    FontSize = 10.8,
+                    Foreground = ModernTheme.B(mt.Success),
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+            }
+            verRow.Children.Add(verLeft);
+            cVer.Children.Add(verRow);
+
+            if (updater.State == AppUpdateState.Downloading)
+            {
+                double pct = Math.Max(0.02, Math.Min(1.0, updater.DownloadProgress));
+                var track = new Border
+                {
+                    Height = 5,
+                    CornerRadius = new CornerRadius(2.5),
+                    Background = ModernTheme.B(mt.CardSubtle),
+                    Margin = new Thickness(0, 8, 0, 2)
+                };
+                var fill = new Grid();
+                fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(pct, GridUnitType.Star) });
+                fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, 1.0 - pct), GridUnitType.Star) });
+                fill.Children.Add(new Border { CornerRadius = new CornerRadius(2.5), Background = ModernTheme.B(mt.Brand) });
+                track.Child = fill;
+                cVer.Children.Add(track);
+            }
+
+            cVer.Children.Add(mt.Hairline());
+            CheckBox tAutoDown;
+            cVer.Children.Add(mt.ToggleRow(
+                "有新版本时自动静默下载",
+                "后台断点续传预下载并校验 SHA-256，就绪后仅在顶栏提示「重启更新」",
+                Settings.AutoDownloadUpdates,
+                v =>
+                {
+                    Settings.AutoDownloadUpdates = v;
+                    AppUpdaterHost.Shared.HandleAutoDownloadPreferenceChanged(v);
+                },
+                out tAutoDown));
+
+            cVer.Children.Add(mt.Hairline());
+            var whatsNewRow = new DockPanel { Cursor = Cursors.Hand, Margin = new Thickness(0, 4, 0, 2) };
+            var wnArrow = new TextBlock { Text = "↗", FontSize = 12, Foreground = ModernTheme.B(mt.TextMuted), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(wnArrow, Dock.Right);
+            whatsNewRow.Children.Add(wnArrow);
+            whatsNewRow.Children.Add(new TextBlock { Text = "查看本版更新亮点", FontSize = 12.8, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextPrimary) });
+            whatsNewRow.MouseLeftButtonUp += delegate { WhatsNewWindow.Show(ctl, true); };
+            cVer.Children.Add(whatsNewRow);
+            root.Children.Add(mt.CardBox(cVer, new Thickness(16, 14, 16, 14)));
+
+            // Card 2: Onboarding & Diagnostics
+            var cDiag = new StackPanel();
+            var guideRow = new DockPanel { Cursor = Cursors.Hand, Margin = new Thickness(0, 2, 0, 6) };
+            var gArrow = new TextBlock { Text = "›", FontSize = 15, Foreground = ModernTheme.B(mt.TextMuted), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(gArrow, Dock.Right);
+            guideRow.Children.Add(gArrow);
+            guideRow.Children.Add(new TextBlock { Text = "重新观看新手引导", FontSize = 12.8, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextPrimary) });
+            guideRow.MouseLeftButtonUp += delegate { OnboardingGuideWindow.ShowManual(ctl, 0); };
+            cDiag.Children.Add(guideRow);
+            cDiag.Children.Add(mt.Hairline());
+
+            var copyRow = new DockPanel { Margin = new Thickness(0, 4, 0, 2) };
+            Button copyBtn = null;
+            copyBtn = mt.SecondaryButton("复制", () =>
+            {
+                try
+                {
+                    ClipboardWatcher.IgnoreNext();
+                    Clipboard.SetText(AppVersionInfo.AboutCopyText);
+                    if (copyBtn != null) copyBtn.Content = "已复制 ✓";
+                    var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.6) };
+                    t.Tick += delegate { t.Stop(); if (copyBtn != null) copyBtn.Content = "复制"; };
+                    t.Start();
+                }
+                catch (Exception) { }
+            }, 28);
+            DockPanel.SetDock(copyBtn, Dock.Right);
+            copyRow.Children.Add(copyBtn);
+            var copyMeta = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            copyMeta.Children.Add(new TextBlock { Text = "诊断与版本信息", FontSize = 12.5, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextPrimary) });
+            copyMeta.Children.Add(new TextBlock { Text = "反馈问题时可一键复制环境摘要", FontSize = 11, Foreground = ModernTheme.B(mt.TextMuted), Margin = new Thickness(0, 1, 0, 0) });
+            copyRow.Children.Add(copyMeta);
+            cDiag.Children.Add(copyRow);
+
+            if (Privacy.AdvancedSettingsMode)
+            {
+                cDiag.Children.Add(mt.Hairline());
+                var protoRow = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+                var protoVal = new TextBlock { Text = AppVersionInfo.Protocol, FontSize = 11.8, Foreground = ModernTheme.B(mt.TextMuted) };
+                DockPanel.SetDock(protoVal, Dock.Right);
+                protoRow.Children.Add(protoVal);
+                protoRow.Children.Add(new TextBlock { Text = "同步协议", FontSize = 12.2, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextPrimary) });
+                cDiag.Children.Add(protoRow);
+
+                cDiag.Children.Add(mt.Hairline());
+                var idRow = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
+                var idVal = new TextBlock { Text = AppVersionInfo.BundleId, FontFamily = ModernTheme.MonoFont, FontSize = 11, Foreground = ModernTheme.B(mt.TextMuted) };
+                DockPanel.SetDock(idVal, Dock.Right);
+                idRow.Children.Add(idVal);
+                idRow.Children.Add(new TextBlock { Text = "应用标识", FontSize = 12.2, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextPrimary) });
+                cDiag.Children.Add(idRow);
+            }
+            root.Children.Add(mt.CardBox(cDiag, new Thickness(16, 14, 16, 14)));
+            return root;
         }
 
         UIElement BuildPage(string title, string subtitle, UIElement body)
@@ -1087,13 +2568,8 @@ namespace PolaClip
                 "此操作会清空本机暗盒的最近记录。「常用」和「密钥」不会被删除。", "清空最近", true)) clear();
         }
 
-        UIElement BuildGeneralTab()
+        UIElement BuildAppearanceThemeCard()
         {
-            var root = new StackPanel();
-            var banner = BuildTabUpdateBanner(0);
-            if (banner != null) root.Children.Add(banner);
-
-            // Card 0: Appearance Mode + 6-Theme Accent Radio Swatches + High Contrast (macOS Build 29 parity)
             var cTheme = new StackPanel();
             cTheme.Children.Add(mt.SectionHeader("外观与主题色"));
             cTheme.Children.Add(new TextBlock { Text = "主题模式", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ModernTheme.B(mt.TextSecondary), Margin = new Thickness(0, 2, 0, 6) });
@@ -1183,7 +2659,266 @@ namespace PolaClip
                 Settings.HighContrast = v;
                 RefreshSettingsTheme();
             }, out tHc));
-            root.Children.Add(mt.CardBox(cTheme));
+            return mt.CardBox(cTheme);
+        }
+
+        UIElement BuildSoundAndAnimationCard()
+        {
+            var stack = new StackPanel();
+
+            // Card 1: Visual 2-Card Screenshot Animation Picker + Top Glow Consolidation (matches macOS d6357eb / 481856b / 90a67b3)
+            var cAnim = new StackPanel();
+            var animHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var tryAnimBtn = mt.SecondaryButton("▶ 试演收片", delegate { ctl.PreviewScreenshotAnimation(); }, 28);
+            DockPanel.SetDock(tryAnimBtn, Dock.Right);
+            animHeader.Children.Add(tryAnimBtn);
+            animHeader.Children.Add(mt.SectionHeader("截屏出片动效"));
+            cAnim.Children.Add(animHeader);
+
+            ScreenshotAnimationStyle curAnim = Settings.ScreenshotAnimation;
+            bool animEnabled = curAnim != ScreenshotAnimationStyle.Off;
+            CheckBox tAnimOn;
+            cAnim.Children.Add(mt.ToggleRow(
+                "开启截屏出片动效",
+                "截屏完成时播放轻盈的拍立得出片或顶部黑胶囊收片反馈（暗盒已展开时自动转为镜头真实闪光）",
+                animEnabled,
+                v =>
+                {
+                    if (!v) Settings.ScreenshotAnimation = ScreenshotAnimationStyle.Off;
+                    else if (Settings.ScreenshotAnimation == ScreenshotAnimationStyle.Off)
+                        Settings.ScreenshotAnimation = ScreenshotAnimationStyle.GhostLens;
+                    SwitchTab(PageAppearance);
+                },
+                out tAnimOn));
+
+            if (animEnabled)
+            {
+                cAnim.Children.Add(mt.Hairline());
+                var pickGrid = new Grid { Margin = new Thickness(0, 2, 0, 6) };
+                pickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                pickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+                pickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var cardIsland = BuildScreenshotAnimChoiceCard(
+                    ScreenshotAnimationStyle.DynamicIsland,
+                    curAnim == ScreenshotAnimationStyle.DynamicIsland,
+                    "灵动条收片",
+                    "极简纯黑小长条 · 左红点右出片 · 零负担",
+                    BuildMiniIslandAnimArtwork());
+                Grid.SetColumn(cardIsland, 0);
+                pickGrid.Children.Add(cardIsland);
+
+                var cardGhost = BuildScreenshotAnimChoiceCard(
+                    ScreenshotAnimationStyle.GhostLens,
+                    curAnim == ScreenshotAnimationStyle.GhostLens,
+                    "快门拍照动效",
+                    "新陶瓷机身浮现 · 底部 3D 出片 · 弧线入盒",
+                    BuildMiniGhostLensAnimArtwork());
+                Grid.SetColumn(cardGhost, 2);
+                pickGrid.Children.Add(cardGhost);
+
+                cAnim.Children.Add(pickGrid);
+            }
+
+            cAnim.Children.Add(mt.Hairline());
+            var glowRow = new DockPanel { Margin = new Thickness(0, 2, 0, 4) };
+            var glowTest = mt.SecondaryButton("预览微光", delegate { ctl.PreviewTopGlow(); }, 28);
+            DockPanel.SetDock(glowTest, Dock.Right);
+            glowRow.Children.Add(glowTest);
+            glowRow.Children.Add(new TextBlock
+            {
+                Text = "顶边微光呼吸提示",
+                FontSize = 12.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            cAnim.Children.Add(glowRow);
+            int fbIdx = Privacy.Mode == SyncFeedbackMode.BreathOnly ? 0 : (Privacy.Mode == SyncFeedbackMode.Capsule ? 1 : 2);
+            var fbSeg = mt.SegmentedControl(new[] { "顶边微光呼吸（默认）", "微光 + 脱敏胶囊", "完全静音" }, fbIdx, idx =>
+            {
+                Privacy.Mode = idx == 0 ? SyncFeedbackMode.BreathOnly : (idx == 1 ? SyncFeedbackMode.Capsule : SyncFeedbackMode.Silent);
+            });
+            fbSeg.Margin = new Thickness(0, 2, 0, 2);
+            cAnim.Children.Add(fbSeg);
+            stack.Children.Add(mt.CardBox(cAnim));
+
+            // Card 2: Tactile Camera & Copy Sounds
+            CheckBox tSound;
+            var cFb = new StackPanel();
+            cFb.Children.Add(mt.SectionHeader("交互音效"));
+            cFb.Children.Add(mt.ToggleRow("触发时播放轻提示音", "关闭后所有快门声与复制声统一静音", Settings.Get("sound", true), v => Settings.Set("sound", v), out tSound));
+            cFb.Children.Add(mt.Hairline());
+
+            var shutterStyles = new[] { ShutterSoundStyle.Leica, ShutterSoundStyle.Polaroid, ShutterSoundStyle.Classic, ShutterSoundStyle.None };
+            var shutterNames = new[] { Feedback.ShutterSoundTitle(shutterStyles[0]), Feedback.ShutterSoundTitle(shutterStyles[1]), Feedback.ShutterSoundTitle(shutterStyles[2]), Feedback.ShutterSoundTitle(shutterStyles[3]) };
+            int shutterIdx = Array.IndexOf(shutterStyles, Settings.ShutterSound);
+            if (shutterIdx < 0) shutterIdx = 0;
+            var shutterRow = new DockPanel { Margin = new Thickness(0, 4, 0, 8) };
+            var shutterRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            shutterRight.Children.Add(mt.SelectMenu(shutterNames, shutterIdx, idx => Settings.ShutterSound = shutterStyles[idx], 164));
+            var shutterTest = mt.PrimaryButton("试听", () => Sounds.PreviewShutter(), 30);
+            shutterTest.MinWidth = 60;
+            shutterTest.Padding = new Thickness(10, 0, 10, 0);
+            shutterTest.Margin = new Thickness(8, 0, 0, 0);
+            shutterRight.Children.Add(shutterTest);
+            DockPanel.SetDock(shutterRight, Dock.Right);
+            shutterRow.Children.Add(shutterRight);
+            shutterRow.Children.Add(new TextBlock { Text = "截图快门声", FontFamily = ModernTheme.UiFont, FontSize = 12.5, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+            cFb.Children.Add(shutterRow);
+
+            var copyStyles = new[] { CopySoundStyle.Pen, CopySoundStyle.Stamp, CopySoundStyle.Classic, CopySoundStyle.None };
+            var copyNames = new[] { Feedback.CopySoundTitle(copyStyles[0]), Feedback.CopySoundTitle(copyStyles[1]), Feedback.CopySoundTitle(copyStyles[2]), Feedback.CopySoundTitle(copyStyles[3]) };
+            int copyIdx = Array.IndexOf(copyStyles, Settings.CopySound);
+            if (copyIdx < 0) copyIdx = 0;
+            var copyRow = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+            var copyRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            copyRight.Children.Add(mt.SelectMenu(copyNames, copyIdx, idx => Settings.CopySound = copyStyles[idx], 164));
+            var copyTest = mt.PrimaryButton("试听", () => Sounds.PreviewCopy(), 30);
+            copyTest.MinWidth = 60;
+            copyTest.Padding = new Thickness(10, 0, 10, 0);
+            copyTest.Margin = new Thickness(8, 0, 0, 0);
+            copyRight.Children.Add(copyTest);
+            DockPanel.SetDock(copyRight, Dock.Right);
+            copyRow.Children.Add(copyRight);
+            copyRow.Children.Add(new TextBlock { Text = "复制内容声", FontFamily = ModernTheme.UiFont, FontSize = 12.5, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
+            cFb.Children.Add(copyRow);
+            stack.Children.Add(mt.CardBox(cFb));
+            return stack;
+        }
+
+        Border BuildScreenshotAnimChoiceCard(ScreenshotAnimationStyle style, bool selected, string title, string subtitle, UIElement artwork)
+        {
+            var stack = new StackPanel();
+            var stageOverlay = new Grid();
+            stageOverlay.Children.Add(artwork);
+            if (selected)
+            {
+                stageOverlay.Children.Add(new Border
+                {
+                    Width = 18, Height = 18, CornerRadius = new CornerRadius(9),
+                    Background = ModernTheme.B(mt.Dark ? Colors.White : Color.FromRgb(0x18, 0x18, 0x1B)),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 5, 5, 0),
+                    Child = new TextBlock
+                    {
+                        Text = "✓", FontSize = 10, FontWeight = FontWeights.Bold,
+                        Foreground = ModernTheme.B(mt.Dark ? Color.FromRgb(0x18, 0x18, 0x1B) : Colors.White),
+                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+                    }
+                });
+            }
+            stack.Children.Add(stageOverlay);
+            stack.Children.Add(new TextBlock
+            {
+                Text = title, FontSize = 12.2, FontWeight = selected ? FontWeights.Bold : FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextPrimary), Margin = new Thickness(0, 8, 0, 2)
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = subtitle, FontSize = 10.2, Foreground = ModernTheme.B(mt.TextMuted), TextWrapping = TextWrapping.Wrap
+            });
+
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(9),
+                Background = ModernTheme.B(selected ? mt.Card : mt.CardSubtle),
+                BorderBrush = ModernTheme.B(selected ? (mt.Dark ? Colors.White : Color.FromRgb(0x18, 0x18, 0x1B)) : mt.Border),
+                BorderThickness = new Thickness(selected ? 1.8 : 1),
+                Cursor = Cursors.Hand,
+                Child = stack
+            };
+            card.MouseLeftButtonUp += delegate
+            {
+                Settings.ScreenshotAnimation = style;
+                SwitchTab(PageAppearance);
+                ctl.PreviewScreenshotAnimation();
+            };
+            return card;
+        }
+
+        UIElement BuildMiniIslandAnimArtwork()
+        {
+            var bg = new LinearGradientBrush(
+                mt.Dark ? Color.FromRgb(0x25, 0x28, 0x32) : Color.FromRgb(0xE8, 0xEC, 0xF4),
+                mt.Dark ? Color.FromRgb(0x1D, 0x1E, 0x24) : Color.FromRgb(0xF3, 0xF0, 0xEC),
+                40);
+            var g = new Grid { Height = 82, ClipToBounds = true };
+            var pill = new Border
+            {
+                Width = 96, Height = 26,
+                CornerRadius = new CornerRadius(0, 0, 10, 10),
+                Background = Brushes.Black,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
+                Padding = new Thickness(12, 0, 10, 0)
+            };
+            var row = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+            var thumb = new Border
+            {
+                Width = 22, Height = 17, CornerRadius = new CornerRadius(2),
+                Background = ModernTheme.B(Color.FromRgb(0xFA, 0xF7, 0xF2)),
+                Padding = new Thickness(1.5, 1.5, 1.5, 3.5),
+                Child = new Border { Background = new LinearGradientBrush(Color.FromRgb(0x78, 0xA2, 0xC4), Color.FromRgb(0x37, 0x4E, 0x66), 90) }
+            };
+            DockPanel.SetDock(thumb, Dock.Right);
+            row.Children.Add(thumb);
+            row.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = ModernTheme.B(mt.Brand), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center });
+            pill.Child = row;
+            g.Children.Add(pill);
+            g.Children.Add(new TextBlock
+            {
+                Text = "红点快门 → 右翼出片",
+                FontSize = 9.5, Foreground = ModernTheme.B(mt.TextMuted),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+            return new Border { CornerRadius = new CornerRadius(8), Background = bg, ClipToBounds = true, Child = g };
+        }
+
+        UIElement BuildMiniGhostLensAnimArtwork()
+        {
+            var bg = new LinearGradientBrush(
+                mt.Dark ? Color.FromRgb(0x23, 0x26, 0x2E) : Color.FromRgb(0xF5, 0xF6, 0xF8),
+                mt.Dark ? Color.FromRgb(0x1B, 0x1D, 0x22) : Color.FromRgb(0xEC, 0xEF, 0xF2),
+                40);
+            var g = new Grid { Height = 82, ClipToBounds = true };
+            var chassisBmp = PolaroidChassis.RenderCached(220, 128, mt.Dark, false, false, 0, false, 0, 60, 1.0);
+            g.Children.Add(new Image
+            {
+                Source = chassisBmp,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Opacity = 0.88
+            });
+            var miniPrint = new Border
+            {
+                Width = 34, Height = 40, CornerRadius = new CornerRadius(3),
+                Background = ModernTheme.B(Color.FromRgb(0xFB, 0xF9, 0xF4)),
+                BorderBrush = ModernTheme.B(Color.FromArgb(0x28, 0x00, 0x00, 0x00)),
+                BorderThickness = new Thickness(0.8),
+                Padding = new Thickness(3, 3, 3, 9),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(14, 0, 0, 8),
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new RotateTransform(-6),
+                Child = new Border { Background = new LinearGradientBrush(Color.FromRgb(0x78, 0xA2, 0xC4), Color.FromRgb(0x37, 0x4E, 0x66), 90) }
+            };
+            g.Children.Add(miniPrint);
+            return new Border { CornerRadius = new CornerRadius(8), Background = bg, ClipToBounds = true, Child = g };
+        }
+
+        UIElement BuildGeneralTab()
+        {
+            var root = new StackPanel();
+            var banner = BuildTabUpdateBanner(0);
+            if (banner != null) root.Children.Add(banner);
+
+            root.Children.Add(BuildAppearanceThemeCard());
 
             // Card 1: Tray appearance & copy behavior
             var c1 = new StackPanel();
@@ -1223,7 +2958,7 @@ namespace PolaClip
             paperHost.Content = BuildPhotoPaperStylePicker(paperHost);
             c1.Children.Add(paperHost);
 
-            CheckBox tMd, tNonClob, tOtp, tSound;
+            CheckBox tMd, tNonClob, tOtp;
             var mdPreviewHost = new ContentControl { Margin = new Thickness(0, 2, 0, 8) };
             mdPreviewHost.Content = BuildMarkdownStripPreview(Privacy.StripMarkdownByDefault);
             c1.Children.Add(mt.ToggleRow("点击卡片默认去 Markdown 标记复制", "从 AI 对话或笔记复制带星号、井号与代码标记的文本时自动清理", Privacy.StripMarkdownByDefault, v =>
@@ -1254,60 +2989,7 @@ namespace PolaClip
             c1.Children.Add(mt.DangerButton("清空最近…", () => ConfirmClearRecent(this, ctl.ClearRecentHistory), 30));
             root.Children.Add(mt.CardBox(c1));
             root.Children.Add(BuildCacheHealthCard());
-
-            // Card 1B: Feedback sounds & capture animation (macOS Build 29 parity)
-            var cFb = new StackPanel();
-            cFb.Children.Add(mt.SectionHeader("声音与截屏动效"));
-            cFb.Children.Add(mt.ToggleRow("触发时播放轻提示音", "关闭后所有快门声与复制声统一静音", Settings.Get("sound", true), v => Settings.Set("sound", v), out tSound));
-            cFb.Children.Add(mt.Hairline());
-
-            var shutterStyles = new[] { ShutterSoundStyle.Leica, ShutterSoundStyle.Polaroid, ShutterSoundStyle.Classic, ShutterSoundStyle.None };
-            var shutterNames = new[] { Feedback.ShutterSoundTitle(shutterStyles[0]), Feedback.ShutterSoundTitle(shutterStyles[1]), Feedback.ShutterSoundTitle(shutterStyles[2]), Feedback.ShutterSoundTitle(shutterStyles[3]) };
-            int shutterIdx = Array.IndexOf(shutterStyles, Settings.ShutterSound);
-            if (shutterIdx < 0) shutterIdx = 0;
-            var shutterRow = new DockPanel { Margin = new Thickness(0, 4, 0, 8) };
-            var shutterRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            shutterRight.Children.Add(mt.SelectMenu(shutterNames, shutterIdx, idx => Settings.ShutterSound = shutterStyles[idx], 164));
-            var shutterTest = mt.PrimaryButton("试听", () => Sounds.PreviewShutter(), 30);
-            shutterTest.MinWidth = 60;
-            shutterTest.Padding = new Thickness(10, 0, 10, 0);
-            shutterTest.Margin = new Thickness(8, 0, 0, 0);
-            shutterRight.Children.Add(shutterTest);
-            DockPanel.SetDock(shutterRight, Dock.Right);
-            shutterRow.Children.Add(shutterRight);
-            shutterRow.Children.Add(new TextBlock { Text = "截图快门声", FontFamily = ModernTheme.UiFont, FontSize = 12.5, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
-            cFb.Children.Add(shutterRow);
-
-            var copyStyles = new[] { CopySoundStyle.Pen, CopySoundStyle.Stamp, CopySoundStyle.Classic, CopySoundStyle.None };
-            var copyNames = new[] { Feedback.CopySoundTitle(copyStyles[0]), Feedback.CopySoundTitle(copyStyles[1]), Feedback.CopySoundTitle(copyStyles[2]), Feedback.CopySoundTitle(copyStyles[3]) };
-            int copyIdx = Array.IndexOf(copyStyles, Settings.CopySound);
-            if (copyIdx < 0) copyIdx = 0;
-            var copyRow = new DockPanel { Margin = new Thickness(0, 2, 0, 8) };
-            var copyRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            copyRight.Children.Add(mt.SelectMenu(copyNames, copyIdx, idx => Settings.CopySound = copyStyles[idx], 164));
-            var copyTest = mt.PrimaryButton("试听", () => Sounds.PreviewCopy(), 30);
-            copyTest.MinWidth = 60;
-            copyTest.Padding = new Thickness(10, 0, 10, 0);
-            copyTest.Margin = new Thickness(8, 0, 0, 0);
-            copyRight.Children.Add(copyTest);
-            DockPanel.SetDock(copyRight, Dock.Right);
-            copyRow.Children.Add(copyRight);
-            copyRow.Children.Add(new TextBlock { Text = "复制内容声", FontFamily = ModernTheme.UiFont, FontSize = 12.5, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
-            cFb.Children.Add(copyRow);
-
-            cFb.Children.Add(mt.Hairline());
-            var animStyles = new[] { ScreenshotAnimationStyle.DynamicIsland, ScreenshotAnimationStyle.GhostLens, ScreenshotAnimationStyle.Off };
-            var animNames = new[] { Feedback.ScreenshotAnimationTitle(animStyles[0]), Feedback.ScreenshotAnimationTitle(animStyles[1]), Feedback.ScreenshotAnimationTitle(animStyles[2]) };
-            int animIdx = Array.IndexOf(animStyles, Settings.ScreenshotAnimation);
-            if (animIdx < 0) animIdx = 0;
-            var animRow = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
-            var animPicker = mt.SelectMenu(animNames, animIdx, idx => Settings.ScreenshotAnimation = animStyles[idx], 232);
-            DockPanel.SetDock(animPicker, Dock.Right);
-            animRow.Children.Add(animPicker);
-            animRow.Children.Add(new TextBlock { Text = "截屏出片动效", FontFamily = ModernTheme.UiFont, FontSize = 12.5, Foreground = ModernTheme.B(mt.TextPrimary), VerticalAlignment = VerticalAlignment.Center });
-            cFb.Children.Add(animRow);
-            cFb.Children.Add(mt.SubText("「灵动岛收片」在顶边居中展示紧凑纯黑小长条，松手即闪光并从镜头吐出缩略图；「快门拍照动效」按真实暗盒坐标闪光显影并吸入灰心镜头。", new Thickness(0, 0, 0, 2)));
-            root.Children.Add(mt.CardBox(cFb));
+            root.Children.Add(BuildSoundAndAnimationCard());
 
             // Card 2: System startup & shortcuts
             var c2 = new StackPanel();
@@ -1419,32 +3101,42 @@ namespace PolaClip
                 bool selected = choice == active;
 
                 var cardStack = new StackPanel();
-                cardStack.Children.Add(BuildPhotoPaperMiniPrint(choice));
-
-                var titleRow = new DockPanel { Margin = new Thickness(0, 6, 0, 1) };
+                var printOverlay = new Grid();
+                printOverlay.Children.Add(BuildPhotoPaperMiniPrint(choice));
                 if (selected)
                 {
-                    var badge = new TextBlock
+                    printOverlay.Children.Add(new Border
                     {
-                        Text = "✓",
-                        FontSize = 10.5,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = ModernTheme.B(mt.Brand),
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-                    DockPanel.SetDock(badge, Dock.Right);
-                    titleRow.Children.Add(badge);
+                        Width = 18,
+                        Height = 18,
+                        CornerRadius = new CornerRadius(9),
+                        Background = ModernTheme.B(mt.Dark ? Colors.White : Color.FromRgb(0x18, 0x18, 0x1B)),
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Margin = new Thickness(0, 4, 4, 0),
+                        Child = new TextBlock
+                        {
+                            Text = "✓",
+                            FontSize = 10,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = ModernTheme.B(mt.Dark ? Color.FromRgb(0x18, 0x18, 0x1B) : Colors.White),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
+                    });
                 }
-                titleRow.Children.Add(new TextBlock
+                cardStack.Children.Add(printOverlay);
+
+                cardStack.Children.Add(new TextBlock
                 {
                     Text = Feedback.PhotoPaperStyleTitle(choice),
                     FontFamily = ModernTheme.UiFont,
-                    FontSize = 11.2,
-                    FontWeight = selected ? FontWeights.SemiBold : FontWeights.Medium,
-                    Foreground = ModernTheme.B(selected ? mt.Brand : mt.TextPrimary),
-                    TextTrimming = TextTrimming.CharacterEllipsis
+                    FontSize = 11.5,
+                    FontWeight = selected ? FontWeights.Bold : FontWeights.SemiBold,
+                    Foreground = ModernTheme.B(mt.TextPrimary),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 7, 0, 1)
                 });
-                cardStack.Children.Add(titleRow);
                 cardStack.Children.Add(new TextBlock
                 {
                     Text = Feedback.PhotoPaperStyleSubtitle(choice),
@@ -1456,14 +3148,12 @@ namespace PolaClip
 
                 var tile = new Border
                 {
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(7, 7, 7, 7),
+                    CornerRadius = new CornerRadius(12),
+                    Padding = new Thickness(8, 8, 8, 8),
                     Margin = new Thickness(i == 0 ? 0 : 4, 0, i == allStyles.Length - 1 ? 0 : 4, 0),
-                    Background = ModernTheme.B(selected
-                        ? Color.FromArgb(mt.Dark ? (byte)0x22 : (byte)0x12, mt.Brand.R, mt.Brand.G, mt.Brand.B)
-                        : mt.CardSubtle),
-                    BorderBrush = ModernTheme.B(selected ? mt.Brand : mt.Border),
-                    BorderThickness = new Thickness(selected ? 1.5 : 1),
+                    Background = ModernTheme.B(selected ? mt.Card : mt.CardSubtle),
+                    BorderBrush = ModernTheme.B(selected ? (mt.Dark ? Colors.White : Color.FromRgb(0x18, 0x18, 0x1B)) : mt.Border),
+                    BorderThickness = new Thickness(selected ? 1.8 : 1),
                     Cursor = Cursors.Hand,
                     Child = cardStack
                 };
@@ -1833,14 +3523,86 @@ namespace PolaClip
             if (banner != null) root.Children.Add(banner);
             Action refreshMini = delegate { };
 
+            // Card 0: Windows-friendly anti-occlusion presets (browsers occupy y=0 on Windows!)
+            var presetCard = new StackPanel();
+            presetCard.Children.Add(mt.SectionHeader("Windows 防遮挡一键推荐"));
+            presetCard.Children.Add(mt.SubText("Windows 最大化窗口的标签栏与关闭按钮贴着最顶边，推荐用「右侧贴边」或「屏幕左下/左上角」彻底避开遮挡与误触。"));
+            var presetGrid = new Grid { Margin = new Thickness(0, 4, 0, 2) };
+            for (int pi = 0; pi < 3; pi++)
+                presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            bool isRightPreset = Settings.Get("edge.enabled", true) && cfg.Placement == PlacementMode.Right && customTriggers.Corners == ScreenCorner.None;
+            bool isCornerPreset = (customTriggers.Corners & WindowsTriggerStrategy.RecommendedCorners) != 0;
+            bool isTopPreset = Settings.Get("edge.enabled", true) && cfg.Placement == PlacementMode.Top && customTriggers.Corners == ScreenCorner.None;
+
+            Action<int, string, string, bool, Action> addPreset = (col, title, desc, sel, apply) =>
+            {
+                var st = new StackPanel();
+                var tr = new DockPanel();
+                if (sel)
+                {
+                    var ck = new TextBlock { Text = "✓", FontSize = 11, FontWeight = FontWeights.Bold, Foreground = ModernTheme.B(mt.Brand) };
+                    DockPanel.SetDock(ck, Dock.Right);
+                    tr.Children.Add(ck);
+                }
+                tr.Children.Add(new TextBlock { Text = title, FontSize = 11.8, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.B(sel ? mt.Brand : mt.TextPrimary) });
+                st.Children.Add(tr);
+                st.Children.Add(new TextBlock { Text = desc, FontSize = 10.3, Foreground = ModernTheme.B(mt.TextSecondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+                var tile = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(10, 8, 10, 8),
+                    Margin = new Thickness(col == 0 ? 0 : 4, 0, col == 2 ? 0 : 4, 0),
+                    Background = ModernTheme.B(sel ? Color.FromArgb(mt.Dark ? (byte)0x22 : (byte)0x12, mt.Brand.R, mt.Brand.G, mt.Brand.B) : mt.CardSubtle),
+                    BorderBrush = ModernTheme.B(sel ? mt.Brand : mt.Border),
+                    BorderThickness = new Thickness(sel ? 1.4 : 1),
+                    Cursor = Cursors.Hand,
+                    Child = st
+                };
+                tile.MouseLeftButtonUp += delegate { apply(); };
+                Grid.SetColumn(tile, col);
+                presetGrid.Children.Add(tile);
+            };
+            addPreset(0, "右侧贴边 · 推荐", "避开顶部浏览器标签与关闭按钮，鼠标右甩即出", isRightPreset, delegate
+            {
+                Settings.Set("edge.enabled", true);
+                cfg.Placement = PlacementMode.Right;
+                CommitTrigger();
+                var next = CustomTriggerSettings.Load(new AppSettingsStore());
+                next.Corners = ScreenCorner.None;
+                if (ctl.ApplyCustomTriggerSettings(next)) customTriggers = ctl.CustomTriggers;
+                SwitchTab(PageAppearance);
+            });
+            addPreset(1, "左下 / 左上边角", "不占任何边线，贴角自动从左侧滑出，防误触", isCornerPreset, delegate
+            {
+                Settings.Set("edge.enabled", false);
+                CommitTrigger();
+                var next = CustomTriggerSettings.Load(new AppSettingsStore());
+                next.Corners = WindowsTriggerStrategy.RecommendedCorners;
+                if (ctl.ApplyCustomTriggerSettings(next)) customTriggers = ctl.CustomTriggers;
+                SwitchTab(PageAppearance);
+            });
+            addPreset(2, "顶部正中", "类似 macOS 顶边横向暗盒（适合侧边标签浏览器）", isTopPreset, delegate
+            {
+                Settings.Set("edge.enabled", true);
+                cfg.Placement = PlacementMode.Top;
+                CommitTrigger();
+                var next = CustomTriggerSettings.Load(new AppSettingsStore());
+                next.Corners = ScreenCorner.None;
+                if (ctl.ApplyCustomTriggerSettings(next)) customTriggers = ctl.CustomTriggers;
+                SwitchTab(PageAppearance);
+            });
+            presetCard.Children.Add(presetGrid);
+            root.Children.Add(mt.CardBox(presetCard));
+
             // Card 1: Interactive Mini Monitor Preview + Placement + Enable
             var c1 = new StackPanel();
             var c1Head = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
             if (Privacy.IsUpdateBadgeUnread(SettingsCatalog.BadgeOnboardEdgeTrigger))
-                c1Head.Children.Add(MakeNewBadge("必看", "鼠标轻触屏幕顶边或侧边自动滑出暗盒，可在「触发区域」直接调整位置。", SettingsCatalog.BadgeOnboardEdgeTrigger));
+                c1Head.Children.Add(MakeNewBadge("必看", "鼠标轻触屏幕侧边、边角或顶边即可滑出暗盒，可点击迷你屏随时调整。", SettingsCatalog.BadgeOnboardEdgeTrigger));
             c1Head.Children.Add(mt.SectionHeader("触发区域实时预览（与真实屏幕同步）"));
             c1.Children.Add(WrapAcknowledgeArea(c1Head, SettingsCatalog.BadgeOnboardEdgeTrigger));
-            c1.Children.Add(mt.SubText("打开本页时，真实屏幕边缘会同步亮起朱红光条与虚线热区；点击迷你屏的顶边 / 左边 / 右边可切换停靠位置，按住虚线热区拖动可实时移动位置。"));
+            c1.Children.Add(mt.SubText("点击迷你屏的四个角落可直接开关边角触发；点击顶边 / 左边 / 右边切换贴边位置，拖动虚线热区可实时微调。"));
 
             // Mini Monitor Canvas (16:10)
             const double monW = 340, monH = 196;
@@ -1906,12 +3668,29 @@ namespace PolaClip
                 monScreen.Cursor = Cursors.Hand;
                 if (wasDrag) { e.Handled = true; return; }
                 var p = e.GetPosition(monCanvas);
+                double cwHit = monW - 6, chHit = monH - 6;
+                // Clicking any of the 4 screen corners toggles that hot corner directly
+                const double cHit = 26;
+                ScreenCorner clickedCorner = ScreenCorner.None;
+                if (p.X <= cHit && p.Y <= cHit) clickedCorner = ScreenCorner.TopLeft;
+                else if (p.X >= cwHit - cHit && p.Y <= cHit) clickedCorner = ScreenCorner.TopRight;
+                else if (p.X <= cHit && p.Y >= chHit - cHit) clickedCorner = ScreenCorner.BottomLeft;
+                else if (p.X >= cwHit - cHit && p.Y >= chHit - cHit) clickedCorner = ScreenCorner.BottomRight;
+                if (clickedCorner != ScreenCorner.None)
+                {
+                    var nextCornerCfg = CustomTriggerSettings.Load(new AppSettingsStore());
+                    bool on = (nextCornerCfg.Corners & clickedCorner) != 0;
+                    nextCornerCfg.Corners = on ? (nextCornerCfg.Corners & ~clickedCorner) : (nextCornerCfg.Corners | clickedCorner);
+                    if (ctl.ApplyCustomTriggerSettings(nextCornerCfg)) customTriggers = ctl.CustomTriggers;
+                    SwitchTab(PageAppearance);
+                    return;
+                }
                 if (p.Y <= 44) cfg.Placement = PlacementMode.Top;
                 else if (p.X <= 62) cfg.Placement = (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? PlacementMode.Both : PlacementMode.Left;
                 else if (p.X >= monW - 62) cfg.Placement = (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? PlacementMode.Both : PlacementMode.Right;
                 else return;
                 CommitTrigger();
-                pageHost.Content = BuildTriggerTab();
+                SwitchTab(PageAppearance);
             };
             monScreen.MouseLeave += delegate { if (!miniDrag) monScreen.Cursor = Cursors.Hand; };
 
@@ -1920,18 +3699,34 @@ namespace PolaClip
                 monCanvas.Children.Clear();
                 double cw = monW - 6, ch = monH - 6;
 
-                // Left vertical browser tabs silhouette
-                var rail = new Border
+                // Simulated Windows maximized browser tab bar + top-right window controls (— □ ×)
+                var browserBar = new Border
                 {
-                    Width = 22, Height = ch - 18,
-                    Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x10, 0x18, 0x28)),
-                    BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x10, 0x18, 0x28)),
-                    BorderThickness = new Thickness(0, 0, 1, 0)
+                    Width = cw, Height = 15,
+                    Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x66, 0x10, 0x12, 0x18) : Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF))
                 };
-                Canvas.SetLeft(rail, 0); Canvas.SetTop(rail, 0);
-                monCanvas.Children.Add(rail);
+                Canvas.SetLeft(browserBar, 0); Canvas.SetTop(browserBar, 0);
+                monCanvas.Children.Add(browserBar);
+                for (int tb = 0; tb < 3; tb++)
+                {
+                    var tabShape = new Border
+                    {
+                        Width = 42, Height = 9, CornerRadius = new CornerRadius(3, 3, 0, 0),
+                        Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x55, 0x18, 0x20, 0x30))
+                    };
+                    Canvas.SetLeft(tabShape, 12 + tb * 46); Canvas.SetTop(tabShape, 5);
+                    monCanvas.Children.Add(tabShape);
+                }
+                var closeGlyph = new TextBlock
+                {
+                    Text = "—  □  ×",
+                    FontSize = 7.5,
+                    Foreground = ModernTheme.B(mt.Dark ? Color.FromArgb(0xAA, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xAA, 0x22, 0x26, 0x30))
+                };
+                Canvas.SetLeft(closeGlyph, cw - 36); Canvas.SetTop(closeGlyph, 2);
+                monCanvas.Children.Add(closeGlyph);
 
-                // Bottom Windows 11 taskbar silhouette
+                // Bottom Windows 11 centered taskbar silhouette
                 var taskbar = new Border
                 {
                     Width = cw, Height = 16,
@@ -1946,6 +3741,27 @@ namespace PolaClip
                 };
                 Canvas.SetLeft(tbIcons, (cw - 54) / 2); Canvas.SetTop(tbIcons, ch - 11);
                 monCanvas.Children.Add(tbIcons);
+
+                // Visual 4 hot corners on the mini monitor (clickable)
+                Action<ScreenCorner, double, double, CornerRadius> drawCorner = (corner, cx, cy, cr) =>
+                {
+                    bool activeCorner = (customTriggers.Corners & corner) != 0;
+                    var badge = new Border
+                    {
+                        Width = 18, Height = 18,
+                        CornerRadius = cr,
+                        Background = ModernTheme.B(activeCorner ? Color.FromArgb(0xCC, mt.Brand.R, mt.Brand.G, mt.Brand.B) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+                        BorderBrush = ModernTheme.B(activeCorner ? Colors.White : Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+                        BorderThickness = new Thickness(activeCorner ? 1.2 : 0.8),
+                        ToolTip = (activeCorner ? "已开启" : "点击开启") + " · " + WindowsTriggerStrategy.CornerAdvice(corner)
+                    };
+                    Canvas.SetLeft(badge, cx); Canvas.SetTop(badge, cy);
+                    monCanvas.Children.Add(badge);
+                };
+                drawCorner(ScreenCorner.TopLeft, 0, 0, new CornerRadius(6, 0, 12, 0));
+                drawCorner(ScreenCorner.TopRight, cw - 18, 0, new CornerRadius(0, 6, 0, 12));
+                drawCorner(ScreenCorner.BottomLeft, 0, ch - 18, new CornerRadius(0, 12, 0, 6));
+                drawCorner(ScreenCorner.BottomRight, cw - 18, ch - 18, new CornerRadius(12, 0, 6, 0));
 
                 if (cfg.Placement == PlacementMode.Top)
                 {
@@ -2087,7 +3903,7 @@ namespace PolaClip
             {
                 cfg.ResetDefaults();
                 CommitTrigger();
-                pageHost.Content = BuildTriggerTab();
+                SwitchTab(PageAppearance);
             }, 30));
             c1.Children.Add(previewBar);
 
@@ -2109,16 +3925,21 @@ namespace PolaClip
             c1.Children.Add(mt.Hairline());
 
             int pIdx = cfg.Placement == PlacementMode.Top ? 0 : (cfg.Placement == PlacementMode.Left ? 1 : (cfg.Placement == PlacementMode.Right ? 2 : 3));
-            var placeSeg = mt.SegmentedControl(new[] { "顶部正中（推荐）", "左侧", "右侧", "双侧" }, pIdx, idx =>
+            var placeSeg = mt.SegmentedControl(new[] { "顶部正中", "左侧", "右侧（Windows 推荐）", "双侧" }, pIdx, idx =>
             {
                 cfg.Placement = idx == 0 ? PlacementMode.Top : (idx == 1 ? PlacementMode.Left : (idx == 2 ? PlacementMode.Right : PlacementMode.Both));
                 Privacy.MarkUpdateBadgeSeen(SettingsCatalog.BadgeOnboardEdgeTrigger);
                 RefreshNavBadges();
                 CommitTrigger();
-                pageHost.Content = BuildTriggerTab();
+                SwitchTab(PageAppearance);
             });
             placeSeg.Margin = new Thickness(0, 2, 0, 4);
             c1.Children.Add(placeSeg);
+            if (cfg.Placement == PlacementMode.Top)
+            {
+                c1.Children.Add(mt.Hairline());
+                c1.Children.Add(BuildTrayGripSidePicker());
+            }
             root.Children.Add(mt.CardBox(c1));
             root.Children.Add(BuildShortcutCard());
             root.Children.Add(BuildCornerCard());
@@ -2201,7 +4022,7 @@ namespace PolaClip
                 {
                     cfg.SideMode = idx == 0 ? SideTriggerMode.Hover : SideTriggerMode.Zipper;
                     CommitTrigger();
-                    pageHost.Content = BuildTriggerTab();
+                    SwitchTab(PageAppearance);
                 });
                 smSeg.Margin = new Thickness(0, 2, 0, 10);
                 c2.Children.Add(smSeg);
@@ -2280,11 +4101,211 @@ namespace PolaClip
             return root;
         }
 
+        UIElement BuildTrayGripSidePicker()
+        {
+            var wrap = new StackPanel { Margin = new Thickness(0, 4, 0, 2) };
+            wrap.Children.Add(new TextBlock
+            {
+                Text = "顶部暗盒功能栏位置（分组 + 截屏快门）",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 12.2,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.B(mt.TextPrimary),
+                Margin = new Thickness(0, 0, 0, 3)
+            });
+            wrap.Children.Add(new TextBlock
+            {
+                Text = "将「最近 / 常用 / 密钥 / + 新建 / 截屏」整块放在左侧或右侧，也可在暗盒功能栏上右键随时切换。",
+                FontFamily = ModernTheme.UiFont,
+                FontSize = 11.2,
+                Foreground = ModernTheme.B(mt.TextSecondary),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            Func<TrayGripSide, string, string, Border> makeChoice = (side, title, subtitle) =>
+            {
+                bool on = cfg.GripSide == side;
+                var mini = new Grid { Height = 58 };
+                if (side == TrayGripSide.Leading)
+                {
+                    mini.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+                    mini.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+                    mini.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                }
+                else
+                {
+                    mini.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    mini.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+                    mini.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+                }
+
+                var rail = new Grid { Margin = new Thickness(6, 5, 6, 5) };
+                rail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                rail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var pills = new StackPanel();
+                pills.Children.Add(new Border { Height = 7, CornerRadius = new CornerRadius(3), Background = ModernTheme.B(mt.Brand), Margin = new Thickness(0, 0, 0, 3) });
+                pills.Children.Add(new Border { Height = 5.5, CornerRadius = new CornerRadius(2.5), Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1C, 0x00, 0x00, 0x00)), Margin = new Thickness(0, 0, 0, 2.5) });
+                pills.Children.Add(new Border { Height = 5.5, CornerRadius = new CornerRadius(2.5), Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1C, 0x00, 0x00, 0x00)) });
+                Grid.SetRow(pills, 0);
+                rail.Children.Add(pills);
+                var shutterMini = new Border
+                {
+                    Width = 12, Height = 12, CornerRadius = new CornerRadius(6),
+                    Background = ModernTheme.B(mt.Brand),
+                    BorderBrush = ModernTheme.B(Color.FromArgb(0xDD, 0xFF, 0xFF, 0xFF)),
+                    BorderThickness = new Thickness(1.5),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 3, 0, 0)
+                };
+                Grid.SetRow(shutterMini, 1);
+                rail.Children.Add(shutterMini);
+
+                var sep = new Border { Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00)) };
+
+                var cardsStrip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+                for (int ci = 0; ci < 3; ci++)
+                {
+                    var miniCard = new Border
+                    {
+                        Width = 34, Height = 40, CornerRadius = new CornerRadius(5),
+                        Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF) : Colors.White),
+                        BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00)),
+                        BorderThickness = new Thickness(0.75),
+                        Margin = new Thickness(0, 0, 5, 0)
+                    };
+                    var innerLine = new Border
+                    {
+                        Height = 16, CornerRadius = new CornerRadius(3),
+                        Margin = new Thickness(3, 3, 3, 0),
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Background = ModernTheme.B(ci == 0 ? Color.FromArgb(0x28, mt.Brand.R, mt.Brand.G, mt.Brand.B) : (mt.Dark ? Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF) : Color.FromRgb(0xEC, 0xEE, 0xF3)))
+                    };
+                    miniCard.Child = innerLine;
+                    cardsStrip.Children.Add(miniCard);
+                }
+
+                if (side == TrayGripSide.Leading)
+                {
+                    Grid.SetColumn(rail, 0);
+                    Grid.SetColumn(sep, 1);
+                    Grid.SetColumn(cardsStrip, 2);
+                }
+                else
+                {
+                    Grid.SetColumn(cardsStrip, 0);
+                    Grid.SetColumn(sep, 1);
+                    Grid.SetColumn(rail, 2);
+                }
+                mini.Children.Add(rail);
+                mini.Children.Add(sep);
+                mini.Children.Add(cardsStrip);
+
+                var previewWrap = new Grid();
+                previewWrap.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Background = ModernTheme.B(mt.Dark ? Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF) : Color.FromRgb(0xF1, 0xF2, 0xF5)),
+                    BorderBrush = ModernTheme.B(mt.Dark ? Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x12, 0x00, 0x00, 0x00)),
+                    BorderThickness = new Thickness(0.75),
+                    ClipToBounds = true,
+                    Child = mini
+                });
+                if (on)
+                {
+                    previewWrap.Children.Add(new Border
+                    {
+                        Width = 18, Height = 18, CornerRadius = new CornerRadius(9),
+                        Background = ModernTheme.B(mt.Dark ? Colors.White : Color.FromRgb(0x18, 0x18, 0x1B)),
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Margin = new Thickness(0, 5, 5, 0),
+                        Child = new TextBlock
+                        {
+                            Text = "✓",
+                            FontSize = 10,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = ModernTheme.B(mt.Dark ? Color.FromRgb(0x18, 0x18, 0x1B) : Colors.White),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
+                    });
+                }
+
+                var inner = new StackPanel();
+                inner.Children.Add(previewWrap);
+                inner.Children.Add(new TextBlock
+                {
+                    Text = title,
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ModernTheme.B(mt.TextPrimary),
+                    Margin = new Thickness(2, 8, 2, 2)
+                });
+                inner.Children.Add(new TextBlock
+                {
+                    Text = subtitle,
+                    FontFamily = ModernTheme.UiFont,
+                    FontSize = 10.6,
+                    Foreground = ModernTheme.B(mt.TextSecondary),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(2, 0, 2, 0)
+                });
+
+                var choice = new Border
+                {
+                    CornerRadius = new CornerRadius(14),
+                    Padding = new Thickness(8),
+                    Background = ModernTheme.B(on ? mt.Card : mt.CardSubtle),
+                    BorderBrush = ModernTheme.B(on ? (mt.Dark ? Colors.White : Color.FromRgb(0x18, 0x18, 0x1B)) : mt.Border),
+                    BorderThickness = new Thickness(on ? 1.5 : 0.8),
+                    Cursor = Cursors.Hand,
+                    Child = inner
+                };
+                choice.MouseLeftButtonUp += delegate
+                {
+                    cfg.GripSide = side;
+                    CommitTrigger();
+                    SwitchTab(PageAppearance);
+                };
+                return choice;
+            };
+
+            var leftCard = makeChoice(TrayGripSide.Leading, "功能栏在左侧（推荐）", "紧贴第 1 张卡片，切分组即点即用");
+            Grid.SetColumn(leftCard, 0);
+            row.Children.Add(leftCard);
+
+            var rightCard = makeChoice(TrayGripSide.Trailing, "功能栏在右侧（经典）", "保留拍立得右手快门握持习惯");
+            Grid.SetColumn(rightCard, 2);
+            row.Children.Add(rightCard);
+
+            wrap.Children.Add(row);
+            return wrap;
+        }
+
         UIElement BuildCornerCard()
         {
             var card = new StackPanel();
-            card.Children.Add(mt.SectionHeader("屏幕四角"));
-            card.Children.Add(mt.SubText("四个角可以分别启用，指针在角落停留设定时长后唤出暗盒。"));
+            var head = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            var recBtn = mt.SecondaryButton("一键启用推荐角（左下 + 左上）", delegate
+            {
+                var next = CustomTriggerSettings.Load(new AppSettingsStore());
+                next.Corners = WindowsTriggerStrategy.RecommendedCorners;
+                if (ctl.ApplyCustomTriggerSettings(next)) customTriggers = ctl.CustomTriggers;
+                SwitchTab(PageAppearance);
+            }, 26);
+            recBtn.FontSize = 11;
+            DockPanel.SetDock(recBtn, Dock.Right);
+            head.Children.Add(recBtn);
+            head.Children.Add(mt.SectionHeader("屏幕四角（避开顶部浏览器标签）"));
+            card.Children.Add(head);
+            card.Children.Add(mt.SubText("鼠标移入已启用的屏幕角落稍停即可就近唤出暗盒（左两角从左侧滑出，右两角从右侧滑出），完全不占边线也不挡标签页。"));
             Slider cornerDwell;
             TextBlock cornerDwellBadge;
             card.Children.Add(mt.SliderRow("角落停留时长", 50, 600, customTriggers.CornerDwellMs, 10,
@@ -2296,14 +4317,14 @@ namespace PolaClip
                     if (ctl.ApplyCustomTriggerSettings(next)) customTriggers = ctl.CustomTriggers;
                 }, out cornerDwell, out cornerDwellBadge));
             var grid = new Grid { Margin = new Thickness(0, 8, 0, 2) };
-            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(42) });
-            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(42) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            AddCornerToggle(grid, "左上", ScreenCorner.TopLeft, 0, 0);
-            AddCornerToggle(grid, "右上", ScreenCorner.TopRight, 0, 1);
-            AddCornerToggle(grid, "左下", ScreenCorner.BottomLeft, 1, 0);
-            AddCornerToggle(grid, "右下", ScreenCorner.BottomRight, 1, 1);
+            AddCornerToggle(grid, "左上角", ScreenCorner.TopLeft, 0, 0);
+            AddCornerToggle(grid, "右上角", ScreenCorner.TopRight, 0, 1);
+            AddCornerToggle(grid, "左下角", ScreenCorner.BottomLeft, 1, 0);
+            AddCornerToggle(grid, "右下角", ScreenCorner.BottomRight, 1, 1);
             card.Children.Add(grid);
             return mt.CardBox(card);
         }
@@ -2312,16 +4333,17 @@ namespace PolaClip
         {
             bool enabled = (customTriggers.Corners & corner) != 0;
             CheckBox toggle;
-            var item = mt.ToggleRow(title, "独立开关", enabled, delegate(bool value)
+            var item = mt.ToggleRow(title, WindowsTriggerStrategy.CornerAdvice(corner), enabled, delegate(bool value)
             {
                 var next = CustomTriggerSettings.Load(new AppSettingsStore());
                 next.Corners = value ? (next.Corners | corner) : (next.Corners & ~corner);
                 if (ctl.ApplyCustomTriggerSettings(next))
                 {
                     customTriggers = ctl.CustomTriggers;
-                    pageHost.Content = BuildTriggerTab();
+                    SwitchTab(PageAppearance);
                 }
             }, out toggle);
+            item.Margin = new Thickness(column == 0 ? 0 : 8, 2, column == 1 ? 0 : 8, 2);
             Grid.SetRow(item, row);
             Grid.SetColumn(item, column);
             grid.Children.Add(item);
@@ -2345,7 +4367,7 @@ namespace PolaClip
             if (syncTicker == null)
             {
                 syncTicker = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-                syncTicker.Tick += delegate { if (activeTab == 2) RefreshStatus(); };
+                syncTicker.Tick += delegate { if (activeTab == PageSync) RefreshStatus(); };
                 syncTicker.Start();
             }
             return root;
@@ -3441,8 +5463,146 @@ namespace PolaClip
             {
                 c2.Children.Add(mt.Hairline());
                 c2.Children.Add(mt.ToggleRow("提示胶囊中显示明文验证码", "默认关闭：避免旁人看到屏幕上的验证码数字", Privacy.ShowPlaintextOtpInToast, v => Privacy.ShowPlaintextOtpInToast = v, out tOtpPlain));
+                c2.Children.Add(mt.Hairline());
+                CheckBox tFav;
+                c2.Children.Add(mt.ToggleRow("链接卡片显示网站图标", "自动拉取链接对应的站点 Favicon（默认关闭保护浏览隐私）", Privacy.LoadFavicons, v => Privacy.LoadFavicons = v, out tFav));
             }
             root.Children.Add(mt.CardBox(c2));
+
+            // Card 3: Excluded Apps ("不记录这些 App", matches macOS GeneralTab.privacyAndExclusionsPane)
+            var exclCard = new StackPanel();
+            exclCard.Children.Add(mt.SectionHeader("不记录这些 App"));
+            exclCard.Children.Add(mt.SubText("从这些 Windows 进程复制的内容将完全跳过记录与同步，适合密码管理器与私密客户端。"));
+            var excluded = Privacy.ExcludedApps;
+            if (excluded.Count == 0)
+            {
+                exclCard.Children.Add(new TextBlock
+                {
+                    Text = "当前未排除任何应用；可点击下方常用预设、选择 .exe 或手动输入进程名添加。",
+                    FontSize = 11.2,
+                    Foreground = ModernTheme.B(mt.TextMuted),
+                    Margin = new Thickness(0, 2, 0, 8)
+                });
+            }
+            else
+            {
+                for (int i = 0; i < excluded.Count; i++)
+                {
+                    if (i > 0) exclCard.Children.Add(mt.Hairline());
+                    string proc = excluded[i];
+                    var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
+                    var rmBtn = mt.SecondaryButton("移除", delegate
+                    {
+                        var next = Privacy.ExcludedApps;
+                        next.RemoveAll(x => string.Equals(x, proc, StringComparison.OrdinalIgnoreCase));
+                        Privacy.ExcludedApps = next;
+                        SwitchTab(PageGeneral);
+                    }, 24);
+                    DockPanel.SetDock(rmBtn, Dock.Right);
+                    row.Children.Add(rmBtn);
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = proc + ".exe",
+                        FontFamily = ModernTheme.MonoFont,
+                        FontSize = 12,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = ModernTheme.B(mt.TextPrimary),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    exclCard.Children.Add(row);
+                }
+            }
+
+            exclCard.Children.Add(mt.Hairline());
+            var presetRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
+            string[] commonPwManagers = { "1Password", "KeePass", "Bitwarden", "Enpass" };
+            for (int i = 0; i < commonPwManagers.Length; i++)
+            {
+                string pm = commonPwManagers[i];
+                bool already = Privacy.IsProcessExcluded(pm);
+                var chip = new Border
+                {
+                    CornerRadius = new CornerRadius(7),
+                    Background = ModernTheme.B(already ? Color.FromArgb(0x20, mt.Brand.R, mt.Brand.G, mt.Brand.B) : mt.CardSubtle),
+                    BorderBrush = ModernTheme.B(already ? mt.Brand : mt.Border),
+                    BorderThickness = new Thickness(0.9),
+                    Padding = new Thickness(8, 3, 8, 3),
+                    Margin = new Thickness(0, 0, 6, 4),
+                    Cursor = Cursors.Hand,
+                    Child = new TextBlock
+                    {
+                        Text = (already ? "✓ " : "+ ") + pm,
+                        FontSize = 10.8,
+                        Foreground = ModernTheme.B(already ? mt.Brand : mt.TextPrimary)
+                    }
+                };
+                chip.MouseLeftButtonUp += delegate
+                {
+                    var next = Privacy.ExcludedApps;
+                    string norm = ExcludedAppMatcher.NormalizeName(pm);
+                    if (next.Any(x => string.Equals(x, norm, StringComparison.OrdinalIgnoreCase)))
+                        next.RemoveAll(x => string.Equals(x, norm, StringComparison.OrdinalIgnoreCase));
+                    else
+                        next.Add(norm);
+                    Privacy.ExcludedApps = next;
+                    SwitchTab(PageGeneral);
+                };
+                presetRow.Children.Add(chip);
+            }
+            exclCard.Children.Add(presetRow);
+
+            var addExclRow = new Grid();
+            addExclRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            addExclRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            addExclRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            addExclRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            addExclRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var pickExeBtn = mt.SecondaryButton("选择 .exe", delegate
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "选择不记录剪贴板的程序",
+                    Filter = "应用程序 (*.exe)|*.exe|所有文件 (*.*)|*.*",
+                    Multiselect = true
+                };
+                if (dlg.ShowDialog(this) == true)
+                {
+                    var next = Privacy.ExcludedApps;
+                    for (int k = 0; k < dlg.FileNames.Length; k++)
+                    {
+                        string norm = ExcludedAppMatcher.NormalizeName(dlg.FileNames[k]);
+                        if (norm.Length > 0 && !next.Any(x => string.Equals(x, norm, StringComparison.OrdinalIgnoreCase)))
+                            next.Add(norm);
+                    }
+                    Privacy.ExcludedApps = next;
+                    SwitchTab(PageGeneral);
+                }
+            }, 30);
+            Grid.SetColumn(pickExeBtn, 0);
+            addExclRow.Children.Add(pickExeBtn);
+
+            TextBox exclBox;
+            var exclInput = mt.RoundedInput(out exclBox, "输入进程名（如 1password.exe）", 30, false);
+            Grid.SetColumn(exclInput, 2);
+            addExclRow.Children.Add(exclInput);
+
+            var addBtn = mt.PrimaryButton("添加", delegate
+            {
+                string norm = ExcludedAppMatcher.NormalizeName(exclBox.Text);
+                if (norm.Length == 0) return;
+                var next = Privacy.ExcludedApps;
+                if (!next.Any(x => string.Equals(x, norm, StringComparison.OrdinalIgnoreCase)))
+                {
+                    next.Add(norm);
+                    Privacy.ExcludedApps = next;
+                }
+                SwitchTab(PageGeneral);
+            }, 30);
+            Grid.SetColumn(addBtn, 4);
+            addExclRow.Children.Add(addBtn);
+            exclCard.Children.Add(addExclRow);
+            root.Children.Add(mt.CardBox(exclCard));
 
             var revealCard = new StackPanel();
             revealCard.Children.Add(mt.SectionHeader("密钥显影时长"));

@@ -235,6 +235,31 @@ namespace PolaClip
                 Keywords = "微光 轻闪 呼吸 远端 到达 提示 glow flash remote",
                 ToggleKey = "glowRemoteArrival",
                 IsAdvanced = true
+            },
+            new SettingsSearchEntry
+            {
+                Id = "privacy.excludedApps", TabIndex = 4, TabName = "隐私与提示",
+                Title = "不记录这些 App（排除进程列表）",
+                Subtitle = "从密码管理器或指定 Windows 程序复制的内容自动跳过，不入盒不同步",
+                Keywords = "排除 忽略 app 进程 密码管理器 1password keepass bitwarden exclude",
+                ToggleKey = null
+            },
+            new SettingsSearchEntry
+            {
+                Id = "privacy.loadFavicons", TabIndex = 4, TabName = "隐私与提示",
+                Title = "链接卡片显示网站图标",
+                Subtitle = "自动拉取链接对应的站点 Favicon（默认关闭）",
+                Keywords = "网站 图标 favicon 链接 link",
+                ToggleKey = "loadFavicons",
+                IsAdvanced = true
+            },
+            new SettingsSearchEntry
+            {
+                Id = "about.autoDownloadUpdates", TabIndex = 0, TabName = "关于与更新",
+                Title = "有新版本时自动静默下载（断点续传）",
+                Subtitle = "后台断点续传预下载并校验 SHA-256，就绪后仅在顶栏提示「重启更新」",
+                Keywords = "自动更新 静默下载 断点续传 升级 检查更新 range update",
+                ToggleKey = "autoDownloadUpdates"
             }
         };
 

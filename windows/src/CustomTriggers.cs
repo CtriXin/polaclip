@@ -254,4 +254,41 @@ namespace PolaClip
             return Rectangle.FromLTRB(left, Math.Max(usable.Top, usable.Bottom - thickness), right, usable.Bottom);
         }
     }
+
+    /// Windows desktop ergonomics helpers: unlike macOS (which reserves a system menu bar at y=0),
+    /// maximized Windows browsers place tab strips and the close button (×) flush against the top edge.
+    /// These pure rules guide corner-triggered drawer placement and Windows-friendly trigger advice.
+    static class WindowsTriggerStrategy
+    {
+        public static bool IsLeftCorner(ScreenCorner corner)
+        {
+            return corner == ScreenCorner.TopLeft || corner == ScreenCorner.BottomLeft;
+        }
+
+        public static bool IsRightCorner(ScreenCorner corner)
+        {
+            return corner == ScreenCorner.TopRight || corner == ScreenCorner.BottomRight;
+        }
+
+        /// True when a corner overlaps the Windows maximized-window close button (×) at top-right.
+        public static bool HasCloseButtonConflict(ScreenCorner corner)
+        {
+            return corner == ScreenCorner.TopRight;
+        }
+
+        /// Recommended Windows hot corners that avoid browser tabs, top-right close button, and tray icons.
+        public const ScreenCorner RecommendedCorners = ScreenCorner.BottomLeft | ScreenCorner.TopLeft;
+
+        public static string CornerAdvice(ScreenCorner corner)
+        {
+            switch (corner)
+            {
+                case ScreenCorner.BottomLeft: return "推荐 · Win11 居中任务栏左下留空，最顺手";
+                case ScreenCorner.TopLeft: return "推荐 · 避开右上关闭按钮与底部任务栏";
+                case ScreenCorner.BottomRight: return "靠近系统托盘，建议调高停留时长";
+                case ScreenCorner.TopRight: return "靠近最大化窗口关闭按钮 ×，易误触";
+                default: return "";
+            }
+        }
+    }
 }

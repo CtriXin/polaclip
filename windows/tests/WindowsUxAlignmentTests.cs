@@ -219,6 +219,12 @@ static class WindowsUxAlignmentTests
         Check(!SecretDetector.LooksSecret("http://localhost:8080/login?password=MyPass123!"), "http URL with password= query param is NOT misclassified as secret");
         Check(SecretDetector.LooksSecret("token=abc123456789"), "non-URL token= assignment is still detected as secret");
         Check(SecretDetector.LooksSecret("sk-1234567890abcdef123456"), "bare sk- token is still detected as secret");
+
+        // Windows anti-occlusion corner strategy
+        Check(WindowsTriggerStrategy.IsLeftCorner(ScreenCorner.TopLeft) && WindowsTriggerStrategy.IsLeftCorner(ScreenCorner.BottomLeft), "left corners map to left edge drawer");
+        Check(WindowsTriggerStrategy.IsRightCorner(ScreenCorner.TopRight) && WindowsTriggerStrategy.IsRightCorner(ScreenCorner.BottomRight), "right corners map to right edge drawer");
+        Check(WindowsTriggerStrategy.HasCloseButtonConflict(ScreenCorner.TopRight) && !WindowsTriggerStrategy.HasCloseButtonConflict(ScreenCorner.BottomLeft), "top-right flags Windows close-button conflict");
+        Check((WindowsTriggerStrategy.RecommendedCorners & ScreenCorner.TopRight) == 0 && (WindowsTriggerStrategy.RecommendedCorners & ScreenCorner.BottomLeft) != 0, "recommended Windows corners avoid top-right close button");
     }
 }
 static class CardMenuContract

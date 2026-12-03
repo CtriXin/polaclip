@@ -68,12 +68,14 @@ cat > "$T/t.csproj" <<CS
   <Compile Include="$PWD/src/PrivacySettingsRules.cs" />
   <Compile Include="$PWD/src/SecretLineParser.cs" />
   <Compile Include="$PWD/src/SettingsCatalog.cs" />
+  <Compile Include="$PWD/src/AppUpdaterCore.cs" />
   <Compile Include="$PWD/tests/WindowsUxAlignmentTests.cs" />
   <Compile Include="$PWD/tests/CardActionsTestModel.cs" />
   <Compile Include="$PWD/tests/WindowsBigBangTests.cs" />
   <Compile Include="$PWD/tests/CustomTriggersTests.cs" />
   <Compile Include="$PWD/tests/GuideStateTests.cs" />
   <Compile Include="$PWD/tests/CacheHealthTests.cs" />
+  <Compile Include="$PWD/tests/AppUpdaterTests.cs" />
   <Compile Include="$PWD/tests/CrossSyncTestShim.cs" />
 </ItemGroup></Project>
 CS
