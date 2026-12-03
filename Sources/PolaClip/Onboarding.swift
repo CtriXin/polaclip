@@ -361,15 +361,32 @@ struct EnvironmentStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text("1 · 一键检查权限与环境").font(.system(size: 15, weight: .semibold))
+            HStack {
+                Text("1 · 一键检查权限与环境").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button {
+                    PermissionsCenterController.shared.present(focus: nil)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "hand.draw")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("并排拖拽管理权限…")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(Color.primary.opacity(0.8))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                }
+                .buttonStyle(.plain)
+            }
             CheckRow(ok: accessibility, title: "辅助功能",
                      detail: "可选。用于后续的回车直贴等增强功能；边缘触发、快捷键和复制都无需此权限。",
                      action: accessibility ? nil : ("去授权", {
                          let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
                          _ = AXIsProcessTrustedWithOptions(opts)
-                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                             NSWorkspace.shared.open(url)
-                         }
+                         ScreenCaptureAccess.openAccessibilitySettings()
+                         PermissionsCenterController.shared.present(focus: .accessibility)
                      }))
             CheckRow(ok: screenCaptureOK, title: "录屏与截图权限",
                      detail: "用于暗盒右侧红色「截屏快门」直接框选截屏与 OCR 识字，打开开关后实时生效、无需重启。",

@@ -483,6 +483,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         StickyDropDockController.shared.applyScreenCaptureProtection(hide)
         onboarding?.applyScreenCaptureProtection(hide)
         whatsNewGuide.applyScreenCaptureProtection(hide)
+        PermissionsCenterController.shared.applyScreenCaptureProtection(hide)
+        NotificationSpotlightController.shared.applyScreenCaptureProtection(hide)
     }
 
     @objc private func openSettings() { settingsWindow.show() }

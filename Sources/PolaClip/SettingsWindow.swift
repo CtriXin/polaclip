@@ -1200,6 +1200,15 @@ struct GeneralTab: View {
             ) {
                 PolaMinimalSwitch(isOn: $settings.hideMenuBarIcon)
             }
+            PolaSettingsDivider()
+            PolaSettingsRow(
+                title: "系统权限管理",
+                subtitle: "并排打开系统设置，直接拖入 PolaClip 图标完成录屏、辅助功能与通知授权"
+            ) {
+                PolaCapsuleButton(title: "管理权限…", style: .subtle) {
+                    PermissionsCenterController.shared.present(focus: nil)
+                }
+            }
         }
     }
 

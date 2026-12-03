@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import PolaClip
 
@@ -415,6 +416,97 @@ final class ShiftMultiSelectTests: XCTestCase {
         )
         XCTAssertEqual(r3.edge, .left)
         XCTAssertLessThan(r3.frame.maxX, midRightAnchor.minX)
+    }
+
+    func testPermissionsCenterPrefersRightTopAlignedAndSpotlightTargetsTopRight() {
+        let vis = CGRect(x: 0, y: 0, width: 1512, height: 944)
+        let cardSize = PermissionsCenterController.panelSize
+        let sysSettings = CGRect(x: 120, y: 180, width: 715, height: 680)
+
+        let docked = PermissionGuidePlacement.bestPlacement(
+            anchor: sysSettings,
+            panelSize: cardSize,
+            visibleFrame: vis,
+            preferredOrder: [.right, .left, .bottom, .top],
+            alignTopForSides: true
+        )
+        XCTAssertEqual(docked.edge, .right)
+        XCTAssertGreaterThan(docked.frame.minX, sysSettings.maxX)
+        XCTAssertEqual(docked.frame.maxY, sysSettings.maxY, accuracy: 2.0)
+
+        // When System Settings sits flush right, card smoothly switches to left side top-aligned.
+        let flushRightSettings = CGRect(x: 780, y: 180, width: 715, height: 680)
+        let dockedLeft = PermissionGuidePlacement.bestPlacement(
+            anchor: flushRightSettings,
+            panelSize: cardSize,
+            visibleFrame: vis,
+            preferredOrder: [.right, .left, .bottom, .top],
+            alignTopForSides: true
+        )
+        XCTAssertEqual(dockedLeft.edge, .left)
+        XCTAssertLessThan(dockedLeft.frame.maxX, flushRightSettings.minX)
+
+        // Top-right notification spotlight ring sits cleanly inside top-right corner.
+        let spot = PermissionGuidePlacement.topRightNotificationSpotlightRect(for: vis)
+        XCTAssertGreaterThan(spot.minX, vis.maxX - 420)
+        XCTAssertLessThanOrEqual(spot.maxX, vis.maxX)
+        XCTAssertGreaterThan(spot.minY, vis.maxY - 140)
+        XCTAssertLessThanOrEqual(spot.maxY, vis.maxY)
+    }
+
+    @MainActor
+    func testPermissionsCenterCardRendersCleanly2x() throws {
+        _ = NSApplication.shared
+        let model = PermissionsCenterModel()
+        model.screenCaptureGranted = true
+        model.accessibilityGranted = false
+        model.notificationStatus = .notDetermined
+        model.systemSettingsDocked = true
+        model.edge = .right
+
+        let size = PermissionsCenterController.panelSize
+        let appURL = URL(fileURLWithPath: "/Applications/PolaClip.app")
+        let view = PermissionsCenterCardView(
+            model: model,
+            appURL: FileManager.default.fileExists(atPath: appURL.path) ? appURL : Bundle.main.bundleURL,
+            onGrant: { _ in },
+            onOpenPane: { _ in },
+            onRevealFinder: {},
+            onRelaunch: {},
+            onClose: {},
+            enableAmbientPulse: false
+        )
+        .frame(width: size.width, height: size.height)
+        .environment(\.colorScheme, .light)
+
+        let win = NSWindow(contentRect: NSRect(origin: CGPoint(x: -4000, y: -4000), size: size),
+                           styleMask: [.borderless], backing: .buffered, defer: false)
+        win.isOpaque = false
+        win.backgroundColor = .clear
+        win.appearance = NSAppearance(named: .aqua)
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(origin: .zero, size: size)
+        win.contentView = host
+        win.orderBack(nil)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+        host.layoutSubtreeIfNeeded()
+
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width * 2),
+            pixelsHigh: Int(size.height * 2),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        rep.size = size
+        host.cacheDisplay(in: host.bounds, to: rep)
+        win.orderOut(nil)
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        XCTAssertGreaterThan(png.count, 5000)
+        if let outPath = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_PERM_CARD"] {
+            try png.write(to: URL(fileURLWithPath: outPath))
+        }
     }
 
     func testClearRecentEmptiesClipStoreWithoutTouchingPinnedGroups() {
