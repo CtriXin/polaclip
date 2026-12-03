@@ -9,7 +9,7 @@ namespace PolaClip
     {
         public const string AppName = "PolaClip";
         public const string Version = "1.0.0";
-        public const string Build = "49";
+        public const string Build = "51";
         public const string BundleId = "io.github.ctrixin.polaclip";
         public const string Protocol = "Protocol v3 · 端到端加密";
         public static string VersionDisplay { get { return "v" + Version + " (Build " + Build + ")"; } }
