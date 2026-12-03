@@ -78,9 +78,9 @@ final class ClipItem: ObservableObject, Identifiable {
     let htmlData: Data?
     let imageURL: URL?
     let imageSize: CGSize
-    let date: Date
-    let sender: ClipSender
-    let isRemote: Bool
+    var date: Date
+    var sender: ClipSender
+    var isRemote: Bool
     let sourceApp: String?
     let contentHash: String
     /// When the card arrived; drives the 0.38 s developing animation.
@@ -233,7 +233,7 @@ final class ClipStore: ObservableObject {
         let normalized = Self.normalizedTextForHash(text)
         guard !normalized.isEmpty else { return nil }
         let hash = Self.hash(Data(normalized.utf8), kind: "text")
-        if let existing = bringToTopIfPresent(hash) { return existing }
+        if let existing = bringToTopIfPresent(hash, sender: sender, isRemote: isRemote) { return existing }
         let kind = Self.classify(text)
         // Secrets and links never keep a formatted copy.
         let keep = kind == .text ? rich : .none
@@ -259,7 +259,7 @@ final class ClipStore: ObservableObject {
     func addImage(data: Data, sender: ClipSender, isRemote: Bool, ext: String = "png") -> ClipItem? {
         guard !data.isEmpty else { return nil }
         let hash = Self.hash(data, kind: "image")
-        if let existing = bringToTopIfPresent(hash) { return existing }
+        if let existing = bringToTopIfPresent(hash, sender: sender, isRemote: isRemote) { return existing }
         let dir = Self.clipsFolder
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let resolvedExt = Self.detectedImageExtension(for: data, fallback: ext)
@@ -292,7 +292,7 @@ final class ClipStore: ObservableObject {
     /// Fast main-actor insert for image files whose hash and dimensions were computed off-thread.
     @discardableResult
     func addImageFilePrecomputed(_ url: URL, size: CGSize, hash: String, sender: ClipSender, isRemote: Bool = false) -> ClipItem? {
-        if let existing = bringToTopIfPresent(hash) { return existing }
+        if let existing = bringToTopIfPresent(hash, sender: sender, isRemote: isRemote) { return existing }
         let item = ClipItem(kind: .image, text: nil, imageURL: url, imageSize: size, sender: sender,
                             isRemote: isRemote, contentHash: hash)
         insert(item)
@@ -369,9 +369,14 @@ final class ClipStore: ObservableObject {
         }
     }
 
-    private func bringToTopIfPresent(_ hash: String) -> ClipItem? {
+    private func bringToTopIfPresent(_ hash: String, sender: ClipSender, isRemote: Bool) -> ClipItem? {
         guard let idx = items.firstIndex(where: { $0.contentHash == hash }) else { return nil }
         let item = items.remove(at: idx)
+        item.date = Date()
+        if !isRemote && !item.isPinned {
+            item.isRemote = false
+            item.sender = sender
+        }
         items.insert(item, at: 0)
         return item
     }

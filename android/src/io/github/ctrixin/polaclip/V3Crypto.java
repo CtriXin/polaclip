@@ -1127,17 +1127,25 @@ public final class V3Crypto {
         }
     }
 
-    /** (kind, sha256) content dedup: 64 entries / 10 minutes (§4.4). Thread-safe. */
+    /**
+     * Consecutive {@code (kind, sha256)} content dedup: suppresses an identical
+     * back-to-back delivery within 15 s (§4.4) while allowing {@code A -> B -> A}
+     * and intentional re-copies after 15 s to reach this device live.
+     * Dual-path (LAN + relay) duplicates of the same send are already dropped
+     * by {@link ReplayWindow} ({@code (sender, instance, seq)}). Thread-safe.
+     */
     public static final class ContentDedup {
-        private final LinkedHashMap<String, Long> entries = new LinkedHashMap<>();
+        public static final long WINDOW_MS = 15_000L;
+        private String lastKey;
+        private long lastAtMs = Long.MIN_VALUE;
 
         public synchronized boolean seen(String kind, String sha, long nowMs) {
-            Iterator<Map.Entry<String, Long>> it = entries.entrySet().iterator();
-            while (it.hasNext()) if (nowMs - it.next().getValue() > 600_000L) it.remove();
             String k = ("otp".equals(kind) ? "otp:" : "image".equals(kind) ? "image:" : "text:") + sha;
-            if (entries.containsKey(k)) return true;
-            entries.put(k, nowMs);
-            while (entries.size() > 64) { Iterator<String> i2 = entries.keySet().iterator(); i2.next(); i2.remove(); }
+            if (k.equals(lastKey) && lastAtMs != Long.MIN_VALUE && nowMs - lastAtMs <= WINDOW_MS) {
+                return true;
+            }
+            lastKey = k;
+            lastAtMs = nowMs;
             return false;
         }
     }

@@ -1561,10 +1561,14 @@ namespace PolaClip
         }
     }
 
-    /// (kind, sha256) content dedup: 64 entries / 10 minutes (§4.4).
+    /// Consecutive (kind, sha256) content dedup: suppresses an identical
+    /// back-to-back delivery within 15 s (§4.4) while allowing A -> B -> A
+    /// and intentional re-copies after 15 s to reach this device live.
     sealed class V3ContentDedup
     {
-        readonly List<KeyValuePair<string, DateTime>> entries = new List<KeyValuePair<string, DateTime>>();
+        public const double WindowSeconds = 15.0;
+        string lastKey;
+        DateTime lastAt = DateTime.MinValue;
         readonly object gate = new object();
         public Func<DateTime> Now = () => DateTime.UtcNow;
 
@@ -1573,11 +1577,13 @@ namespace PolaClip
             lock (gate)
             {
                 DateTime now = Now();
-                entries.RemoveAll(e => (now - e.Value).TotalSeconds > 600);
                 string k = (kind == "otp" ? "otp:" : kind == "image" ? "image:" : "text:") + sha256;
-                foreach (var e in entries) if (e.Key == k) return true;
-                entries.Add(new KeyValuePair<string, DateTime>(k, now));
-                while (entries.Count > 64) entries.RemoveAt(0);
+                if (lastKey == k && lastAt != DateTime.MinValue && (now - lastAt).TotalSeconds <= WindowSeconds)
+                {
+                    return true;
+                }
+                lastKey = k;
+                lastAt = now;
                 return false;
             }
         }

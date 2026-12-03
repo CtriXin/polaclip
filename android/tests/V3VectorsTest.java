@@ -395,6 +395,16 @@ public class V3VectorsTest {
                 && !rg.accept("a", "i", 30) && rg.accept("a", "i", 40) && !rg.accept("a", "i", 40) && rg.accept("a", "j", 1);
         check(rOk, "64-bit sliding replay window");
 
+        // receiver content dedup: consecutive 15s dedup only (allows A -> B -> A & >15s re-copy)
+        V3Crypto.ContentDedup cd = new V3Crypto.ContentDedup();
+        long t0 = 1_764_000_000_000L;
+        boolean cdOk = !cd.seen("text", "ip-hash", t0)
+                && cd.seen("text", "ip-hash", t0 + 5_000L)
+                && !cd.seen("text", "other-hash", t0 + 360_000L)
+                && !cd.seen("text", "ip-hash", t0 + 480_000L)
+                && !cd.seen("text", "ip-hash", t0 + 500_000L);
+        check(cdOk, "content dedup suppresses consecutive <=15s only and allows A -> B -> A & >15s re-copy");
+
         System.out.println(fail == 0 ? "ALL PASS (" + pass + ")" : fail + " FAILED of " + (pass + fail));
         System.out.println("GATE1 vectors=" + vPass + "/" + vectors.size() + " negative=" + nPass + "/" + neg.size());
         System.exit(fail == 0 && vPass == 87 && nPass == 20 ? 0 : 1);

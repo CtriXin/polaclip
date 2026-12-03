@@ -114,6 +114,8 @@ final class V3SyncEngine: ObservableObject {
     private var clockSkewSenderID: String?
     private var lastQuotaNotice: [String: Date] = [:]
     private var lastSentSHA: String?
+    private var lastSentAt: Date = .distantPast
+    private static let lastSentDebounceSeconds: TimeInterval = 10
     /// LAN fast path switch (tests turn it off to isolate the relay path).
     var lanDirectEnabled = true
 
@@ -615,7 +617,10 @@ final class V3SyncEngine: ObservableObject {
             return .tooLarge("max_raw")
         }
         let sha = V3.b64u(V3.sha256(raw))
-        if !control, target == nil, sha == lastSentSHA { return .sent(lastRoute) }   // §4.4 SHOULD
+        let nowDate = Date()
+        if !control, target == nil, sha == lastSentSHA, nowDate.timeIntervalSince(lastSentAt) <= Self.lastSentDebounceSeconds {
+            return .sent(lastRoute)
+        }   // §4.4 SHOULD (short debounce; allow intentional re-copy after 10 s)
         let relayAllowed = !lanOnly && !g.relay.isEmpty && !g.relayClosed && (!control || Date() >= controlBackoffUntil)
         if relayAllowed, let l = relayLimits {
             let cap = kind == "image" ? l.maxImage : l.maxText
@@ -627,7 +632,10 @@ final class V3SyncEngine: ObservableObject {
             }
         }
         guard let env = try? makeEnvelope(kind: kind, mime: mime, raw: raw, target: target, ttl: ttl) else { return .failed }
-        if !control, target == nil { lastSentSHA = sha }
+        if !control, target == nil {
+            lastSentSHA = sha
+            lastSentAt = nowDate
+        }
         let body = env.marshal()
         // 1) LAN direct to desktop inboxes (grp), §9.3–§9.4
         let direct = await probedPeers(target: target)

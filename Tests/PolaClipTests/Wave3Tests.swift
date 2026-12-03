@@ -112,6 +112,35 @@ final class Wave3Tests: XCTestCase {
         XCTAssertEqual(store.items.first?.text, "hello\nworld")
     }
 
+    @MainActor func testReCopyRemoteItemLocallyPromotesToLocalAndRefreshesDate() throws {
+        let store = ClipStore(limit: 10)
+        let remoteSender = ClipSender(name: "Fold8", id: "fold8", platform: "android")
+        let localSender = ClipSender(name: "Mac", id: "mac", platform: "macos")
+        let first = try XCTUnwrap(store.addText("100.120.8.98:6767", sender: remoteSender, isRemote: true))
+        first.date = Date().addingTimeInterval(-540)
+        let oldDate = first.date
+        _ = store.addText("paseo plugin add demo", sender: localSender, isRemote: false)
+
+        let promoted = try XCTUnwrap(store.addText("100.120.8.98:6767", sender: localSender, isRemote: false, sourceApp: "Paseo"))
+        XCTAssertEqual(promoted.id, first.id)
+        XCTAssertFalse(promoted.isRemote)
+        XCTAssertEqual(promoted.sender.id, "mac")
+        XCTAssertGreaterThan(promoted.date, oldDate)
+    }
+
+    func testV3ContentDedupAllowsABAAfterInterveningClipAndAfterWindow() {
+        var dedup = V3ContentDedup()
+        let t0 = Date(timeIntervalSince1970: 1_764_000_000)
+        // Immediate back-to-back duplicate within 15 s is suppressed
+        XCTAssertFalse(dedup.seen(kind: "text", sha256: "ip-hash", now: t0))
+        XCTAssertTrue(dedup.seen(kind: "text", sha256: "ip-hash", now: t0.addingTimeInterval(5)))
+        // Different clip B arrives in between -> re-copying A must pass immediately
+        XCTAssertFalse(dedup.seen(kind: "text", sha256: "other-hash", now: t0.addingTimeInterval(360)))
+        XCTAssertFalse(dedup.seen(kind: "text", sha256: "ip-hash", now: t0.addingTimeInterval(480)))
+        // Re-copying same clip A after > 15 s must also pass
+        XCTAssertFalse(dedup.seen(kind: "text", sha256: "ip-hash", now: t0.addingTimeInterval(500)))
+    }
+
     func testOfflineMarkdownFormatting() {
         func line(_ text: String, y: CGFloat, width: CGFloat = 0.8,
                   height: CGFloat = 0.04) -> ImageOCR.LineBlock {

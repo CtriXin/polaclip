@@ -256,7 +256,9 @@ public final class V3Sync {
     private volatile String catchUpBoot;
     private volatile long catchUpSeq = -1L;
     private final Map<String, Long> lastQuotaNotice = new HashMap<>();
+    private static final long LAST_SENT_DEBOUNCE_MS = 10_000L;
     private volatile String lastSentSha;
+    private volatile long lastSentAtMs;
 
     // owner pairing
     private volatile V3Pairing.Window window;
@@ -815,7 +817,7 @@ public final class V3Sync {
     // ------------------------------------------------------------------ receive (§4.6)
 
     /** Parses a stream id of the form {@code <boot>:<non-negative-seq>}; returns null if malformed. */
-    static String[] parseStreamId(String id) {
+    public static String[] parseStreamId(String id) {
         if (id == null) return null;
         int colon = id.indexOf(':');
         if (colon <= 0 || colon == id.length() - 1) return null;
@@ -1052,7 +1054,10 @@ public final class V3Sync {
             return new SendResult(Outcome.TOO_LARGE, null, "max_raw");
         }
         String sha = V3Crypto.b64u(V3Crypto.sha256(raw));
-        if (target == null && sha.equals(lastSentSha)) return new SendResult(Outcome.SENT, lastRoute, null);   // §4.4 SHOULD
+        long nowMs = System.currentTimeMillis();
+        if (target == null && sha.equals(lastSentSha) && nowMs - lastSentAtMs <= LAST_SENT_DEBOUNCE_MS) {
+            return new SendResult(Outcome.SENT, lastRoute, null);   // §4.4 SHOULD (short debounce; allow re-copy after 10 s)
+        }
         boolean relayAllowed = !lanOnly && !g.relay.isEmpty() && !g.relayClosed;
         Limits l = relayLimits;
         if (relayAllowed && l != null) {
@@ -1066,7 +1071,10 @@ public final class V3Sync {
         }
         V3Crypto.Envelope env;
         try { env = makeEnvelope(kind, mime, raw, target, ttl); } catch (V3Crypto.V3Exception ex) { return new SendResult(Outcome.FAILED, null, null); }
-        if (target == null) lastSentSha = sha;
+        if (target == null) {
+            lastSentSha = sha;
+            lastSentAtMs = nowMs;
+        }
         byte[] body = env.toBytes();
         int lanOk = postLan(body, target);
         if (target != null && lanOk > 0) { lastRoute = ROUTE_LAN_DIRECT; changed(); return new SendResult(Outcome.SENT, ROUTE_LAN_DIRECT, null); }

@@ -385,7 +385,12 @@ static class V3VectorsTests
         var rg = new V3ReplayGuard();
         Check(rg.Accept(dev, "i", 5) && !rg.Accept(dev, "i", 5) && rg.Accept(dev, "i", 3) && !rg.Accept(dev, "i", 3) && rg.Accept(dev, "i", 70) && !rg.Accept(dev, "i", 6), "64-bit sliding replay window");
         var dd = new V3ContentDedup();
+        DateTime fakeNow = new DateTime(2026, 12, 3, 11, 9, 0, DateTimeKind.Utc);
+        dd.Now = () => fakeNow;
         Check(!dd.Seen("text", "abc") && dd.Seen("text", "abc") && !dd.Seen("image", "abc"), "(kind, sha256) receiver dedup");
+        Check(!dd.Seen("text", "abc"), "A -> B -> A is not dropped");
+        fakeNow = fakeNow.AddSeconds(20);
+        Check(!dd.Seen("text", "abc"), "re-copy after 15 s window is not dropped");
     }
 
     // ------------------------------------------------------------------ independent P-256 (test only)

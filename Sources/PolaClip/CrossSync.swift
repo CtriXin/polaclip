@@ -186,6 +186,8 @@ final class CrossSync: ObservableObject {
     private let instanceID = V3.b64u(V3.random(8))
     private var seq: UInt64 = 0
     private var lastSentSHA: String?
+    private var lastSentAt: Date = .distantPast
+    private static let lastSentDebounceSeconds: TimeInterval = 10
     private var lastStreamID: String?
     private var catchUpCursor: (boot: String, seq: Int64)?
     private var reconnectImmediately = false
@@ -1077,7 +1079,10 @@ final class CrossSync: ObservableObject {
             return .tooLarge("max_raw")
         }
         let sha = V3.b64u(V3.sha256(raw))
-        if target == nil, sha == lastSentSHA { return .sent(lastRoute) }   // §4.4 SHOULD
+        let nowDate = Date()
+        if target == nil, sha == lastSentSHA, nowDate.timeIntervalSince(lastSentAt) <= Self.lastSentDebounceSeconds {
+            return .sent(lastRoute)
+        }   // §4.4 SHOULD (short debounce; allow intentional re-copy after 10 s)
         let relayAllowed = !lanOnly && !g.relay.isEmpty && !g.relayClosed
         if relayAllowed, let l = relayLimits {
             let cap = kind == "image" ? l.maxImage : l.maxText
@@ -1088,7 +1093,10 @@ final class CrossSync: ObservableObject {
             }
         }
         guard let env = try? makeEnvelope(kind: kind, mime: mime, raw: raw, target: target, ttl: ttl) else { return .failed }
-        lastSentSHA = target == nil ? sha : lastSentSHA
+        if target == nil {
+            lastSentSHA = sha
+            lastSentAt = nowDate
+        }
         let body = env.marshal()
         // 1) LAN direct (grp)
         let peers = await probedPeers(target: target)

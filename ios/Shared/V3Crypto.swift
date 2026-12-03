@@ -824,16 +824,21 @@ struct V3ReplayGuard {
     }
 }
 
-/// `(kind, sha256)` content dedup: 64 entries / 10 minutes (§4.4).
+/// Consecutive `(kind, sha256)` content dedup: suppresses an identical
+/// back-to-back delivery within 15 s (§4.4) while allowing `A -> B -> A`
+/// and intentional re-copies after 15 s to reach this device live.
 struct V3ContentDedup {
-    private var entries: [(key: String, at: Date)] = []
+    static let windowSeconds: TimeInterval = 15
+    private var lastKey: String?
+    private var lastAt: Date = .distantPast
 
     mutating func seen(kind: String, sha256: String, now: Date = Date()) -> Bool {
-        entries.removeAll { now.timeIntervalSince($0.at) > 600 }
         let k = kind == "otp" ? "otp:" + sha256 : (kind == "image" ? "image:" : "text:") + sha256
-        if entries.contains(where: { $0.key == k }) { return true }
-        entries.append((k, now))
-        if entries.count > 64 { entries.removeFirst(entries.count - 64) }
+        if lastKey == k, now.timeIntervalSince(lastAt) <= Self.windowSeconds {
+            return true
+        }
+        lastKey = k
+        lastAt = now
         return false
     }
 }
