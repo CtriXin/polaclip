@@ -102,6 +102,23 @@ final class L10nTests: XCTestCase {
             "Right-click any card in Recent to pin it here,\nor drag it onto the left rail’s “Pinned” tab."
         )
 
+        let trayFooterLeft = L10n.fmt(
+            "⌘ 点击多选 · ⇧ 连选 · 拖出可贴桌面便利贴 · 拖到%@分组可收藏",
+            L10n.tr("左侧").lowercased()
+        )
+        XCTAssertEqual(
+            trayFooterLeft,
+            "⌘-click multi-select · ⇧ range · drag out for Sticky Note · drag left to save"
+        )
+        let trayFooterRight = L10n.fmt(
+            "⌘ 点击多选 · ⇧ 连选 · 拖出可贴桌面便利贴 · 拖到%@分组可收藏",
+            L10n.tr("右侧").lowercased()
+        )
+        XCTAssertEqual(
+            trayFooterRight,
+            "⌘-click multi-select · ⇧ range · drag out for Sticky Note · drag right to save"
+        )
+
         let upgraded = PendingWhatsNew(
             fromVersion: "1.0.0", fromBuild: 53, toVersion: "1.0.1", toBuild: 54, releases: []
         )

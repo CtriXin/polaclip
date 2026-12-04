@@ -1492,7 +1492,7 @@ enum L10nEnglish {
         "移出后自动收起暗盒": "Automatically close Tray after removal",
         "保持暗盒展开，便于连续复制卡片": "Keep Tray open for continuous card copying",
         "右键「最近」里的卡片 › 收入常驻分组，\n或直接把卡片拖到%@的分组标签上": "Right-click a card in Recent › Save to Pinboard group,\nor drag the card onto a group tab in %@",
-        "⌘ 点击多选 · ⇧ 连选 · 拖出可贴桌面便利贴 · 拖到%@分组可收藏": "⌘-click to multi-select · ⇧ range-select · drag out to create a Sticky Note · drag to the %@ group to save",
+        "⌘ 点击多选 · ⇧ 连选 · 拖出可贴桌面便利贴 · 拖到%@分组可收藏": "⌘-click multi-select · ⇧ range · drag out for Sticky Note · drag %@ to save",
         "1 条新内容": "1 new item",
         "%@ 条新内容": "%@ new items",
         "一键回到最左侧（最新卡片）": "Jump back to the far left (newest cards)",
