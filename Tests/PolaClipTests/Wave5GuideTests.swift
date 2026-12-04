@@ -273,11 +273,11 @@ final class Wave5GuideTests: XCTestCase {
     }
 
     func testSpeakButtonLabelAdaptsToPolaCastAvailability() {
-        XCTAssertEqual(PolaCastQuickAction.buttonTitle(installed: true, isSpeaking: false), "🔊 拍立播朗读")
-        XCTAssertEqual(PolaCastQuickAction.buttonTitle(installed: false, isSpeaking: false), "🔊 系统朗读")
+        XCTAssertEqual(PolaCastQuickAction.buttonTitle(installed: true, isSpeaking: false), "🔊 朗读")
+        XCTAssertEqual(PolaCastQuickAction.buttonTitle(installed: false, isSpeaking: false), "🔊 朗读")
         XCTAssertEqual(PolaCastQuickAction.buttonTitle(installed: false, isSpeaking: true), "⏹ 停止朗读")
-        XCTAssertEqual(PolaCastQuickAction.compactButtonLabel(installed: true, isSpeaking: false).title, "拍立播")
-        XCTAssertEqual(PolaCastQuickAction.compactButtonLabel(installed: false, isSpeaking: false).title, "系统朗读")
+        XCTAssertEqual(PolaCastQuickAction.compactButtonLabel(installed: true, isSpeaking: false).title, "朗读")
+        XCTAssertEqual(PolaCastQuickAction.compactButtonLabel(installed: false, isSpeaking: false).title, "朗读")
         XCTAssertEqual(PolaCastQuickAction.compactButtonLabel(installed: false, isSpeaking: true).title, "停止朗读")
     }
 

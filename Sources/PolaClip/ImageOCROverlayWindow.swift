@@ -2,13 +2,16 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
-/// Built-in macOS speech fallback (`AVSpeechSynthesizer`) when PolaCast is not installed.
+/// Built-in speech engine: prefers free Microsoft Edge Neural TTS (`zh-CN-XiaoxiaoNeural` /
+/// `en-US-EmmaMultilingualNeural`) with automatic offline fallback to macOS `AVSpeechSynthesizer`.
 @MainActor
 final class SystemSpeechSpeaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     static let shared = SystemSpeechSpeaker()
 
     @Published private(set) var isSpeaking = false
     private let synthesizer = AVSpeechSynthesizer()
+    private let edgePlayer = EdgeNeuralAudioPlayer()
+    private var speakTask: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -16,23 +19,75 @@ final class SystemSpeechSpeaker: NSObject, ObservableObject, AVSpeechSynthesizer
     }
 
     @discardableResult
-    func toggleSpeak(_ text: String) -> Bool {
+    func toggleSpeak(_ text: String, onFallbackToOffline: (() -> Void)? = nil) -> Bool {
         if isSpeaking || synthesizer.isSpeaking {
             stop()
             return false
         }
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return false }
+
+        let voice = EdgeNeuralVoice.preferred(for: cleaned)
+        let chunks = EdgeNeuralTTSSynthesizer.splitIntoChunks(cleaned)
+        guard !chunks.isEmpty else { return false }
+
+        isSpeaking = true
+        speakTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var playedAny = false
+            do {
+                // Pre-fetch next chunk concurrently while the current chunk is playing.
+                var nextFetch: Task<Data, Error>? = Task.detached(priority: .userInitiated) {
+                    try await EdgeNeuralTTSSynthesizer.synthesizeMP3(text: chunks[0], voice: voice)
+                }
+                for idx in chunks.indices {
+                    if Task.isCancelled { break }
+                    guard let currentTask = nextFetch else { break }
+                    let audio = try await currentTask.value
+                    if Task.isCancelled { break }
+                    if idx + 1 < chunks.count {
+                        let nextText = chunks[idx + 1]
+                        nextFetch = Task.detached(priority: .userInitiated) {
+                            try await EdgeNeuralTTSSynthesizer.synthesizeMP3(text: nextText, voice: voice)
+                        }
+                    } else {
+                        nextFetch = nil
+                    }
+                    playedAny = true
+                    try await self.edgePlayer.play(mp3Data: audio)
+                }
+                if !Task.isCancelled {
+                    self.isSpeaking = false
+                    self.speakTask = nil
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if !playedAny {
+                    // Graceful offline fallback to built-in macOS voice
+                    onFallbackToOffline?()
+                    self.speakOfflineFallback(cleaned)
+                } else {
+                    self.isSpeaking = false
+                    self.speakTask = nil
+                }
+            }
+        }
+        return true
+    }
+
+    private func speakOfflineFallback(_ cleaned: String) {
         let utterance = AVSpeechUtterance(string: cleaned)
         let hasCJK = cleaned.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
         utterance.voice = AVSpeechSynthesisVoice(language: hasCJK ? "zh-CN" : "en-US")
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
         isSpeaking = true
         synthesizer.speak(utterance)
-        return true
     }
 
     func stop() {
+        speakTask?.cancel()
+        speakTask = nil
+        edgePlayer.stop()
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
@@ -53,55 +108,34 @@ final class SystemSpeechSpeaker: NSObject, ObservableObject, AVSpeechSynthesizer
 }
 
 enum PolaCastQuickAction {
-    /// Checks whether PolaCast (`polacast://speak`) is registered on this Mac.
+    /// Kept for compatibility; playback now always runs quietly in-place without forcing an external app jump.
     static var isPolaCastInstalled: Bool {
         guard let url = URL(string: "polacast://speak") else { return false }
         return NSWorkspace.shared.urlForApplication(toOpen: url) != nil
     }
 
-    static func buttonTitle(installed: Bool = isPolaCastInstalled, isSpeaking: Bool = false) -> String {
-        if installed { return "🔊 拍立播朗读" }
-        return isSpeaking ? "⏹ 停止朗读" : "🔊 系统朗读"
+    static func buttonTitle(installed: Bool = false, isSpeaking: Bool = false) -> String {
+        isSpeaking ? "⏹ 停止朗读" : "🔊 朗读"
     }
 
-    static func compactButtonLabel(installed: Bool = isPolaCastInstalled, isSpeaking: Bool = false) -> (title: String, symbol: String) {
-        if installed { return ("拍立播", "speaker.wave.2") }
-        return isSpeaking ? ("停止朗读", "stop.circle") : ("系统朗读", "speaker.wave.2")
+    static func compactButtonLabel(installed: Bool = false, isSpeaking: Bool = false) -> (title: String, symbol: String) {
+        isSpeaking ? ("停止朗读", "stop.circle") : ("朗读", "speaker.wave.2")
     }
 
     @MainActor
     static func speak(_ text: String, toast: ((String, String, String?) -> Void)? = nil) {
+        if SystemSpeechSpeaker.shared.isSpeaking {
+            SystemSpeechSpeaker.shared.stop()
+            toast?("speaker.slash", "已停止朗读", nil)
+            return
+        }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !isPolaCastInstalled {
-            if SystemSpeechSpeaker.shared.isSpeaking {
-                SystemSpeechSpeaker.shared.stop()
-                toast?("speaker.slash", "已停止系统朗读", nil)
-                return
-            }
-            guard !value.isEmpty else { return }
-            if SystemSpeechSpeaker.shared.toggleSpeak(value) {
-                toast?("speaker.wave.2", "正在系统朗读", "再次点击可停止")
-            }
-            return
-        }
         guard !value.isEmpty else { return }
-        if value.count > 1800 {
-            let pb = AppIdentity.pasteboard
-            pb.clearContents()
-            pb.setString(value, forType: .string)
-            ClipboardWatcher.ownChangeCount = pb.changeCount
+        if SystemSpeechSpeaker.shared.toggleSpeak(value, onFallbackToOffline: {
+            toast?("speaker.wave.2", "离线朗读中", "再次点击可停止")
+        }) {
+            toast?("speaker.wave.2", "正在朗读", "再次点击可停止")
         }
-        var components = URLComponents()
-        components.scheme = "polacast"
-        components.host = "speak"
-        components.queryItems = [URLQueryItem(name: "text", value: value)]
-        guard let url = components.url, NSWorkspace.shared.open(url) else {
-            if SystemSpeechSpeaker.shared.toggleSpeak(value) {
-                toast?("speaker.wave.2", "正在系统朗读", "再次点击可停止")
-            }
-            return
-        }
-        toast?("speaker.wave.2", "已发送到 PolaCast", nil)
     }
 }
 
