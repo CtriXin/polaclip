@@ -13,7 +13,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var drawer: DrawerController!
     private var settingsWindow: SettingsWindowController!
     private var onboarding: OnboardingController!
-    private let whatsNewGuide = WhatsNewGuideController()
     private let toast = ToastController()
     private let capsule = DiscreetCapsuleController()
     private let shutter = NotchShutterOverlay()
@@ -94,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.registerHotKey()
         }
         settingsWindow.onRerunOnboarding = { [weak self] in self?.onboarding.show() }
-        settingsWindow.onShowWhatsNew = { [weak self] in self?.whatsNewGuide.show() }
+        settingsWindow.onShowWhatsNew = { AppUpdater.shared.presentCurrentReleaseNotes() }
         settingsWindow.onTestShutter = { [weak self] in self?.playShutter(.shutter) }
         onboarding.onPreviewShutter = { [weak self] in
             SoundEngine.shared.playShutter()
@@ -111,9 +110,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 contentHash: "guide-sample-sticky"
             )
             FloatingStickyNoteManager.shared.pin(sample)
-        }
-        whatsNewGuide.onTryStep = { [weak self] step in
-            self?.onboarding.show(initialStep: step)
         }
         setUpTempSession()
         shutter.geometryFor = { [weak self] screen in
@@ -195,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         switch launchGuide {
         case .onboarding:
-            AppIdentity.defaults.removeObject(forKey: "updater.pendingWhatsNew")
+            AppUpdater.shared.discardPendingWhatsNew()
             StarterCardSeeder.seedIfFreshInstall(
                 store: .shared,
                 settings: settings,
@@ -204,10 +200,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.onboarding.show() }
         case .whatsNew:
-            AppIdentity.defaults.removeObject(forKey: "updater.pendingWhatsNew")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in self?.whatsNewGuide.show() }
+            // Real changelog for this build. The static three-card guide is not this version's notes.
+            AppUpdater.shared.presentUnacknowledgedReleaseNotes(lastSeenBuild: settings.lastSeenGuideBuild)
         case .none:
-            AppUpdater.shared.checkPendingWhatsNewOnLaunch()
+            AppUpdater.shared.presentPendingWhatsNewIfReady()
         }
     }
 
@@ -422,7 +418,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(protect)
         for (title, sel) in [("设置…", #selector(openSettings)),
                              ("重新观看引导教程…", #selector(openOnboarding)),
-                             ("本版更新亮点…", #selector(openWhatsNewGuide))] {
+                             ("本版更新说明…", #selector(openReleaseNotes))] {
             let item = NSMenuItem(title: title, action: sel, keyEquivalent: title == "设置…" ? "," : "")
             item.target = self
             menu.addItem(item)
@@ -487,14 +483,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         FloatingStickyNoteManager.shared.applyScreenCaptureProtection(hide)
         StickyDropDockController.shared.applyScreenCaptureProtection(hide)
         onboarding?.applyScreenCaptureProtection(hide)
-        whatsNewGuide.applyScreenCaptureProtection(hide)
+        UpdateWindowController.shared.applyScreenCaptureProtection(hide)
         PermissionsCenterController.shared.applyScreenCaptureProtection(hide)
         NotificationSpotlightController.shared.applyScreenCaptureProtection(hide)
     }
 
     @objc private func openSettings() { settingsWindow.show() }
     @objc private func openOnboarding() { onboarding.show() }
-    @objc private func openWhatsNewGuide() { whatsNewGuide.show() }
+    @objc private func openReleaseNotes() { AppUpdater.shared.presentCurrentReleaseNotes() }
     @objc private func openUpdater() { UpdateWindowController.shared.showUpdate(checkNow: !AppUpdater.shared.hasUpdate) }
 
     private func registerHotKey() {

@@ -184,6 +184,51 @@ final class Wave5GuideTests: XCTestCase {
         }
     }
 
+    func testInstalledReleaseNotesFollowTheBuildsJustLanded() {
+        let notes = [
+            ReleaseNoteEntry(version: "1.0.0", build: 50, date: "", features: ["a"], improvements: [], fixes: []),
+            ReleaseNoteEntry(version: "1.0.0", build: 51, date: "", features: ["b"], improvements: [], fixes: []),
+            ReleaseNoteEntry(version: "1.0.0", build: 52, date: "", features: ["c"], improvements: [], fixes: []),
+        ]
+        XCTAssertEqual(
+            AppUpdater.notesForUpgrade(afterBuild: 50, throughBuild: 52, in: notes).map(\.build),
+            [52, 51]
+        )
+        XCTAssertEqual(
+            AppUpdater.notesForUpgrade(afterBuild: 0, throughBuild: 52, in: notes).map(\.build),
+            [52],
+            "Unknown previous build must not dump the whole history"
+        )
+        XCTAssertEqual(AppUpdater.notesForUpgrade(afterBuild: 52, throughBuild: 52, in: notes).map(\.build), [])
+
+        XCTAssertFalse(AppUpdater.isInstallReached(
+            currentVersion: "1.0.0", currentBuild: 51, targetVersion: "1.0.0", targetBuild: 52
+        ))
+        XCTAssertTrue(AppUpdater.isInstallReached(
+            currentVersion: "1.0.0", currentBuild: 52, targetVersion: "1.0.0", targetBuild: 52
+        ))
+        XCTAssertTrue(AppUpdater.isInstallReached(
+            currentVersion: "1.0.0", currentBuild: 53, targetVersion: "1.0.0", targetBuild: 52
+        ))
+
+        let upgraded = PendingWhatsNew(
+            fromVersion: "1.0.0", fromBuild: 50, toVersion: "1.0.0", toBuild: 52, releases: notes
+        )
+        XCTAssertEqual(upgraded.headline, "已更新至 PolaClip v1.0.0 (Build 52)")
+        XCTAssertEqual(upgraded.subtitle, "自 v1.0.0 (Build 50) 升级 · 本次更新记录")
+
+        let skippedVersion = PendingWhatsNew(
+            fromVersion: "", fromBuild: 50, toVersion: "1.0.0", toBuild: 52, releases: Array(notes.suffix(2))
+        )
+        XCTAssertEqual(skippedVersion.subtitle, "自 Build 50 以来的更新记录")
+
+        let currentOnly = PendingWhatsNew(
+            fromVersion: "1.0.0", fromBuild: 52, toVersion: "1.0.0", toBuild: 52, releases: [notes[2]]
+        )
+        XCTAssertEqual(currentOnly.headline, "PolaClip v1.0.0 (Build 52)")
+        XCTAssertEqual(currentOnly.subtitle, "本版更新记录")
+    }
+
     func testReleaseNoteEntryDecodesLegacyNotesAndStructuredFields() throws {
         let json = """
         [

@@ -109,6 +109,24 @@ struct PendingWhatsNew: Codable, Equatable {
     let toVersion: String
     let toBuild: Int
     let releases: [ReleaseNoteEntry]
+
+    /// True when the payload spans at least one build the user did not already have.
+    var isUpgradeDelta: Bool { fromBuild > 0 && fromBuild < toBuild }
+
+    var headline: String {
+        if isUpgradeDelta {
+            return "已更新至 PolaClip v\(toVersion) (Build \(toBuild))"
+        }
+        return "PolaClip v\(toVersion) (Build \(toBuild))"
+    }
+
+    var subtitle: String {
+        guard isUpgradeDelta else { return "本版更新记录" }
+        if fromVersion.isEmpty {
+            return "自 Build \(fromBuild) 以来的更新记录"
+        }
+        return "自 v\(fromVersion) (Build \(fromBuild)) 升级 · 本次更新记录"
+    }
 }
 
 // MARK: - Core Updater
@@ -119,6 +137,7 @@ final class AppUpdater: ObservableObject {
 
     static let manifestURL = URL(string: "https://polaclip.evilsngx.ccwu.cc/downloads/updates.json")!
     private static let pendingWhatsNewKey = "updater.pendingWhatsNew"
+    private static let cachedReleasesKey = "updater.cachedReleaseNotes"
     private static let checkInterval: TimeInterval = 4 * 3600
 
     enum State: Equatable {
@@ -141,6 +160,7 @@ final class AppUpdater: ObservableObject {
 
     private var timer: Timer?
     private var activeDownloadTask: Task<Void, Never>?
+    private var notesPresentTask: Task<Void, Never>?
     private var suppressedSilentSha256: String? = nil
 
     var hasUpdate: Bool {
@@ -243,6 +263,34 @@ final class AppUpdater: ObservableObject {
         return releases.sorted { $0.build > $1.build }.prefix(1).map { $0 }
     }
 
+    /// Release notes for the builds the user just landed on.
+    /// A zero `afterBuild` means we never recorded a previous build, so only the installed build is shown.
+    nonisolated static func notesForUpgrade(afterBuild: Int, throughBuild: Int, in releases: [ReleaseNoteEntry]) -> [ReleaseNoteEntry] {
+        guard throughBuild > afterBuild else { return [] }
+        if afterBuild <= 0 {
+            return releases.filter { $0.build == throughBuild }.sorted { $0.build > $1.build }
+        }
+        return releases
+            .filter { $0.build > afterBuild && $0.build <= throughBuild }
+            .sorted { $0.build > $1.build }
+    }
+
+    /// The running app has reached the version the updater installed.
+    /// Same marketing version with a lower build does not count.
+    nonisolated static func isInstallReached(
+        currentVersion: String,
+        currentBuild: Int,
+        targetVersion: String,
+        targetBuild: Int
+    ) -> Bool {
+        !isNewer(
+            remoteVersion: targetVersion,
+            remoteBuild: targetBuild,
+            currentVersion: currentVersion,
+            currentBuild: currentBuild
+        )
+    }
+
     // MARK: Background Schedule & Post-Update Popup
 
     func startBackgroundChecks() {
@@ -263,20 +311,150 @@ final class AppUpdater: ObservableObject {
         timer = t
     }
 
-    func checkPendingWhatsNewOnLaunch() {
+    func discardPendingWhatsNew() {
+        AppIdentity.defaults.removeObject(forKey: Self.pendingWhatsNewKey)
+    }
+
+    /// Leftover in-app update payload when this build was already acknowledged.
+    func presentPendingWhatsNewIfReady() {
         guard !DemoMode.isActive else { return }
-        guard let data = AppIdentity.defaults.data(forKey: Self.pendingWhatsNewKey),
-              let pending = try? JSONDecoder().decode(PendingWhatsNew.self, from: data) else {
+        guard let pending = pendingWhatsNewIfInstalled() else { return }
+        scheduleReleaseNotes(pending, acknowledgeOnClose: true)
+    }
+
+    /// First launch after a build the user has not acknowledged yet.
+    /// Prefers the release notes saved at install time, then the cached manifest, then a live fetch.
+    func presentUnacknowledgedReleaseNotes(lastSeenBuild: Int) {
+        guard !DemoMode.isActive else { return }
+        if let pending = pendingWhatsNewIfInstalled() {
+            scheduleReleaseNotes(pending, acknowledgeOnClose: true)
             return
         }
-        let curBuild = AppIdentity.buildNumber
-        let curVer = AppIdentity.version
-        let upgraded = curBuild >= pending.toBuild || Self.compareSemver(curVer, pending.toVersion) >= 0
-        AppIdentity.defaults.removeObject(forKey: Self.pendingWhatsNewKey)
-        guard upgraded else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            UpdateWindowController.shared.showWhatsNew(pending)
+        let currentBuild = AppIdentity.buildNumber
+        let currentVersion = AppIdentity.version
+        notesPresentTask?.cancel()
+        notesPresentTask = Task { @MainActor in
+            let cachedNotes = Self.notesForUpgrade(
+                afterBuild: lastSeenBuild,
+                throughBuild: currentBuild,
+                in: Self.readCachedReleases()
+            )
+            if !cachedNotes.isEmpty {
+                self.showReleaseNotes(
+                    PendingWhatsNew(
+                        fromVersion: "",
+                        fromBuild: max(lastSeenBuild, 0),
+                        toVersion: currentVersion,
+                        toBuild: currentBuild,
+                        releases: cachedNotes
+                    ),
+                    acknowledgeOnClose: true
+                )
+                return
+            }
+            await self.checkForUpdates(userInitiated: false)
+            if Task.isCancelled { return }
+            let notes = Self.notesForUpgrade(
+                afterBuild: lastSeenBuild,
+                throughBuild: currentBuild,
+                in: self.currentReleaseNotes
+            )
+            if notes.isEmpty {
+                // The manifest loaded and simply has no entry for this jump. Don't ask again next launch.
+                if !self.currentReleaseNotes.isEmpty {
+                    GuideState.markWhatsNewSeen(settings: .shared)
+                }
+                return
+            }
+            self.showReleaseNotes(
+                PendingWhatsNew(
+                    fromVersion: "",
+                    fromBuild: max(lastSeenBuild, 0),
+                    toVersion: currentVersion,
+                    toBuild: currentBuild,
+                    releases: notes
+                ),
+                acknowledgeOnClose: true
+            )
         }
+    }
+
+    /// Settings and the menu bar: the installed build's own notes, on demand.
+    func presentCurrentReleaseNotes() {
+        guard !DemoMode.isActive else { return }
+        if let pending = pendingWhatsNewIfInstalled() {
+            notesPresentTask?.cancel()
+            showReleaseNotes(pending, acknowledgeOnClose: true)
+            return
+        }
+        let currentBuild = AppIdentity.buildNumber
+        let currentVersion = AppIdentity.version
+        notesPresentTask?.cancel()
+        notesPresentTask = Task { @MainActor in
+            var catalog = self.currentReleaseNotes
+            if !catalog.contains(where: { $0.build == currentBuild }) {
+                let cached = Self.readCachedReleases()
+                if cached.contains(where: { $0.build == currentBuild }) {
+                    catalog = cached
+                }
+            }
+            if !catalog.contains(where: { $0.build == currentBuild }) {
+                await self.checkForUpdates(userInitiated: false)
+                if Task.isCancelled { return }
+                catalog = self.currentReleaseNotes
+            }
+            let notes = catalog.filter { $0.build == currentBuild }.sorted { $0.build > $1.build }
+            self.showReleaseNotes(
+                PendingWhatsNew(
+                    fromVersion: currentVersion,
+                    fromBuild: currentBuild,
+                    toVersion: currentVersion,
+                    toBuild: currentBuild,
+                    releases: notes
+                ),
+                acknowledgeOnClose: true
+            )
+        }
+    }
+
+    private func pendingWhatsNewIfInstalled() -> PendingWhatsNew? {
+        guard let data = AppIdentity.defaults.data(forKey: Self.pendingWhatsNewKey),
+              let pending = try? JSONDecoder().decode(PendingWhatsNew.self, from: data) else {
+            return nil
+        }
+        guard Self.isInstallReached(
+            currentVersion: AppIdentity.version,
+            currentBuild: AppIdentity.buildNumber,
+            targetVersion: pending.toVersion,
+            targetBuild: pending.toBuild
+        ) else { return nil }
+        return pending
+    }
+
+    private func scheduleReleaseNotes(_ pending: PendingWhatsNew, acknowledgeOnClose: Bool) {
+        notesPresentTask?.cancel()
+        notesPresentTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            if Task.isCancelled { return }
+            self.showReleaseNotes(pending, acknowledgeOnClose: acknowledgeOnClose)
+        }
+    }
+
+    private func showReleaseNotes(_ pending: PendingWhatsNew, acknowledgeOnClose: Bool) {
+        UpdateWindowController.shared.showWhatsNew(pending, acknowledgeOnClose: acknowledgeOnClose)
+    }
+
+    nonisolated static func readCachedReleases() -> [ReleaseNoteEntry] {
+        guard let data = AppIdentity.defaults.data(forKey: cachedReleasesKey),
+              let notes = try? JSONDecoder().decode([ReleaseNoteEntry].self, from: data) else {
+            return []
+        }
+        return notes.sorted { $0.build > $1.build }
+    }
+
+    nonisolated static func writeCachedReleases(_ releases: [ReleaseNoteEntry]) {
+        guard let data = try? JSONEncoder().encode(releases) else { return }
+        AppIdentity.defaults.set(data, forKey: cachedReleasesKey)
     }
 
     // MARK: Check
@@ -320,6 +498,7 @@ final class AppUpdater: ObservableObject {
             let manifest = try JSONDecoder().decode(UpdateManifest.self, from: data)
             lastCheckedAt = Date()
             currentReleaseNotes = manifest.releases.sorted { $0.build > $1.build }
+            Self.writeCachedReleases(manifest.releases)
             guard let mac = manifest.macos else {
                 if userInitiated { state = .upToDate }
                 return
@@ -1102,8 +1281,14 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
     static let shared = UpdateWindowController()
 
     private var window: NSWindow?
+    private var acknowledgeInstalledNotesOnClose = false
+
+    func applyScreenCaptureProtection(_ hide: Bool) {
+        window?.sharingType = ScreenCaptureProtection.sharingType(hide: hide)
+    }
 
     func showUpdate(checkNow: Bool = false) {
+        acknowledgeInstalledNotesOnClose = false
         if checkNow {
             Task { @MainActor in
                 await AppUpdater.shared.checkForUpdates(userInitiated: true)
@@ -1126,13 +1311,14 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    func showWhatsNew(_ pending: PendingWhatsNew) {
+    func showWhatsNew(_ pending: PendingWhatsNew, acknowledgeOnClose: Bool = false) {
+        acknowledgeInstalledNotesOnClose = acknowledgeOnClose
         let hasHighlights = pending.releases.contains { !$0.highlights.isEmpty }
         let totalBullets = pending.releases.reduce(0) { $0 + $1.features.count + $1.improvements.count + $1.fixes.count }
         let size: NSSize = hasHighlights
             ? NSSize(width: 580, height: 580)
-            : NSSize(width: 500, height: totalBullets <= 4 ? 330 : 440)
-        present(title: "PolaClip 更新记录", size: size) {
+            : NSSize(width: 520, height: totalBullets <= 4 ? 360 : 480)
+        present(title: "PolaClip 本次更新", size: size) {
             WhatsNewSheetView(pending: pending) { [weak self] in
                 self?.close()
             }
@@ -1140,12 +1326,21 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        acknowledgeInstalledNotesIfNeeded()
         window?.orderOut(nil)
         window = nil
     }
 
     func windowWillClose(_ notification: Notification) {
+        acknowledgeInstalledNotesIfNeeded()
         window = nil
+    }
+
+    private func acknowledgeInstalledNotesIfNeeded() {
+        guard acknowledgeInstalledNotesOnClose else { return }
+        acknowledgeInstalledNotesOnClose = false
+        GuideState.markWhatsNewSeen(settings: .shared)
+        AppUpdater.shared.discardPendingWhatsNew()
     }
 
     private func present<V: View>(title: String, size: NSSize, @ViewBuilder content: () -> V) {
@@ -1515,11 +1710,13 @@ private struct WhatsNewSheetView: View {
                     .frame(width: 34, height: 34)
                     .background(Paper.vermilion.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("已更新至 PolaClip v\(pending.toVersion) (Build \(pending.toBuild))")
+                    Text(pending.headline)
                         .font(.system(size: 15.5, weight: .bold))
-                    Text("自 v\(pending.fromVersion) (Build \(pending.fromBuild)) 升级 · 本次更新记录")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(pending.subtitle)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
             }
@@ -1730,7 +1927,11 @@ struct ReleaseNotesListView: View {
             if !fixes.isEmpty {
                 section("修复", count: fixes.count, items: fixes)
             }
-            if visualHighlights.isEmpty && features.isEmpty && improvements.isEmpty && fixes.isEmpty {
+            if releases.isEmpty {
+                Text("暂时没有取到本版更新说明。")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            } else if visualHighlights.isEmpty && features.isEmpty && improvements.isEmpty && fixes.isEmpty {
                 Text("包含体验优化与稳定性改进。")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)

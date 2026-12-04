@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Lightweight single-page "What's New" card shown once when existing users
-/// upgrade to a new build, or on demand from Settings / Menu Bar.
+/// Legacy guided-highlight card. Post-update and "本版更新说明" use the real
+/// release notes in `AppUpdater` / `UpdateWindowController`. This window is no
+/// longer presented automatically; the interactive tour stays on the onboarding flow.
 @MainActor
 final class WhatsNewGuideController: NSObject, NSWindowDelegate {
     private var window: NSWindow?

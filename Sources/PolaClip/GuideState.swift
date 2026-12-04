@@ -88,9 +88,10 @@ enum GuideCatalog {
 
 /// Pure, unit-testable launch state machine for onboarding vs. What's New.
 enum GuideState {
-    /// Decides whether to show onboarding, What's New, or nothing on launch:
+    /// Decides whether to show onboarding, the installed build's release notes, or nothing on launch:
     /// - Fresh install (`!onboardingDone`): ONLY `.onboarding` (never stacks What's New).
-    /// - Existing user upgraded (`onboardingDone && lastSeenGuideBuild < currentBuild`): `.whatsNew` once.
+    /// - Existing user on a newer build (`onboardingDone && lastSeenGuideBuild < currentBuild`): `.whatsNew` once.
+    ///   Callers present the real `updates.json` / in-app update notes, not `GuideCatalog.highlights`.
     /// - Regular launch: `.none`.
     static func decideLaunch(
         onboardingDone: Bool,

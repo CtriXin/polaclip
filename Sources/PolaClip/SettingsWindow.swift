@@ -1592,7 +1592,7 @@ struct AboutTab: View {
 
                     Button(action: onShowWhatsNew) {
                         HStack {
-                            Text("查看本版更新亮点")
+                            Text("查看本版更新说明")
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                             Spacer()
