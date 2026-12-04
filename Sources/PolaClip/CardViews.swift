@@ -333,21 +333,38 @@ struct PolaroidCardView: View {
                         .padding(.trailing, compact ? 8 : 14)
                         .transition(.scale(scale: 1.7).combined(with: .opacity))
                 } else if item.kind == .image && hovering && !isMultiSelected && model.multiSelectedIDs.isEmpty {
-                    Button {
-                        model.annotateImage(item)
-                    } label: {
-                        Image(systemName: "pencil.tip")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 22, height: 22)
-                            .background(Circle().fill(Color.black.opacity(0.56)))
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.82), lineWidth: 1.5))
-                            .shadow(color: .black.opacity(0.28), radius: 2.5, x: 0, y: 0.5)
+                    HStack(spacing: 5) {
+                        Button {
+                            model.openColorLoupe(item)
+                        } label: {
+                            Image(systemName: "eyedropper")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 22, height: 22)
+                                .background(Circle().fill(Color.black.opacity(0.56)))
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.82), lineWidth: 1.5))
+                                .shadow(color: .black.opacity(0.28), radius: 2.5, x: 0, y: 0.5)
+                        }
+                        .buttonStyle(.plain)
+                        .help("7×7 光学像素取色镜（点击复制 Hex，按 ⇧ 复制 RGB）")
+
+                        Button {
+                            model.annotateImage(item)
+                        } label: {
+                            Image(systemName: "pencil.tip")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 22, height: 22)
+                                .background(Circle().fill(Color.black.opacity(0.56)))
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.82), lineWidth: 1.5))
+                                .shadow(color: .black.opacity(0.28), radius: 2.5, x: 0, y: 0.5)
+                        }
+                        .buttonStyle(.plain)
+                        .help("快速标注（红框 / 箭头 / 马赛克 / 文字）")
                     }
-                    .buttonStyle(.plain)
                     .padding(.top, 11)
                     .padding(.trailing, 11)
-                    .help("快速标注（红框 / 箭头 / 马赛克 / 文字）")
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
             .overlay {
@@ -1090,91 +1107,15 @@ struct PolaroidCardView: View {
         }
         .frame(width: innerWidth, height: contentHeight)
         .clipped()
-        .overlay(alignment: .bottomLeading) {
+        .overlay(alignment: .bottom) {
             let recognizing = model.recognizingIDs.contains(item.id)
             if hovering || recognizing {
-                HStack(spacing: 0) {
-                    Button {
-                        model.recognizeText(item)
-                    } label: {
-                        HStack(spacing: 3.5) {
-                            Image(systemName: "text.viewfinder")
-                                .font(.system(size: 10.5, weight: .bold))
-                            if recognizing {
-                                Text("识别中")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .lineLimit(1)
-                                    .fixedSize()
-                                OcrWaveDots()
-                            } else {
-                                Text("识字")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .lineLimit(1)
-                                    .fixedSize()
-                            }
-                        }
-                        .foregroundStyle(Paper.accentForeground(for: scheme))
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 4)
-                        .background(Paper.accent(for: scheme))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(recognizing)
-                    .help("离线识别图片中的文字并复制到剪贴板")
-
-                    Rectangle()
-                        .fill(Color.white.opacity(0.28))
-                        .frame(width: 0.75, height: 13)
-
-                    Button {
-                        model.recognizeBlocks(item)
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "rectangle.dashed")
-                                .font(.system(size: 10, weight: .semibold))
-                            Text("框选")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        .foregroundStyle(Color.white.opacity(0.95))
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.62))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("在图片上点击或拖动框选 OCR 文字（复杂排版建议用框选核查）")
-
-                    Rectangle()
-                        .fill(Color.white.opacity(0.28))
-                        .frame(width: 0.75, height: 13)
-
-                    Button {
-                        model.openColorLoupe(item)
-                    } label: {
-                        Image(systemName: "eyedropper")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.95))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.62))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("打开 7×7 光学像素取色镜，悬停查看像素格并点击复制 Hex 色值")
-                }
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule().strokeBorder(
-                        Color.white.opacity(recognizing ? 0.85 : 0.45),
-                        lineWidth: 0.9
-                    )
+                ImageCardBottomActionPill(
+                    recognizing: recognizing,
+                    onQuickOCR: { model.recognizeText(item) },
+                    onExpandWorkbench: { model.recognizeBlocks(item) }
                 )
-                .shadow(color: .black.opacity(0.38), radius: 5, y: 1.5)
-                .fixedSize()
-                .padding(5)
+                .padding(.bottom, 7)
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
@@ -1924,6 +1865,85 @@ private struct DragCardThumbnailPreview: View {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .strokeBorder(Color.black.opacity(scheme == .dark ? 0.35 : 0.14), lineWidth: 0.75)
         )
+    }
+}
+
+/// Symmetric, neutral velvet-dark frosted hover pill centered at the bottom of image Polaroids:
+/// Left = instant full-image OCR copy into clipboard/tray; Right = expand full image workbench
+/// (region OCR, word-split, 7x7 color loupe, and read-aloud).
+private struct ImageCardBottomActionPill: View {
+    let recognizing: Bool
+    let onQuickOCR: () -> Void
+    let onExpandWorkbench: () -> Void
+    @State private var hoveredSlot: Int? = nil
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onQuickOCR) {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "text.viewfinder")
+                        .font(.system(size: 10, weight: .semibold))
+                    if recognizing {
+                        Text("识别中")
+                            .font(.system(size: 10.2, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                        OcrWaveDots()
+                    } else {
+                        Text("识字")
+                            .font(.system(size: 10.2, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                .foregroundStyle(Color.white.opacity(0.95))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .background(
+                    recognizing
+                        ? Color.white.opacity(0.18)
+                        : (hoveredSlot == 0 ? Color.white.opacity(0.14) : Color.clear)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(recognizing)
+            .onHover { inside in hoveredSlot = inside ? 0 : (hoveredSlot == 0 ? nil : hoveredSlot) }
+            .help("一键离线识字并直接复制到剪贴板与暗盒")
+
+            Rectangle()
+                .fill(Color.white.opacity(0.22))
+                .frame(width: 0.75, height: 11)
+
+            Button(action: onExpandWorkbench) {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text("展开")
+                        .font(.system(size: 10.2, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .foregroundStyle(Color.white.opacity(0.95))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .background(hoveredSlot == 1 ? Color.white.opacity(0.14) : Color.clear)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { inside in hoveredSlot = inside ? 1 : (hoveredSlot == 1 ? nil : hoveredSlot) }
+            .help("展开图片工作台：框选识字 · 炸词 · 7×7 拾色 · 朗读")
+        }
+        .background(Color(red: 0.10, green: 0.11, blue: 0.13).opacity(0.76))
+        .clipShape(Capsule())
+        .overlay(
+            Capsule().strokeBorder(
+                Color.white.opacity(recognizing ? 0.62 : 0.28),
+                lineWidth: 0.85
+            )
+        )
+        .shadow(color: .black.opacity(0.34), radius: 6, y: 2)
+        .fixedSize()
     }
 }
 
