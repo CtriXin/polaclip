@@ -368,52 +368,73 @@ private struct ImageOCROverlayView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Clean single top header bar
+            // Clean single top header bar matching the warm gallery & capsule design system
             HStack(spacing: 8) {
-                Image(systemName: "text.viewfinder")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Paper.accent)
+                Image(systemName: loupeEnabled ? "eyedropper" : "text.viewfinder")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Paper.accent(for: scheme))
                 Text(headerHint)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Spacer()
-                Button {
-                    loupeEnabled.toggle()
-                    if !loupeEnabled {
-                        loupeCursor = nil
-                        loupeReading = nil
-                    } else {
-                        marquee = nil
+                Spacer(minLength: 8)
+
+                // Segmented Capsule mode switch matching the right Big-Bang [词 | 字] pill
+                HStack(spacing: 1) {
+                    headerModePill("框选", symbol: "rectangle.dashed", active: !loupeEnabled) {
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            loupeEnabled = false
+                            loupeCursor = nil
+                            loupeReading = nil
+                        }
                     }
-                } label: {
-                    Label(loupeEnabled ? "退出取色" : "7×7 取色镜", systemImage: "eyedropper")
+                    headerModePill("取色", symbol: "eyedropper", active: loupeEnabled) {
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            loupeEnabled = true
+                            marquee = nil
+                        }
+                    }
+                    .keyboardShortcut("i", modifiers: .command)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .keyboardShortcut("i", modifiers: .command)
-                .help("开启/关闭 7×7 光学像素取色镜（⌘I），点击图片复制 Hex 色值")
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                .help("在「框选识字」与「7×7 光学像素取色镜（⌘I）」之间切换")
 
                 if !model.blocks.isEmpty && !loupeEnabled {
-                    Button("全选图区") {
+                    Button {
                         selected = Set(model.blocks.indices)
+                    } label: {
+                        Text("全选图区")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                            .contentShape(Capsule())
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
 
                     if !selected.isEmpty {
-                        Button("重置选区") {
+                        Button {
                             selected.removeAll()
+                        } label: {
+                            Text("重置选区")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                .contentShape(Capsule())
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(scheme == .dark ? Color(red: 0.11, green: 0.11, blue: 0.125) : Color(red: 0.985, green: 0.982, blue: 0.976))
 
-            Divider()
+            Divider().opacity(0.6)
 
             // Side-by-side live workspace: Left = Interactive OCR Image, Right = Simultaneous Layout-Aligned Big-Bang
             HStack(spacing: 0) {
@@ -915,6 +936,27 @@ private struct ImageOCROverlayView: View {
             }
         }
         .background(scheme == .dark ? Color(red: 0.11, green: 0.11, blue: 0.125) : Color(red: 0.985, green: 0.982, blue: 0.976))
+    }
+
+    private func headerModePill(_ title: String, symbol: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3.5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: active ? .semibold : .medium))
+                Text(title)
+                    .font(.system(size: 11, weight: active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? Color.primary : Color.secondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3.5)
+            .background(
+                Capsule()
+                    .fill(active ? (scheme == .dark ? Color.white.opacity(0.16) : Color.white) : Color.clear)
+                    .shadow(color: active ? Color.black.opacity(scheme == .dark ? 0.25 : 0.08) : .clear, radius: 2, y: 0.5)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func granularityPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
