@@ -57,12 +57,12 @@ struct AnnotationColor: Equatable, Identifiable {
     var swiftUIColor: Color { Color(red: r, green: g, blue: b) }
     var cgColor: CGColor { NSColor(red: r, green: g, blue: b, alpha: 1.0).cgColor }
 
-    static let vermilion = AnnotationColor(id: "vermilion", name: L10n.tr("朱红"), r: 0.90, g: 0.28, b: 0.18)
-    static let amber     = AnnotationColor(id: "amber",     name: L10n.tr("琥珀黄"), r: 0.96, g: 0.65, b: 0.14)
-    static let azure     = AnnotationColor(id: "azure",     name: L10n.tr("湖蓝"), r: 0.18, g: 0.53, b: 0.87)
-    static let white     = AnnotationColor(id: "white",     name: L10n.tr("纯白"), r: 0.99, g: 0.99, b: 0.99)
+    static var vermilion: AnnotationColor { AnnotationColor(id: "vermilion", name: L10n.tr("朱红"), r: 0.90, g: 0.28, b: 0.18) }
+    static var amber: AnnotationColor     { AnnotationColor(id: "amber",     name: L10n.tr("琥珀黄"), r: 0.96, g: 0.65, b: 0.14) }
+    static var azure: AnnotationColor     { AnnotationColor(id: "azure",     name: L10n.tr("湖蓝"), r: 0.18, g: 0.53, b: 0.87) }
+    static var white: AnnotationColor     { AnnotationColor(id: "white",     name: L10n.tr("纯白"), r: 0.99, g: 0.99, b: 0.99) }
 
-    static let presets: [AnnotationColor] = [.vermilion, .amber, .azure, .white]
+    static var presets: [AnnotationColor] { [.vermilion, .amber, .azure, .white] }
 }
 
 enum AnnotationStrokeWidth: String, CaseIterable, Identifiable {

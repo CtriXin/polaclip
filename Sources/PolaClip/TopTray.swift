@@ -636,7 +636,7 @@ struct TopTrayView: View {
                     if let group = model.shelf.groupName {
                         AddPinnedCard(width: card.width, height: card.height) { model.beginManualAdd(group: group) }
                         if items.isEmpty {
-                            let sideWord = settings.trayGripSide == .leading ? "左侧" : "右侧"
+                            let sideWord = settings.trayGripSide == .leading ? L10n.tr("左侧") : L10n.tr("右侧")
                             TopTrayEditorialEmptyState(
                                 mode: group == Pinboard.secretGroupName ? .secretVault : .pinnedGroup(name: group, sideWord: sideWord)
                             )
@@ -869,76 +869,77 @@ struct TopTrayEditorialEmptyState: View {
             case .none:
                 return Spec(
                     symbol: "camera.aperture",
-                    title: "还没有拍立贴 · 随时定格灵感",
-                    body: "复制文字、屏幕截图，或直接把图片与文件拖进来；\n其它已连接设备复制的内容也会自动出现在这里。",
+                    title: L10n.tr("还没有拍立贴 · 随时定格灵感"),
+                    body: L10n.tr("复制文字、屏幕截图，或直接把图片与文件拖进来；\n其它已连接设备复制的内容也会自动出现在这里。"),
                     tags: [
-                        TagItem(text: "⌘C 复制即入盒"),
-                        TagItem(text: "截屏自动收集"),
-                        TagItem(text: "跨设备端到端同步")
+                        TagItem(text: L10n.tr("⌘C 复制即入盒")),
+                        TagItem(text: L10n.tr("截屏自动收集")),
+                        TagItem(text: L10n.tr("跨设备端到端同步"))
                     ]
                 )
             case .some(.secret):
                 return Spec(
                     symbol: "lock.shield.fill",
-                    title: "最近记录中暂无密钥",
-                    body: "复制 API Key、Token 或密码时会自动识别打码；\n按住 ⌥ 键可临时显影查看明文。",
+                    title: L10n.tr("最近记录中暂无密钥"),
+                    body: L10n.tr("复制 API Key、Token 或密码时会自动识别打码；\n按住 ⌥ 键可临时显影查看明文。"),
                     tags: [
-                        TagItem(text: "自动打码防窥"),
-                        TagItem(text: "按住 ⌥ 预览明文")
+                        TagItem(text: L10n.tr("自动打码防窥")),
+                        TagItem(text: L10n.tr("按住 ⌥ 预览明文"))
                     ]
                 )
             case .some(.image):
                 return Spec(
                     symbol: "photo.on.rectangle.angled",
-                    title: "还没有图片拍立贴",
-                    body: "系统截屏、复制图片或把图片文件拖入暗盒，\n即可直接进行原地 OCR 炸词或暗房标注。",
+                    title: L10n.tr("还没有图片拍立贴"),
+                    body: L10n.tr("系统截屏、复制图片或把图片文件拖入暗盒，\n即可直接进行原地 OCR 炸词或暗房标注。"),
                     tags: [
-                        TagItem(text: "截屏秒入盒"),
-                        TagItem(text: "OCR 分词炸词"),
-                        TagItem(text: "暗房标注")
+                        TagItem(text: L10n.tr("截屏秒入盒")),
+                        TagItem(text: L10n.tr("OCR 分词炸词")),
+                        TagItem(text: L10n.tr("暗房标注"))
                     ]
                 )
             case .some(.link):
                 return Spec(
                     symbol: "link",
-                    title: "还没有链接拍立贴",
-                    body: "在浏览器或聊天中复制网址链接，会自动归类到这里方便随时回查。",
+                    title: L10n.tr("还没有链接拍立贴"),
+                    body: L10n.tr("在浏览器或聊天中复制网址链接，会自动归类到这里方便随时回查。"),
                     tags: [
-                        TagItem(text: "自动识别链接"),
-                        TagItem(text: "双击直接打开")
+                        TagItem(text: L10n.tr("自动识别链接")),
+                        TagItem(text: L10n.tr("双击直接打开"))
                     ]
                 )
             case .some(.text):
                 return Spec(
                     symbol: "doc.plaintext",
-                    title: "还没有文本拍立贴",
-                    body: "在任意应用中按 ⌘C 复制文字片段，即可自动留存并支持拖出贴在桌面。",
+                    title: L10n.tr("还没有文本拍立贴"),
+                    body: L10n.tr("在任意应用中按 ⌘C 复制文字片段，即可自动留存并支持拖出贴在桌面。"),
                     tags: [
-                        TagItem(text: "⌘C 自动留存"),
-                        TagItem(text: "拖出变桌面便利贴")
+                        TagItem(text: L10n.tr("⌘C 自动留存")),
+                        TagItem(text: L10n.tr("拖出变桌面便利贴"))
                     ]
                 )
             }
         case .secretVault:
             return Spec(
                 symbol: "lock.shield.fill",
-                title: "密钥保险库 · 端到端加密",
-                body: "切入密钥分组后，6 叶光学光圈平滑闭合为加密锁态；\n默认打码防窥，按住 ⌥ 键瞬间翻看明文，也可点击左侧「+」手动录入。",
+                title: L10n.tr("密钥保险库 · 端到端加密"),
+                body: L10n.tr("切入密钥分组后，6 叶光学光圈平滑闭合为加密锁态；\n默认打码防窥，按住 ⌥ 键瞬间翻看明文，也可点击左侧「+」手动录入。"),
                 tags: [
                     TagItem(text: "ENCRYPT · E2EE", monospaced: true),
                     TagItem(text: "6-Blade Iris Lock", monospaced: true),
-                    TagItem(text: "按住 ⌥ 预览明文")
+                    TagItem(text: L10n.tr("按住 ⌥ 预览明文"))
                 ]
             )
         case .pinnedGroup(let name, let sideWord):
+            let displayGroup = L10n.pinGroup(name)
             return Spec(
                 symbol: "pin.fill",
-                title: "「\(name)」还没有常驻卡片",
-                body: "右键「最近」里的卡片选择收入分组，\n或直接把卡片拖到\(sideWord)的「\(name)」标签上即可长期留存。",
+                title: L10n.fmt("「%@」还没有常驻卡片", displayGroup),
+                body: L10n.fmt("右键「最近」里的卡片选择收入分组，\n或直接把卡片拖到%@的「%@」标签上即可长期留存。", sideWord.lowercased(), displayGroup),
                 tags: [
-                    TagItem(text: "点击左侧 + 新建"),
-                    TagItem(text: "拖拽卡片归档"),
-                    TagItem(text: "清空最近不受影响")
+                    TagItem(text: L10n.tr("点击左侧 + 新建")),
+                    TagItem(text: L10n.tr("拖拽卡片归档")),
+                    TagItem(text: L10n.tr("清空最近不受影响"))
                 ]
             )
         }
@@ -1519,13 +1520,13 @@ struct KindSwitcher: View {
         self._isOpen = isOpen
     }
 
-    static let options: [(ClipKind?, String, String)] = [
+    static var options: [(ClipKind?, String, String)] { [
         (nil, L10n.tr("全部类型"), "square.grid.2x2"),
         (.image, L10n.tr("照片"), "photo"),
         (.text, L10n.tr("文字"), "text.alignleft"),
         (.link, L10n.tr("链接"), "link"),
         (.secret, L10n.tr("密钥"), "key"),
-    ]
+    ] }
 
     var body: some View {
         let currentIndex = Self.options.firstIndex { $0.0 == model.kindFilter } ?? 0

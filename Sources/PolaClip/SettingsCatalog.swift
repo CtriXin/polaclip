@@ -88,7 +88,7 @@ enum SettingsCatalog {
         static let lanLightningStatus = "b9.lan_lightning_status"
     }
 
-    static let entries: [SettingsSearchItem] = [
+    static var entries: [SettingsSearchItem] { [
         // 通用
         SettingsSearchItem(
             id: "general.launchAtLogin",
@@ -190,24 +190,24 @@ enum SettingsCatalog {
         SettingsSearchItem(
             id: "motion.reduceAll",
             tab: .edge,
-            title: "关闭全部视觉动效（极简无动画模式）",
-            subtitle: "一键关闭拍照快门、便利贴火焰燃烧、相纸显影与顶边流光等装饰动效",
+            title: L10n.tr("关闭全部视觉动效（极简无动画模式）"),
+            subtitle: L10n.tr("一键关闭拍照快门、便利贴火焰燃烧、相纸显影与顶边流光等装饰动效"),
             keywords: "关闭动效 减弱动画 极简 无动画 燃烧 拍照 显影 reduce motion animation off",
             toggleKey: .reduceAllMotion
         ),
         SettingsSearchItem(
             id: "motion.stickyBurnAnimation",
             tab: .edge,
-            title: "便利贴火焰燃烧动效",
-            subtitle: "关闭后保留阅后即焚与销毁功能，但改为干净的极简淡出消失，不再冒火飘灰",
+            title: L10n.tr("便利贴火焰燃烧动效"),
+            subtitle: L10n.tr("关闭后保留阅后即焚与销毁功能，但改为干净的极简淡出消失，不再冒火飘灰"),
             keywords: "便利贴 火焰 燃烧 灰烬 阅后即焚 动效 关闭 sticky burn fire animation",
             toggleKey: .stickyBurnAnimationEnabled
         ),
         SettingsSearchItem(
             id: "motion.trayMicroAnimations",
             tab: .edge,
-            title: "拍立得显影与镜头微动效",
-            subtitle: "控制新卡片相纸白雾显影、暗盒闪光灯脉冲、6 叶光圈开合与卡片入场弹性动画",
+            title: L10n.tr("拍立得显影与镜头微动效"),
+            subtitle: L10n.tr("控制新卡片相纸白雾显影、暗盒闪光灯脉冲、6 叶光圈开合与卡片入场弹性动画"),
             keywords: "显影 光圈 闪光灯 弹跳 微动效 拍立得 developing iris flash animation",
             toggleKey: .trayMicroAnimationsEnabled
         ),
@@ -417,7 +417,7 @@ enum SettingsCatalog {
             toggleKey: .flashOnRemoteArrival,
             isAdvanced: true
         ),
-    ]
+    ] }
 
     /// All currently active update/onboarding badge entries (in display order).
     static var badgedEntries: [SettingsSearchItem] {

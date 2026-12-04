@@ -353,7 +353,7 @@ struct PolaroidCardView: View {
                                 .shadow(color: .black.opacity(0.28), radius: 2.5, x: 0, y: 0.5)
                         }
                         .buttonStyle(.plain)
-                        .help("高清大图预览（也可以悬停或选中后按 空格 键）")
+                        .help(L10n.tr("高清大图预览（也可以悬停或选中后按 空格 键）"))
 
                         Button {
                             model.openColorLoupe(item)
@@ -367,7 +367,7 @@ struct PolaroidCardView: View {
                                 .shadow(color: .black.opacity(0.28), radius: 2.5, x: 0, y: 0.5)
                         }
                         .buttonStyle(.plain)
-                        .help("7×7 光学像素取色镜（点击复制 Hex，按 ⇧ 复制 RGB）")
+                        .help(L10n.tr("7×7 光学像素取色镜（点击复制 Hex，按 ⇧ 复制 RGB）"))
 
                         Button {
                             model.annotateImage(item)
@@ -1945,13 +1945,13 @@ private struct ImageCardBottomActionPill: View {
                     Image(systemName: "text.viewfinder")
                         .font(.system(size: 10, weight: .semibold))
                     if recognizing {
-                        Text("识别中")
+                        Text(L10n.tr("识别中"))
                             .font(.system(size: 10.2, weight: .semibold))
                             .lineLimit(1)
                             .fixedSize()
                         OcrWaveDots()
                     } else {
-                        Text("识字")
+                        Text(L10n.tr("识字"))
                             .font(.system(size: 10.2, weight: .semibold))
                             .lineLimit(1)
                             .fixedSize()
@@ -1970,7 +1970,7 @@ private struct ImageCardBottomActionPill: View {
             .buttonStyle(.plain)
             .disabled(recognizing)
             .onHover { inside in hoveredSlot = inside ? 0 : (hoveredSlot == 0 ? nil : hoveredSlot) }
-            .help("一键离线识字并直接复制到剪贴板与暗盒")
+            .help(L10n.tr("一键离线识字并直接复制到剪贴板与暗盒"))
 
             Rectangle()
                 .fill(Color.white.opacity(0.22))
@@ -1980,7 +1980,7 @@ private struct ImageCardBottomActionPill: View {
                 HStack(spacing: 3.5) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 9.5, weight: .semibold))
-                    Text("展开")
+                    Text(L10n.tr("展开"))
                         .font(.system(size: 10.2, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize()
@@ -1993,7 +1993,7 @@ private struct ImageCardBottomActionPill: View {
             }
             .buttonStyle(.plain)
             .onHover { inside in hoveredSlot = inside ? 1 : (hoveredSlot == 1 ? nil : hoveredSlot) }
-            .help("展开图片工作台：框选识字 · 炸词 · 7×7 拾色 · 朗读")
+            .help(L10n.tr("展开图片工作台：框选识字 · 炸词 · 7×7 拾色 · 朗读"))
         }
         .background(Color(red: 0.10, green: 0.11, blue: 0.13).opacity(0.76))
         .clipShape(Capsule())

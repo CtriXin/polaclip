@@ -1427,7 +1427,7 @@ struct FloatingStickyNoteView: View {
                     }
                     if item.imageURL != nil {
                         footerActionChip(
-                            ocrMode == .loupe ? "退出取色" : "取色",
+                            ocrMode == .loupe ? L10n.tr("退出取色") : L10n.tr("取色"),
                             symbol: "eyedropper",
                             active: ocrMode == .loupe
                         ) {
@@ -1441,7 +1441,7 @@ struct FloatingStickyNoteView: View {
                                 }
                             }
                         }
-                        .help("原地开启 7×7 光学像素取色镜，悬停查看像素格，点击复制 Hex（按 ⇧ 复制 RGB）")
+                        .help(L10n.tr("原地开启 7×7 光学像素取色镜，悬停查看像素格，点击复制 Hex（按 ⇧ 复制 RGB）"))
                     }
                     if !ocrBlocks.isEmpty {
                         HStack(spacing: 1) {
@@ -1547,7 +1547,7 @@ struct FloatingStickyNoteView: View {
         pb.setString(payload, forType: .string)
         ClipboardWatcher.ownChangeCount = pb.changeCount
         SoundEngine.shared.playCopyText()
-        onToast("eyedropper", "已复制色值 \(payload)", "像素 (\(reading.pixelX), \(reading.pixelY))")
+        onToast("eyedropper", L10n.fmt("已复制色值 %@", payload), L10n.fmt("像素 (%@, %@)", String(reading.pixelX), String(reading.pixelY)))
         recentPickedHexes.removeAll { $0 == hex }
         recentPickedHexes.insert(hex, at: 0)
         if recentPickedHexes.count > 4 {
@@ -1600,7 +1600,7 @@ struct FloatingStickyNoteView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "eyedropper")
                                 .font(.system(size: 10, weight: .semibold))
-                            Text("移到图上取色 · 点击复制 Hex（⇧ 复制 RGB）")
+                            Text(L10n.tr("移到图上取色 · 点击复制 Hex（⇧ 复制 RGB）"))
                                 .font(.system(size: 10.5, weight: .medium))
                         }
                         .foregroundStyle(.white.opacity(0.92))
@@ -1628,7 +1628,7 @@ struct FloatingStickyNoteView: View {
                                     pb.setString(hex, forType: .string)
                                     ClipboardWatcher.ownChangeCount = pb.changeCount
                                     SoundEngine.shared.playCopyText()
-                                    onToast("eyedropper", "已复制色值 \(hex)", nil)
+                                    onToast("eyedropper", L10n.fmt("已复制色值 %@", hex), nil)
                                 } label: {
                                     HStack(spacing: 3.5) {
                                         Circle()
@@ -1644,7 +1644,7 @@ struct FloatingStickyNoteView: View {
                                     .background(Capsule().fill(Color.white.opacity(0.12)))
                                 }
                                 .buttonStyle(.plain)
-                                .help("点击重新复制 \(hex)")
+                                .help(L10n.fmt("点击重新复制 %@", hex))
                             }
                         }
                         .padding(.horizontal, 8)

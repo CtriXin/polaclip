@@ -115,17 +115,17 @@ struct PendingWhatsNew: Codable, Equatable {
 
     var headline: String {
         if isUpgradeDelta {
-            return "已更新至 PolaClip v\(toVersion) (Build \(toBuild))"
+            return L10n.fmt("已更新至 PolaClip v%@ (Build %@)", toVersion, String(toBuild))
         }
         return "PolaClip v\(toVersion) (Build \(toBuild))"
     }
 
     var subtitle: String {
-        guard isUpgradeDelta else { return "本版更新记录" }
+        guard isUpgradeDelta else { return L10n.tr("本版更新记录") }
         if fromVersion.isEmpty {
-            return "自 Build \(fromBuild) 以来的更新记录"
+            return L10n.fmt("自 Build %@ 以来的更新记录", String(fromBuild))
         }
-        return "自 v\(fromVersion) (Build \(fromBuild)) 升级 · 本次更新记录"
+        return L10n.fmt("自 v%@ (Build %@) 升级 · 本次更新记录", fromVersion, String(fromBuild))
     }
 }
 

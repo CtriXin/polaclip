@@ -58,7 +58,7 @@ enum GuideCatalog {
         bundleBuild > 0 ? bundleBuild : currentGuideBuild
     }
 
-    static let highlights: [GuideHighlight] = [
+    static var highlights: [GuideHighlight] { [
         GuideHighlight(
             id: "chatterfly-shortcuts",
             symbol: "keyboard",
@@ -83,7 +83,7 @@ enum GuideCatalog {
             tryActionTitle: L10n.tr("试一下"),
             targetStep: .ocrBigBang
         ),
-    ]
+    ] }
 }
 
 /// Pure, unit-testable launch state machine for onboarding vs. What's New.
@@ -144,7 +144,7 @@ enum GuideSampleOCRCard {
         let normalizedRect: CGRect
     }
 
-    static let lines: [RegionLine] = [
+    static var lines: [RegionLine] { [
         RegionLine(
             id: 0,
             badge: L10n.tr("标题"),
@@ -169,7 +169,7 @@ enum GuideSampleOCRCard {
             text: L10n.tr("文档链接 https://polaclip.dev/wave5"),
             normalizedRect: CGRect(x: 0.06, y: 0.78, width: 0.88, height: 0.15)
         ),
-    ]
+    ] }
 
     /// Pre-tuned box used when the user clicks "看演示" to watch automatic selection -> explosion.
     static let defaultDemoRect = CGRect(x: 0.05, y: 0.32, width: 0.90, height: 0.44)
@@ -215,11 +215,11 @@ struct GuideSampleStickyState: Equatable {
         let value: String
     }
 
-    static let defaultLines: [LineItem] = [
+    static var defaultLines: [LineItem] { [
         LineItem(id: 0, label: L10n.tr("取件码"), value: "849201"),
         LineItem(id: 1, label: L10n.tr("访客 Wi-Fi"), value: "PolaStudio-5G"),
         LineItem(id: 2, label: L10n.tr("会议室"), value: L10n.tr("B302 · 14:30 Review 方案")),
-    ]
+    ] }
 
     var mode: Mode = .lines
     var burnedIDs: Set<Int> = []

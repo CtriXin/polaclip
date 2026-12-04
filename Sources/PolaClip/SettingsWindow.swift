@@ -1218,10 +1218,10 @@ struct GeneralTab: View {
             }
             PolaSettingsDivider()
             PolaSettingsRow(
-                title: "系统权限管理",
-                subtitle: "并排打开系统设置，直接拖入 PolaClip 图标完成录屏、辅助功能与通知授权"
+                title: L10n.tr("系统权限管理"),
+                subtitle: L10n.tr("并排打开系统设置，直接拖入 PolaClip 图标完成录屏、辅助功能与通知授权")
             ) {
-                PolaCapsuleButton(title: "管理权限…", style: .subtle) {
+                PolaCapsuleButton(title: L10n.tr("管理权限…"), style: .subtle) {
                     PermissionsCenterController.shared.present(focus: nil)
                 }
             }

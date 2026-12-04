@@ -211,6 +211,8 @@ final class Wave5GuideTests: XCTestCase {
             currentVersion: "1.0.0", currentBuild: 53, targetVersion: "1.0.0", targetBuild: 52
         ))
 
+        L10n.overrideForTesting = .simplifiedChinese
+        defer { L10n.overrideForTesting = nil }
         let upgraded = PendingWhatsNew(
             fromVersion: "1.0.0", fromBuild: 50, toVersion: "1.0.0", toBuild: 52, releases: notes
         )

@@ -361,20 +361,20 @@ enum PolaPermissionKind: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .screenCapture: return "录屏与系统录音"
-        case .accessibility: return "辅助功能"
-        case .notifications: return "系统通知"
+        case .screenCapture: return L10n.tr("录屏与系统录音")
+        case .accessibility: return L10n.tr("辅助功能")
+        case .notifications: return L10n.tr("系统通知")
         }
     }
 
     var subtitle: String {
         switch self {
         case .screenCapture:
-            return "用于暗盒「一键截屏快门」框选截屏与原位 OCR 识字，打开即生效。"
+            return L10n.tr("用于暗盒「一键截屏快门」框选截屏与原位 OCR 识字，打开即生效。")
         case .accessibility:
-            return "可选。用于增强全局快捷键与直贴；日常滑边唤出与复制无需此权限。"
+            return L10n.tr("可选。用于增强全局快捷键与直贴；日常滑边唤出与复制无需此权限。")
         case .notifications:
-            return "允许在屏幕右上角提示跨设备同步状态、验证码到达与新版本就绪。"
+            return L10n.tr("允许在屏幕右上角提示跨设备同步状态、验证码到达与新版本就绪。")
         }
     }
 
@@ -733,12 +733,12 @@ struct PermissionsCenterCardView: View {
 
     private var guidanceHintText: String {
         if model.spotlightActive {
-            return "请点击屏幕右上角白框内横幅，选择「允许」"
+            return L10n.tr("请点击屏幕右上角白框内横幅，选择「允许」")
         }
         if showDragHint {
             return model.edge.shortInstruction
         }
-        return "点击「去授权…」，可把上方图标直接拖进左侧系统设置列表"
+        return L10n.tr("点击「去授权…」，可把上方图标直接拖进左侧系统设置列表")
     }
 
     private var guidanceHintSymbol: String {
@@ -761,10 +761,10 @@ struct PermissionsCenterCardView: View {
                 .scaleEffect(model.dragging ? 0.94 : 1.0)
                 .shadow(color: .black.opacity(scheme == .dark ? 0.42 : 0.16), radius: 12, y: 6)
                 .animation(.easeOut(duration: 0.14), value: model.dragging)
-                .help("按住直接把 PolaClip 图标拖进系统设置隐私列表")
+                .help(L10n.tr("按住直接把 PolaClip 图标拖进系统设置隐私列表"))
                 .padding(.top, 20)
 
-                Text("管理权限")
+                Text(L10n.tr("管理权限"))
                     .font(.system(size: 21, weight: .bold))
                     .foregroundStyle(Color.primary)
                     .padding(.top, 8)
@@ -784,6 +784,7 @@ struct PermissionsCenterCardView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(Color.primary.opacity(showDragHint || model.spotlightActive ? 0.80 : 0.56))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 5)
@@ -818,10 +819,10 @@ struct PermissionsCenterCardView: View {
 
                 // Quiet utility footer
                 HStack(spacing: 10) {
-                    footerUtilityButton("访达定位", symbol: "folder", action: onRevealFinder)
-                    footerUtilityButton("重启生效", symbol: "arrow.clockwise", action: onRelaunch)
+                    footerUtilityButton(L10n.tr("访达定位"), symbol: "folder", action: onRevealFinder)
+                    footerUtilityButton(L10n.tr("重启生效"), symbol: "arrow.clockwise", action: onRelaunch)
                     Spacer()
-                    Text("已就绪 \(model.grantedCount) / \(PolaPermissionKind.allCases.count)")
+                    Text(L10n.fmt("已就绪 %@ / %@", String(model.grantedCount), String(PolaPermissionKind.allCases.count)))
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .foregroundStyle(.secondary)
                 }

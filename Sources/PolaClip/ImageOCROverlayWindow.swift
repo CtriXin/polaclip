@@ -283,7 +283,7 @@ private struct ImageOCROverlayView: View {
 
     private var headerHint: String {
         if loupeEnabled {
-            return "光学 7×7 取色镜已开启 · 移动准星取样，点击复制 Hex（按住 ⇧ 复制 RGB）"
+            return L10n.tr("光学 7×7 取色镜已开启 · 移动准星取样，点击复制 Hex（按住 ⇧ 复制 RGB）")
         }
         if model.isLoading {
             return L10n.tr("正在离线识别图上文字，右侧将同步展开分词…")
@@ -303,8 +303,8 @@ private struct ImageOCROverlayView: View {
         let hex = reading.center.hexString
         copyText(
             payload,
-            title: "已复制色值 \(payload)",
-            subtitle: "像素 (\(reading.pixelX), \(reading.pixelY))"
+            title: L10n.fmt("已复制色值 %@", payload),
+            subtitle: L10n.fmt("像素 (%@, %@)", String(reading.pixelX), String(reading.pixelY))
         )
         recentPickedHexes.removeAll { $0 == hex }
         recentPickedHexes.insert(hex, at: 0)
@@ -563,7 +563,7 @@ private struct ImageOCROverlayView: View {
                                 .foregroundStyle(.white.opacity(0.65))
                             ForEach(recentPickedHexes, id: \.self) { hex in
                                 Button {
-                                    copyText(hex, title: "已复制色值 \(hex)", subtitle: nil)
+                                    copyText(hex, title: L10n.fmt("已复制色值 %@", hex), subtitle: nil)
                                 } label: {
                                     HStack(spacing: 4) {
                                         Circle()
@@ -579,7 +579,7 @@ private struct ImageOCROverlayView: View {
                                     .background(Capsule().fill(Color.white.opacity(0.10)))
                                 }
                                 .buttonStyle(.plain)
-                                .help("点击重新复制 \(hex)")
+                                .help(L10n.fmt("点击重新复制 %@", hex))
                             }
                         }
                         .padding(.horizontal, 10)

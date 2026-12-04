@@ -2473,11 +2473,11 @@ struct MotionVisualChannelsSection: View {
 
     private var masterSwitchIsland: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PolaSettingsSectionLabel(title: "动效总控")
+            PolaSettingsSectionLabel(title: L10n.tr("动效总控"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 PolaSettingsRow(
-                    title: "关闭全部视觉动效（极简模式）",
-                    subtitle: "一键关闭拍照收片、便利贴火焰燃烧、相纸显影与顶边流光，仅保留核心功能与瞬时切换"
+                    title: L10n.tr("关闭全部视觉动效（极简模式）"),
+                    subtitle: L10n.tr("一键关闭拍照收片、便利贴火焰燃烧、相纸显影与顶边流光，仅保留核心功能与瞬时切换")
                 ) {
                     PolaMinimalSwitch(isOn: $settings.reduceAllMotion)
                 }
@@ -2487,7 +2487,7 @@ struct MotionVisualChannelsSection: View {
 
     private var perChannelIsland: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PolaSettingsSectionLabel(title: "分项视觉动效")
+            PolaSettingsSectionLabel(title: L10n.tr("分项视觉动效"))
             PolaSettingsIsland(padding: 16, cornerRadius: 18) {
                 VStack(alignment: .leading, spacing: 14) {
                     if settings.reduceAllMotion {
@@ -2506,7 +2506,7 @@ struct MotionVisualChannelsSection: View {
             Image(systemName: "sparkles.slash")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-            Text("已开启全局「极简模式」，下方所有视觉动画均已静默暂停；关闭上方总控即可单独开启任意动效。")
+            Text(L10n.tr("已开启全局「极简模式」，下方所有视觉动画均已静默暂停；关闭上方总控即可单独开启任意动效。"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 .fixedSize(horizontal: false, vertical: true)
@@ -2531,22 +2531,22 @@ struct MotionVisualChannelsSection: View {
     private var individualSwitchRows: some View {
         VStack(alignment: .leading, spacing: 14) {
             PolaSettingsRow(
-                title: "桌面便利贴火焰燃烧动效",
-                subtitle: "关闭后保留「阅后即焚」与手动关闭，改为干净的 0.15s 极简淡出，不冒火飘灰"
+                title: L10n.tr("桌面便利贴火焰燃烧动效"),
+                subtitle: L10n.tr("关闭后保留「阅后即焚」与手动关闭，改为干净的 0.15s 极简淡出，不冒火飘灰")
             ) {
                 PolaMinimalSwitch(isOn: $settings.stickyBurnAnimationEnabled)
             }
             PolaSettingsDivider()
             PolaSettingsRow(
-                title: "拍立得显影与镜头微动效",
-                subtitle: "控制新卡片 0.38s 相纸显影、暗盒闪光灯脉冲、6 叶光圈旋转闭合与卡片入场弹性"
+                title: L10n.tr("拍立得显影与镜头微动效"),
+                subtitle: L10n.tr("控制新卡片 0.38s 相纸显影、暗盒闪光灯脉冲、6 叶光圈旋转闭合与卡片入场弹性")
             ) {
                 PolaMinimalSwitch(isOn: $settings.trayMicroAnimationsEnabled)
             }
             PolaSettingsDivider()
             PolaSettingsRow(
-                title: "新内容到达顶边流光提示",
-                subtitle: "复制文字、截图或收到跨设备内容时在屏幕顶边轻闪反馈"
+                title: L10n.tr("新内容到达顶边流光提示"),
+                subtitle: L10n.tr("复制文字、截图或收到跨设备内容时在屏幕顶边轻闪反馈")
             ) {
                 PolaMinimalSwitch(isOn: arrivalGlowMasterBinding)
             }
@@ -2559,11 +2559,11 @@ struct MotionVisualChannelsSection: View {
             PolaSettingsDivider()
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("顶边提示样式")
+                    Text(L10n.tr("顶边提示样式"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                     Spacer()
-                    Text("截图或复制入盒时的顶边反馈形态")
+                    Text(L10n.tr("截图或复制入盒时的顶边反馈形态"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 }

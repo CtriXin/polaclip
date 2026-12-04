@@ -56,10 +56,10 @@ final class L10nVisualTests: XCTestCase {
 
         let release = ReleaseNoteEntry(
             version: "1.0.1",
-            build: 50,
-            date: "2026-12-02",
+            build: 54,
+            date: "2026-12-04",
             features: ["Chinese and English interface language support with instant switching."],
-            improvements: ["Settings, Tray, onboarding, updater, OCR, annotation, and Sticky Note copy are fully localized."],
+            improvements: ["Settings, Tray, Permissions Center, 7x7 Pixel Loupe, onboarding, updater, OCR, annotation, and Sticky Note copy are fully localized."],
             fixes: ["Dynamic clipboard status strings now format naturally in English."],
             highlights: []
         )
@@ -67,6 +67,80 @@ final class L10nVisualTests: XCTestCase {
             .frame(width: 580, height: 460)
             .background(Color(red: 0.96, green: 0.96, blue: 0.97))
         _ = try render2x(releaseNotes, size: CGSize(width: 580, height: 460), name: "release-notes-en@2x.png", exportRoot: exportRoot)
+
+        // Build 50-53 new views in English: Permissions Center, Motion Channels, Editorial Empty State, Sticky Note
+        let permModel = PermissionsCenterModel()
+        permModel.screenCaptureGranted = true
+        permModel.accessibilityGranted = false
+        permModel.notificationStatus = .notDetermined
+        permModel.systemSettingsDocked = true
+        permModel.edge = .right
+        let permView = PermissionsCenterCardView(
+            model: permModel,
+            appURL: URL(fileURLWithPath: "/Applications/PolaClip.app"),
+            onGrant: { _ in },
+            onOpenPane: { _ in },
+            onRevealFinder: {},
+            onRelaunch: {},
+            onClose: {},
+            enableAmbientPulse: false
+        )
+        _ = try render2x(permView, size: CGSize(width: 444, height: 468), name: "permissions-center-en@2x.png", exportRoot: exportRoot)
+
+        let motionView = VStack(alignment: .leading, spacing: 14) {
+            MotionVisualChannelsSection(settings: settings, onChanged: {})
+        }
+        .padding(24)
+        .background(SettingsCanvasPalette.canvas(.light))
+        _ = try render2x(motionView, size: CGSize(width: 720, height: 760), name: "settings-motion-en@2x.png", exportRoot: exportRoot)
+
+        let emptyTrayStore = ClipStore(limit: 60)
+        let emptyDrawerModel = DrawerModel()
+        emptyDrawerModel.layout = .top
+        emptyDrawerModel.presented = true
+        let emptyTray = DrawerRootView(model: emptyDrawerModel, store: emptyTrayStore, sync: sync, size: CGSize(width: 780, height: 286))
+            .background(Color(red: 0.91, green: 0.92, blue: 0.94))
+        _ = try render2x(emptyTray, size: CGSize(width: 780, height: 286), name: "top-tray-empty-en@2x.png", exportRoot: exportRoot)
+
+        let stickyItem = ClipItem(
+            kind: .text,
+            text: "v1.0.1 Release Checklist\nVerify bilingual English UI\nConfirm zero Chinese regression",
+            imageURL: nil,
+            imageSize: .zero,
+            sender: ClipSender(name: "MacBook Pro", id: "local", platform: "macos"),
+            isRemote: false,
+            sourceApp: "Notes",
+            contentHash: "sticky-en-sample"
+        )
+        let stickyView = FloatingStickyNoteView(
+            item: stickyItem,
+            isSecret: false,
+            initiallyOverflowing: false,
+            initialMode: .lines,
+            onCopyLine: { _, _ in },
+            onCopyImage: { _ in },
+            onOCR: nil,
+            onAnnotate: nil,
+            onToast: { _, _, _ in },
+            onBurnComplete: {}
+        )
+        .padding(16)
+        .background(Color(red: 0.91, green: 0.92, blue: 0.94))
+        _ = try render2x(stickyView, size: CGSize(width: 400, height: 280), name: "sticky-note-en@2x.png", exportRoot: exportRoot)
+
+        // Simplified Chinese regression baseline renders (confirming zero regression in zh-Hans mode)
+        L10n.overrideForTesting = .simplifiedChinese
+        settings.appLanguage = .simplifiedChinese
+        let generalZh = GeneralTab(settings: settings, sync: sync, initialSubTab: .shortcuts, onShortcutChanged: {})
+            .generalContent
+            .padding(.horizontal, 24)
+            .padding(.vertical, 18)
+            .background(SettingsCanvasPalette.canvas(.light))
+        _ = try render2x(generalZh, size: CGSize(width: 720, height: 780), name: "settings-general-zh@2x.png", exportRoot: exportRoot)
+
+        let trayZh = DrawerRootView(model: drawerModel, store: store, sync: sync, size: CGSize(width: 780, height: 286))
+            .background(Color(red: 0.91, green: 0.92, blue: 0.94))
+        _ = try render2x(trayZh, size: CGSize(width: 780, height: 286), name: "top-tray-zh@2x.png", exportRoot: exportRoot)
 
         if let generalURL {
             let data = try Data(contentsOf: generalURL)

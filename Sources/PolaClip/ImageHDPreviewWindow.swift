@@ -117,7 +117,7 @@ final class ImageHDPreviewWindow {
                 self?.close()
             }
         )
-        p.contentView = NSHostingView(rootView: root)
+        p.contentView = NSHostingView(rootView: root.polaTint().polaLocalizedRoot())
         p.alphaValue = 0
         p.makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { ctx in
@@ -181,7 +181,7 @@ private struct ImageHDPreviewRootView: View {
                 Image(systemName: "photo")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                Text(item.title ?? item.sourceApp ?? "高清原图预览")
+                Text(item.title ?? item.sourceApp ?? L10n.tr("高清原图预览"))
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
                 if item.imageSize.width > 0 && item.imageSize.height > 0 {
@@ -221,7 +221,7 @@ private struct ImageHDPreviewRootView: View {
                             .background(Capsule().fill(Color.primary.opacity(0.06)))
                     }
                     .buttonStyle(.plain)
-                    .help("重置为自适应窗口大小")
+                    .help(L10n.tr("重置为自适应窗口大小"))
                     zoomButton("plus.magnifyingglass", disabled: zoomScale >= 3.0) {
                         withAnimation(.easeOut(duration: 0.14)) { zoomScale = min(3.0, zoomScale + 0.25) }
                     }
@@ -258,16 +258,16 @@ private struct ImageHDPreviewRootView: View {
 
             // Bottom quick action bar
             HStack(spacing: 8) {
-                actionButton("doc.on.doc", "复制图片", prominent: true, action: onCopy)
-                actionButton("text.viewfinder", "OCR 识字", action: onOCR)
-                actionButton("eyedropper", "取色镜", action: onColorLoupe)
-                actionButton("pencil.tip", "标注", action: onAnnotate)
-                actionButton("pin", "贴便利贴", action: onPinToDesktop)
+                actionButton("doc.on.doc", L10n.tr("复制图片"), prominent: true, action: onCopy)
+                actionButton("text.viewfinder", L10n.tr("OCR 识字"), action: onOCR)
+                actionButton("eyedropper", L10n.tr("取色镜"), action: onColorLoupe)
+                actionButton("pencil.tip", L10n.tr("标注"), action: onAnnotate)
+                actionButton("pin", L10n.tr("贴便利贴"), action: onPinToDesktop)
                 Spacer()
-                Text("空格 / Esc 关闭")
+                Text(L10n.tr("空格 / Esc 关闭"))
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.tertiary)
-                Button("关闭", action: onClose)
+                Button(L10n.tr("关闭"), action: onClose)
                     .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
