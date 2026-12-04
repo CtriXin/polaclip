@@ -641,6 +641,7 @@ struct CardPinMenu: View {
             Divider()
         }
         if item.kind == .image {
+            Button("高清大图预览（空格）") { model.openHDPreview(item) }
             Button("快速标注（红框 / 箭头 / 马赛克）") { model.annotateImage(item) }
             Button("识别文字并复制（OCR）") { model.recognizeText(item) }
             Button("框选文字") { model.recognizeBlocks(item) }

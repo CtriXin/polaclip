@@ -121,6 +121,8 @@ final class DrawerController {
     private var previewGeneration = 0
     private var lastScreenshotFeedback: (hash: String, uptime: TimeInterval)?
     private var dragOutActive = false
+    private var lastClosedAt: TimeInterval?
+    private var lastClosedShelf: Shelf?
     private var maskRadius: CGFloat = -1
     /// A right-click menu over the tray is being tracked.
     private var menuTracking = false
@@ -149,6 +151,7 @@ final class DrawerController {
         let t = ScreenCaptureProtection.sharingType(hide: hide)
         panel.sharingType = t
         previewPanel.sharingType = t
+        ImageHDPreviewWindow.shared.applyScreenCaptureProtection(hide)
         lensEjectGhost.applyScreenCaptureProtection(hide)
         shutterShowcaseBanner.applyScreenCaptureProtection(hide)
     }
@@ -208,6 +211,9 @@ final class DrawerController {
             }
             .store(in: &bag)
 
+        model.stripScroller.onScrollActivity = { [weak self] in
+            self?.hidePreview(animated: true)
+        }
         model.onCopy = { [weak self] item, mode in self?.copy(item, mode: mode) }
         model.onDragStart = { [weak self] item in
             guard let self else { return }
@@ -228,6 +234,7 @@ final class DrawerController {
                 ) { [weak self] dropPoint in
                     guard let self else { return }
                     self.dragOutActive = false
+                    self.model.nativeDragActive = false
                     self.policy.draggingOut = false
                     self.model.draggingItemID = nil
                     self.model.dropTargetKey = nil
@@ -235,18 +242,51 @@ final class DrawerController {
                 }
             }
         }
+        model.onSingleDragEnd = { [weak self] item, op, screenPoint in
+            guard let self else { return }
+            let finishedDragID = self.model.draggingItemID
+            self.dragOutActive = false
+            self.model.nativeDragActive = false
+            self.policy.draggingOut = false
+            let claimedBySticky = StickyDropDockController.shared.completeDropIfInside(point: screenPoint)
+            if claimedBySticky {
+                self.model.draggingItemID = nil
+                self.model.dropTargetKey = nil
+                return
+            }
+            StickyDropDockController.shared.scheduleHideAfterDragEnd(delay: 0.14)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                guard let self else { return }
+                if self.model.draggingItemID == finishedDragID {
+                    self.model.draggingItemID = nil
+                }
+                self.model.dropTargetKey = nil
+            }
+            // Only fold away when the drop actually succeeded outside the tray AND
+            // no multi-selection is active. Cancelled drags (op == []) keep the tray open!
+            if op != [], self.model.multiSelectedIDs.isEmpty, self.model.layout == .top,
+               !self.model.pinned, !self.settingsPreviewMode,
+               !self.panel.frame.insetBy(dx: -self.policy.exitBuffer, dy: -self.policy.exitBuffer).contains(screenPoint) {
+                self.close()
+            }
+        }
         model.onBatchDragStart = { [weak self] in self?.dragOutActive = true; self?.policy.draggingOut = true; self?.hidePreview() }
-        model.onBatchDragEnd = { [weak self] op in
+        model.onBatchDragEnd = { [weak self] op, screenPoint in
             guard let self else { return }
             StickyDropDockController.shared.hide()
             self.dragOutActive = false
+            self.model.nativeDragActive = false
             self.policy.draggingOut = false
             self.model.draggingItemID = nil
             self.model.dropTargetKey = nil
+            // Only clear selection and fold away on a real drop (op != []).
+            // If the user missed the drop target / released in empty space (op == []),
+            // keep BOTH the tray open AND the multi-selection intact so they can retry immediately.
             if op != [] {
                 self.model.clearMultiSelect()
+                self.policy.multiSelectActive = false
                 if self.model.layout == .top, !self.model.pinned, !self.settingsPreviewMode,
-                   !self.panel.frame.insetBy(dx: -self.policy.exitBuffer, dy: -self.policy.exitBuffer).contains(NSEvent.mouseLocation) {
+                   !self.panel.frame.insetBy(dx: -self.policy.exitBuffer, dy: -self.policy.exitBuffer).contains(screenPoint) {
                     self.close()
                 }
             }
@@ -264,6 +304,7 @@ final class DrawerController {
             ImageOCROverlayWindow.shared.present(url: url, initialLoupeEnabled: true, toast: self.toast)
         }
         model.onAnnotateImage = { [weak self] item in self?.annotateImage(item) }
+        model.onOpenHDPreview = { [weak self] item in self?.openHDPreview(item) }
         model.onHover = { [weak self] item, inside, frame in self?.hoverChanged(item, inside: inside, cardFrame: frame) }
         model.onSendToDevice = { [weak self] item, dev in self?.send(item, to: dev) }
         model.onDropProviders = { [weak self] providers, dev in self?.ingest(providers, target: dev) }
@@ -398,19 +439,30 @@ final class DrawerController {
         model.layout = layout
         model.presented = false
         model.selectedID = reason == .hotkey ? model.visibleItems(store).first?.id : nil
-        model.clearMultiSelect()
+        let now = ProcessInfo.processInfo.systemUptime
+        if MultiSelectRetentionPolicy.shouldPreserveSelection(
+            closedAt: lastClosedAt,
+            reopenedAt: now,
+            sameShelf: lastClosedShelf == model.shelf
+        ) {
+            model.pruneMultiSelect(using: store)
+        } else {
+            model.clearMultiSelect()
+        }
         model.revealedID = nil
         policy = .forDrawer(top: layout == .top, sideHover: settings.sideHoverActive)
         policy.pinned = model.pinned
+        policy.multiSelectActive = !model.multiSelectedIDs.isEmpty
         policy.settingsPreview = settingsPreviewMode
         pointerHasEntered = reason == .gesture || reason == .dragPeek
         dragOutActive = false
+        model.nativeDragActive = false
         store.drawerIsOpen = true
         store.unreadRemote = 0
-        // Pre-decode visible screenshot thumbnails off the main thread & pre-allocate
+        // Pre-decode Tier-1 lightweight card thumbnails off the main thread & pre-allocate
         // the Sticky Drop Dock NSPanel so scrolling and dragging stay at 120 fps.
         let visibleImageURLs = store.items.prefix(12).compactMap(\.imageURL)
-        Thumbnails.prewarm(urls: visibleImageURLs)
+        Thumbnails.prewarm(urls: visibleImageURLs, maxPixel: Thumbnails.cardPixelSize)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
             guard let self, self.isOpen, !self.closing else { return }
             StickyDropDockController.shared.prewarm(
@@ -577,6 +629,10 @@ final class DrawerController {
         model.hoveredID = nil
         model.revealedID = nil
         model.draggingItemID = nil
+        model.nativeDragActive = false
+        model.stripScroller.stopGlide()
+        lastClosedAt = ProcessInfo.processInfo.systemUptime
+        lastClosedShelf = model.shelf
         model.pinPrompt = nil
         model.confirmClearRecent = false
         model.closeSecretInspector()
@@ -793,6 +849,7 @@ final class DrawerController {
 
     private func outsideClick(at p: CGPoint) {
         guard isOpen, !closing else { return }
+        if ImageHDPreviewWindow.shared.isVisible { return }
         if panel.frame.contains(p)
             || (previewPanel.isVisible && previewPanel.frame.contains(p))
             || (StickyDropDockController.shared.isVisible && StickyDropDockController.shared.panelFrame.contains(p)) {
@@ -844,7 +901,9 @@ final class DrawerController {
             return
         }
         // A drag that left the drawer keeps it open until it is dropped.
-        if dragOutActive && !pressed {
+        // Native AppKit drags (CardDragOverlay / MultiDragHandle) own their exact completion
+        // via `draggingSession(_:endedAt:operation:)` so we never race and close on a cancelled drag.
+        if dragOutActive && !pressed && !model.nativeDragActive {
             dragOutActive = false
             let releasePoint = NSEvent.mouseLocation
             let finishedDragID = model.draggingItemID
@@ -867,15 +926,20 @@ final class DrawerController {
                     self.model.dropTargetKey = nil
                 }
             }
-            // Dropped into another app: fold away cleanly.
-            if !claimedBySticky, model.layout == .top, !model.pinned, !settingsPreviewMode,
+            // Dropped into another app: fold away cleanly (unless multi-select is active).
+            if !claimedBySticky, model.multiSelectedIDs.isEmpty, model.layout == .top, !model.pinned, !settingsPreviewMode,
                !panel.frame.insetBy(dx: -policy.exitBuffer, dy: -policy.exitBuffer).contains(releasePoint) {
                 close()
                 return
             }
         }
         policy.draggingOut = dragOutActive || pressed
-        policy.holding = model.pinPrompt != nil || model.inspectedSecretItem != nil || model.confirmClearRecent || menuTracking
+        policy.multiSelectActive = !model.multiSelectedIDs.isEmpty
+        policy.holding = model.pinPrompt != nil
+            || model.inspectedSecretItem != nil
+            || model.confirmClearRecent
+            || menuTracking
+            || ImageHDPreviewWindow.shared.isVisible
         // Holding ⇧ or ⌘ (e.g. clicking Card A then immediately pressing Shift to range-select)
         // or having active multi-selection cancels any pending post-copy auto-dismiss.
         let mods = NSEvent.modifierFlags
@@ -982,6 +1046,10 @@ final class DrawerController {
         let items = model.visibleItems(store)
         switch Int(e.keyCode) {
         case kVK_Escape:
+            if ImageHDPreviewWindow.shared.isVisible {
+                ImageHDPreviewWindow.shared.close()
+                return true
+            }
             if !model.multiSelectedIDs.isEmpty {
                 model.clearMultiSelect()
                 return true
@@ -995,14 +1063,14 @@ final class DrawerController {
             if flags.contains(.shift) {
                 let startIdx = idx ?? 0
                 if model.multiSelectedIDs.isEmpty {
-                    model.toggleMultiSelect(items[startIdx], shift: true, store: store)
+                    model.toggleMultiSelect(items[startIdx], shift: true, store: store, fromKeyboard: true)
                 }
                 let next = min(max(0, startIdx + (back ? -1 : 1)), items.count - 1)
-                model.toggleMultiSelect(items[next], shift: true, store: store)
+                model.toggleMultiSelect(items[next], shift: true, store: store, fromKeyboard: true)
             } else {
                 let next: Int
                 if let idx { next = (idx + (back ? -1 : 1) + items.count) % items.count } else { next = back ? items.count - 1 : 0 }
-                model.selectedID = items[next].id
+                model.selectByKeyboard(items[next].id)
             }
             pointerHasEntered = true
             return true
@@ -1021,11 +1089,21 @@ final class DrawerController {
             }
             return false
         case kVK_Space:
-            if let id = model.selectedID, let item = model.item(id: id, store: store),
-               item.kind != .image, !(item.text ?? "").isEmpty {
-                model.inspectSecret(item)
-                pointerHasEntered = true
+            if ImageHDPreviewWindow.shared.isVisible {
+                ImageHDPreviewWindow.shared.close()
                 return true
+            }
+            if let id = model.hoveredID ?? model.selectedID, let item = model.item(id: id, store: store) {
+                if item.kind == .image, item.imageURL != nil {
+                    openHDPreview(item)
+                    pointerHasEntered = true
+                    return true
+                }
+                if item.kind != .image, !(item.text ?? "").isEmpty {
+                    model.inspectSecret(item)
+                    pointerHasEntered = true
+                    return true
+                }
             }
             return false
         default:
@@ -1231,6 +1309,7 @@ final class DrawerController {
         }
         toast?("doc.on.doc", "已批量复制 \(items.count) 项", nil)
         model.clearMultiSelect()
+        policy.multiSelectActive = false
         policy.cardCopied(at: ProcessInfo.processInfo.systemUptime, keepOpen: false)
     }
 
@@ -1440,21 +1519,48 @@ final class DrawerController {
         }
     }
 
-    // MARK: Hover preview
+    // MARK: Hover preview (Tier 2) & HD Lightbox (Tier 3)
+
+    private func openHDPreview(_ item: ClipItem) {
+        guard item.kind == .image, item.imageURL != nil else { return }
+        hidePreview(animated: false)
+        policy.holding = true
+        ImageHDPreviewWindow.shared.toggle(
+            item: item,
+            actions: .init(
+                onCopy: { [weak self] it in self?.copy(it) },
+                onOCR: { [weak self] it in self?.recognizeText(it, asMarkdown: false) },
+                onColorLoupe: { [weak self] it in
+                    guard let self, let url = it.imageURL else { return }
+                    ImageOCROverlayWindow.shared.present(url: url, initialLoupeEnabled: true, toast: self.toast)
+                },
+                onAnnotate: { [weak self] it in self?.annotateImage(it) },
+                onPinToDesktop: { [weak self] it in self?.pinToDesktop(it, near: nil) }
+            )
+        )
+    }
 
     private func hoverChanged(_ item: ClipItem, inside: Bool, cardFrame: CGRect) {
         previewWork?.cancel()
         if inside {
-            guard !dragOutActive, model.draggingItemID == nil, NSEvent.pressedMouseButtons == 0 else { return }
-            // Start background 1400px preview decode immediately on pointer enter
-            // so the crisp image is ready by the time the popover appears.
+            guard !dragOutActive, model.draggingItemID == nil,
+                  NSEvent.pressedMouseButtons == 0,
+                  !ImageHDPreviewWindow.shared.isVisible else { return }
+            let mods = NSEvent.modifierFlags
+            let isMultiSelecting = !model.multiSelectedIDs.isEmpty
+                || mods.contains(.command)
+                || mods.contains(.shift)
+            guard let delay = HoverPreviewTiming.revealDelay(
+                isPreviewVisible: previewPanel.isVisible,
+                isMultiSelecting: isMultiSelecting,
+                isScrollingOrCoolingDown: model.stripScroller.isScrollingOrCoolingDown()
+            ) else { return }
+            // Tier-2 hover preview only uses lightweight 720px cache (never decodes full HD on hover).
             if item.kind == .image, let url = item.imageURL {
-                Thumbnails.prewarm(urls: [url], maxPixel: 1400)
+                Thumbnails.prewarm(urls: [url], maxPixel: Thumbnails.previewPixelSize)
             }
             let work = DispatchWorkItem { [weak self] in self?.showPreview(item, cardFrame: cardFrame) }
             previewWork = work
-            // Snappy 140ms initial reveal (down from 400ms) and 20ms glide when switching cards.
-            let delay: TimeInterval = previewPanel.isVisible ? 0.02 : 0.14
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         } else if previewItemID == item.id {
             let work = DispatchWorkItem { [weak self] in self?.hidePreview(animated: true) }
@@ -1465,7 +1571,10 @@ final class DrawerController {
     }
 
     private func showPreview(_ item: ClipItem, cardFrame: CGRect) {
-        guard isOpen, !closing, !dragOutActive, model.draggingItemID == nil, NSEvent.pressedMouseButtons == 0 else { return }
+        guard isOpen, !closing, !dragOutActive, model.draggingItemID == nil,
+              NSEvent.pressedMouseButtons == 0,
+              !ImageHDPreviewWindow.shared.isVisible,
+              !model.stripScroller.isScrollingOrCoolingDown() else { return }
         previewGeneration += 1
         previewItemID = item.id
         let view = AnyView(PreviewView(item: item, model: model, revealed: model.revealedID == item.id).id(item.id))

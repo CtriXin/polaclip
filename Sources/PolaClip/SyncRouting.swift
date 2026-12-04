@@ -135,10 +135,16 @@ struct DrawerDismissPolicy {
     var draggingOut = false {
         didSet { if draggingOut { exitDeadline = nil } }
     }
-    /// A prompt or right-click menu is up: leaving and copy timers rest, an
+    /// A prompt, HD lightbox, or right-click menu is up: leaving and copy timers rest, an
     /// outside click still closes at once.
     var holding = false {
         didSet { if holding { copyDeadline = nil; exitDeadline = nil } }
+    }
+    /// Active multi-selection: keep the tray open even when the pointer drifts
+    /// outside (e.g. while lining up a drag or reaching the bottom action bar).
+    /// Explicit outside clicks, Esc, or completed batch delivery still dismiss.
+    var multiSelectActive = false {
+        didSet { if multiSelectActive { copyDeadline = nil; exitDeadline = nil } }
     }
 
     /// Settings → 触发区域 实时联调预览 holds the tray open: no outside
@@ -172,7 +178,7 @@ struct DrawerDismissPolicy {
 
     /// `keepOpen` (⇧ held) lets several cards be copied in a row.
     mutating func cardCopied(at t: TimeInterval, keepOpen: Bool = false) {
-        guard !pinned, !keepOpen, !holding, !settingsPreview else { return }
+        guard !pinned, !keepOpen, !holding, !multiSelectActive, !settingsPreview else { return }
         copyDeadline = t + copyDelay
     }
 
@@ -195,7 +201,7 @@ struct DrawerDismissPolicy {
     /// that belongs to it (the hover preview).
     mutating func pointer(_ p: CGPoint, safeAreas: [CGRect], at t: TimeInterval) {
         let inside = safeAreas.contains { $0.insetBy(dx: -exitBuffer, dy: -exitBuffer).contains(p) }
-        if inside {
+        if inside || multiSelectActive {
             exitDeadline = nil
         } else if exitDeadline == nil, !pinned, !draggingOut, !holding, !settingsPreview {
             exitDeadline = t + exitDelay
@@ -205,7 +211,7 @@ struct DrawerDismissPolicy {
     func shouldDismiss(at t: TimeInterval) -> Bool {
         guard !pinned, !settingsPreview else { return false }
         if dismissNow { return true }
-        guard !draggingOut, !holding else { return false }
+        guard !draggingOut, !holding, !multiSelectActive else { return false }
         if let c = copyDeadline, t >= c { return true }
         if let e = exitDeadline, t >= e { return true }
         return false
@@ -216,5 +222,50 @@ struct DrawerDismissPolicy {
         exitDeadline = nil
         dismissNow = false
         draggingOut = false
+        multiSelectActive = false
+    }
+}
+
+/// Pure timing calculator for the 3-tier preview architecture:
+/// Tier 1 = lightweight card thumbnail, Tier 2 = calm T3-style hover preview card,
+/// Tier 3 = on-demand full HD lightbox (Space / expand button).
+struct HoverPreviewTiming {
+    /// Quiet period after the last scroll event before hover previews wake up again.
+    static let scrollCooldown: TimeInterval = 0.16
+    /// Calm initial delay so quick pointer sweeps never pop previews.
+    static let normalInitialDelay: TimeInterval = 0.28
+    /// Smooth glide delay when moving between adjacent cards while already visible.
+    static let normalSwitchDelay: TimeInterval = 0.06
+    /// Extra delay during multi-select so preview popovers stay out of the way while picking cards.
+    static let multiSelectInitialDelay: TimeInterval = 0.68
+    static let multiSelectSwitchDelay: TimeInterval = 0.22
+
+    /// Returns `nil` when hover preview should be suppressed right now (e.g. mid-scroll).
+    static func revealDelay(
+        isPreviewVisible: Bool,
+        isMultiSelecting: Bool,
+        isScrollingOrCoolingDown: Bool
+    ) -> TimeInterval? {
+        guard !isScrollingOrCoolingDown else { return nil }
+        if isMultiSelecting {
+            return isPreviewVisible ? multiSelectSwitchDelay : multiSelectInitialDelay
+        }
+        return isPreviewVisible ? normalSwitchDelay : normalInitialDelay
+    }
+}
+
+/// Short-term retention rule so accidentally closing and immediately reopening
+/// the tray does not wipe an active multi-selection.
+struct MultiSelectRetentionPolicy {
+    static let graceWindow: TimeInterval = 15.0
+
+    static func shouldPreserveSelection(
+        closedAt: TimeInterval?,
+        reopenedAt: TimeInterval,
+        sameShelf: Bool
+    ) -> Bool {
+        guard sameShelf, let closedAt else { return false }
+        let elapsed = reopenedAt - closedAt
+        return elapsed >= 0 && elapsed <= graceWindow
     }
 }

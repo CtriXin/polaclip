@@ -6,9 +6,18 @@ import UniformTypeIdentifiers
 /// State the drawer's SwiftUI content shares with its controller.
 @MainActor
 final class DrawerModel: ObservableObject {
+    struct ScrollRevealRequest: Equatable {
+        let id: UUID
+        let token: UInt64
+    }
+
     /// nil = 全部; otherwise a sender key (device id or name).
     @Published var filterKey: String?
     @Published var selectedID: UUID?
+    /// Emitted ONLY on keyboard navigation (←/→/↑/↓) so mouse clicks and Shift/⌘
+    /// selections never yank the horizontal card strip out from under the pointer.
+    @Published var scrollRevealRequest: ScrollRevealRequest?
+    private var scrollRevealToken: UInt64 = 0
     @Published var multiSelectedIDs: Set<UUID> = []
     private var lastMultiSelectID: UUID?
     /// Tracked imperatively for ⌥ secret reveal; non-@Published so gliding the mouse
@@ -47,6 +56,9 @@ final class DrawerModel: ObservableObject {
 
     /// The card being dragged out right now, if it started in the drawer.
     var draggingItemID: UUID?
+    /// True while a native AppKit `NSDraggingSource` session (from `CardDragOverlay` or
+    /// `MultiDragHandle`) owns the drag lifecycle so `EdgeDrawer.poll()` never races its end callback.
+    var nativeDragActive = false
     /// 「松手放入并同步到全部设备」 is for things dragged in from outside; a
     /// card of our own passing over the tray is not being "put in".
     var showsDropHint: Bool { drawerDropTargeted && draggingItemID == nil }
@@ -60,8 +72,9 @@ final class DrawerModel: ObservableObject {
     /// nil mode = the left-click default.
     var onCopy: ((ClipItem, CopyMode?) -> Void)?
     var onDragStart: ((ClipItem) -> Void)?
+    var onSingleDragEnd: ((ClipItem, NSDragOperation, NSPoint) -> Void)?
     var onBatchDragStart: (() -> Void)?
-    var onBatchDragEnd: ((NSDragOperation) -> Void)?
+    var onBatchDragEnd: ((NSDragOperation, NSPoint) -> Void)?
     var onBatchCopy: (([ClipItem]) -> Void)?
     var onBatchDelete: (([ClipItem]) -> Void)?
     var onOCR: ((ClipItem) -> Void)?
@@ -69,6 +82,7 @@ final class DrawerModel: ObservableObject {
     var onOCRBlocks: ((ClipItem) -> Void)?
     var onColorLoupe: ((ClipItem) -> Void)?
     var onAnnotateImage: ((ClipItem) -> Void)?
+    var onOpenHDPreview: ((ClipItem) -> Void)?
     var onHover: ((ClipItem, Bool, CGRect) -> Void)?
     var onSendToDevice: ((ClipItem, CrossSync.RemoteDevice) -> Void)?
     var onDropProviders: (([NSItemProvider], CrossSync.RemoteDevice?) -> Void)?
@@ -82,7 +96,15 @@ final class DrawerModel: ObservableObject {
 
     private var lastShiftRange: Set<UUID> = []
 
-    func toggleMultiSelect(_ item: ClipItem, shift: Bool, store: ClipStore) {
+    /// Keyboard arrow navigation: updates focus AND asks the strip to scroll the card
+    /// minimally into view if it is outside the viewport.
+    func selectByKeyboard(_ id: UUID) {
+        selectedID = id
+        scrollRevealToken &+= 1
+        scrollRevealRequest = ScrollRevealRequest(id: id, token: scrollRevealToken)
+    }
+
+    func toggleMultiSelect(_ item: ClipItem, shift: Bool, store: ClipStore, fromKeyboard: Bool = false) {
         let items = visibleItems(store)
         if shift {
             // Allow Shift-clicking right after a normal single click (which sets selectedID)
@@ -112,11 +134,28 @@ final class DrawerModel: ObservableObject {
             }
             lastMultiSelectID = item.id
         }
-        selectedID = item.id
+        if fromKeyboard {
+            selectByKeyboard(item.id)
+        } else {
+            selectedID = item.id
+        }
     }
 
     func selectedItems(in store: ClipStore) -> [ClipItem] {
         visibleItems(store).filter { multiSelectedIDs.contains($0.id) }
+    }
+
+    func pruneMultiSelect(using store: ClipStore) {
+        guard !multiSelectedIDs.isEmpty else { return }
+        let valid = Set(visibleItems(store).map(\.id))
+        let kept = multiSelectedIDs.intersection(valid)
+        if kept != multiSelectedIDs {
+            multiSelectedIDs = kept
+            lastShiftRange.formIntersection(kept)
+            if let anchor = lastMultiSelectID, !valid.contains(anchor) {
+                lastMultiSelectID = nil
+            }
+        }
     }
 
     func clearMultiSelect() {
@@ -163,6 +202,11 @@ final class DrawerModel: ObservableObject {
 
     func annotateImage(_ item: ClipItem) {
         onAnnotateImage?(item)
+    }
+
+    func openHDPreview(_ item: ClipItem) {
+        guard item.kind == .image, item.imageURL != nil else { return }
+        onOpenHDPreview?(item)
     }
 
     private var richToMarkdownOverrides: Set<UUID> = []
@@ -303,6 +347,7 @@ final class DrawerModel: ObservableObject {
         guard s != shelf else { return }
         let keyboard = selectedID != nil
         shelf = s
+        clearMultiSelect()
         revealedID = nil
         selectedID = keyboard ? visibleItems(store).first?.id : nil
     }
@@ -718,9 +763,9 @@ struct DrawerView: View {
                 .padding(.vertical, 14)
                 .animation(.spring(response: 0.4, dampingFraction: 0.8), value: items.map(\.id))
             }
-            .onChange(of: model.selectedID) { _, id in
-                guard let id else { return }
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+            .onChange(of: model.scrollRevealRequest) { _, req in
+                guard let id = req?.id else { return }
+                withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(id, anchor: .center) }
             }
         }
     }
@@ -780,8 +825,11 @@ enum MultiItemDragBuilder {
     }
 
     private static func previewImage(for item: ClipItem, index: Int, total: Int) -> NSImage {
-        if item.kind == .image, let url = item.imageURL,
-           let thumb = Thumbnails.cachedImage(for: url, maxPixel: 720) ?? Thumbnails.image(for: url, maxPixel: 240) {
+        if item.kind == .image, let url = item.imageURL {
+            // Strictly memory-cache-only during mouseDragged so starting a drag never blocks
+            // the main thread on disk decoding.
+            let thumb = Thumbnails.cachedImage(for: url, maxPixel: Thumbnails.cardPixelSize)
+                ?? Thumbnails.cachedImage(for: url, maxPixel: Thumbnails.previewPixelSize)
             let w: CGFloat = 78, h: CGFloat = 78
             return NSImage(size: NSSize(width: w, height: h), flipped: true) { r in
                 let card = r.insetBy(dx: 2, dy: 2)
@@ -793,15 +841,20 @@ enum MultiItemDragBuilder {
                 border.stroke()
 
                 let inner = card.insetBy(dx: 4, dy: 4)
-                NSGraphicsContext.current?.saveGraphicsState()
-                NSBezierPath(roundedRect: inner, xRadius: 3, yRadius: 3).addClip()
-                let imgSize = thumb.size
-                let scale = max(inner.width / max(1, imgSize.width), inner.height / max(1, imgSize.height))
-                let drawW = imgSize.width * scale
-                let drawH = imgSize.height * scale
-                let drawRect = NSRect(x: inner.midX - drawW * 0.5, y: inner.midY - drawH * 0.5, width: drawW, height: drawH)
-                thumb.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
-                NSGraphicsContext.current?.restoreGraphicsState()
+                if let thumb {
+                    NSGraphicsContext.current?.saveGraphicsState()
+                    NSBezierPath(roundedRect: inner, xRadius: 3, yRadius: 3).addClip()
+                    let imgSize = thumb.size
+                    let scale = max(inner.width / max(1, imgSize.width), inner.height / max(1, imgSize.height))
+                    let drawW = imgSize.width * scale
+                    let drawH = imgSize.height * scale
+                    let drawRect = NSRect(x: inner.midX - drawW * 0.5, y: inner.midY - drawH * 0.5, width: drawW, height: drawH)
+                    thumb.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
+                    NSGraphicsContext.current?.restoreGraphicsState()
+                } else {
+                    NSColor.systemGray.withAlphaComponent(0.18).setFill()
+                    NSBezierPath(roundedRect: inner, xRadius: 3, yRadius: 3).fill()
+                }
 
                 if index == 0 && total > 1 {
                     let badgeRect = NSRect(x: r.maxX - 24, y: 2, width: 22, height: 18)
@@ -818,16 +871,26 @@ enum MultiItemDragBuilder {
                 return true
             }
         }
-        return NSImage(size: NSSize(width: 96, height: 28), flipped: true) { r in
+        let labelText: String
+        if total > 1 {
+            labelText = "\(total) 项内容"
+        } else {
+            let raw = (item.text ?? item.title ?? "内容")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\n", with: " ")
+            labelText = raw.count > 12 ? String(raw.prefix(11)) + "…" : (raw.isEmpty ? "1 项内容" : raw)
+        }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+            .foregroundColor: NSColor.white,
+        ]
+        let s = labelText as NSString
+        let sz = s.size(withAttributes: attrs)
+        let pillW = max(84, min(170, ceil(sz.width) + 24))
+        return NSImage(size: NSSize(width: pillW, height: 28), flipped: true) { r in
             Paper.accentNS.withAlphaComponent(0.92).setFill()
             NSBezierPath(roundedRect: r, xRadius: 14, yRadius: 14).fill()
-            let s = "\(total) 项内容" as NSString
-            let a: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-                .foregroundColor: NSColor.white,
-            ]
-            let sz = s.size(withAttributes: a)
-            s.draw(at: NSPoint(x: (r.width - sz.width) / 2, y: (r.height - sz.height) / 2), withAttributes: a)
+            s.draw(at: NSPoint(x: (r.width - sz.width) / 2, y: (r.height - sz.height) / 2), withAttributes: attrs)
             return true
         }
     }
@@ -851,10 +914,12 @@ struct BatchActionBar: View {
                 items: items,
                 onStart: {
                     model.draggingItemID = items.first?.id
+                    model.nativeDragActive = true
                     model.onBatchDragStart?()
                 },
-                onEnd: { op in
-                    model.onBatchDragEnd?(op)
+                onEnd: { op, pt in
+                    model.nativeDragActive = false
+                    model.onBatchDragEnd?(op, pt)
                 },
                 onClick: {
                     model.batchCopy(store: store)
@@ -919,7 +984,7 @@ struct BatchActionBar: View {
 struct MultiDragHandle: NSViewRepresentable {
     let items: [ClipItem]
     let onStart: () -> Void
-    let onEnd: (NSDragOperation) -> Void
+    let onEnd: (NSDragOperation, NSPoint) -> Void
     let onClick: () -> Void
 
     func makeNSView(context: Context) -> MultiDragView {
@@ -942,7 +1007,7 @@ struct MultiDragHandle: NSViewRepresentable {
     final class MultiDragView: NSView, NSDraggingSource {
         var items: [ClipItem] = []
         var onStart: (() -> Void)?
-        var onEnd: ((NSDragOperation) -> Void)?
+        var onEnd: ((NSDragOperation, NSPoint) -> Void)?
         var onClick: (() -> Void)?
         private var downPoint: NSPoint?
         private var didDrag = false
@@ -994,23 +1059,26 @@ struct MultiDragHandle: NSViewRepresentable {
         }
 
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-            onEnd?(operation)
+            onEnd?(operation, screenPoint)
         }
     }
 }
 
-/// Transparent AppKit drag interceptor attached to multi-selected cards so dragging ANY
-/// selected card pulls out ALL selected items via a single `NSDraggingSession`, while
-/// passing hover, scroll wheel, and right-click context menus straight through to SwiftUI.
-struct MultiCardDragOverlay: NSViewRepresentable {
-    let items: [ClipItem]
+/// Unified zero-lag native AppKit drag overlay attached to every standard card.
+/// Handles BOTH single-card and multi-card drags via a single `NSDraggingSession`
+/// (eliminating SwiftUI `.onDrag`'s pickup lag), while passing hover, scroll wheel,
+/// right-click context menus, and any card-internal button zones straight through to SwiftUI.
+struct CardDragOverlay: NSViewRepresentable {
+    let itemsProvider: () -> [ClipItem]
+    let passthroughRects: [CGRect]
     let onTap: (NSEvent.ModifierFlags) -> Void
-    let onStart: () -> Void
-    let onEnd: (NSDragOperation) -> Void
+    let onStart: ([ClipItem]) -> Void
+    let onEnd: ([ClipItem], NSDragOperation, NSPoint) -> Void
 
     func makeNSView(context: Context) -> OverlayView {
         let v = OverlayView()
-        v.items = items
+        v.itemsProvider = itemsProvider
+        v.passthroughRects = passthroughRects
         v.onTap = onTap
         v.onStart = onStart
         v.onEnd = onEnd
@@ -1018,26 +1086,34 @@ struct MultiCardDragOverlay: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: OverlayView, context: Context) {
-        nsView.items = items
+        nsView.itemsProvider = itemsProvider
+        nsView.passthroughRects = passthroughRects
         nsView.onTap = onTap
         nsView.onStart = onStart
         nsView.onEnd = onEnd
     }
 
     final class OverlayView: NSView, NSDraggingSource {
-        var items: [ClipItem] = []
+        var itemsProvider: (() -> [ClipItem])?
+        var passthroughRects: [CGRect] = []
         var onTap: ((NSEvent.ModifierFlags) -> Void)?
-        var onStart: (() -> Void)?
-        var onEnd: ((NSDragOperation) -> Void)?
+        var onStart: (([ClipItem]) -> Void)?
+        var onEnd: (([ClipItem], NSDragOperation, NSPoint) -> Void)?
         private var downPoint: NSPoint?
         private var downModifiers: NSEvent.ModifierFlags = []
         private var didDrag = false
+        private var activeDraggedItems: [ClipItem] = []
 
         override var isFlipped: Bool { true }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
-            guard bounds.contains(convert(point, from: superview)) else { return nil }
+            let local = convert(point, from: superview)
+            guard bounds.contains(local) else { return nil }
+            // Let card-internal floating action pills (OCR, Markdown strip, Explode, Open Link) handle their own clicks.
+            for rect in passthroughRects where rect.contains(local) {
+                return nil
+            }
             guard let ev = NSApp.currentEvent else { return nil }
             switch ev.type {
             case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
@@ -1056,12 +1132,14 @@ struct MultiCardDragOverlay: NSViewRepresentable {
         override func mouseDragged(with event: NSEvent) {
             guard let start = downPoint else { return }
             let cur = convert(event.locationInWindow, from: nil)
-            guard hypot(cur.x - start.x, cur.y - start.y) >= 4 else { return }
+            guard hypot(cur.x - start.x, cur.y - start.y) >= 5 else { return }
             downPoint = nil
             didDrag = true
+            let items = itemsProvider?() ?? []
             let dragItems = MultiItemDragBuilder.dragItems(for: items, anchor: cur)
             guard !dragItems.isEmpty else { return }
-            onStart?()
+            activeDraggedItems = items
+            onStart?(items)
             beginDraggingSession(with: dragItems, event: event, source: self)
         }
 
@@ -1081,7 +1159,9 @@ struct MultiCardDragOverlay: NSViewRepresentable {
         }
 
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-            onEnd?(operation)
+            let dragged = activeDraggedItems
+            activeDraggedItems = []
+            onEnd?(dragged, operation, screenPoint)
         }
     }
 }
@@ -1274,13 +1354,21 @@ struct BrandMark: View {
 
 // MARK: - Hover preview
 
+/// Tier-2 calm hover preview card (T3-style compact floating popover):
+/// reuses lightweight 720px preview cache (never decodes full HD on hover)
+/// and offers one-tap / Space entry into the Tier-3 HD lightbox.
 struct PreviewView: View {
     @ObservedObject var item: ClipItem
     @ObservedObject var model: DrawerModel
     @ObservedObject private var settings = PolaSettings.shared
     let revealed: Bool
     @Environment(\.colorScheme) private var scheme
-    @State private var hiResImage: NSImage?
+    @State private var previewImage: NSImage?
+
+    static let maxImageWidth: CGFloat = 320
+    static let maxImageHeight: CGFloat = 250
+    static let textPreviewWidth: CGFloat = 320
+    static let textPreviewMaxHeight: CGFloat = 240
 
     private var previewText: String {
         if item.isEffectiveSecret && !revealed { return item.displayText }
@@ -1295,18 +1383,17 @@ struct PreviewView: View {
     private var fittedImageSize: CGSize? {
         let sz = item.imageSize
         guard sz.width > 0, sz.height > 0 else { return nil }
-        let maxW: CGFloat = 480, maxH: CGFloat = 420
-        let scale = min(maxW / sz.width, maxH / sz.height, 1.0)
+        let scale = min(Self.maxImageWidth / sz.width, Self.maxImageHeight / sz.height, 1.0)
         return CGSize(width: max(80, (sz.width * scale).rounded()), height: max(60, (sz.height * scale).rounded()))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             switch item.kind {
             case .image:
                 if let url = item.imageURL {
-                    let cachedHi = Thumbnails.cachedImage(for: url, maxPixel: 1400)
-                    let displayImg = cachedHi ?? hiResImage ?? Thumbnails.cachedImage(for: url, maxPixel: 720)
+                    let cachedPreview = Thumbnails.cachedImage(for: url, maxPixel: Thumbnails.previewPixelSize)
+                    let displayImg = cachedPreview ?? previewImage ?? Thumbnails.cachedImage(for: url, maxPixel: Thumbnails.cardPixelSize)
                     Group {
                         if let img = displayImg {
                             Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
@@ -1320,28 +1407,30 @@ struct PreviewView: View {
                         width: fittedImageSize?.width,
                         height: fittedImageSize?.height
                     )
-                    .frame(maxWidth: 480, maxHeight: 420)
+                    .frame(maxWidth: Self.maxImageWidth, maxHeight: Self.maxImageHeight)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .task(id: url) {
-                        if Thumbnails.cachedImage(for: url, maxPixel: 1400) != nil { return }
-                        let decoded = await Thumbnails.loadAsync(for: url, maxPixel: 1400)
+                        if Thumbnails.cachedImage(for: url, maxPixel: Thumbnails.previewPixelSize) != nil { return }
+                        let decoded = await Thumbnails.loadAsync(for: url, maxPixel: Thumbnails.previewPixelSize)
                         if !Task.isCancelled {
-                            hiResImage = decoded
+                            previewImage = decoded
                         }
                     }
                 }
             case .text, .link, .secret:
                 ScrollView(showsIndicators: false) {
                     Text(previewText)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.system(size: 11.5, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                 }
-                .frame(maxHeight: 340)
+                .frame(maxHeight: Self.textPreviewMaxHeight)
             }
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Image(systemName: item.sender.sourcePlatform.symbol)
                 Text(item.isRemote ? item.sender.name : (item.sourceApp ?? "本机"))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Text("·")
                 Text(PolaroidCardView.time(item.date))
                 if item.kind == .image, item.imageSize.width > 0 {
@@ -1350,18 +1439,37 @@ struct PreviewView: View {
                 // A secret's length is part of what it hides (A6).
                 if let t = item.text, item.kind != .image, !item.isEffectiveSecret || revealed { Text("· \(t.count) 字") }
                 if item.looksLikeMarkdown {
-                    Text(model.isMarkdownStripped(for: item) ? "· 已去 MD 格式" : "· MD 原文")
+                    Text(model.isMarkdownStripped(for: item) ? "· 已去 MD" : "· MD")
                         .foregroundStyle(Paper.accent)
                 }
+                Spacer(minLength: 4)
+                if item.kind == .image {
+                    Button {
+                        model.openHDPreview(item)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 8.5, weight: .bold))
+                            Text("空格高清")
+                        }
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("按空格键或点此查看全分辨率高清大图")
+                }
             }
-            .font(.system(size: 10.5, weight: .medium))
+            .font(.system(size: 10, weight: .medium))
             .foregroundStyle(settings.highContrastMode ? Color.primary.opacity(0.86) : Color.secondary)
         }
-        .padding(12)
-        .frame(width: item.kind == .image ? nil : 360)
+        .padding(10)
+        .frame(width: item.kind == .image ? nil : Self.textPreviewWidth)
         .fixedSize(horizontal: item.kind == .image, vertical: true)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.thinMaterial))
-        .glassRim(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(.thinMaterial))
+        .glassRim(RoundedRectangle(cornerRadius: 13, style: .continuous))
     }
 }
 

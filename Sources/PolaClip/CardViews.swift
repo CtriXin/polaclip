@@ -81,9 +81,16 @@ enum Paper {
 /// Downsampled thumbnails with LRU `NSCache` + async off-main-thread decoding,
 /// so scrolling a drawer full of 5K screenshots stays locked at 120 fps.
 enum Thumbnails {
+    /// Tier 1: Lightweight card thumbnail for 120 fps horizontal scrolling & zero-lag drag pickup.
+    static let cardPixelSize: Int = 480
+    /// Tier 2: Calm T3-style hover preview card (fast memory-cached decode).
+    static let previewPixelSize: Int = 720
+    /// Tier 3: On-demand full HD lightbox (Space / expand button only).
+    static let hdPixelSize: Int = 2400
+
     private static let cache: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>()
-        c.countLimit = 180
+        c.countLimit = 220
         return c
     }()
 
@@ -147,7 +154,7 @@ enum Thumbnails {
 /// uncached screenshots off the main thread so horizontal scrolling never hitches.
 private struct AsyncCardThumbnail: View {
     let url: URL
-    var maxPixel: Int = 720
+    var maxPixel: Int = Thumbnails.cardPixelSize
     @State private var loaded: NSImage?
     @State private var loadedURL: URL?
 
@@ -333,7 +340,21 @@ struct PolaroidCardView: View {
                         .padding(.trailing, compact ? 8 : 14)
                         .transition(.scale(scale: 1.7).combined(with: .opacity))
                 } else if item.kind == .image && hovering && !isMultiSelected && model.multiSelectedIDs.isEmpty {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4.5) {
+                        Button {
+                            model.openHDPreview(item)
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 22, height: 22)
+                                .background(Circle().fill(Color.black.opacity(0.56)))
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.82), lineWidth: 1.5))
+                                .shadow(color: .black.opacity(0.28), radius: 2.5, x: 0, y: 0.5)
+                        }
+                        .buttonStyle(.plain)
+                        .help("高清大图预览（也可以悬停或选中后按 空格 键）")
+
                         Button {
                             model.openColorLoupe(item)
                         } label: {
@@ -393,9 +414,9 @@ struct PolaroidCardView: View {
             .animation(.spring(response: 0.22, dampingFraction: 0.80), value: model.selectedID == item.id)
             .contentShape(Rectangle())
             .onHover { inside in
-                // Never trigger hover-lift spring animations mid-drag: they fight AppKit's NSDraggingSession
-                // and cause frame drops as the pointer leaves the card toward drop targets.
-                guard model.draggingItemID == nil else {
+                // Never trigger hover-lift spring animations mid-drag or mid-scroll:
+                // they fight AppKit's NSDraggingSession and drop frames when gliding down the strip.
+                if model.draggingItemID != nil || (inside && model.stripScroller.isScrollingOrCoolingDown()) {
                     if !inside && hovering {
                         var tx = Transaction()
                         tx.disablesAnimations = true
@@ -449,27 +470,67 @@ struct PolaroidCardView: View {
             )
         } else {
             front
-                .onTapGesture { handleCardTap() }
-                .onDrag({ model.beginDrag(item) }) {
-                    DragCardThumbnailPreview(item: item, scheme: scheme)
-                }
                 .overlay {
-                    if isMultiSelected && model.multiSelectedIDs.count > 1 {
-                        let batch = model.selectedItems(in: ClipStore.shared)
-                        MultiCardDragOverlay(
-                            items: batch,
-                            onTap: { flags in handleCardTap(modifiers: flags) },
-                            onStart: {
-                                model.draggingItemID = item.id
-                                model.onBatchDragStart?()
-                            },
-                            onEnd: { op in
-                                model.onBatchDragEnd?(op)
+                    CardDragOverlay(
+                        itemsProvider: {
+                            if model.multiSelectedIDs.contains(item.id) {
+                                let selected = model.selectedItems(in: ClipStore.shared)
+                                return selected.isEmpty ? [item] : selected
                             }
-                        )
-                    }
+                            return [item]
+                        },
+                        passthroughRects: cardInternalButtonRects,
+                        onTap: { flags in handleCardTap(modifiers: flags) },
+                        onStart: { draggedItems in
+                            model.draggingItemID = item.id
+                            model.nativeDragActive = true
+                            if draggedItems.count > 1 {
+                                model.onBatchDragStart?()
+                            } else {
+                                model.onDragStart?(draggedItems.first ?? item)
+                            }
+                        },
+                        onEnd: { draggedItems, op, screenPoint in
+                            model.nativeDragActive = false
+                            if draggedItems.count > 1 {
+                                model.onBatchDragEnd?(op, screenPoint)
+                            } else {
+                                model.onSingleDragEnd?(draggedItems.first ?? item, op, screenPoint)
+                            }
+                        }
+                    )
                 }
         }
+    }
+
+    /// Local top-left-origin rects of interactive SwiftUI buttons rendered INSIDE `front`
+    /// so `CardDragOverlay.hitTest` lets clicks on them pass straight through.
+    private var cardInternalButtonRects: [CGRect] {
+        var rects: [CGRect] = []
+        switch item.kind {
+        case .image:
+            let recognizing = model.recognizingIDs.contains(item.id)
+            if hovering || recognizing {
+                let pillW: CGFloat = min(innerWidth, 148)
+                let pillH: CGFloat = 34
+                let x = (width - pillW) * 0.5
+                let y = Self.border + contentHeight - pillH - 2
+                rects.append(CGRect(x: x, y: y, width: pillW, height: pillH))
+            }
+        case .text, .secret:
+            if !effectiveSecret && hovering {
+                let hasAction = item.looksLikeMarkdown || richMarkdownText != nil
+                    || !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if hasAction {
+                    rects.append(CGRect(x: 4, y: frontHeight - 24 - 36, width: 132, height: 34))
+                }
+            }
+        case .link:
+            if hovering {
+                rects.append(CGRect(x: 4, y: frontHeight - 22 - 36, width: 112, height: 34))
+            }
+        }
+        return rects
     }
 
     private var helpText: String {

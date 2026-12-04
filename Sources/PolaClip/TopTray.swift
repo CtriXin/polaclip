@@ -777,9 +777,19 @@ struct TopTrayView: View {
             .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
                 model.prefersMouseScrollControls = (NSScroller.preferredScrollerStyle == .legacy)
             }
-            .onChange(of: model.selectedID) { _, id in
-                guard let id else { return }
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+            .onChange(of: model.scrollRevealRequest) { _, req in
+                guard let id = req?.id,
+                      let idx = items.firstIndex(where: { $0.id == id }) else { return }
+                let slotIdx = idx + (model.shelf.groupName != nil ? 1 : 0)
+                if !model.stripScroller.revealCardIfNeeded(
+                    slotIndex: slotIdx,
+                    cardWidth: card.width,
+                    spacing: 18,
+                    leadingInset: 22,
+                    fallbackContentWidth: expectedWidth
+                ) {
+                    withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(id) }
+                }
             }
         }
     }
@@ -1106,32 +1116,69 @@ final class StripScroller {
     weak var scrollView: NSScrollView?
     /// Called with `(offset, contentWidth, visibleWidth)` whenever AppKit's clip view scrolls.
     var onMetricsChange: ((CGFloat, CGFloat, CGFloat) -> Void)?
+    /// Called whenever horizontal scroll begins/continues so hover previews dismiss quietly.
+    var onScrollActivity: (() -> Void)?
     private var boundsObserver: NSObjectProtocol?
     private weak var observedClipView: NSClipView?
-    /// Where an in-flight animation is heading, so quick wheel ticks add up
-    /// instead of restarting from wherever the animation happens to be.
+    /// Continuous exponential-damping glide target so mouse wheel ticks and paging
+    /// blend smoothly at 120 Hz without hard-cutting animations or stepping.
     private var target: CGFloat?
-    private var settlesAt: TimeInterval = 0
+    private var glideTimer: Timer?
+    private var lastFrameTime: TimeInterval = 0
+    private var lastObservedOffset: CGFloat = 0
+    private var lastScrollActivityTime: TimeInterval = 0
+    private var glideFallbackMaxOffset: CGFloat = 0
 
     var liveOffset: CGFloat? {
         guard let sv = scrollView else { return nil }
         return max(0, sv.contentView.bounds.origin.x)
     }
 
+    func noteScrollActivity(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        let wasActive = (now - lastScrollActivityTime) < HoverPreviewTiming.scrollCooldown
+        lastScrollActivityTime = now
+        if !wasActive {
+            onScrollActivity?()
+        }
+    }
+
+    func isScrollingOrCoolingDown(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        if glideTimer != nil { return true }
+        return (now - lastScrollActivityTime) < HoverPreviewTiming.scrollCooldown
+    }
+
     func attach(_ sv: NSScrollView?) {
+        let sameView = (scrollView === sv)
         scrollView = sv
         let clip = sv?.contentView
         if clip !== observedClipView {
             if let obs = boundsObserver { NotificationCenter.default.removeObserver(obs); boundsObserver = nil }
             observedClipView = clip
+            lastObservedOffset = clip.map { max(0, $0.bounds.origin.x) } ?? 0
             if let clip {
                 clip.postsBoundsChangedNotifications = true
                 boundsObserver = NotificationCenter.default.addObserver(
                     forName: NSView.boundsDidChangeNotification, object: clip, queue: .main
                 ) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.emitMetrics() }
+                    MainActor.assumeIsolated { self?.handleBoundsChanged() }
                 }
             }
+        }
+        if !sameView {
+            emitMetrics()
+        }
+    }
+
+    private func handleBoundsChanged() {
+        guard let sv = scrollView else { return }
+        let cur = max(0, sv.contentView.bounds.origin.x)
+        if abs(cur - lastObservedOffset) > 0.5 {
+            lastObservedOffset = cur
+            // External trackpad/scrollbar movement cancels any lingering wheel glide target.
+            if glideTimer == nil {
+                target = nil
+            }
+            noteScrollActivity()
         }
         emitMetrics()
     }
@@ -1150,11 +1197,35 @@ final class StripScroller {
     nonisolated static let pointsPerWheelLine: CGFloat = 56
     /// How many lines one accelerated tick may count for.
     nonisolated static let maxWheelLines: CGFloat = 8
-    nonisolated static let wheelDuration: TimeInterval = 0.16
-    nonisolated static let pageDuration: TimeInterval = 0.32
+    nonisolated static let wheelDuration: TimeInterval = 0.18
+    nonisolated static let pageDuration: TimeInterval = 0.28
 
     nonisolated static func pagedOffset(from offset: CGFloat, direction: Int, metrics: StripMetrics) -> CGFloat {
         clamp(offset + CGFloat(direction.signum()) * metrics.visibleWidth * pageFraction, max: metrics.maxOffset)
+    }
+
+    /// Computes the minimal horizontal offset needed to reveal `[cardMinX, cardMaxX]`.
+    /// Returns `nil` if the card is already comfortably inside the visible viewport
+    /// so the strip never shifts unnecessarily.
+    nonisolated static func minimalRevealOffset(
+        currentOffset: CGFloat,
+        visibleWidth: CGFloat,
+        cardMinX: CGFloat,
+        cardMaxX: CGFloat,
+        contentWidth: CGFloat,
+        edgePadding: CGFloat = 22
+    ) -> CGFloat? {
+        guard visibleWidth > 0 else { return nil }
+        let maxOff = max(0, contentWidth - visibleWidth)
+        let leftEdge = currentOffset + edgePadding
+        let rightEdge = currentOffset + visibleWidth - edgePadding
+        if cardMinX < leftEdge {
+            return clamp(cardMinX - edgePadding, max: maxOff)
+        }
+        if cardMaxX > rightEdge {
+            return clamp(cardMaxX - visibleWidth + edgePadding, max: maxOff)
+        }
+        return nil
     }
 
     /// Horizontal travel for a line-based (mouse wheel) delta: never a
@@ -1173,9 +1244,37 @@ final class StripScroller {
     }
 
     private var current: CGFloat {
-        let now = ProcessInfo.processInfo.systemUptime
-        if let target, now < settlesAt { return target }
+        if let target, glideTimer != nil { return target }
         return scrollView?.contentView.bounds.origin.x ?? 0
+    }
+
+    /// Minimally scrolls the strip only if the card at `slotIndex` is outside the visible area.
+    @discardableResult
+    func revealCardIfNeeded(
+        slotIndex: Int,
+        cardWidth: CGFloat,
+        spacing: CGFloat,
+        leadingInset: CGFloat,
+        fallbackContentWidth: CGFloat
+    ) -> Bool {
+        guard let sv = scrollView else { return false }
+        let visible = sv.contentView.bounds.width
+        guard visible > 0 else { return false }
+        let docW = max(sv.documentView?.frame.width ?? 0, fallbackContentWidth)
+        let cardMinX = leadingInset + CGFloat(slotIndex) * (cardWidth + spacing)
+        let cardMaxX = cardMinX + cardWidth
+        let cur = max(0, sv.contentView.bounds.origin.x)
+        if let goal = Self.minimalRevealOffset(
+            currentOffset: cur,
+            visibleWidth: visible,
+            cardMinX: cardMinX,
+            cardMaxX: cardMaxX,
+            contentWidth: docW,
+            edgePadding: leadingInset
+        ) {
+            scroll(to: goal, duration: 0.22, fallbackMaxOffset: max(0, docW - visible))
+        }
+        return true
     }
 
     /// Pages left (-1) or right (+1). False when there is no scroll view.
@@ -1202,38 +1301,71 @@ final class StripScroller {
         return sv.bounds.contains(sv.convert(p, from: nil))
     }
 
+    func stopGlide() {
+        glideTimer?.invalidate()
+        glideTimer = nil
+        target = nil
+    }
+
     func scroll(to x: CGFloat, duration: TimeInterval, fallbackMaxOffset: CGFloat = 0) {
         guard let sv = scrollView else { return }
         let clip = sv.contentView
         let effectiveMax = max(maxOffset, fallbackMaxOffset)
-        let goal = Self.clamp(x, max: effectiveMax).rounded()
-        let origin = NSPoint(x: goal, y: clip.bounds.origin.y)
-        clip.layer?.removeAllAnimations()
+        let goal = Self.clamp(x, max: effectiveMax)
         if duration <= 0 {
-            target = nil
-            clip.scroll(to: origin)
+            stopGlide()
+            let snapped = NSPoint(x: goal.rounded(), y: clip.bounds.origin.y)
+            clip.scroll(to: snapped)
             sv.reflectScrolledClipView(clip)
-            emitMetrics(overrideOffset: goal)
+            lastObservedOffset = snapped.x
+            emitMetrics(overrideOffset: snapped.x)
             return
         }
         target = goal
-        settlesAt = ProcessInfo.processInfo.systemUptime + duration
-        emitMetrics(overrideOffset: goal)
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = duration
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            ctx.allowsImplicitAnimation = true
-            clip.animator().setBoundsOrigin(origin)
-        } completionHandler: {
-            MainActor.assumeIsolated {
-                // Ensure the final origin actually settled (guards against interrupted momentum).
-                if abs(clip.bounds.origin.x - goal) > 4, self.target == goal {
-                    clip.scroll(to: origin)
-                }
-                sv.reflectScrolledClipView(clip)
-                self.emitMetrics()
+        glideFallbackMaxOffset = fallbackMaxOffset
+        noteScrollActivity()
+        if glideTimer == nil {
+            lastFrameTime = CACurrentMediaTime()
+            let t = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.stepGlide() }
             }
+            RunLoop.main.add(t, forMode: .common)
+            glideTimer = t
         }
+    }
+
+    private func stepGlide() {
+        guard let sv = scrollView, let rawGoal = target else {
+            stopGlide()
+            return
+        }
+        let clip = sv.contentView
+        let effectiveMax = max(maxOffset, glideFallbackMaxOffset)
+        let goal = Self.clamp(rawGoal, max: effectiveMax)
+        let cur = clip.bounds.origin.x
+        let now = CACurrentMediaTime()
+        let dt = min(max(now - lastFrameTime, 1.0 / 240.0), 1.0 / 20.0)
+        lastFrameTime = now
+
+        let diff = goal - cur
+        if abs(diff) <= 0.6 {
+            let finalOrigin = NSPoint(x: goal.rounded(), y: clip.bounds.origin.y)
+            clip.scroll(to: finalOrigin)
+            sv.reflectScrolledClipView(clip)
+            lastObservedOffset = finalOrigin.x
+            stopGlide()
+            emitMetrics(overrideOffset: finalOrigin.x)
+            return
+        }
+
+        // Critically damped exponential smoothing: silky responsive launch + soft settle.
+        let factor = CGFloat(1.0 - exp(-dt * 18.0))
+        let nextX = Self.clamp(cur + diff * factor, max: effectiveMax)
+        clip.scroll(to: NSPoint(x: nextX, y: clip.bounds.origin.y))
+        sv.reflectScrolledClipView(clip)
+        lastObservedOffset = nextX
+        noteScrollActivity()
+        emitMetrics(overrideOffset: nextX)
     }
 }
 
@@ -1243,12 +1375,23 @@ struct EnclosingScrollViewFinder: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView { Probe(found: found) }
     func updateNSView(_ view: NSView, context: Context) {
-        (view as? Probe)?.found = found
-        DispatchQueue.main.async { found(view.enclosingScrollView) }
+        guard let probe = view as? Probe else { return }
+        probe.found = found
+        if probe.lastReported !== view.enclosingScrollView {
+            DispatchQueue.main.async { [weak probe] in
+                guard let probe, probe.window != nil else { return }
+                let sv = probe.enclosingScrollView
+                if probe.lastReported !== sv {
+                    probe.lastReported = sv
+                    probe.found(sv)
+                }
+            }
+        }
     }
 
     final class Probe: NSView {
         var found: (NSScrollView?) -> Void
+        weak var lastReported: NSScrollView?
         init(found: @escaping (NSScrollView?) -> Void) {
             self.found = found
             super.init(frame: .zero)
@@ -1259,7 +1402,9 @@ struct EnclosingScrollViewFinder: NSViewRepresentable {
             super.viewDidMoveToWindow()
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.window != nil else { return }
-                self.found(self.enclosingScrollView)
+                let sv = self.enclosingScrollView
+                self.lastReported = sv
+                self.found(sv)
             }
         }
     }
