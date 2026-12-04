@@ -12,12 +12,17 @@ enum AppIdentity {
     /// Clipline hosts on 8765, so a PolaClip host never collides with it.
     static let defaultHostPort = 8766
 
+    static var versionOverrideForTesting: String?
+    static var buildOverrideForTesting: String?
+
     static var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        if let override = versionOverrideForTesting { return override }
+        return Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
 
     static var build: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
+        if let override = buildOverrideForTesting { return override }
+        return Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
     }
 
     static var buildNumber: Int {

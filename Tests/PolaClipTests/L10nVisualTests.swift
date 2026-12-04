@@ -7,11 +7,15 @@ import XCTest
 final class L10nVisualTests: XCTestCase {
     override func tearDown() {
         L10n.overrideForTesting = nil
+        AppIdentity.versionOverrideForTesting = nil
+        AppIdentity.buildOverrideForTesting = nil
         super.tearDown()
     }
 
     func testEnglishKeyInterfacesRenderAt2xWithoutPlaceholderViews() throws {
         L10n.overrideForTesting = .english
+        AppIdentity.versionOverrideForTesting = "1.0.1"
+        AppIdentity.buildOverrideForTesting = "54"
         let suite = "polaclip.tests.l10nvisual.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -150,6 +154,124 @@ final class L10nVisualTests: XCTestCase {
         }
     }
 
+    /// Exports 4 curated 2x Retina release-highlight screenshots for v1.0.1 Build 54
+    /// using real offscreen NSWindow + NSHostingView + explicit 2x NSBitmapImageRep.cacheDisplay
+    /// (zero SwiftUI ImageRenderer yellow placeholders; authentic v1.0.1 · b54 watermark).
+    func testExportBuild54VisualHighlights() throws {
+        guard let outDir = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_B54_DIR"], !outDir.isEmpty else {
+            return
+        }
+        try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+
+        L10n.overrideForTesting = .english
+        AppIdentity.versionOverrideForTesting = "1.0.1"
+        AppIdentity.buildOverrideForTesting = "54"
+
+        let suite = "polaclip.tests.b54highlights.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = PolaSettings(defaults: defaults)
+        settings.appLanguage = .english
+        settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardShortcut)
+
+        let tokenDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: tokenDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tokenDir) }
+        let sync = CrossSync(defaults: defaults, tokenDirectory: tokenDir, observeSystem: false, useKeychain: false)
+
+        let warmStage = Color(red: 0.945, green: 0.942, blue: 0.934)
+
+        // 1. Live Language Switching in General Settings (English)
+        let generalView = GeneralTab(settings: settings, sync: sync, initialSubTab: .shortcuts, onShortcutChanged: {})
+            .generalContent
+            .frame(width: 720, alignment: .topLeading)
+            .background(SettingsCanvasPalette.canvas(.light))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
+            .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
+            .padding(20)
+            .background(warmStage)
+        let settingsURL = try render2x(
+            generalView,
+            size: CGSize(width: 760, height: 830),
+            name: "b54-instant-language-settings.png",
+            exportRoot: outDir
+        )
+        XCTAssertNotNil(settingsURL)
+
+        // 2. English Top Polaroid Tray (live PolaroidBodyEtch v1.0.1 · b54 + compact footer hint)
+        let store = ClipStore(limit: 60)
+        _ = store.addText(
+            "v1.0.1 Bilingual Release\nInstant English & Chinese UI with zero restart.",
+            sender: ClipSender(name: "MacBook Pro", id: "local", platform: "macos"),
+            isRemote: false,
+            sourceApp: "Notes"
+        )
+        _ = store.addText(
+            "https://github.com/CtriXin/polaclip",
+            sender: ClipSender(name: "MacBook Pro", id: "local", platform: "macos"),
+            isRemote: false,
+            sourceApp: "Safari"
+        )
+        let drawerModel = DrawerModel()
+        drawerModel.layout = .top
+        drawerModel.presented = true
+        let trayView = DrawerRootView(model: drawerModel, store: store, sync: sync, size: CGSize(width: 820, height: 286))
+            .background(Color(red: 0.91, green: 0.92, blue: 0.94))
+        let trayURL = try render2x(
+            trayView,
+            size: CGSize(width: 820, height: 286),
+            name: "b54-english-polaroid-tray.png",
+            exportRoot: outDir
+        )
+        XCTAssertNotNil(trayURL)
+
+        // 3. English Permissions Center
+        let permModel = PermissionsCenterModel()
+        permModel.screenCaptureGranted = true
+        permModel.accessibilityGranted = false
+        permModel.notificationStatus = .notDetermined
+        permModel.systemSettingsDocked = true
+        permModel.edge = .right
+        let permView = PermissionsCenterCardView(
+            model: permModel,
+            appURL: URL(fileURLWithPath: "/Applications/PolaClip.app"),
+            onGrant: { _ in },
+            onOpenPane: { _ in },
+            onRevealFinder: {},
+            onRelaunch: {},
+            onClose: {},
+            enableAmbientPulse: false
+        )
+        .padding(18)
+        .background(warmStage)
+        let permURL = try render2x(
+            permView,
+            size: CGSize(width: 480, height: 504),
+            name: "b54-english-permissions-center.png",
+            exportRoot: outDir
+        )
+        XCTAssertNotNil(permURL)
+
+        // 4. English Capabilities & Workflow Settings
+        let skillsView = SettingsSkillsTab(settings: settings)
+            .pageContent
+            .frame(width: 720, alignment: .topLeading)
+            .background(SettingsCanvasPalette.canvas(.light))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
+            .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
+            .padding(20)
+            .background(warmStage)
+        let skillsURL = try render2x(
+            skillsView,
+            size: CGSize(width: 760, height: 760),
+            name: "b54-english-capabilities.png",
+            exportRoot: outDir
+        )
+        XCTAssertNotNil(skillsURL)
+    }
+
     private func render2x<V: View>(_ view: V, size: CGSize, name: String, exportRoot: String?) throws -> URL? {
         let root = ZStack {
             Color(nsColor: .windowBackgroundColor)
@@ -165,19 +287,33 @@ final class L10nVisualTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.appearance = NSAppearance(named: .aqua)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.orderBack(nil)
         window.layoutIfNeeded()
         host.layoutSubtreeIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        host.layoutSubtreeIfNeeded()
 
-        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width * 2),
+            pixelsHigh: Int(size.height * 2),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        rep.size = size
         host.cacheDisplay(in: host.bounds, to: rep)
         window.orderOut(nil)
 
-        XCTAssertGreaterThan(rep.pixelsWide, Int(size.width))
-        XCTAssertGreaterThan(rep.pixelsHigh, Int(size.height))
+        XCTAssertEqual(rep.pixelsWide, Int(size.width * 2))
+        XCTAssertEqual(rep.pixelsHigh, Int(size.height * 2))
         guard let exportRoot else { return nil }
         try FileManager.default.createDirectory(atPath: exportRoot, withIntermediateDirectories: true)
         let url = URL(fileURLWithPath: exportRoot, isDirectory: true).appendingPathComponent(name)
