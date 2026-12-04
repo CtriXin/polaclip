@@ -274,4 +274,331 @@ final class OpticalUITests: XCTestCase {
         let emptyPng = try renderOffscreen2x(emptyStage, size: emptySize, dark: false)
         try emptyPng.write(to: URL(fileURLWithPath: "\(outDir)/editorial-empty-state.png"))
     }
+
+    @MainActor
+    func testExportBuild52VisualHighlights() throws {
+        guard let outDir = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_B52_DIR"], !outDir.isEmpty else {
+            return
+        }
+        try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+
+        let cg = makeShowcasePaletteImage(width: 520, height: 340)
+        let nsImg = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+
+        // 1. Symmetric A1 Image Card Hover Controls showcase
+        let cardStageSize = CGSize(width: 760, height: 400)
+        let cardStage = HStack(spacing: 26) {
+            // Live Polaroid card showing the exact A1 hover control geometry
+            VStack(spacing: 0) {
+                ZStack {
+                    Image(nsImage: nsImg)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 196, height: 214)
+                        .clipped()
+
+                    // Top-left select circle + Top-right [eyedropper][annotate] circles
+                    VStack {
+                        HStack {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 24, height: 24)
+                                .background(Circle().fill(Color.black.opacity(0.45)))
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.85), lineWidth: 1.5))
+                            Spacer()
+                            HStack(spacing: 6) {
+                                Image(systemName: "eyedropper")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 24, height: 24)
+                                    .background(Circle().fill(Color.black.opacity(0.56)))
+                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.84), lineWidth: 1.5))
+                                Image(systemName: "pencil.tip")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 24, height: 24)
+                                    .background(Circle().fill(Color.black.opacity(0.56)))
+                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.84), lineWidth: 1.5))
+                            }
+                        }
+                        .padding(10)
+                        Spacer()
+
+                        // Bottom centered neutral velvet-dark [识字 | 展开] pill
+                        HStack(spacing: 0) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "text.viewfinder")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text("识字")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundStyle(.white.opacity(0.95))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5.5)
+
+                            Rectangle()
+                                .fill(Color.white.opacity(0.24))
+                                .frame(width: 0.8, height: 12)
+
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text("展开")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundStyle(.white.opacity(0.95))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5.5)
+                        }
+                        .background(Color(red: 0.10, green: 0.11, blue: 0.13).opacity(0.78))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.85))
+                        .shadow(color: .black.opacity(0.32), radius: 6, y: 2)
+                        .padding(.bottom, 9)
+                    }
+                }
+                .frame(width: 196, height: 214)
+                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                .padding(.top, 9)
+                .padding(.horizontal, 9)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("PolaClip")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.13))
+                        Text("● 本机 · 09:50")
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("1,052×386")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(red: 0.16, green: 0.16, blue: 0.18))
+                        Text("PNG · ⌘1")
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+            .frame(width: 214)
+            .background(Color(red: 0.985, green: 0.976, blue: 0.958))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
+
+            // Concise design callouts beside the Polaroid
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 6) {
+                    Text("A1 平衡布局")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Paper.vermilion)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Paper.vermilion.opacity(0.12)))
+                    Text("v1.0.0 · b52")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+
+                Text("图片相纸悬浮控件重构")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.13))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "eyedropper")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Paper.vermilion)
+                            .frame(width: 18)
+                        Text("右上角双轻圆钮 [ 吸管 ][ 标注 ]：对图工具归位，一眼即达 7×7 拾色与快速标注")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color(red: 0.25, green: 0.25, blue: 0.28))
+                    }
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "text.viewfinder")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Paper.vermilion)
+                            .frame(width: 18)
+                        Text("底部居中对称 [ 识字 ｜ 展开 ]：去除刺眼红底，左键直出文本、右键展开大窗细处理")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color(red: 0.25, green: 0.25, blue: 0.28))
+                    }
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "speaker.wave.2")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Paper.vermilion)
+                            .frame(width: 18)
+                        Text("安静内置自然语音朗读：自动切换中英文自然音色，断网自动回退本机语音")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color(red: 0.25, green: 0.25, blue: 0.28))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(32)
+        .frame(width: cardStageSize.width, height: cardStageSize.height)
+        .background(Color(red: 0.955, green: 0.95, blue: 0.938))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        let cardPng = try renderOffscreen2x(cardStage, size: cardStageSize, dark: false)
+        try cardPng.write(to: URL(fileURLWithPath: "\(outDir)/image-card-a1-controls.png"))
+
+        // 2. Unified Warm Gallery Image Workbench Header + Big-Bang Toolbar showcase
+        let wbSize = CGSize(width: 780, height: 340)
+        let warmSurface = Color(red: 0.985, green: 0.982, blue: 0.976)
+        let wbStage = VStack(spacing: 0) {
+            // Top unified warm header bar
+            HStack(spacing: 8) {
+                Image(systemName: "text.viewfinder")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Paper.vermilion)
+                Text("左侧点选或拖框筛选区域 · 右侧已按原图换行实时炸开")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+
+                HStack(spacing: 1) {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "rectangle.dashed").font(.system(size: 10, weight: .semibold))
+                        Text("框选").font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 9).padding(.vertical, 3.5)
+                    .background(Capsule().fill(Color.white).shadow(color: .black.opacity(0.08), radius: 2, y: 0.5))
+
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "eyedropper").font(.system(size: 10, weight: .medium))
+                        Text("取色").font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(Color.secondary)
+                    .padding(.horizontal, 9).padding(.vertical, 3.5)
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.07)))
+
+                Text("全选图区")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(warmSurface)
+
+            Divider().opacity(0.6)
+
+            HStack(spacing: 0) {
+                // Left dark image canvas preview
+                ZStack {
+                    Color(red: 0.08, green: 0.085, blue: 0.095)
+                    Image(nsImage: nsImg)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .padding(18)
+                }
+                .frame(width: 340, height: 294)
+
+                Divider()
+
+                // Right Big-Bang pane matching warm surface & capsule toolbar
+                VStack(spacing: 0) {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 1) {
+                            Text("词")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 9).padding(.vertical, 3)
+                                .background(Capsule().fill(Color.white))
+                            Text("字")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 9).padding(.vertical, 3)
+                        }
+                        .padding(2)
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+
+                        Text("全选")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8).padding(.vertical, 3.5)
+                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+
+                        Spacer()
+
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.on.doc").font(.system(size: 10.5, weight: .semibold))
+                            Text("复制全文").font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule().fill(Paper.vermilion))
+
+                        Image(systemName: "speaker.wave.2")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.primary.opacity(0.06)))
+
+                        Image(systemName: "pin")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.primary.opacity(0.06)))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+
+                    Divider().opacity(0.6)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 6) {
+                            ForEach(["暖白", "画廊", "顶栏", "滑动胶囊", "视觉统一"], id: \.self) { tok in
+                                Text(tok)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+                            }
+                        }
+                        HStack(spacing: 6) {
+                            ForEach(["框选识字", "7×7 拾色", "原地自然朗读", "贴到桌面"], id: \.self) { tok in
+                                Text(tok)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(tok == "原地自然朗读" ? Paper.vermilion.opacity(0.14) : Color.primary.opacity(0.06)))
+                                    .foregroundStyle(tok == "原地自然朗读" ? Paper.vermilion : Color.primary)
+                            }
+                        }
+                        Spacer()
+                        HStack {
+                            Text("共 2 行 · 涂抹或点击选词")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.tertiary)
+                            Spacer()
+                            Text("v1.0.0 · b52")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(14)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(warmSurface)
+            }
+        }
+        .frame(width: wbSize.width, height: wbSize.height)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
+        let wbPng = try renderOffscreen2x(wbStage, size: wbSize, dark: false)
+        try wbPng.write(to: URL(fileURLWithPath: "\(outDir)/workbench-capsule-header.png"))
+    }
 }
