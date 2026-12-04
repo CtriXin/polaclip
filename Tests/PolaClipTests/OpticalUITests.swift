@@ -601,4 +601,413 @@ final class OpticalUITests: XCTestCase {
         let wbPng = try renderOffscreen2x(wbStage, size: wbSize, dark: false)
         try wbPng.write(to: URL(fileURLWithPath: "\(outDir)/workbench-capsule-header.png"))
     }
+
+    @MainActor
+    func testExportBuild53VisualHighlights() throws {
+        guard let outDir = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_B53_DIR"], !outDir.isEmpty else {
+            return
+        }
+        try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+
+        let cg = makeShowcasePaletteImage(width: 640, height: 420)
+        let nsImg = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        let warmCanvas = Color(red: 0.962, green: 0.955, blue: 0.942)
+        let cardPaper = Color(red: 0.988, green: 0.982, blue: 0.968)
+
+        // 1. Three-tier image architecture: Thumbnail -> Calm Hover Preview -> Space HD Lightbox
+        let tierSize = CGSize(width: 920, height: 400)
+        let tierStage = HStack(spacing: 18) {
+            // Tier 1: Lightweight card thumbnail (480px)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("TIER 1")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.black.opacity(0.68)))
+                    Text("轻量缩略图 · 480px")
+                        .font(.system(size: 11.5, weight: .bold))
+                }
+                VStack(spacing: 0) {
+                    ZStack(alignment: .topTrailing) {
+                        Image(nsImage: nsImg)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 158, height: 158)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                        HStack(spacing: 4) {
+                            ForEach(["arrow.up.left.and.arrow.down.right", "eyedropper", "pencil.tip"], id: \.self) { sym in
+                                Image(systemName: sym)
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 20, height: 20)
+                                    .background(Circle().fill(Color.black.opacity(0.58)))
+                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.84), lineWidth: 1.2))
+                            }
+                        }
+                        .padding(7)
+                    }
+                    .padding(.top, 8)
+                    .padding(.horizontal, 8)
+                    HStack {
+                        Text("PolaClip · 本机")
+                            .font(.system(size: 9, weight: .semibold))
+                        Spacer()
+                        Text("PNG · ⌘1")
+                            .font(.system(size: 8.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                }
+                .frame(width: 174)
+                .background(cardPaper)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+
+                Text("列表 120Hz 阻尼滑行，滚动中自动静默不闪图")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(width: 190, alignment: .topLeading)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.tertiary)
+
+            // Tier 2: Calm Hover Preview Card (320x250, 720px cache)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("TIER 2")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color(red: 0.24, green: 0.48, blue: 0.86)))
+                    Text("克制轻预览 · 720px")
+                        .font(.system(size: 11.5, weight: .bold))
+                }
+                VStack(alignment: .leading, spacing: 7) {
+                    Image(nsImage: nsImg)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 224, height: 152)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    HStack(spacing: 5) {
+                        Image(systemName: "laptopcomputer")
+                        Text("本机 · 15:30 · 2560×1600")
+                            .lineLimit(1)
+                        Spacer(minLength: 2)
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 8, weight: .bold))
+                            Text("空格高清")
+                        }
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    }
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                }
+                .padding(10)
+                .frame(width: 244)
+                .background(Color.white.opacity(0.92))
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.black.opacity(0.09), lineWidth: 0.9))
+                .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+
+                Text("指针停稳 0.28s 轻盈浮出，多选时自动延长至 0.68s 防干扰")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(width: 254, alignment: .topLeading)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.tertiary)
+
+            // Tier 3: Space HD Lightbox
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("TIER 3")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Paper.vermilion))
+                    Text("空格高清浮窗 · 原图按需加载")
+                        .font(.system(size: 11.5, weight: .bold))
+                }
+                VStack(spacing: 0) {
+                    HStack(spacing: 6) {
+                        Circle().fill(Color(red: 1, green: 0.37, blue: 0.34)).frame(width: 9, height: 9)
+                        Text("高清原图预览")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("HD")
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Paper.vermilion)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Paper.vermilion.opacity(0.14)))
+                        Spacer()
+                        Text("100%")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    Divider().opacity(0.5)
+                    Image(nsImage: nsImg)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 326, height: 156)
+                        .clipped()
+                        .padding(10)
+                        .background(Color.black.opacity(0.04))
+                    Divider().opacity(0.5)
+                    HStack(spacing: 6) {
+                        Text("复制图片")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Capsule().fill(Paper.vermilion))
+                        ForEach(["OCR 识字", "取色镜", "标注", "便利贴"], id: \.self) { label in
+                            Text(label)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.primary.opacity(0.8))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                }
+                .frame(width: 356)
+                .background(Color.white.opacity(0.95))
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.black.opacity(0.10), lineWidth: 1))
+                .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
+
+                Text("支持缩放与快捷操作，查看期间暗箱与多选态完整保留")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(width: 364, alignment: .topLeading)
+        }
+        .padding(22)
+        .frame(width: tierSize.width, height: tierSize.height, alignment: .center)
+        .background(warmCanvas)
+        let tierPng = try renderOffscreen2x(tierStage, size: tierSize, dark: false)
+        try tierPng.write(to: URL(fileURLWithPath: "\(outDir)/three-tier-preview-hd.png"))
+
+        // 2. Stable Multi-select & Native Drag Guard showcase
+        let multiSize = CGSize(width: 860, height: 370)
+        let multiStage = VStack(spacing: 16) {
+            HStack(spacing: 16) {
+                ForEach(0..<4, id: \.self) { idx in
+                    let selected = idx < 3
+                    VStack(spacing: 0) {
+                        ZStack(alignment: .topLeading) {
+                            Image(nsImage: nsImg)
+                                .resizable()
+                                .scaledToFill()
+                                .hueRotation(.degrees(Double(idx) * 32))
+                                .frame(width: 170, height: 150)
+                                .clipped()
+                                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                            ZStack {
+                                Circle()
+                                    .fill(selected ? Color.white : Color.black.opacity(0.32))
+                                    .frame(width: 22, height: 22)
+                                if selected {
+                                    Circle()
+                                        .fill(Paper.vermilion)
+                                        .frame(width: 18, height: 18)
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 9.5, weight: .heavy))
+                                        .foregroundStyle(.white)
+                                } else {
+                                    Circle()
+                                        .strokeBorder(Color.white.opacity(0.85), lineWidth: 1.8)
+                                        .frame(width: 20, height: 20)
+                                }
+                            }
+                            .padding(8)
+                        }
+                        .padding(.top, 8)
+                        .padding(.horizontal, 8)
+                        HStack {
+                            Text("截图 #0\(idx + 1)")
+                                .font(.system(size: 10, weight: .bold))
+                            Spacer()
+                            Text("⌘\(idx + 1)")
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                    }
+                    .frame(width: 186)
+                    .background(cardPaper)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(selected ? Paper.vermilion : Color.black.opacity(0.08), lineWidth: selected ? 2.4 : 0.8)
+                    )
+                    .shadow(color: .black.opacity(selected ? 0.16 : 0.09), radius: selected ? 9 : 4, y: 3)
+                }
+            }
+
+            // Floating batch action pill
+            HStack(spacing: 8) {
+                Text("已选 3 项")
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text("拖出 3 项")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 4.5)
+                    .background(Capsule().fill(Paper.vermilion))
+                HStack(spacing: 3.5) {
+                    Image(systemName: "doc.on.doc")
+                    Text("复制")
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                HStack(spacing: 3.5) {
+                    Image(systemName: "trash")
+                    Text("删除")
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.red)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .background(Capsule().fill(Color.red.opacity(0.11)))
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color.white.opacity(0.95)))
+            .overlay(Capsule().strokeBorder(Paper.vermilion.opacity(0.35), lineWidth: 1))
+            .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+
+            HStack(spacing: 18) {
+                ForEach([
+                    ("cursorarrow.click.2", "点击 / ⇧ 连选轨道零偏移"),
+                    ("hand.draw", "单卡与多卡统一原生起拖"),
+                    ("lock.shield", "多选移出防误关 · 拖空保留选区")
+                ], id: \.1) { sym, text in
+                    HStack(spacing: 5) {
+                        Image(systemName: sym)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Paper.vermilion)
+                        Text(text)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: multiSize.width, height: multiSize.height)
+        .background(warmCanvas)
+        let multiPng = try renderOffscreen2x(multiStage, size: multiSize, dark: false)
+        try multiPng.write(to: URL(fileURLWithPath: "\(outDir)/multiselect-drag-guard.png"))
+
+        // 3. Real-version WhatsNew Update Notice card
+        let notesSize = CGSize(width: 740, height: 340)
+        let notesStage = VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Paper.vermilion)
+                        .frame(width: 34, height: 34)
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("PolaClip v1.0.0 · Build 53 更新说明")
+                        .font(.system(size: 15, weight: .bold))
+                    Text("自动匹配当前真实版本发布日志 · 拒绝重复旧文案")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text("b53 · 最新")
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Paper.vermilion)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Paper.vermilion.opacity(0.12)))
+            }
+
+            Divider().opacity(0.6)
+
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach([
+                    ("新特性", "三层图片预览：缩略图（480px）→ 停稳轻预览（720px）→ 空格全分辨率高清浮窗"),
+                    ("体验优化", "120Hz 阻尼滑行 + 单/多卡统一原生拖拽，鼠标点选与 ⇧ 连选轨道零偏移"),
+                    ("体验优化", "多选期间移出暗箱不误关，拖空取消保留选区，意外关闭 15 秒内重开自动恢复"),
+                    ("问题修复", "修复升级后「更新说明」窗口重复显示旧版文案的问题，实时对齐当前版本记录")
+                ], id: \.1) { badge, line in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(badge)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(badge == "新特性" ? .white : Paper.vermilion)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(badge == "新特性" ? Paper.vermilion : Paper.vermilion.opacity(0.12)))
+                        Text(line)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.primary.opacity(0.88))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            HStack {
+                Text("后台静默下载 · 断点续传 · 本地验签就绪后一键安装")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("知道了")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Paper.vermilion))
+            }
+        }
+        .padding(22)
+        .frame(width: notesSize.width - 36, height: notesSize.height - 36)
+        .background(Color.white.opacity(0.96))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
+        .shadow(color: .black.opacity(0.12), radius: 14, y: 6)
+        .frame(width: notesSize.width, height: notesSize.height)
+        .background(warmCanvas)
+        let notesPng = try renderOffscreen2x(notesStage, size: notesSize, dark: false)
+        try notesPng.write(to: URL(fileURLWithPath: "\(outDir)/real-version-update-guide.png"))
+    }
 }
