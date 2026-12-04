@@ -49,7 +49,7 @@
 
 | 平台 | 版本 | 包体 | 主下载（GitHub Releases） | 备用直链 | 说明 |
 |---|---|---|---|---|---|
-| **macOS 14+** | `v1.0.0` | 10.5 MB | **[下载 PolaClip-1.0.0.dmg](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg)** | [备用直链](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-1.0.0.dmg) | Apple 芯片与 Intel 通用，Apple 公证，内置一键更新 |
+| **macOS 14+** | `v1.0.1` | 11.1 MB | **[下载 PolaClip-1.0.1.dmg](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.1.dmg)** | [备用直链](https://polaclip.evilsngx.ccwu.cc/#download) | Apple 芯片与 Intel 通用，Apple 公证，中英双语，内置一键更新 |
 | **Windows 10 / 11** | `v1.0.0` | 698 KB | **[下载 PolaClip-Windows.zip](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-Windows.zip)** | [备用直链](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-Windows.zip) | 解压双击 `Install-PolaClip.cmd` 即装，免管理员权限 |
 | **Android 8+** | `v1.0.0` | 19 MB | **[下载 PolaClip.apk](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip.apk)** | [备用直链](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip.apk) | 适配折叠屏双栏，本机离线 OCR，短信验证码 60 秒自焚 |
 | **iOS 17+** | `v1.0.0` | TestFlight | **[打开 TestFlight](https://testflight.apple.com/)** | [iOS 工程](ios/) | 含拍立得主应用、系统分享菜单、本机识字与离线粘贴键盘 |

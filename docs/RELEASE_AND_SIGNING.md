@@ -15,7 +15,7 @@
 1. **产物先于清单（Atomic Release Order）**：发布到公网时，**必须先上传并校验二进制产物**（GitHub Release 资产 `.dmg` / `.apk` / `.zip` HTTP 200 且字节数与 SHA-256 完全匹配），**最后再原子更新 `updates.json`**，杜绝用户拉到新清单却下到旧包导致 SHA-256 校验失败。
 2. **GitHub 主下载 + 官网 Lag-2 备用稳定镜像策略**：
    - 官网主下载按钮与 `updates.json` 的各端 `url` 统一指向 **GitHub Releases 精确版本直链**（`https://github.com/CtriXin/polaclip/releases/download/<tag>/...`），让官网下载与应用内自动更新全部走 GitHub 全球 CDN 并计入开源下载归因。
-   - 官网 `/downloads/PolaClip-1.0.0.dmg` 刻意落后 **2 个版本**（`latestBuild - 2`）作为稳定兜底镜像，**日常发版不要手工覆盖 `syd-oracle` 的 DMG**。发布 GitHub Release 后运行 `python3 scripts/sync-site-release.py`（`scripts/publish-github-release.sh` 已自动串联）即可：
+   - 官网 `/downloads/PolaClip-<mirror-version>.dmg` 刻意落后 **2 个版本**（`latestBuild - 2`）作为稳定兜底镜像，**日常发版不要手工覆盖 `syd-oracle` 的 DMG**。发布 GitHub Release 后运行 `python3 scripts/sync-site-release.py`（`scripts/publish-github-release.sh` 已自动串联）即可：
      - 仅当备用包落后 ≥ 3 个版本时自动从 GitHub 拉取 `latest - 2` 公证稳定版并在远端校验 SHA-256 后原子切换；
      - 同步更新 `updates.json`（含 `siteMirror` 元数据）、`docs/index.html` 与 `/downloads/site-stats.json`。
    - `syd-oracle` 已配好每 30 分钟自动执行 `/usr/local/bin/polaclip-refresh-stats.py` 刷新 `/downloads/site-stats.json`；本机随时运行 `python3 scripts/polaclip-metrics.py` 查看全渠道归因与分包/分按钮位埋点点击。
@@ -47,7 +47,7 @@ bash scripts/build-app.sh
 ```
 **构建验收清单**：
 - `lipo -info build/PolaClip.app/Contents/MacOS/PolaClip` 必须同时包含 `x86_64` 与 `arm64`。
-- `Info.plist`：`CFBundleShortVersionString == 1.0.0`，`CFBundleVersion == <目标 Build>`，`CFBundleIconFile == PolaClip.icns`。
+- `Info.plist`：`CFBundleShortVersionString == <目标 Version>`（如 `1.0.1`），`CFBundleVersion == <目标 Build>`，`CFBundleIconFile == PolaClip.icns`。
 - 声学资源检查：`Contents/Resources/Sounds/` 下必须存在 `leica_m10_shutter.wav` 与 `hasselblad_c500_shutter.wav`（44.1kHz 立体声 WAV）。
 
 ### 2. Developer ID 签名体系
@@ -55,25 +55,25 @@ bash scripts/build-app.sh
 - **验证命令**：
   ```bash
   codesign --verify --deep --strict --verbose=2 build/PolaClip.app
-  codesign --verify --verbose=2 build/PolaClip-1.0.0.dmg
+  codesign --verify --verbose=2 build/PolaClip-<version>.dmg
   ```
 
 ### 3. Apple 公证（Notarization）与装订（Stapling）
 - **钥匙串凭据**：本机登录钥匙串已配置 `clipline-notary` Profile（基于 App Store Connect API Key）。
 - **直连公证**：
   ```bash
-  xcrun notarytool submit build/PolaClip-1.0.0.dmg \
+  xcrun notarytool submit build/PolaClip-<version>.dmg \
     --keychain-profile clipline-notary \
     --keychain "$HOME/Library/Keychains/login.keychain-db" \
     --wait --timeout 10m
   ```
 - **CDN 超时绕过 SOP（关键经验）**：若本机 DNS 将 `appstoreconnect.apple.com` 解析到超时 CDN 节点（报 `NSURLErrorDomain Code=-1001`），**无需修改本机 DNS 或代理**，直接执行 `python3 build/run_notary33_remote.py`：
-  1. 通过 SSH 将已签名的 `PolaClip-1.0.0.dmg` 与 `PolaClip.app` 传至 `office-mini`（直连 Apple Notary ~0.35s；自动兜底 `home-mini` ~1.1s）。
+  1. 通过 SSH 将已签名的 `PolaClip-<version>.dmg` 与 `PolaClip.app` 传至 `office-mini`（直连 Apple Notary ~0.35s；自动兜底 `home-mini` ~1.1s）。
   2. 凭据仅经 SSH stdin 内存传输、远端落 `0600` 临时文件并在 `finally` 块立即删除，绝不残留。
   3. 远端完成 `notarytool submit --wait`（确认 `status: Accepted`）与 `stapler staple` / `validate`，再回传已装订的 DMG 与 `.app` 到本机 `build/`。
 - **装订与 Gatekeeper 终验（必须同时装订 DMG 和 `.app`）**：
   ```bash
-  xcrun stapler validate build/PolaClip-1.0.0.dmg
+  xcrun stapler validate build/PolaClip-<version>.dmg
   xcrun stapler validate build/PolaClip.app
   spctl -a -vv --type execute build/PolaClip.app
   # 预期输出：accepted / source=Notarized Developer ID
@@ -197,7 +197,7 @@ bash ios/tests/check-keyboard-binary.sh ios/build/PolaClip-b<N>.xcarchive
 ## 六、公网分发与 `updates.json` 运维建议
 
 - **公网文件清单**（`https://polaclip.evilsngx.ccwu.cc/downloads/`）：
-  - `PolaClip-1.0.0.dmg`（macOS Universal 公证安装包）
+  - `PolaClip-<version>.dmg`（macOS Universal 公证安装包，当前 `v1.0.1` 为 `PolaClip-1.0.1.dmg`，Lag-2 备用镜像按其对应版本命名）
   - `PolaClip.apk`（Android arm64-v8a 安装包）
   - `PolaClip-Windows.zip`（Windows 免安装/脚本安装包）
   - `models/ppocrv4-mobile-zh-en-v1.zip`（Android 按需离线 OCR 模型包）

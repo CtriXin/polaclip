@@ -5,14 +5,14 @@ Policy:
   1. Primary downloads (both official website AND in-app auto-updater) point to
      GitHub Releases CDN (`https://github.com/CtriXin/polaclip/releases/download/...`)
      so every install & update counts toward GitHub release telemetry and uses GitHub CDN.
-  2. Official site `/downloads/PolaClip-1.0.0.dmg` intentionally stays ~2 builds behind
+  2. Official site `/downloads/PolaClip-<mirror-version>.dmg` intentionally stays ~2 builds behind
      latest (`latestBuild - 2`, configurable via `--mirror-lag`) as a proven stable fallback.
      - On routine releases: skipped automatically if the hosted mirror is already lagging
        2 builds (no need to re-upload DMG every single release).
      - When lagging >= 3 builds (or currently newer than `latest - 2`, or `--force-mirror`):
-       fetches the exact notarized `v1.0.0.<target>` DMG from GitHub Releases directly on
+       fetches the exact notarized `v<ver>.<target>` DMG from GitHub Releases directly on
        `syd-oracle`, verifies SHA-256 against `SHA256SUMS.txt`, backs up the previous file,
-       and swaps atomically.
+       and swaps atomically without deleting older versioned DMGs.
   3. Updates `/downloads/updates.json` with latest metadata across macOS / Windows / Android / iOS
      + `siteMirror`, refreshes `/downloads/site-stats.json`, and syncs `docs/index.html` to `syd-oracle`.
 
@@ -52,9 +52,123 @@ def run_gh_json(endpoint: str) -> Any:
     return json.loads(proc.stdout)
 
 
+def parse_version_and_build_from_tag(tag: str) -> tuple[str, int] | None:
+    m = re.match(r"^v(\d+\.\d+\.\d+)\.(\d+)$", tag or "")
+    return (m.group(1), int(m.group(2))) if m else None
+
+
 def parse_build_from_tag(tag: str) -> int | None:
-    m = re.match(r"^v\d+\.\d+\.\d+\.(\d+)$", tag or "")
-    return int(m.group(1)) if m else None
+    parsed = parse_version_and_build_from_tag(tag)
+    return parsed[1] if parsed else None
+
+
+def is_safe_dmg_filename(name: str) -> bool:
+    return bool(re.fullmatch(r"PolaClip-[A-Za-z0-9._-]+\.dmg", name or ""))
+
+
+def find_mac_dmg_asset(rel: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """Resolve the macOS versioned DMG asset (e.g. PolaClip-1.0.1.dmg or PolaClip-1.0.0.dmg)."""
+    assets = {a["name"]: a for a in rel.get("assets", []) if isinstance(a.get("name"), str)}
+    parsed = parse_version_and_build_from_tag(rel.get("tag_name") or "")
+    if parsed:
+        expected = f"PolaClip-{parsed[0]}.dmg"
+        if expected in assets:
+            return expected, assets[expected]
+    dmg_names = sorted(n for n in assets.keys() if is_safe_dmg_filename(n))
+    if dmg_names:
+        name = dmg_names[-1]
+        return name, assets[name]
+    return None
+
+
+def resolve_mirror_plan(
+    by_build: dict[int, dict[str, Any]],
+    updates: dict[str, Any],
+    mirror_lag: int,
+    force_mirror: bool,
+    current_mirror_sha: str,
+    current_mirror_size: int,
+) -> dict[str, Any]:
+    latest_build = max(by_build.keys())
+    latest_rel = by_build[latest_build]
+    latest_parsed = parse_version_and_build_from_tag(latest_rel.get("tag_name") or "")
+    latest_version = latest_parsed[0] if latest_parsed else "1.0.0"
+
+    desired_mirror_build = latest_build - max(1, mirror_lag)
+    mirror_candidates = [
+        b for b in sorted(by_build.keys(), reverse=True)
+        if b <= desired_mirror_build and find_mac_dmg_asset(by_build[b]) is not None
+    ]
+    if not mirror_candidates:
+        mirror_candidates = [
+            b for b in sorted(by_build.keys(), reverse=True)
+            if find_mac_dmg_asset(by_build[b]) is not None
+        ]
+    if not mirror_candidates:
+        raise RuntimeError("No GitHub release contains a macOS PolaClip-*.dmg asset")
+
+    target_mirror_build = mirror_candidates[0]
+    target_mirror_rel = by_build[target_mirror_build]
+    target_mirror_tag = target_mirror_rel["tag_name"]
+    target_parsed = parse_version_and_build_from_tag(target_mirror_tag)
+    target_mirror_version = target_parsed[0] if target_parsed else latest_version
+    dmg_pair = find_mac_dmg_asset(target_mirror_rel)
+    assert dmg_pair is not None
+    target_mirror_dmg_name, target_mirror_dmg = dmg_pair
+
+    existing_mirror = (updates.get("siteMirror") or {}).get("macos") or {}
+    existing_mirror_build = existing_mirror.get("build")
+    existing_mirror_version = existing_mirror.get("version") or target_mirror_version
+    existing_mirror_url = existing_mirror.get("url") or f"/downloads/{target_mirror_dmg_name}"
+    existing_mirror_name = Path(existing_mirror_url).name
+    if not is_safe_dmg_filename(existing_mirror_name):
+        existing_mirror_name = target_mirror_dmg_name
+        existing_mirror_url = f"/downloads/{target_mirror_dmg_name}"
+
+    return {
+        "latest_build": latest_build,
+        "latest_version": latest_version,
+        "target_mirror_build": target_mirror_build,
+        "target_mirror_tag": target_mirror_tag,
+        "target_mirror_version": target_mirror_version,
+        "target_mirror_dmg_name": target_mirror_dmg_name,
+        "target_mirror_dmg": target_mirror_dmg,
+        "existing_mirror_build": existing_mirror_build,
+        "existing_mirror_version": existing_mirror_version,
+        "existing_mirror_url": existing_mirror_url,
+        "existing_mirror_name": existing_mirror_name,
+        "force_mirror": force_mirror,
+        "mirror_lag": mirror_lag,
+        "current_mirror_sha": current_mirror_sha,
+        "current_mirror_size": current_mirror_size,
+    }
+
+
+def should_sync_mirror(
+    plan: dict[str, Any],
+    target_mirror_sha: str,
+    hosted_target_exists: bool,
+) -> tuple[bool, str]:
+    existing_build = plan["existing_mirror_build"]
+    target_build = plan["target_mirror_build"]
+    latest_build = plan["latest_build"]
+    mirror_lag = plan["mirror_lag"]
+    current_sha = plan["current_mirror_sha"]
+    current_size = plan["current_mirror_size"]
+
+    if plan["force_mirror"]:
+        return True, "forced via --force-mirror"
+    if current_size <= 0 or not current_sha:
+        return True, "no hosted mirror file found on remote host"
+    if existing_build is None:
+        return True, "no mirror build recorded in updates.json"
+    if int(existing_build) > target_build:
+        return True, f"hosted mirror build {existing_build} is newer than Lag-{mirror_lag} target {target_build}"
+    if (latest_build - int(existing_build)) >= (mirror_lag + 1):
+        return True, f"hosted mirror build {existing_build} is lagging >= {mirror_lag + 1} builds behind {latest_build}"
+    if hosted_target_exists and target_mirror_sha and current_sha == target_mirror_sha:
+        return False, f"site mirror DMG already matches exact Build {target_build} SHA-256"
+    return False, f"mirror build {existing_build} ({plan['existing_mirror_name']}) is within Lag-{mirror_lag} window"
 
 
 def fetch_text_url(url: str) -> str:
@@ -107,6 +221,8 @@ def main() -> int:
     latest_build = max(by_build.keys())
     latest_rel = by_build[latest_build]
     latest_tag = latest_rel["tag_name"]
+    latest_parsed = parse_version_and_build_from_tag(latest_tag)
+    latest_version = latest_parsed[0] if latest_parsed else "1.0.0"
     latest_date = (latest_rel.get("published_at") or "")[:10]
 
     def asset_map(rel: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -121,71 +237,77 @@ def main() -> int:
     updates = json.loads(remote_updates_raw)
 
     # Identify Lag-2 stable fallback build (find exact latest - lag, or nearest lower release with DMG)
-    desired_mirror_build = latest_build - max(1, args.mirror_lag)
-    mirror_candidates = [b for b in sorted(by_build.keys(), reverse=True) if b <= desired_mirror_build and "PolaClip-1.0.0.dmg" in asset_map(by_build[b])]
-    if not mirror_candidates:
-        mirror_candidates = [latest_build]
-    target_mirror_build = mirror_candidates[0]
+    prelim = resolve_mirror_plan(
+        by_build=by_build,
+        updates=updates,
+        mirror_lag=args.mirror_lag,
+        force_mirror=args.force_mirror,
+        current_mirror_sha="",
+        current_mirror_size=0,
+    )
+    target_mirror_build = prelim["target_mirror_build"]
     target_mirror_rel = by_build[target_mirror_build]
-    target_mirror_tag = target_mirror_rel["tag_name"]
+    target_mirror_tag = prelim["target_mirror_tag"]
+    target_mirror_version = prelim["target_mirror_version"]
+    target_mirror_dmg_name = prelim["target_mirror_dmg_name"]
+    target_mirror_dmg = prelim["target_mirror_dmg"]
     target_mirror_assets = asset_map(target_mirror_rel)
-    target_mirror_dmg = target_mirror_assets["PolaClip-1.0.0.dmg"]
     target_mirror_sums = (
         parse_sha256sums(fetch_text_url(target_mirror_assets["SHA256SUMS.txt"]["browser_download_url"]))
         if "SHA256SUMS.txt" in target_mirror_assets
         else {}
     )
-    target_mirror_sha = target_mirror_sums.get("PolaClip-1.0.0.dmg", "")
+    target_mirror_sha = target_mirror_sums.get(target_mirror_dmg_name, "")
     target_mirror_size = int(target_mirror_dmg["size"])
     target_mirror_date = (target_mirror_rel.get("published_at") or "")[:10]
 
-    # Check currently hosted site mirror DMG on syd-oracle
+    # Check currently hosted site mirror DMG on syd-oracle (respecting versioned filename, e.g. PolaClip-1.0.0.dmg or PolaClip-1.0.1.dmg)
+    existing_mirror_name = prelim["existing_mirror_name"]
     remote_dmg_info = ssh_run(
-        f"sha256sum {DOWNLOADS_DIR}/PolaClip-1.0.0.dmg 2>/dev/null | awk '{{print $1}}'; "
-        f"stat -c%s {DOWNLOADS_DIR}/PolaClip-1.0.0.dmg 2>/dev/null || echo 0"
+        f"sha256sum {DOWNLOADS_DIR}/{existing_mirror_name} 2>/dev/null | awk '{{print $1}}'; "
+        f"stat -c%s {DOWNLOADS_DIR}/{existing_mirror_name} 2>/dev/null || echo 0; "
+        f"[ -f {DOWNLOADS_DIR}/{target_mirror_dmg_name} ] && echo 1 || echo 0"
     ).strip().splitlines()
     current_mirror_sha = remote_dmg_info[0].strip().lower() if len(remote_dmg_info) >= 1 else ""
     current_mirror_size = int(remote_dmg_info[1].strip()) if len(remote_dmg_info) >= 2 and remote_dmg_info[1].strip().isdigit() else 0
-    existing_mirror_build = (updates.get("siteMirror") or {}).get("macos", {}).get("build")
+    hosted_target_exists = len(remote_dmg_info) >= 3 and remote_dmg_info[2].strip() == "1"
+    existing_mirror_build = prelim["existing_mirror_build"]
+    prelim["current_mirror_sha"] = current_mirror_sha
+    prelim["current_mirror_size"] = current_mirror_size
 
-    print(f"  Latest GitHub Release: {latest_tag} (Build {latest_build}, {latest_date})")
-    print(f"  Target Lag-{args.mirror_lag} Mirror: {target_mirror_tag} (Build {target_mirror_build}, {target_mirror_size} bytes, sha={target_mirror_sha[:12]}...)")
-    print(f"  Current Site Mirror: build={existing_mirror_build}, size={current_mirror_size}, sha={current_mirror_sha[:12]}...")
+    print(f"  Latest GitHub Release: {latest_tag} (v{latest_version} Build {latest_build}, {latest_date})")
+    print(f"  Target Lag-{args.mirror_lag} Mirror: {target_mirror_tag} (v{target_mirror_version} Build {target_mirror_build}, {target_mirror_dmg_name}, {target_mirror_size} bytes, sha={target_mirror_sha[:12]}...)")
+    print(f"  Current Site Mirror: build={existing_mirror_build}, file={existing_mirror_name}, size={current_mirror_size}, sha={current_mirror_sha[:12]}...")
 
-    # Determine if site mirror needs update:
-    # - Always roll back if current mirror is newer than target_mirror_build (e.g. currently b49 > b47)
-    # - Or if SHA doesn't match target AND (no mirror build recorded, or lagging >= mirror_lag+1, or --force-mirror)
-    need_mirror_sync = False
-    if args.force_mirror:
-        need_mirror_sync = True
-    elif current_mirror_sha != target_mirror_sha:
-        if existing_mirror_build is None:
-            need_mirror_sync = True
-        elif int(existing_mirror_build) > target_mirror_build:
-            need_mirror_sync = True
-        elif (latest_build - int(existing_mirror_build)) >= (args.mirror_lag + 1):
-            need_mirror_sync = True
-        else:
-            print(f"  Mirror build {existing_mirror_build} is within Lag-{args.mirror_lag} window; skipping DMG transfer.")
-    else:
-        print(f"  Site mirror DMG already matches exact Build {target_mirror_build} SHA-256; skipping DMG transfer.")
+    need_mirror_sync, sync_reason = should_sync_mirror(
+        plan=prelim,
+        target_mirror_sha=target_mirror_sha,
+        hosted_target_exists=hosted_target_exists,
+    )
+    print(f"  Mirror decision: sync={need_mirror_sync} ({sync_reason})")
 
     if args.dry_run:
-        print(f"[DRY-RUN] need_mirror_sync={need_mirror_sync}, would update updates.json, html={not args.no_html}, stats={not args.no_stats}")
+        latest_dmg_pair = find_mac_dmg_asset(latest_rel)
+        latest_dmg_name = latest_dmg_pair[0] if latest_dmg_pair else "(none)"
+        print(
+            f"[DRY-RUN] latest_mac={latest_dmg_name} (v{latest_version} b{latest_build}), "
+            f"need_mirror_sync={need_mirror_sync} (target={target_mirror_dmg_name} b{target_mirror_build}), "
+            f"would update updates.json, html={not args.no_html}, stats={not args.no_stats}"
+        )
         return 0
 
     ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
 
     # [2/5] Sync Lag-2 stable fallback DMG on syd-oracle directly from GitHub Releases
     if need_mirror_sync:
-        print(f"=== [2/5] Syncing Lag-{args.mirror_lag} fallback DMG (Build {target_mirror_build}) directly on syd-oracle ===")
+        print(f"=== [2/5] Syncing Lag-{args.mirror_lag} fallback DMG ({target_mirror_dmg_name}, Build {target_mirror_build}) directly on syd-oracle ===")
         dl_url = target_mirror_dmg["browser_download_url"]
         sync_cmd = f"""
 set -euo pipefail
 BK="{DOWNLOADS_DIR}/.mirror-sync-{ts}"
 mkdir -p "$BK"
-[ -f "{DOWNLOADS_DIR}/PolaClip-1.0.0.dmg" ] && cp -p "{DOWNLOADS_DIR}/PolaClip-1.0.0.dmg" "$BK/"
-TMP="{DOWNLOADS_DIR}/.PolaClip-1.0.0.dmg.mirror.tmp"
+[ -f "{DOWNLOADS_DIR}/{target_mirror_dmg_name}" ] && cp -p "{DOWNLOADS_DIR}/{target_mirror_dmg_name}" "$BK/"
+TMP="{DOWNLOADS_DIR}/.{target_mirror_dmg_name}.mirror.tmp"
 curl -fLsS --retry 3 -o "$TMP" "{dl_url}"
 GOT_SIZE=$(stat -c%s "$TMP")
 GOT_SHA=$(sha256sum "$TMP" | awk '{{print $1}}')
@@ -194,33 +316,38 @@ if [ -n "{target_mirror_sha}" ]; then
   [ "$GOT_SHA" = "{target_mirror_sha}" ] || {{ echo "SHA_MISMATCH $GOT_SHA != {target_mirror_sha}"; rm -f "$TMP"; exit 1; }}
 fi
 chmod 644 "$TMP"
-mv -f "$TMP" "{DOWNLOADS_DIR}/PolaClip-1.0.0.dmg"
-echo "MIRROR_SYNCED_OK build={target_mirror_build} size=$GOT_SIZE sha=$GOT_SHA backup=$BK"
+mv -f "$TMP" "{DOWNLOADS_DIR}/{target_mirror_dmg_name}"
+echo "MIRROR_SYNCED_OK file={target_mirror_dmg_name} build={target_mirror_build} size=$GOT_SIZE sha=$GOT_SHA backup=$BK"
 """
         print(" ", ssh_run(sync_cmd, timeout=90).strip())
+        final_mirror_version = target_mirror_version
         final_mirror_build = target_mirror_build
-        final_mirror_sha = target_mirror_sha or ssh_run(f"sha256sum {DOWNLOADS_DIR}/PolaClip-1.0.0.dmg | awk '{{print $1}}'").strip()
+        final_mirror_sha = target_mirror_sha or ssh_run(f"sha256sum {DOWNLOADS_DIR}/{target_mirror_dmg_name} | awk '{{print $1}}'").strip()
         final_mirror_size = target_mirror_size
         final_mirror_date = target_mirror_date
+        final_mirror_url = f"/downloads/{target_mirror_dmg_name}"
     else:
         print("=== [2/5] Site mirror DMG already satisfies Lag-2 policy (no transfer needed) ===")
+        final_mirror_version = prelim["existing_mirror_version"]
         final_mirror_build = int(existing_mirror_build) if existing_mirror_build is not None else target_mirror_build
         final_mirror_sha = current_mirror_sha
         final_mirror_size = current_mirror_size
         final_mirror_date = (updates.get("siteMirror") or {}).get("macos", {}).get("date") or target_mirror_date
+        final_mirror_url = prelim["existing_mirror_url"]
 
     # [3/5] Update updates.json with GitHub-first URLs + all-platform metadata + siteMirror
     print("=== [3/5] Updating updates.json with GitHub Releases URLs & siteMirror metadata ===")
-    mac_asset = latest_assets.get("PolaClip-1.0.0.dmg")
-    if mac_asset:
+    mac_pair = find_mac_dmg_asset(latest_rel)
+    if mac_pair:
+        mac_dmg_name, mac_asset = mac_pair
         mac_obj = updates.setdefault("macos", {})
-        mac_obj["latestVersion"] = mac_obj.get("latestVersion") or "1.0.0"
+        mac_obj["latestVersion"] = latest_version
         mac_obj["latestBuild"] = latest_build
         mac_obj["date"] = latest_date
         mac_obj["url"] = mac_asset["browser_download_url"]
         mac_obj["sizeBytes"] = int(mac_asset["size"])
-        if "PolaClip-1.0.0.dmg" in latest_sums:
-            mac_obj["sha256"] = latest_sums["PolaClip-1.0.0.dmg"]
+        if mac_dmg_name in latest_sums:
+            mac_obj["sha256"] = latest_sums[mac_dmg_name]
 
     win_asset = latest_assets.get("PolaClip-Windows.zip")
     if win_asset:
@@ -250,12 +377,12 @@ echo "MIRROR_SYNCED_OK build={target_mirror_build} size=$GOT_SIZE sha=$GOT_SHA b
     updates["siteMirror"] = {
         "policy": f"lag-{args.mirror_lag}-stable-fallback",
         "macos": {
-            "version": "1.0.0",
+            "version": final_mirror_version,
             "build": final_mirror_build,
             "date": final_mirror_date,
             "sizeBytes": final_mirror_size,
             "sha256": final_mirror_sha,
-            "url": "/downloads/PolaClip-1.0.0.dmg",
+            "url": final_mirror_url,
         },
     }
 

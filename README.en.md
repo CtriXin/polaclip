@@ -49,7 +49,7 @@ Built out of frustration with cold, cluttered clipboard lists that pop up and st
 
 | Platform | Version | Size | GitHub Releases (Recommended) | Mirror | Notes |
 |---|---|---|---|---|---|
-| **macOS 14+** | `v1.0.0` | 10.5 MB | **[PolaClip-1.0.0.dmg](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.0.dmg)** | [Direct](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-1.0.0.dmg) | Apple Silicon &amp; Intel Universal, Apple notarized, built-in updater |
+| **macOS 14+** | `v1.0.1` | 11.1 MB | **[PolaClip-1.0.1.dmg](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-1.0.1.dmg)** | [Direct](https://polaclip.evilsngx.ccwu.cc/#download) | Apple Silicon &amp; Intel Universal, Apple notarized, bilingual UI, built-in updater |
 | **Windows 10 / 11** | `v1.0.0` | 698 KB | **[PolaClip-Windows.zip](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip-Windows.zip)** | [Direct](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip-Windows.zip) | Unzip &amp; run `Install-PolaClip.cmd` — no admin rights needed |
 | **Android 8+** | `v1.0.0` | 19 MB | **[PolaClip.apk](https://github.com/CtriXin/polaclip/releases/latest/download/PolaClip.apk)** | [Direct](https://polaclip.evilsngx.ccwu.cc/downloads/PolaClip.apk) | Foldable two-column UI, offline OCR, 60s self-burning SMS OTP sync |
 | **iOS 17+** | `v1.0.0` | TestFlight | **[Open TestFlight](https://testflight.apple.com/)** | [Source](ios/) | Polaroid main app, Share sheet, on-device OCR &amp; offline keyboard |
