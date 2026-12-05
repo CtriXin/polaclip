@@ -1397,6 +1397,7 @@ struct UpdateHeaderPill: View {
                         .font(.system(size: 9.5, weight: .bold))
                     Text(label)
                         .font(.system(size: 10.5, weight: .semibold))
+                        .monospacedDigit()
                         .fixedSize()
                 }
                 .foregroundStyle(Paper.vermilion)
@@ -1406,7 +1407,7 @@ struct UpdateHeaderPill: View {
                 .overlay(Capsule().strokeBorder(Paper.vermilion.opacity(0.32), lineWidth: 0.9))
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PolaTactileButtonStyle())
             .help(helpText)
             .transition(.opacity.combined(with: .scale(scale: 0.88)))
         }
@@ -1434,12 +1435,12 @@ struct UpdateHeaderButton: View {
         } else {
             Button { onOpen(true) } label: {
                 Image(systemName: "checkmark.circle")
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: TopBarToolIconSpec.symbolSize, weight: TopBarToolIconSpec.symbolWeight))
                     .foregroundStyle(hovering ? Color.primary : Color.secondary)
-                    .frame(width: 18, height: 18)
+                    .frame(width: TopBarToolIconSpec.buttonSize, height: TopBarToolIconSpec.buttonSize)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PolaTactileButtonStyle())
             .onHover { hovering = $0 }
             .accessibilityHint(L10n.fmt("已是最新版（当前 %@）· 点击检查更新", String(describing: AppIdentity.versionDisplay)))
         }

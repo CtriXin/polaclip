@@ -909,6 +909,7 @@ struct BatchActionBar: View {
         HStack(spacing: 6) {
             Text(L10n.fmt("已选 %@ 项", String(describing: items.count)))
                 .font(.system(size: 11, weight: .semibold))
+                .monospacedDigit()
                 .foregroundStyle(.primary)
                 .fixedSize()
             MultiDragHandle(

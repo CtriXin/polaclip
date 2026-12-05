@@ -462,7 +462,7 @@ final class TempSessionManager: ObservableObject {
 struct TempSessionHeaderButton: View {
     @ObservedObject var manager = TempSessionManager.shared
     @State private var showPopover = false
-    var iconSize: CGFloat = 12.5
+    var iconSize: CGFloat = TopBarToolIconSpec.symbolSize
 
     var body: some View {
         Button {
@@ -474,6 +474,7 @@ struct TempSessionHeaderButton: View {
                         .font(.system(size: 11, weight: .semibold))
                     Text(L10n.fmt("%@ · %@人", String(describing: TempCrypto.formatCode(manager.code)), String(describing: max(1, manager.members.count))))
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
                 }
                 .foregroundStyle(Color(red: 0.08, green: 0.56, blue: 0.30))
                 .padding(.horizontal, 7)
@@ -482,13 +483,13 @@ struct TempSessionHeaderButton: View {
                 .overlay(Capsule().strokeBorder(Color.green.opacity(0.38), lineWidth: 0.9))
             } else {
                 Image(systemName: "person.2.wave.2")
-                    .font(.system(size: iconSize, weight: .medium))
+                    .font(.system(size: iconSize, weight: TopBarToolIconSpec.symbolWeight))
                     .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 18)
+                    .frame(width: TopBarToolIconSpec.buttonSize, height: TopBarToolIconSpec.buttonSize)
                     .contentShape(Rectangle())
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PolaTactileButtonStyle())
         .popover(isPresented: $showPopover, arrowEdge: .bottom) {
             TempSessionPopover()
         }
@@ -818,6 +819,7 @@ struct TempSessionPopover: View {
                 if !manager.members.isEmpty {
                     Text(L10n.fmt("在线成员（%@）", String(describing: manager.members.count)))
                         .font(.system(size: 10.5, weight: .semibold))
+                        .monospacedDigit()
                         .foregroundStyle(muted)
                     ForEach(manager.members) { member in
                         HStack(spacing: 6) {

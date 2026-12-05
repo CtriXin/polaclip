@@ -305,12 +305,12 @@ struct TopTrayView: View {
             }
         }
         .frame(width: size.width, height: size.height)
-        .clipShape(RoundedRectangle(cornerRadius: TrayLayout.cornerRadius, style: .circular))
+        .clipShape(RoundedRectangle(cornerRadius: TrayLayout.cornerRadius, style: .continuous))
         // Specular highlight + luminous hairline, drawn inside the glass instead of on the layer.
-        .glassRim(RoundedRectangle(cornerRadius: TrayLayout.cornerRadius, style: .circular))
+        .glassRim(RoundedRectangle(cornerRadius: TrayLayout.cornerRadius, style: .continuous))
         .overlay {
             if model.showsDropHint {
-                RoundedRectangle(cornerRadius: 20)
+                RoundedRectangle(cornerRadius: TrayLayout.cornerRadius - 5, style: .continuous)
                     .strokeBorder(Paper.accent, style: StrokeStyle(lineWidth: 2.5, dash: [7, 5]))
                     .padding(5)
                     .overlay(Text(L10n.tr("松手放入并同步到全部设备")).font(.system(size: 12, weight: .semibold))
@@ -422,67 +422,75 @@ struct TopTrayView: View {
                 unseenWhileScrolled = 0
                 model.stripScroller.scroll(to: 0, duration: 0.28, fallbackMaxOffset: stripEdgeState.metrics.maxOffset)
             }
-            if model.shelf == .recent {
-                KindSwitcher(model: model, isOpen: $kindMenuOpen)
-                    .anchorPreference(key: KindMenuAnchorPreferenceKey.self, value: .bounds) { $0 }
-                    .topBarHoverTooltip(title: L10n.tr("类型筛选"), detail: L10n.tr("切换全部、文本、图片、链接或密钥"))
-            }
-            if model.shelf == .recent && !store.items.isEmpty {
-                Button { model.confirmClearRecent = true } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
+            HStack(spacing: 6) {
+                if model.shelf == .recent {
+                    KindSwitcher(model: model, isOpen: $kindMenuOpen)
+                        .anchorPreference(key: KindMenuAnchorPreferenceKey.self, value: .bounds) { $0 }
+                        .topBarHoverTooltip(title: L10n.tr("类型筛选"), detail: L10n.tr("切换全部、文本、图片、链接或密钥"))
+                }
+                if model.shelf == .recent && !store.items.isEmpty {
+                    Button { model.confirmClearRecent = true } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: TopBarToolIconSpec.symbolSize, weight: TopBarToolIconSpec.symbolWeight))
+                            .foregroundStyle(.secondary)
+                            .frame(width: TopBarToolIconSpec.buttonSize, height: TopBarToolIconSpec.buttonSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PolaTactileButtonStyle())
+                    .accessibilityHint(L10n.fmt("清空「最近」全部 %@ 项（二次确认，不影响常驻常用与密钥）", String(describing: store.items.count)))
+                    .topBarHoverTooltip(title: L10n.tr("清空最近"), detail: L10n.tr("清空临时记录，不影响常驻常用与密钥"))
+                }
+                TempSessionHeaderButton(iconSize: TopBarToolIconSpec.symbolSize)
+                    .topBarHoverTooltip(title: L10n.tr("临时互联"), detail: L10n.tr("纯内存端到端临时会话，不影响永久同步组"))
+                let syncHasAlert: Bool = {
+                    if case .error = sync.state { return true }
+                    return !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty)
+                }()
+                if syncHasAlert {
+                    SyncDot(state: sync.state,
+                            hasLan: sync.otherDevices.contains(where: \.isLanDirect),
+                            hasWarning: true)
+                }
+                UpdateHeaderButton(updater: updater) { checkNow in
+                    if let open = model.onOpenUpdater { open(checkNow) } else { UpdateWindowController.shared.showUpdate(checkNow: checkNow) }
+                }
+                .topBarHoverTooltip(
+                    title: updater.topBarPillLabel == nil ? L10n.tr("检查更新") : L10n.tr("发现新版本"),
+                    detail: updater.topBarPillLabel == nil ? L10n.tr("当前已是最新版，点按检查") : L10n.tr("点按查看更新说明并一键升级")
+                )
+                Button { model.pinned.toggle(); model.onPinChanged?(model.pinned) } label: {
+                    Image(systemName: model.pinned ? "pin.fill" : "pin")
+                        .font(.system(size: TopBarToolIconSpec.symbolSize, weight: TopBarToolIconSpec.symbolWeight))
+                        .rotationEffect(.degrees(model.pinned ? 0 : 35))
+                        .foregroundStyle(model.pinned ? Paper.vermilion : .secondary)
+                        .frame(width: TopBarToolIconSpec.buttonSize, height: TopBarToolIconSpec.buttonSize)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint(L10n.fmt("清空「最近」全部 %@ 项（二次确认，不影响常驻常用与密钥）", String(describing: store.items.count)))
-                .topBarHoverTooltip(title: L10n.tr("清空最近"), detail: L10n.tr("清空临时记录，不影响常驻常用与密钥"))
-            }
-            TempSessionHeaderButton(iconSize: 12.5)
-                .topBarHoverTooltip(title: L10n.tr("临时互联"), detail: L10n.tr("纯内存端到端临时会话，不影响永久同步组"))
-            let syncHasAlert: Bool = {
-                if case .error = sync.state { return true }
-                return !sync.incompatiblePinSyncPeers.isEmpty || (sync.group?.isOwner == true && !sync.relayReportedLeft.isEmpty)
-            }()
-            if syncHasAlert {
-                SyncDot(state: sync.state,
-                        hasLan: sync.otherDevices.contains(where: \.isLanDirect),
-                        hasWarning: true)
-            }
-            UpdateHeaderButton(updater: updater) { checkNow in
-                if let open = model.onOpenUpdater { open(checkNow) } else { UpdateWindowController.shared.showUpdate(checkNow: checkNow) }
-            }
-            .topBarHoverTooltip(
-                title: updater.topBarPillLabel == nil ? L10n.tr("检查更新") : L10n.tr("发现新版本"),
-                detail: updater.topBarPillLabel == nil ? L10n.tr("当前已是最新版，点按检查") : L10n.tr("点按查看更新说明并一键升级")
-            )
-            Button { model.pinned.toggle(); model.onPinChanged?(model.pinned) } label: {
-                Image(systemName: model.pinned ? "pin.fill" : "pin")
-                    .rotationEffect(.degrees(model.pinned ? 0 : 35))
-                    .foregroundStyle(model.pinned ? Paper.vermilion : .secondary)
-                    .frame(width: 18, height: 18)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(model.pinned ? L10n.tr("已锁钉：暗盒常驻") : L10n.tr("锁钉：保持暗盒展开，便于连续复制"))
-            .topBarHoverTooltip(
-                title: model.pinned ? L10n.tr("取消锁钉") : L10n.tr("锁钉常驻"),
-                detail: model.pinned ? L10n.tr("移出后自动收起暗盒") : L10n.tr("保持暗盒展开，便于连续复制卡片")
-            )
-            Button { model.onOpenSettings?() } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "gearshape").foregroundStyle(.secondary).frame(width: 18, height: 18)
-                    if settings.unreadUpdateBadgeCount > 0 {
-                        Circle()
-                            .fill(Color(nsColor: .systemBlue))
-                            .frame(width: 6, height: 6)
-                            .offset(x: 1, y: -1)
+                .buttonStyle(PolaTactileButtonStyle())
+                .accessibilityHint(model.pinned ? L10n.tr("已锁钉：暗盒常驻") : L10n.tr("锁钉：保持暗盒展开，便于连续复制"))
+                .topBarHoverTooltip(
+                    title: model.pinned ? L10n.tr("取消锁钉") : L10n.tr("锁钉常驻"),
+                    detail: model.pinned ? L10n.tr("移出后自动收起暗盒") : L10n.tr("保持暗盒展开，便于连续复制卡片")
+                )
+                Button { model.onOpenSettings?() } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: TopBarToolIconSpec.symbolSize, weight: TopBarToolIconSpec.symbolWeight))
+                            .foregroundStyle(.secondary)
+                            .frame(width: TopBarToolIconSpec.buttonSize, height: TopBarToolIconSpec.buttonSize)
+                        if settings.unreadUpdateBadgeCount > 0 {
+                            Circle()
+                                .fill(Color(nsColor: .systemBlue))
+                                .frame(width: 6, height: 6)
+                                .offset(x: -1.5, y: 1.5)
+                        }
                     }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(PolaTactileButtonStyle())
+                .accessibilityHint(settings.unreadUpdateBadgeCount > 0 ? L10n.fmt("设置（有 %@ 项新改动）", String(describing: settings.unreadUpdateBadgeCount)) : L10n.tr("设置"))
+                .topBarHoverTooltip(title: L10n.tr("偏好设置"), detail: L10n.tr("管理跨设备同步、快捷键与隐私"))
             }
-            .buttonStyle(.plain)
-            .accessibilityHint(settings.unreadUpdateBadgeCount > 0 ? L10n.fmt("设置（有 %@ 项新改动）", String(describing: settings.unreadUpdateBadgeCount)) : L10n.tr("设置"))
-            .topBarHoverTooltip(title: L10n.tr("偏好设置"), detail: L10n.tr("管理跨设备同步、快捷键与隐私"))
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
@@ -730,7 +738,7 @@ struct TopTrayView: View {
                     Text(L10n.fmt("⌘ 点击多选 · ⇧ 连选 · 拖出可贴桌面便利贴 · 拖到%@分组可收藏", String(describing: sideWord).lowercased()))
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(.tertiary)
-                        .padding(.bottom, 3.5)
+                        .padding(.bottom, 3)
                         .allowsHitTesting(false)
                 }
             }
@@ -990,6 +998,7 @@ private struct BackToLatestTopBarPill: View {
                         .frame(width: 5.5, height: 5.5)
                     Text(unseenCount == 1 ? L10n.tr("1 条新内容") : L10n.fmt("%@ 条新内容", String(describing: unseenCount)))
                         .font(.system(size: 10.5, weight: .semibold))
+                        .monospacedDigit()
                         .foregroundStyle(Paper.vermilion)
                 }
                 .padding(.horizontal, 9)
@@ -1545,7 +1554,7 @@ struct KindSwitcher: View {
         } label: {
             HStack(spacing: isFiltered ? 3.5 : 2.5) {
                 Image(systemName: current.2)
-                    .font(.system(size: isFiltered ? 10.5 : 12, weight: isFiltered ? .semibold : .medium))
+                    .font(.system(size: isFiltered ? 10.5 : TopBarToolIconSpec.filterGridSize, weight: isFiltered ? .semibold : TopBarToolIconSpec.symbolWeight))
                 if isFiltered {
                     Text(current.1)
                         .font(.system(size: 11.5, weight: .semibold))
@@ -1556,14 +1565,14 @@ struct KindSwitcher: View {
             }
             .foregroundStyle(fg)
             .padding(.horizontal, isFiltered ? 6.5 : 4.5)
-            .padding(.vertical, 3)
+            .frame(minHeight: TopBarToolIconSpec.buttonSize)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill((isFiltered ? color : Color.primary).opacity(bgOpacity))
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PolaTactileButtonStyle())
         .onHover { hovering = $0 }
         .fixedSize()
         .accessibilityHint(L10n.tr("按类型分组查看"))
@@ -1855,7 +1864,7 @@ struct PolaroidOptics {
     var slotCenter: CGPoint {
         CGPoint(
             x: lensCenter.x - (lensDiam * 0.56).rounded(),
-            y: h - 13
+            y: h - 19
         )
     }
 }
@@ -1955,6 +1964,7 @@ struct PolaroidBodyEtch: View, Equatable {
                                 : String(format: "%@ · %02d/%02d", compactVersionLabel, itemCount, limit)
                         )
                         .font(.system(size: 8.2, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                         .tracking(0.55)
                         .foregroundStyle(strokeTint.opacity(scheme == .dark ? 0.28 : 0.24))
                     }
@@ -3190,7 +3200,7 @@ struct CameraControlGrip: View {
         .background(Color.primary.opacity(scheme == .dark ? 0.045 : 0.028))
         .contextMenu {
             Button(settings.trayGripSide == .leading ? L10n.tr("将功能栏移到右侧（经典）") : L10n.tr("将功能栏移到左侧（推荐 · 近首卡）")) {
-                withAnimation(.easeInOut(duration: 0.16)) {
+                withAnimation(PolaMotion.controlAnimation()) {
                     settings.trayGripSide = settings.trayGripSide == .leading ? .trailing : .leading
                 }
             }
@@ -3214,6 +3224,7 @@ struct CameraControlGrip: View {
             if let count, count > 0 {
                 Text("\(count)")
                     .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
                     .opacity(selected ? 0.92 : 0.50)
             }
         }
@@ -3298,6 +3309,7 @@ struct CameraControlGrip: View {
                         .foregroundStyle(Color.primary.opacity(shutterHover ? 1.0 : 0.82))
                     Text(String(format: "%02d/%02d", itemCount, limit))
                         .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
             }

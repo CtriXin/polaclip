@@ -795,7 +795,7 @@ struct PermissionsCenterCardView: View {
                 )
                 .padding(.top, 7)
 
-                // Unified rounded permission list island
+                // Unified rounded permission list island (concentric: outer 26 = island 14 + inset 12)
                 VStack(spacing: 0) {
                     ForEach(Array(PolaPermissionKind.allCases.enumerated()), id: \.element.id) { idx, kind in
                         if idx > 0 {
@@ -807,51 +807,52 @@ struct PermissionsCenterCardView: View {
                     }
                 }
                 .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: PolaRadii.permissionsIsland, style: .continuous)
                         .fill(islandFill)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: PolaRadii.permissionsIsland, style: .continuous)
                         .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.10 : 0.075), lineWidth: 1)
                 )
-                .padding(.horizontal, 18)
+                .padding(.horizontal, PolaRadii.permissionsInset)
                 .padding(.top, 16)
 
-                // Quiet utility footer
+                // Quiet utility footer (capsule radius 12 + inset 14 = outer 26)
                 HStack(spacing: 10) {
                     footerUtilityButton(L10n.tr("访达定位"), symbol: "folder", action: onRevealFinder)
                     footerUtilityButton(L10n.tr("重启生效"), symbol: "arrow.clockwise", action: onRelaunch)
                     Spacer()
                     Text(L10n.fmt("已就绪 %@ / %@", String(model.grantedCount), String(PolaPermissionKind.allCases.count)))
                         .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, PolaRadii.permissionsCloseInset)
                 .padding(.top, 12)
-                .padding(.bottom, 16)
+                .padding(.bottom, PolaRadii.permissionsCloseInset)
             }
             .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: PolaRadii.permissionsOuter, style: .continuous)
                     .fill(surfaceFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: PolaRadii.permissionsOuter, style: .continuous)
                     .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.14 : 0.09), lineWidth: 1)
             )
             .shadow(color: .black.opacity(scheme == .dark ? 0.48 : 0.18), radius: 22, y: 10)
 
-            // Top-left subtle circular close button
+            // Top-left subtle circular close button (concentric: radius 12 + inset 14 = outer 26)
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Color.primary.opacity(0.55))
-                    .frame(width: 22, height: 22)
+                    .frame(width: PolaRadii.permissionsCloseSize, height: PolaRadii.permissionsCloseSize)
                     .background(Circle().fill(Color.primary.opacity(scheme == .dark ? 0.14 : 0.09)))
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
-            .padding(.leading, 14)
-            .padding(.top, 14)
+            .buttonStyle(PolaTactileButtonStyle())
+            .padding(.leading, PolaRadii.permissionsCloseInset)
+            .padding(.top, PolaRadii.permissionsCloseInset)
             .help(L10n.tr("关闭权限引导"))
         }
         .padding(14)
@@ -862,7 +863,7 @@ struct PermissionsCenterCardView: View {
         let granted = model.isGranted(kind)
         return HStack(alignment: .center, spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: PolaRadii.permissionsRowIcon, style: .continuous)
                     .fill(Color.primary.opacity(scheme == .dark ? 0.09 : 0.055))
                     .frame(width: 34, height: 34)
                 Image(systemName: kind.symbol)
@@ -882,7 +883,7 @@ struct PermissionsCenterCardView: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Color.primary.opacity(0.42))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PolaTactileButtonStyle())
                     .help(L10n.tr("打开对应系统设置页面"))
                 }
                 Text(kind.subtitle)
@@ -922,8 +923,9 @@ struct PermissionsCenterCardView: View {
                         .overlay(
                             Capsule().strokeBorder(Color.primary.opacity(scheme == .dark ? 0.14 : 0.08), lineWidth: 0.8)
                         )
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PolaTactileButtonStyle())
             }
         }
         .padding(.horizontal, 14)
@@ -942,7 +944,7 @@ struct PermissionsCenterCardView: View {
             .background(Capsule().fill(Color.primary.opacity(scheme == .dark ? 0.08 : 0.045)))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PolaTactileButtonStyle())
     }
 }
 
