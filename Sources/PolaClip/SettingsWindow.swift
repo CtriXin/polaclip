@@ -391,7 +391,7 @@ struct SettingsView: View {
                 if settings.unreadUpdateBadgeCount > 0 && !isSearching {
                     Button {
                         if let first = SettingsCatalog.unreadEntries(seen: settings.seenUpdateBadges).first {
-                            withAnimation(.easeInOut(duration: 0.14)) { tabState.selected = first.tab }
+                            withAnimation(PolaMotion.controlAnimation()) { tabState.selected = first.tab }
                         }
                     } label: {
                         HStack(spacing: 5) {
@@ -639,6 +639,7 @@ struct PolaSelectMenu<Option: Identifiable & Hashable>: View {
             HStack(spacing: 8) {
                 Text(title(selection))
                     .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
                     .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                     .lineLimit(1)
                 Spacer(minLength: 6)
@@ -649,13 +650,13 @@ struct PolaSelectMenu<Option: Identifiable & Hashable>: View {
             .padding(.horizontal, 12)
             .frame(minWidth: minWidth, minHeight: 30, maxHeight: 30, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: PolaRadii.control, style: .continuous)
                     .fill(scheme == .dark
                           ? Color.white.opacity(hovering ? 0.13 : 0.08)
                           : Color(red: 0.945, green: 0.947, blue: 0.956))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: PolaRadii.control, style: .continuous)
                     .strokeBorder(
                         hovering || highContrast
                             ? accent.opacity(highContrast ? 0.90 : 0.45)
@@ -663,9 +664,9 @@ struct PolaSelectMenu<Option: Identifiable & Hashable>: View {
                         lineWidth: highContrast ? 1.25 : 1
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: PolaRadii.control, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PolaTactileButtonStyle())
         .background(PolaMenuAnchorRepresentable(box: anchorBox))
         .onHover { hovering = $0 }
         .accessibilityLabel(label)
@@ -707,7 +708,7 @@ struct PolaSettingsActionButton: View {
             )
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PolaTactileButtonStyle())
         .disabled(disabled)
         .opacity(disabled ? 0.45 : 1)
     }
@@ -763,7 +764,7 @@ struct SettingsUpdateBanner: View {
                         Spacer()
                         if items.count > 1 {
                             Button(L10n.tr("本页全部已知")) {
-                                withAnimation(.easeInOut(duration: 0.16)) {
+                                withAnimation(PolaMotion.controlAnimation()) {
                                     settings.markTabBadgesSeen(tab)
                                 }
                             }
@@ -793,7 +794,7 @@ struct SettingsUpdateBanner: View {
                             Spacer(minLength: 6)
                             Button(L10n.tr("已知")) {
                                 if let bid = item.badgeID {
-                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                    withAnimation(PolaMotion.controlAnimation()) {
                                         settings.markUpdateBadgeSeen(bid)
                                     }
                                 }
@@ -802,7 +803,7 @@ struct SettingsUpdateBanner: View {
                         .contentShape(Rectangle())
                         .onTapGesture {
                             if let bid = item.badgeID {
-                                withAnimation(.easeInOut(duration: 0.16)) {
+                                withAnimation(PolaMotion.controlAnimation()) {
                                     settings.markUpdateBadgeSeen(bid)
                                 }
                             }
@@ -825,7 +826,7 @@ struct ExpandAdvancedSectionCard: View {
         if !settings.advancedSettingsMode {
             Section {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(PolaMotion.controlAnimation()) {
                         settings.advancedSettingsMode = true
                     }
                 } label: {
@@ -888,7 +889,7 @@ struct SettingsSearchResultsView: View {
                         title: L10n.tr("搜索结果"),
                         subtitle: L10n.fmt("找到 %@ 项与「%@」相关的设置", String(describing: results.count), String(describing: query))
                     )
-                    PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                    PolaSettingsIsland {
                         ForEach(Array(results.enumerated()), id: \.element.id) { idx, item in
                             if idx > 0 {
                                 PolaSettingsDivider()
@@ -1076,10 +1077,7 @@ struct GeneralTab: View {
     var generalContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
-                PolaSettingsPageHeader(
-                    title: L10n.tr("通用"),
-                    subtitle: L10n.tr("全局快捷键、开机启动、录屏隐私与本机临时缓存")
-                )
+                PolaSettingsPageHeader(title: L10n.tr("通用"))
                 Spacer(minLength: 8)
             }
 
@@ -1109,7 +1107,7 @@ struct GeneralTab: View {
     @ViewBuilder
     private var shortcutsAndStartupPane: some View {
         PolaSettingsSectionLabel(title: L10n.tr("快捷键与原地唤出"))
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        PolaSettingsIsland {
             VStack(alignment: .leading, spacing: 10) {
                 if settings.isUpdateBadgeUnread(SettingsCatalog.BadgeID.onboardShortcut) {
                     HStack(spacing: 6) {
@@ -1193,7 +1191,7 @@ struct GeneralTab: View {
         }
 
         PolaSettingsSectionLabel(title: L10n.tr("系统与菜单栏"))
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        PolaSettingsIsland {
             PolaSettingsRow(title: L10n.tr("界面语言"), subtitle: L10n.tr("切换后立即生效，无需重启")) {
                 PolaSelectMenu(
                     selection: $settings.appLanguage,
@@ -1231,7 +1229,7 @@ struct GeneralTab: View {
     @ViewBuilder
     private var privacyAndExclusionsPane: some View {
         PolaSettingsSectionLabel(title: L10n.tr("隐私与防窥"))
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        PolaSettingsIsland {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2.5) {
                     HStack(spacing: 6) {
@@ -1315,7 +1313,7 @@ struct GeneralTab: View {
                 .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 .padding(.top, 4)
         }
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        PolaSettingsIsland {
             if settings.excludedApps.isEmpty {
                 Text(L10n.tr("当前未排除任何应用；可把密码管理器等 .app 拖到这里或点击下方添加。"))
                     .font(.system(size: 11.5))
@@ -1392,7 +1390,7 @@ struct GeneralTab: View {
 
         if settings.advancedSettingsMode {
             PolaSettingsSectionLabel(title: L10n.tr("已配对设备别名与屏蔽"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 Text(DeviceGroupRow.subtitle)
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
@@ -1420,7 +1418,7 @@ struct GeneralTab: View {
     @ViewBuilder
     private var cachePane: some View {
         PolaSettingsSectionLabel(title: L10n.tr("最近记录与临时缓存"))
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        PolaSettingsIsland {
             PolaSettingsRow(
                 title: L10n.fmt("最近临时记录（当前 %@ 项）", String(describing: store.items.count)),
                 subtitle: L10n.tr("仅清空本机「最近」，不影响「常用」「密钥」等常驻分组")
@@ -1568,7 +1566,7 @@ struct AboutTab: View {
                 .padding(.bottom, 10)
 
                 // Card 1: Version & Silent Resumable Auto-Update
-                PolaSettingsIsland(padding: 18, cornerRadius: 18) {
+                PolaSettingsIsland {
                     HStack(spacing: 12) {
                         Text(L10n.fmt("当前版本：%@", String(describing: AppIdentity.versionDisplay)))
                             .font(.system(size: 13.5, weight: .medium))
@@ -1616,7 +1614,7 @@ struct AboutTab: View {
                 }
 
                 // Card 2: Onboarding & Diagnostics
-                PolaSettingsIsland(padding: 18, cornerRadius: 18) {
+                PolaSettingsIsland {
                     Button(action: onRerunOnboarding) {
                         HStack {
                             Text(L10n.tr("重新观看新手引导"))
@@ -1713,10 +1711,7 @@ struct EdgeTriggerTab: View {
 
     var edgeContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PolaSettingsPageHeader(
-                title: L10n.tr("外观与唤出"),
-                subtitle: L10n.tr("主题相纸画框、快门声音动效与暗盒边缘唤出")
-            )
+            PolaSettingsPageHeader(title: L10n.tr("外观与唤出"))
 
             PolaSegmentedPillTabs(
                 selection: $tabState.edgeSubTab,
@@ -1745,7 +1740,7 @@ struct EdgeTriggerTab: View {
     private var stylePane: some View {
         // Island 1: Theme & Accent Color
         PolaSettingsSectionLabel(title: L10n.tr("界面主题"))
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        PolaSettingsIsland {
             PolaSettingsRow(title: L10n.tr("主题模式")) {
                 PolaSegmentedPillTabs(
                     selection: $settings.appearance,
@@ -1813,7 +1808,7 @@ struct EdgeTriggerTab: View {
 
         // Island 2: Photo Paper Frame & Top Bar Style
         PolaSettingsSectionLabel(title: L10n.tr("相纸画框与暗盒风格"))
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        PolaSettingsIsland {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text(L10n.tr("图片相纸画框"))
@@ -1852,7 +1847,7 @@ struct EdgeTriggerTab: View {
     @ViewBuilder
     private var triggerPane: some View {
         PolaSettingsSectionLabel(title: L10n.tr("停靠边缘与实景调试"))
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        PolaSettingsIsland {
             VStack(alignment: .leading, spacing: 10) {
                 Text(L10n.tr("暗盒停靠边缘"))
                     .font(.system(size: 13, weight: .semibold))
@@ -1872,7 +1867,7 @@ struct EdgeTriggerTab: View {
                         style: settings.livePreview ? .secondary : .primary,
                         fullWidth: true
                     ) {
-                        withAnimation(.easeInOut(duration: 0.14)) {
+                        withAnimation(PolaMotion.controlAnimation()) {
                             settings.livePreview.toggle()
                         }
                         if !settings.livePreview {
@@ -1961,7 +1956,7 @@ struct EdgeTriggerTab: View {
         }
 
         // Collapsible Screen Corners (full-row clickable header)
-        PolaSettingsIsland(padding: 0, cornerRadius: 18) {
+        PolaSettingsIsland(padding: 0, cornerRadius: PolaRadii.islandOuter) {
             PolaDisclosureSection(
                 isExpanded: $showCornersCard,
                 headerPadding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16),
@@ -1994,7 +1989,7 @@ struct EdgeTriggerTab: View {
 
         if settings.advancedSettingsMode {
             PolaSettingsSectionLabel(title: L10n.tr("手势说明"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 VStack(alignment: .leading, spacing: 5) {
                     if settings.placement == .top {
                         Text(L10n.fmt("光标一触到顶部正中带并放缓（<180pt/s）光带即刻亮起，停稳 %@ 后向下展开；快速斜穿或刚点击菜单栏不会误触。", String(describing: HoverDwell.label(settings.hoverDwellDelay))))
@@ -2011,7 +2006,7 @@ struct EdgeTriggerTab: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         } else {
-            PolaSettingsIsland(padding: 14, cornerRadius: 16) {
+            PolaSettingsIsland(padding: PolaRadii.islandCompactPadding, cornerRadius: PolaRadii.islandCompactOuter) {
                 ExpandAdvancedSectionCard(summary: L10n.tr("刘海发光形态、悬停毫秒数、微光线宽、多屏内边排除等精细参数"), settings: settings)
             }
         }
@@ -2023,7 +2018,7 @@ struct EdgeTriggerTab: View {
 
         // Island 2: Shutter & Interaction Sounds (交互音效)
         PolaSettingsSectionLabel(title: L10n.tr("交互音效"))
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        PolaSettingsIsland {
             PolaSettingsRow(title: L10n.tr("触发时播放轻提示音"), subtitle: L10n.tr("截图快门、复制文字与操作反馈提示音")) {
                 PolaMinimalSwitch(isOn: $settings.sound)
             }
@@ -2069,7 +2064,7 @@ struct EdgeTriggerTab: View {
     private var topSection: some View {
         let resolvedShapes = NSScreen.screens.map { TopGlowGeometry.resolve(style: settings.topGlowStyle, screen: $0).shape }
         let controls = settings.topGlowStyle.visibleControls(resolvedShapes: resolvedShapes)
-        return PolaSettingsIsland(padding: 0, cornerRadius: 18) {
+        return PolaSettingsIsland(padding: 0, cornerRadius: PolaRadii.islandOuter) {
             PolaDisclosureSection(
                 isExpanded: $showTopFineTune,
                 headerPadding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16),
@@ -2169,7 +2164,7 @@ struct EdgeTriggerTab: View {
     private var traySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             PolaSettingsSectionLabel(title: L10n.tr("暗盒尺寸"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 FullWidthSliderRow(title: L10n.tr("暗盒宽度"), value: L10n.fmt("%@%% 屏宽", String(describing: Int((settings.trayWidthRatio * 100).rounded())))) {
                     Slider(value: $settings.trayWidthRatio, in: TrayLayout.widthRatioRange)
                 } below: {
@@ -2200,6 +2195,7 @@ struct EdgeTriggerTab: View {
                 let card = settings.cardSize.size
                 Text(L10n.fmt("卡片 %@×%@pt · 暗盒高 %@pt", String(describing: Int(card.width)), String(describing: Int(card.height)), String(describing: Int(TrayLayout.height(card: settings.cardSize)))))
                     .font(.system(size: 11.5))
+                    .monospacedDigit()
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 Spacer()
                 PolaCapsuleButton(title: L10n.tr("恢复默认"), style: .secondary) { settings.resetTrayDefaults() }
@@ -2215,7 +2211,7 @@ struct EdgeTriggerTab: View {
     private var sideSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             PolaSettingsSectionLabel(title: settings.sideTriggerBehavior == .hover ? L10n.tr("侧边悬停触发条") : L10n.tr("侧边拉链触发条"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 if SideTriggerBehavior.isApplicable(to: settings.placementChoice) {
                     PolaSettingsRow(title: L10n.tr("侧边触发方式")) {
                         PolaSegmentedPillTabs(
@@ -2360,7 +2356,7 @@ struct SyncTab: View {
                 tempSessionSection
 
                 PolaSettingsSectionLabel(title: L10n.tr("同步偏好"))
-                PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                PolaSettingsIsland {
                     if settings.advancedSettingsMode {
                         PolaSettingsRow(title: L10n.tr("本机名称")) {
                             TextField("", text: $sync.deviceName, prompt: Text(L10n.tr("输入本机设备名")))
@@ -2428,7 +2424,7 @@ struct SyncTab: View {
                 if settings.advancedSettingsMode {
                     advancedRelaySection
                     PolaSettingsSectionLabel(title: L10n.tr("隐私与中继说明"))
-                    PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                    PolaSettingsIsland {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "lock.shield").foregroundStyle(.secondary)
                             Text(Self.relayDisclaimer)
@@ -2438,7 +2434,7 @@ struct SyncTab: View {
                         }
                     }
                 } else {
-                    PolaSettingsIsland(padding: 14, cornerRadius: 16) {
+                    PolaSettingsIsland(padding: PolaRadii.islandCompactPadding, cornerRadius: PolaRadii.islandCompactOuter) {
                         ExpandAdvancedSectionCard(summary: L10n.tr("自定义私有中继、本机设备名、远端自动覆盖剪贴板等"), settings: settings)
                     }
                 }
@@ -2486,7 +2482,7 @@ struct SyncTab: View {
     // MARK: Status
 
     private var statusSection: some View {
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        PolaSettingsIsland {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     SyncDot(state: sync.state)
@@ -2582,14 +2578,14 @@ struct SyncTab: View {
     private var setupCardsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             PolaSettingsSectionLabel(title: L10n.tr("开启跨设备同步（三步引导）"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 VStack(alignment: .leading, spacing: 12) {
                     // Step 1: Ask whether devices are on the same LAN or need cross-network sync
                     StepLabel(number: "1", title: L10n.tr("你的设备通常在什么网络环境下同步？"))
 
                 HStack(alignment: .top, spacing: 10) {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.16)) { setupScenario = .lan }
+                        withAnimation(PolaMotion.controlAnimation()) { setupScenario = .lan }
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 5) {
@@ -2624,7 +2620,7 @@ struct SyncTab: View {
                     .buttonStyle(.plain)
 
                     Button {
-                        withAnimation(.easeInOut(duration: 0.16)) { setupScenario = .crossNet }
+                        withAnimation(PolaMotion.controlAnimation()) { setupScenario = .crossNet }
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 5) {
@@ -2925,7 +2921,7 @@ struct SyncTab: View {
     private var joinSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             PolaSettingsSectionLabel(title: L10n.tr("加入附近局域网主机或粘贴链接"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 if let sas = sync.joinerSAS {
                 VStack(spacing: 8) {
                     Text(L10n.tr("请在组主机（主力设备）上输入下方 6 位校验码"))
@@ -3112,7 +3108,7 @@ struct SyncTab: View {
     private var tempSessionSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             PolaSettingsSectionLabel(title: L10n.tr("临时互联（临时会话邀请）"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 if tempSession.isActive {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
@@ -3341,7 +3337,7 @@ struct SyncTab: View {
     private var addDeviceSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             PolaSettingsSectionLabel(title: L10n.tr("绑定新设备"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 let w = sync.pairingWindow
             // Always surface the allow/deny confirmation card at the very top whenever SAS matched,
             // so buttons can never vanish even if the countdown ticks or the user scrolls.
@@ -3383,6 +3379,7 @@ struct SyncTab: View {
                             let left = max(0, Int(exp.timeIntervalSince(ctx.date)))
                             Text(L10n.fmt("剩余 %@ 秒", String(describing: left)))
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
                                 .padding(.horizontal, 8).padding(.vertical, 2)
                                 .background(Capsule().fill(Paper.accent.opacity(0.14)))
                                 .foregroundStyle(Paper.accent)
@@ -3436,6 +3433,7 @@ struct SyncTab: View {
                             }
                             Text(L10n.fmt("剩余 %@ 次", String(describing: w.remainingAttempts)))
                                 .font(.caption)
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -3498,7 +3496,7 @@ struct SyncTab: View {
     private var memberSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             PolaSettingsSectionLabel(title: L10n.tr("已加入同步组"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 if let g = sync.group {
                     HStack(spacing: 10) {
                         Image(systemName: "checkmark.shield.fill")
@@ -3542,7 +3540,7 @@ struct SyncTab: View {
                 settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.lanLightningStatus)
             }
 
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 if let g = sync.group {
                     let selfHasLan = sync.otherDevices.contains(where: \.isLanDirect) || sync.lastRoute == .lanDirect || g.relay.isEmpty
                     ForEach(Array(g.roster.enumerated()), id: \.element.deviceID) { idx, r in
@@ -3634,10 +3632,10 @@ struct SyncTab: View {
     // MARK: Advanced relay (collapsed by default)
 
     private var advancedRelaySection: some View {
-        PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        PolaSettingsIsland {
             VStack(alignment: .leading, spacing: 0) {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { advancedRelayOpen.toggle() }
+                    withAnimation(PolaMotion.controlAnimation()) { advancedRelayOpen.toggle() }
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "chevron.right")
@@ -3943,7 +3941,7 @@ struct PrivacyTab: View {
 
             // Island 1: Core Privacy & Secret Shield
             PolaSettingsSectionLabel(title: L10n.tr("密码与防窥保护"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 SecretShieldMiniPreview(settings: settings)
 
                 PolaSettingsRow(title: L10n.tr("自动遮挡密码与密钥"), subtitle: L10n.tr("自动识别密码、API Key 与私钥，默认打码显示")) {
@@ -4048,7 +4046,7 @@ struct PrivacyTab: View {
 
             // Island 2: Arrival feedback
             PolaSettingsSectionLabel(title: L10n.tr("到达提示"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 FeedbackModePicker(settings: settings)
                 if settings.advancedSettingsMode {
                     if settings.syncFeedbackMode == .capsule {
@@ -4092,7 +4090,7 @@ struct PrivacyTab: View {
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                         .padding(.top, 4)
                 }
-                PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                PolaSettingsIsland {
                     ForEach(settings.excludedApps, id: \.self) { bid in
                         let info = ExcludedAppInfo.resolve(bundleID: bid)
                         HStack(spacing: 10) {
@@ -4155,7 +4153,7 @@ struct PrivacyTab: View {
                 }
                 .overlay {
                     if appDropTargeted {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        RoundedRectangle(cornerRadius: PolaRadii.islandOuter, style: .continuous)
                             .strokeBorder(Paper.accent, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
                             .allowsHitTesting(false)
                     }
@@ -4163,7 +4161,7 @@ struct PrivacyTab: View {
 
                 // Island 4: Paired devices aliases/blocking
                 PolaSettingsSectionLabel(title: L10n.tr("已配对设备"))
-                PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+                PolaSettingsIsland {
                     Text(DeviceGroupRow.subtitle)
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsCanvasPalette.muted(scheme))
@@ -4184,7 +4182,7 @@ struct PrivacyTab: View {
                     }
                 }
             } else {
-                PolaSettingsIsland(padding: 14, cornerRadius: 16) {
+                PolaSettingsIsland(padding: PolaRadii.islandCompactPadding, cornerRadius: PolaRadii.islandCompactOuter) {
                     ExpandAdvancedSectionCard(summary: L10n.tr("3 项独立轻闪开关、明文验证码提示、Favicon、忽略 App 列表、设备别名与屏蔽"), settings: settings)
                 }
             }
@@ -4385,11 +4383,15 @@ struct FullWidthSliderRow<SliderContent: View, Below: View>: View {
                 if pill {
                     Text(value)
                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                         .padding(.horizontal, 8).padding(.vertical, 2)
                         .background(Capsule().fill(Paper.accent.opacity(0.14)))
                         .foregroundStyle(Paper.accent)
                 } else {
-                    Text(value).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                    Text(value)
+                        .font(.system(.caption, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                 }
             }
             slider()
@@ -4414,13 +4416,14 @@ struct QuickPills: View {
                 Button { pick(opt.1) } label: {
                     Text(opt.0)
                         .font(.system(size: 11, weight: on ? .semibold : .regular, design: .rounded))
+                        .monospacedDigit()
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .frame(minWidth: 64)
                         .foregroundStyle(on ? Color.white : Color.primary)
                         .background(Capsule().fill(on ? Paper.accent : Color.primary.opacity(0.07)))
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PolaTactileButtonStyle())
             }
             Spacer(minLength: 0)
         }

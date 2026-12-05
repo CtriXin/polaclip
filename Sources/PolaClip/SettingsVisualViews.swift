@@ -17,6 +17,7 @@ enum TrayGripSide: String, CaseIterable, Identifiable {
 /// Visual 2-card selector for the top tray's shelf + shutter rail position (左侧 vs 右侧).
 struct TrayGripSideVisualPicker: View {
     @ObservedObject var settings: PolaSettings
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     var body: some View {
         HStack(spacing: 10) {
@@ -25,7 +26,9 @@ struct TrayGripSideVisualPicker: View {
                 subtitle: L10n.tr("紧贴第 1 张卡片，切分组即点即用"),
                 selected: settings.trayGripSide == .leading,
                 action: {
-                    withAnimation(.easeInOut(duration: 0.16)) { settings.trayGripSide = .leading }
+                    withAnimation(PolaMotion.controlAnimation(systemReduceMotion: systemReduceMotion)) {
+                        settings.trayGripSide = .leading
+                    }
                 }
             ) {
                 TrayGripMiniPreview(side: .leading)
@@ -36,7 +39,9 @@ struct TrayGripSideVisualPicker: View {
                 subtitle: L10n.tr("保留拍立得右手快门握持习惯"),
                 selected: settings.trayGripSide == .trailing,
                 action: {
-                    withAnimation(.easeInOut(duration: 0.16)) { settings.trayGripSide = .trailing }
+                    withAnimation(PolaMotion.controlAnimation(systemReduceMotion: systemReduceMotion)) {
+                        settings.trayGripSide = .trailing
+                    }
                 }
             ) {
                 TrayGripMiniPreview(side: .trailing)
@@ -63,12 +68,12 @@ private struct TrayGripMiniPreview: View {
         }
         .frame(height: 58)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: PolaRadii.visualChoicePreview, style: .continuous)
                 .fill(scheme == .dark ? Color.white.opacity(0.06) : Color(red: 0.945, green: 0.948, blue: 0.958))
         )
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: PolaRadii.visualChoicePreview, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: PolaRadii.visualChoicePreview, style: .continuous)
                 .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.7)
         )
     }
@@ -199,8 +204,8 @@ enum SettingsCanvasPalette {
 
 struct PolaSettingsIsland<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
-    var padding: CGFloat = 18
-    var cornerRadius: CGFloat = 18
+    var padding: CGFloat = PolaRadii.islandPadding
+    var cornerRadius: CGFloat = PolaRadii.islandOuter
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -224,17 +229,20 @@ struct PolaSettingsIsland<Content: View>: View {
 struct PolaSettingsPageHeader: View {
     @Environment(\.colorScheme) private var scheme
     let title: String
-    let subtitle: String
+    var subtitle: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(SettingsCanvasPalette.ink(scheme))
-            Text(subtitle)
-                .font(.system(size: 12))
-                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                .fixedSize(horizontal: false, vertical: true)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.horizontal, 2)
         .padding(.bottom, 2)
@@ -253,7 +261,7 @@ struct PolaSettingsSceneTag: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: PolaRadii.tag, style: .continuous)
                     .fill(accented ? Paper.vermilion.opacity(0.11) : SettingsCanvasPalette.tagFill(scheme))
             )
             .fixedSize()
@@ -271,11 +279,11 @@ struct PolaSettingsKbdPill: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: PolaRadii.control, style: .continuous)
                     .fill(SettingsCanvasPalette.tagFill(scheme))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: PolaRadii.control, style: .continuous)
                     .strokeBorder(SettingsCanvasPalette.hairline(scheme), lineWidth: 0.6)
             )
             .fixedSize()
@@ -316,6 +324,7 @@ struct PolaSettingsRow<Trailing: View>: View {
             VStack(alignment: .leading, spacing: 2.5) {
                 Text(title)
                     .font(.system(size: 13, weight: .medium))
+                    .monospacedDigit()
                     .foregroundStyle(SettingsCanvasPalette.ink(scheme))
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
@@ -371,6 +380,7 @@ struct PolaMinimalSwitch: View {
 /// Sculpted floating-capsule segmented tab bar (soft gray track + elevated white active pill).
 struct PolaSegmentedPillTabs<Option: Hashable>: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Binding var selection: Option
     let options: [Option]
     let title: (Option) -> String
@@ -383,7 +393,7 @@ struct PolaSegmentedPillTabs<Option: Hashable>: View {
             ForEach(options, id: \.self) { opt in
                 let active = selection == opt
                 Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                    withAnimation(PolaMotion.controlAnimation(systemReduceMotion: systemReduceMotion)) {
                         selection = opt
                     }
                 } label: {
@@ -394,6 +404,7 @@ struct PolaSegmentedPillTabs<Option: Hashable>: View {
                         }
                         Text(title(opt))
                             .font(.system(size: compact ? 11.5 : 12.5, weight: active ? .semibold : .medium))
+                            .monospacedDigit()
                             .lineLimit(1)
                     }
                     .foregroundStyle(
@@ -512,7 +523,7 @@ struct PolaCapsuleButton: View {
             )
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PolaTactileButtonStyle())
         .disabled(disabled)
         .opacity(disabled ? 0.45 : 1)
     }
@@ -560,13 +571,16 @@ struct PolaCapsuleButton: View {
 /// Crisp matte-black rounded-square multi-select checkbox.
 struct PolaCheckboxRow: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     let title: String
     var subtitle: String? = nil
     @Binding var isOn: Bool
 
     var body: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.14)) { isOn.toggle() }
+            withAnimation(PolaMotion.controlAnimation(systemReduceMotion: systemReduceMotion)) {
+                isOn.toggle()
+            }
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 ZStack {
@@ -648,15 +662,15 @@ struct PolaVisualChoiceCard<Preview: View>: View {
                 }
                 .padding(.horizontal, 2)
             }
-            .padding(10)
+            .padding(PolaRadii.visualChoicePadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: PolaRadii.visualChoiceCard, style: .continuous)
                     .fill(selected ? SettingsCanvasPalette.island(scheme) : SettingsCanvasPalette.subtleSurface(scheme))
                     .shadow(color: SettingsCanvasPalette.cardShadow(scheme).opacity(selected ? 1 : 0), radius: 8, y: 2)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: PolaRadii.visualChoiceCard, style: .continuous)
                     .strokeBorder(
                         selected
                             ? (scheme == .dark ? Paper.vermilion : Color(red: 0.094, green: 0.094, blue: 0.106))
@@ -664,9 +678,9 @@ struct PolaVisualChoiceCard<Preview: View>: View {
                         lineWidth: selected ? 1.5 : 0.75
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: PolaRadii.visualChoiceCard, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PolaTactileButtonStyle(pressedScale: 0.98))
     }
 }
 
@@ -676,6 +690,7 @@ struct PolaVisualChoiceCard<Preview: View>: View {
 struct TopGlowVisualPicker: View {
     @ObservedObject var settings: PolaSettings
     var onChanged: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     private struct Option {
         let style: TopGlowStyle
@@ -698,7 +713,7 @@ struct TopGlowVisualPicker: View {
                     subtitle: opt.subtitle,
                     selected: settings.topGlowStyle == opt.style,
                     action: {
-                        withAnimation(.easeInOut(duration: 0.15)) {
+                        withAnimation(PolaMotion.controlAnimation(systemReduceMotion: systemReduceMotion)) {
                             settings.topGlowStyle = opt.style
                         }
                         onChanged()
@@ -717,7 +732,7 @@ private struct TopGlowMiniDesk: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: PolaRadii.visualChoicePreview, style: .continuous)
                 .fill(
                     LinearGradient(
                         colors: scheme == .dark
@@ -868,7 +883,7 @@ struct PlacementVisualPicker: View {
                     subtitle: opt.subtitle,
                     selected: settings.placementChoice == opt.choice,
                     action: {
-                        withAnimation(.easeInOut(duration: 0.15)) {
+                        withAnimation(PolaMotion.controlAnimation()) {
                             settings.placementChoice = opt.choice
                             settings.markUpdateBadgeSeen(SettingsCatalog.BadgeID.onboardEdgeTrigger)
                         }
@@ -888,7 +903,7 @@ private struct PlacementMiniScreen: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: PolaRadii.visualChoicePreview, style: .continuous)
                 .fill(
                     LinearGradient(
                         colors: scheme == .dark
@@ -1289,7 +1304,7 @@ struct SecretShieldMiniPreview: View {
 
             Button {
                 guard settings.maskSecrets else { return }
-                withAnimation(.easeInOut(duration: 0.14)) { previewRevealed.toggle() }
+                withAnimation(PolaMotion.controlAnimation()) { previewRevealed.toggle() }
             } label: {
                 HStack(spacing: 10) {
                     ZStack {
@@ -1647,7 +1662,7 @@ struct SettingsHomeTab: View {
             }
 
             // Generous master recording switch island
-            PolaSettingsIsland(padding: 18, cornerRadius: 18) {
+            PolaSettingsIsland {
                 HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(L10n.tr("自动记录剪贴板与新截图"))
@@ -1954,6 +1969,7 @@ struct PolaScenarioWalkthroughSheet: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text(L10n.fmt("常用玩法 %@/%@", String(describing: index + 1), String(describing: slides.count)))
                     .font(.system(size: 11.5, weight: .semibold))
+                    .monospacedDigit()
                     .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 Text(slide.title)
                     .font(.system(size: 22, weight: .bold))
@@ -1984,12 +2000,12 @@ struct PolaScenarioWalkthroughSheet: View {
                 HStack(spacing: 10) {
                     if index > 0 {
                         PolaCapsuleButton(title: L10n.tr("上一个"), style: .subtle, fullWidth: true) {
-                            withAnimation(.easeInOut(duration: 0.18)) { index -= 1 }
+                            withAnimation(PolaMotion.controlAnimation()) { index -= 1 }
                         }
                     }
                     if index < slides.count - 1 {
                         PolaCapsuleButton(title: L10n.tr("下一个"), style: .primary, fullWidth: true) {
-                            withAnimation(.easeInOut(duration: 0.18)) { index += 1 }
+                            withAnimation(PolaMotion.controlAnimation()) { index += 1 }
                         }
                     } else {
                         PolaCapsuleButton(title: L10n.tr("试演收片"), style: .primary, fullWidth: true) {
@@ -2011,6 +2027,7 @@ struct PolaScenarioWalkthroughSheet: View {
 
 struct SettingsSkillsTab: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @ObservedObject var settings: PolaSettings
     /// Default all previews collapsed so all 5 capabilities fit cleanly in a single airy screen; click any card to expand.
     @State private var expandedIDs: Set<String> = []
@@ -2049,7 +2066,7 @@ struct SettingsSkillsTab: View {
                     symbol: anyExpanded ? "chevron.up" : "chevron.down",
                     style: .subtle
                 ) {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(PolaMotion.controlAnimation(systemReduceMotion: systemReduceMotion)) {
                         if anyExpanded {
                             expandedIDs.removeAll()
                         } else {
@@ -2076,7 +2093,7 @@ struct SettingsSkillsTab: View {
                     StickyBurnMiniPreview(autoBurn: settings.stickyAutoBurnOnCopy)
                         .padding(10)
                         .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: PolaRadii.control, style: .continuous)
                                 .fill(SettingsCanvasPalette.subtleSurface(scheme))
                         )
                     PolaSettingsDivider()
@@ -2103,7 +2120,7 @@ struct SettingsSkillsTab: View {
                 DarkroomAnnotatorMiniPreview(watchEnabled: settings.watchScreenshots)
                     .padding(10)
                     .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: PolaRadii.control, style: .continuous)
                             .fill(SettingsCanvasPalette.subtleSurface(scheme))
                     )
             }
@@ -2171,7 +2188,7 @@ struct SettingsSkillsTab: View {
                 }
                 .padding(12)
                 .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: PolaRadii.control, style: .continuous)
                         .fill(SettingsCanvasPalette.subtleSurface(scheme))
                 )
             }
@@ -2206,7 +2223,7 @@ struct SettingsSkillsTab: View {
         let isExpanded = expandedIDs.contains(id)
         let expandedPreview: Preview? = (hasPreview && isExpanded) ? preview() : nil
         let toggleExpanded: () -> Void = {
-            withAnimation(.easeOut(duration: 0.16)) {
+            withAnimation(PolaMotion.controlAnimation(systemReduceMotion: systemReduceMotion)) {
                 if isExpanded {
                     expandedIDs.remove(id)
                 } else {
@@ -2233,33 +2250,27 @@ struct SettingsSkillsTab: View {
                 .foregroundStyle(SettingsCanvasPalette.muted(scheme))
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) {
-                ForEach(tags, id: \.self) { tag in
-                    PolaSettingsSceneTag(text: tag)
+            if hasPreview {
+                HStack(spacing: 4) {
+                    Text(isExpanded ? L10n.tr("收起详情") : L10n.tr("展开详情"))
+                        .fixedSize()
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        .animation(PolaMotion.controlAnimation(systemReduceMotion: systemReduceMotion), value: isExpanded)
                 }
-                if hasPreview {
-                    Spacer(minLength: 4)
-                    HStack(spacing: 4) {
-                        Text(isExpanded ? L10n.tr("收起详情") : L10n.tr("展开详情"))
-                            .fixedSize()
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                            .animation(.easeOut(duration: 0.16), value: isExpanded)
-                    }
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(SettingsCanvasPalette.muted(scheme))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3.5)
-                    .background(Capsule().fill(SettingsCanvasPalette.tagFill(scheme)))
-                }
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(SettingsCanvasPalette.muted(scheme))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(SettingsCanvasPalette.tagFill(scheme)))
+                .padding(.top, 3)
             }
-            .padding(.top, 3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
 
-        return PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+        return PolaSettingsIsland {
             // Lock header layout/controls against accordion height animation so switches & buttons never jump or jitter
             HStack(alignment: .top, spacing: 14) {
                 if hasPreview {
@@ -2277,8 +2288,17 @@ struct SettingsSkillsTab: View {
             .transaction { $0.animation = nil }
 
             if let expandedPreview {
-                expandedPreview
-                    .transition(.identity)
+                VStack(alignment: .leading, spacing: 10) {
+                    if !tags.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(tags, id: \.self) { tag in
+                                PolaSettingsSceneTag(text: tag)
+                            }
+                        }
+                    }
+                    expandedPreview
+                }
+                .transition(.identity)
             }
         }
         .clipped()
@@ -2316,7 +2336,7 @@ private struct PhotoPaperStyleMiniPrint: View {
     var body: some View {
         ZStack {
             // Gallery display mat backdrop
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: PolaRadii.visualChoicePreview, style: .continuous)
                 .fill(
                     scheme == .dark
                         ? Color(red: 0.14, green: 0.145, blue: 0.165)
@@ -2474,7 +2494,7 @@ struct MotionVisualChannelsSection: View {
     private var masterSwitchIsland: some View {
         VStack(alignment: .leading, spacing: 8) {
             PolaSettingsSectionLabel(title: L10n.tr("动效总控"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 PolaSettingsRow(
                     title: L10n.tr("关闭全部视觉动效（极简模式）"),
                     subtitle: L10n.tr("一键关闭拍照收片、便利贴火焰燃烧、相纸显影与顶边流光，仅保留核心功能与瞬时切换")
@@ -2488,7 +2508,7 @@ struct MotionVisualChannelsSection: View {
     private var perChannelIsland: some View {
         VStack(alignment: .leading, spacing: 8) {
             PolaSettingsSectionLabel(title: L10n.tr("分项视觉动效"))
-            PolaSettingsIsland(padding: 16, cornerRadius: 18) {
+            PolaSettingsIsland {
                 VStack(alignment: .leading, spacing: 14) {
                     if settings.reduceAllMotion {
                         reducedMotionBanner
@@ -2514,7 +2534,7 @@ struct MotionVisualChannelsSection: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: PolaRadii.control, style: .continuous)
                 .fill(SettingsCanvasPalette.subtleSurface(scheme))
         )
     }

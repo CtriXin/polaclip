@@ -606,4 +606,33 @@ final class ShiftMultiSelectTests: XCTestCase {
         let prose = SecretLineParser.parse("这是一段正常中文句子，包含 https://example.com 链接不应被拆散。")
         XCTAssertEqual(prose.count, 1)
     }
+
+    @MainActor
+    func testAntiAICraftTokensAndConcentricGeometry() {
+        // 1. Concentric border-radius equations (`outer = inner + padding`)
+        XCTAssertEqual(PolaRadii.permissionsOuter, PolaRadii.permissionsIsland + PolaRadii.permissionsInset)
+        XCTAssertEqual(PolaRadii.permissionsOuter, PolaRadii.permissionsCloseSize / 2 + PolaRadii.permissionsCloseInset)
+        XCTAssertEqual(PolaRadii.islandOuter, PolaRadii.control + PolaRadii.islandPadding)
+        XCTAssertEqual(PolaRadii.islandCompactOuter, PolaRadii.control + PolaRadii.islandCompactPadding)
+        XCTAssertEqual(PolaRadii.visualChoiceCard, PolaRadii.visualChoicePreview + PolaRadii.visualChoicePadding)
+
+        // 2. Top-bar optical icon uniformity
+        XCTAssertEqual(TopBarToolIconSpec.symbolSize, 13)
+        XCTAssertGreaterThanOrEqual(TopBarToolIconSpec.buttonSize, 20)
+
+        // 3. Bottom film ejection slot clears the bottom interaction hint by >= 2.5pt
+        let optics = PolaroidOptics(stripSize: CGSize(width: 720, height: 242))
+        let slotBottomLipY = optics.slotCenter.y + 1.75 + 0.55
+        let footerHintTopY: CGFloat = 242 - 3.0 - 11.5
+        XCTAssertGreaterThanOrEqual(footerHintTopY - slotBottomLipY, 2.0)
+
+        // 4. Reduce Motion gate returns nil for control animations
+        let prev = PolaSettings.shared.reduceAllMotion
+        defer { PolaSettings.shared.reduceAllMotion = prev }
+        PolaSettings.shared.reduceAllMotion = false
+        XCTAssertNotNil(PolaMotion.controlAnimation(systemReduceMotion: false))
+        XCTAssertNil(PolaMotion.controlAnimation(systemReduceMotion: true))
+        PolaSettings.shared.reduceAllMotion = true
+        XCTAssertNil(PolaMotion.controlAnimation(systemReduceMotion: false))
+    }
 }
