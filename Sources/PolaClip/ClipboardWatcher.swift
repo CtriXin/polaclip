@@ -89,6 +89,15 @@ final class ClipboardWatcher {
     static var suppressSecretInspectorCapture = false
     /// Recent remote-sync content hashes suppressed from local capture & shutter sound.
     static var remoteSuppression = RemoteArrivalSuppression(ttl: 30)
+    private static var ownImages = RemoteArrivalSuppression(ttl: 30)
+
+    static func recordOwnImage(_ hash: String) {
+        ownImages.record(hash, now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    static func isRecentlyOwnImage(_ hash: String) -> Bool {
+        ownImages.contains(hash, now: ProcessInfo.processInfo.systemUptime)
+    }
 
     /// A text or PNG this Mac copied, for outbound sync.
     var onCaptured: ((String?, Data?, ClipItem?) -> Void)?
@@ -97,8 +106,9 @@ final class ClipboardWatcher {
 
     private let store: ClipStore
     private var timer: Timer?
-    private var lastCount = AppIdentity.pasteboard.changeCount
-    private var lastImageHash: String?
+    private let pasteboard: NSPasteboard
+    private var lastCount: Int
+    nonisolated static let imageQueue = DispatchQueue(label: "com.polaclip.clipboard-images", qos: .userInitiated)
     private var promisedRetryWorkItem: DispatchWorkItem?
 
     nonisolated private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp", "bmp", "avif"]
@@ -158,13 +168,15 @@ final class ClipboardWatcher {
         remoteSuppression.contains(hash, now: now)
     }
 
-    init(store: ClipStore) {
+    init(store: ClipStore, pasteboard: NSPasteboard = AppIdentity.pasteboard) {
         self.store = store
+        self.pasteboard = pasteboard
+        lastCount = pasteboard.changeCount
     }
 
     func start() {
         stop()
-        lastCount = AppIdentity.pasteboard.changeCount
+        lastCount = pasteboard.changeCount
         let t = Timer(timeInterval: 0.06, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
         }
@@ -179,8 +191,8 @@ final class ClipboardWatcher {
         timer = nil
     }
 
-    private func check() {
-        let pb = AppIdentity.pasteboard
+    func check() {
+        let pb = pasteboard
         guard pb.changeCount != lastCount else { return }
         lastCount = pb.changeCount
         promisedRetryWorkItem?.cancel()
@@ -194,7 +206,7 @@ final class ClipboardWatcher {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let pb = AppIdentity.pasteboard
+                let pb = self.pasteboard
                 guard pb.changeCount == changeCount else { return }
                 self.processPasteboard(pb, expectedChangeCount: changeCount, retryAttempt: nextAttempt)
             }
@@ -254,14 +266,7 @@ final class ClipboardWatcher {
         if let rawPNG = Self.readPasteboardData(pb, forType: .png) ?? Self.readPasteboardData(pb, forType: pngTypeFallback) {
             let dims = Self.imageDimensions(data: rawPNG)
             if Self.isUsableClipboardImage(dims) {
-                let contentHash = Self.sha256ImageHash(rawPNG)
-                guard !Self.isRecentlyRemoteHash(contentHash) else { return }
-                let hash = SHA256.hash(data: rawPNG).map { String(format: "%02x", $0) }.joined()
-                guard hash != lastImageHash else { return }
-                lastImageHash = hash
-                let item = store.addImage(data: rawPNG, sender: me, isRemote: false)
-                guard item?.isRemote != true else { return }
-                onCaptured?(nil, rawPNG, item)
+                ingestRawImageBytesAsync(rawPNG, sender: me)
                 return
             }
         }
@@ -309,7 +314,6 @@ final class ClipboardWatcher {
             .replacingOccurrences(of: "\u{FFFC}", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if let text = rawString, !cleanedPlain.isEmpty, text.utf8.count <= 10 * 1024 * 1024 {
-            lastImageHash = nil
             let normalized = ClipStore.normalizedTextForHash(text)
             let textHash = ClipStore.hash(Data(normalized.utf8), kind: "text")
             guard !Self.isRecentlyRemoteHash(textHash) else { return }
@@ -346,46 +350,40 @@ final class ClipboardWatcher {
     }
 
     private func ingestImageFileURLs(_ readable: [URL], sender me: ClipSender) {
-        let store = self.store
-        let onCaptured = self.onCaptured
         let wantSyncImages = CrossSync.shared.syncImages
-        Task.detached(priority: .utility) {
+        Self.imageQueue.async { [weak self] in
             for url in readable {
                 let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 guard fileSize > 0, fileSize <= Self.maxAutoSyncImageFileBytes,
                       let raw = try? Data(contentsOf: url) else { continue }
-                let imgSize = Self.imageDimensions(data: raw)
-                guard Self.isUsableClipboardImage(imgSize) else { continue }
-                let hash = Self.sha256ImageHash(raw)
+                let identity = ImageIdentity.prepare(raw)
+                guard Self.isUsableClipboardImage(identity.size) else { continue }
                 let ext = Self.resolvedImageExtension(for: url, data: raw)
-                let cachedURL = Self.saveToClipsCache(raw, ext: ext) ?? url
-                let pngForSync: Data? = wantSyncImages ? Self.pngData(raw) : nil
-                await MainActor.run {
-                    guard !Self.isRecentlyRemoteHash(hash) else { return }
-                    let item = store.addImageFilePrecomputed(cachedURL, size: imgSize, hash: hash, sender: me)
-                    if let item, item.isRemote { return }
-                    if let png = pngForSync { onCaptured?(nil, png, item) }
+                let png = wantSyncImages ? Self.pngData(raw) : nil
+                DispatchQueue.main.async { [weak self] in
+                    self?.captureImage(raw, identity: identity, ext: ext, outboundPNG: png, sender: me)
                 }
             }
         }
     }
 
     private func ingestRawImageBytesAsync(_ raw: Data, sender me: ClipSender) {
-        let store = self.store
-        let onCaptured = self.onCaptured
-        Task { [weak self] in
-            guard let (png, hash, contentHash) = await Task.detached(priority: .utility, operation: { () -> (Data, String, String)? in
-                guard let png = Self.pngData(raw) else { return nil }
-                let hash = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
-                let contentHash = Self.sha256ImageHash(png)
-                return (png, hash, contentHash)
-            }).value else { return }
-            guard let self, !Self.isRecentlyRemoteHash(contentHash), hash != self.lastImageHash else { return }
-            self.lastImageHash = hash
-            let item = store.addImage(data: png, sender: me, isRemote: false)
-            guard item?.isRemote != true else { return }
-            onCaptured?(nil, png, item)
+        Self.imageQueue.async { [weak self] in
+            let identity = ImageIdentity.prepare(raw)
+            guard let png = Self.pngData(raw) else { return }
+            DispatchQueue.main.async { [weak self] in
+                self?.captureImage(raw, identity: identity, ext: "png", outboundPNG: png, sender: me)
+            }
         }
+    }
+
+    private func captureImage(_ data: Data, identity: ImageIdentity, ext: String, outboundPNG: Data?, sender: ClipSender) {
+        guard !Self.isRecentlyRemoteHash(identity.hash), !Self.isRecentlyOwnImage(identity.hash) else { return }
+        let existing = store.items.first { $0.contentHash == identity.hash }
+        guard existing?.isRemote != true,
+              let item = store.addImage(data: data, sender: sender, isRemote: false, ext: ext, identity: identity),
+              existing == nil, let outboundPNG else { return }
+        onCaptured?(nil, outboundPNG, item)
     }
 
     /// Checks whether a local file URL is an image either by extension or by ImageIO header magic bytes
@@ -599,6 +597,7 @@ final class ClipboardWatcher {
             if let image = NSImage(contentsOf: url) { objects.append(image) }
             objects.append(url as NSURL)
             pb.writeObjects(objects)
+            if pb === AppIdentity.pasteboard { recordOwnImage(item.contentHash) }
         }
         ownChangeCount = pb.changeCount
         item.copiedAt = Date()
@@ -611,21 +610,12 @@ final class ClipboardWatcher {
         }
     }
 
-    /// Saves copied image bytes into PolaClip's own readable Clips cache so
-    /// dragging the card into sandboxed/Electron apps never hands them a
-    /// WeChat container or transient temp path they cannot read.
-    nonisolated private static func saveToClipsCache(_ data: Data, ext: String) -> URL? {
-        let dir = AppIdentity.cacheDir.appendingPathComponent("Clips", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        let cleanExt = ext.isEmpty ? "png" : ext
-        let url = dir.appendingPathComponent("PolaClip \(f.string(from: Date())) \(UUID().uuidString.prefix(4))").appendingPathExtension(cleanExt)
-        do {
-            try data.write(to: url, options: .atomic)
-            return url
-        } catch {
-            return nil
-        }
+    static func writeRemoteImage(_ data: Data, pasteboard pb: NSPasteboard = AppIdentity.pasteboard) {
+        pb.clearContents()
+        pb.declareTypes([.png, remoteSyncMarkerType], owner: nil)
+        pb.setData(data, forType: .png)
+        pb.setString("", forType: remoteSyncMarkerType)
+        ownChangeCount = pb.changeCount
     }
 
     /// 60 秒自动清除 —— but only while the pasteboard still holds exactly the

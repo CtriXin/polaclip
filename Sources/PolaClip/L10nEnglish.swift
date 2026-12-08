@@ -1594,7 +1594,7 @@ enum L10nEnglish {
         "⌘C 自动留存": "Auto-save on ⌘C",
         "「%@」还没有常驻卡片": "No pinned cards in “%@” yet",
         "一键关闭拍照快门、便利贴火焰燃烧、相纸显影与顶边流光等装饰动效": "Turn off shutter, Sticky Note burn, print develop, and top-edge glow animations in one click",
-        "一键关闭拍照收片、便利贴火焰燃烧、相纸显影与顶边流光，仅保留核心功能与瞬时切换": "Disable capture eject, Sticky Note flames, print develop, and edge glow for instant transitions",
+        "关闭截图收片、便利贴火焰、相纸显影和顶边流光，保留复制、同步和阅后即焚。": "Turns off screenshot animations, Sticky Note flames, card development, and the top-edge glow. Copying, sync, and Burn After Copy still work.",
         "一键离线识字并直接复制到剪贴板与暗盒": "Run offline OCR and copy text straight to the clipboard and Tray",
         "便利贴火焰燃烧动效": "Sticky Note Burn Animation",
         "像素 (%@, %@)": "Pixel (%@, %@)",

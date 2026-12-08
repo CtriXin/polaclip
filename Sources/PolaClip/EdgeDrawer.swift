@@ -1167,12 +1167,13 @@ final class DrawerController {
                 try? FileManager.default.removeItem(at: tmpURL)
                 // Decode the 720px card thumbnail right here off the main thread so the card
                 // renders instantaneously on frame 0 with zero gray placeholder flash.
+                let identity = png.map(ImageIdentity.prepare)
                 let readyThumb: NSImage? = png.flatMap { Thumbnails.decodeThumbnail(from: $0, maxPixel: 720) }
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    if let png, !png.isEmpty {
+                    if let png, let identity, !png.isEmpty {
                         let me = ClipSender(name: self.sync.deviceName, id: self.sync.deviceID, platform: "macos")
-                        if let item = self.store.addImage(data: png, sender: me, isRemote: false) {
+                        if let item = self.store.addImage(data: png, sender: me, isRemote: false, identity: identity) {
                             if let url = item.imageURL, let thumb = readyThumb {
                                 Thumbnails.storeCached(thumb, for: url, maxPixel: 720)
                             }
@@ -1190,6 +1191,7 @@ final class DrawerController {
                         pb.setData(png, forType: .png)
                         if pb === AppIdentity.pasteboard {
                             ClipboardWatcher.ownChangeCount = pb.changeCount
+                            ClipboardWatcher.recordOwnImage(identity.hash)
                         }
                         self.toast?("camera.aperture", L10n.tr("截图已收入暗盒并复制到剪贴板"), nil)
                     } else {
@@ -1304,6 +1306,8 @@ final class DrawerController {
         }
         guard !objects.isEmpty else { return }
         if pb.writeObjects(objects) {
+            ClipboardWatcher.ownChangeCount = pb.changeCount
+            for item in items where item.kind == .image { ClipboardWatcher.recordOwnImage(item.contentHash) }
             if texts.isEmpty { SoundEngine.shared.playCopyImage() }
             else { SoundEngine.shared.playCopyText() }
         }
@@ -1336,19 +1340,23 @@ final class DrawerController {
         ImageQuickAnnotatorWindow.shared.present(url: url, onSavePNG: { [weak self] png in
             guard let self else { return }
             let me = ClipSender(name: self.sync.deviceName, id: self.sync.deviceID, platform: "macos")
-            // Save as a new card so the original unedited screenshot is always preserved.
-            if let annotated = self.store.addImage(data: png, sender: me, isRemote: false) {
-                ClipboardWatcher.copy(annotated)
-                if self.sync.isEnabled {
-                    _ = self.sync.pushImage(png)
+            Task {
+                let identity = await Task.detached(priority: .userInitiated) { ImageIdentity.prepare(png) }.value
+                // Save as a new card so the original unedited screenshot is always preserved.
+                if let annotated = self.store.addImage(data: png, sender: me, isRemote: false, identity: identity) {
+                    ClipboardWatcher.copy(annotated)
+                    if self.sync.isEnabled {
+                        _ = self.sync.pushImage(png)
+                    }
+                } else {
+                    let pb = AppIdentity.pasteboard
+                    pb.clearContents()
+                    pb.setData(png, forType: .png)
+                    ClipboardWatcher.ownChangeCount = pb.changeCount
+                    ClipboardWatcher.recordOwnImage(identity.hash)
                 }
-            } else {
-                let pb = AppIdentity.pasteboard
-                pb.clearContents()
-                pb.setData(png, forType: .png)
-                ClipboardWatcher.ownChangeCount = pb.changeCount
+                self.toast?("pencil.tip", L10n.tr("已标注并复制到剪贴板"), L10n.tr("原图保留在暗盒中"))
             }
-            self.toast?("pencil.tip", L10n.tr("已标注并复制到剪贴板"), L10n.tr("原图保留在暗盒中"))
         }, onToast: toast)
     }
 
@@ -1479,9 +1487,16 @@ final class DrawerController {
         if let text, !text.isEmpty {
             guard let item = store.addText(text, sender: sender, isRemote: false) else { return }
             pushNew(item, target: target)
-        } else if let data, let png = preEncodedPNG ? data : ClipboardWatcher.pngData(data) {
-            guard let item = store.addImage(data: png, sender: sender, isRemote: false) else { return }
-            pushNew(item, target: target)
+        } else if let data {
+            Task { [weak self] in
+                let prepared = await Task.detached(priority: .userInitiated) { () -> (Data, ImageIdentity)? in
+                    guard let png = preEncodedPNG ? data : ClipboardWatcher.pngData(data) else { return nil }
+                    return (png, ImageIdentity.prepare(png))
+                }.value
+                guard let self, let (png, identity) = prepared,
+                      let item = self.store.addImage(data: png, sender: sender, isRemote: false, identity: identity) else { return }
+                self.pushNew(item, target: target)
+            }
         } else {
             toast?("doc", L10n.tr("暂只支持图片与文字"), name)
         }

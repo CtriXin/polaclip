@@ -198,12 +198,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch launchGuide {
         case .onboarding:
             AppUpdater.shared.discardPendingWhatsNew()
-            StarterCardSeeder.seedIfFreshInstall(
-                store: .shared,
-                settings: settings,
-                pinboard: .shared,
-                sync: sync
-            )
+            Task {
+                await StarterCardSeeder.seedIfFreshInstall(store: .shared, settings: settings, pinboard: .shared, sync: sync)
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.onboarding.show() }
         case .whatsNew:
             // Real changelog for this build. The static three-card guide is not this version's notes.
@@ -570,40 +567,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             let sender = ClipSender(name: L10n.fmt("🤝 临时 · %@", String(describing: name)), id: nil, platform: platform)
             let ext = mime.split(separator: "/").last.map(String.init) ?? "png"
-            ClipboardWatcher.recordRemoteHash(ClipboardWatcher.sha256ImageHash(data))
-            let item = self.store.addImage(data: data, sender: sender, isRemote: true, ext: ext)
-            if let item { ClipboardWatcher.recordRemoteHash(item.contentHash) }
+            Self.prepareRemoteImage(data) { [weak self] identity in
+                self?.store.addImage(data: data, sender: sender, isRemote: true, ext: ext, identity: identity)
+            }
         }
     }
 
     private func setUpScreenshots() {
         let me = ClipSender(name: sync.deviceName, id: sync.deviceID, platform: "macos")
-        let watcher = ScreenshotWatcher(onNew: { [weak self] url in
-            guard let self else { return false }
-            guard self.settings.watchScreenshots else { return true }
+        let watcher = ScreenshotWatcher(onNew: { [weak self] url, completion in
+            guard let self else { completion(false); return }
+            guard self.settings.watchScreenshots else { completion(true); return }
+            let syncScreenshots = self.settings.syncScreenshots
             let cloudSynced = ScreenshotWatcher.isCloudSyncedFromAnotherDevice(url)
-            guard let item = self.store.addImageFile(url, sender: me, isRemote: cloudSynced) else { return false }
-            // Synced screenshots (from PolaClip remote sync or iCloud Desktop sync) stay silent:
-            // never play local shutter sound/flash and never re-upload outbound.
-            if cloudSynced || item.isRemote || ClipboardWatcher.isRecentlyRemoteHash(item.contentHash) {
-                return true
-            }
-            self.drawer.screenshotEnteredStore(item, playSound: !self.settings.mutePolaShutterOnSystemScreenshot)
-            self.announce(.localCapture, screenshotIngested: true)
-            // Screenshots stay on this Mac unless the user opted in (A13).
-            // Read and PNG-encode off the main actor so full-resolution 5K captures never stall UI.
-            if self.settings.syncScreenshots {
-                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                    guard let data = try? Data(contentsOf: url),
-                          let png = ClipboardWatcher.pngData(data) else { return }
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            self?.pushLocal(text: nil, png: png, item: item)
-                        }
-                    }
+            Task { [weak self] in
+                let prepared = await Task.detached(priority: .userInitiated) {
+                    guard let data = try? Data(contentsOf: url) else { return nil as (ImageIdentity, Data?)? }
+                    let identity = ImageIdentity.prepare(data)
+                    guard identity.size != .zero else { return nil }
+                    return (identity, syncScreenshots ? ClipboardWatcher.pngData(data) : nil)
+                }.value
+                guard let self, let (identity, png) = prepared else {
+                    completion(false)
+                    return
                 }
+                let alreadyStored = self.store.items.contains { $0.contentHash == identity.hash }
+                guard let item = self.store.addImageFile(url, identity: identity, sender: me, isRemote: cloudSynced) else {
+                    completion(false)
+                    return
+                }
+                completion(true)
+                if cloudSynced { ClipboardWatcher.recordRemoteHash(identity.hash) }
+                guard !alreadyStored, !cloudSynced, !item.isRemote,
+                      !ClipboardWatcher.isRecentlyRemoteHash(identity.hash), !ClipboardWatcher.isRecentlyOwnImage(identity.hash) else { return }
+                self.drawer.screenshotEnteredStore(item, playSound: !self.settings.mutePolaShutterOnSystemScreenshot)
+                self.announce(.localCapture, screenshotIngested: true)
+                if let png { self.pushLocal(text: nil, png: png, item: item) }
             }
-            return true
         }, onChange: {})
         watcher.start()
         screenshots = watcher
@@ -629,18 +629,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         sync.onRemoteImage = { [weak self] data, sender in
             guard let self else { return }
-            ClipboardWatcher.recordRemoteHash(ClipboardWatcher.sha256ImageHash(data))
-            let item = self.store.addImage(data: data, sender: sender, isRemote: true)
-            if let item { ClipboardWatcher.recordRemoteHash(item.contentHash) }
-            if self.settings.remoteAutoWriteClipboard {
-                let pb = AppIdentity.pasteboard
-                pb.clearContents()
-                pb.declareTypes([.png, ClipboardWatcher.remoteSyncMarkerType], owner: nil)
-                pb.setData(data, forType: .png)
-                pb.setString("", forType: ClipboardWatcher.remoteSyncMarkerType)
-                ClipboardWatcher.ownChangeCount = pb.changeCount
+            Self.prepareRemoteImage(data) { [weak self] identity in
+                guard let self else { return }
+                let item = self.store.addImage(data: data, sender: sender, isRemote: true, identity: identity)
+                if self.settings.remoteAutoWriteClipboard {
+                    ClipboardWatcher.writeRemoteImage(data)
+                }
+                if item != nil { self.announce(.remoteArrival(device: self.displayName(sender), isImage: true)) }
             }
-            if item != nil { self.announce(.remoteArrival(device: self.displayName(sender), isImage: true)) }
         }
         sync.onOTP = { [weak self] code, ttl, sender in
             guard let self else { return }
@@ -653,6 +649,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sync.startIfEnabled()
         if let notice = sync.upgradeNotice {
             toast.show(symbol: "lock.shield", title: notice, detail: L10n.tr("旧的明文 / v2 配对已清除"))
+        }
+    }
+
+    private static func prepareRemoteImage(_ data: Data, completion: @escaping (ImageIdentity) -> Void) {
+        ClipboardWatcher.imageQueue.async {
+            let identity = ImageIdentity.prepare(data)
+            DispatchQueue.main.async {
+                ClipboardWatcher.recordRemoteHash(identity.hash)
+                completion(identity)
+            }
         }
     }
 

@@ -2491,13 +2491,13 @@ struct MotionVisualChannelsSection: View {
         }
     }
 
-    private var masterSwitchIsland: some View {
+    var masterSwitchIsland: some View {
         VStack(alignment: .leading, spacing: 8) {
             PolaSettingsSectionLabel(title: L10n.tr("动效总控"))
             PolaSettingsIsland {
                 PolaSettingsRow(
                     title: L10n.tr("关闭全部视觉动效（极简模式）"),
-                    subtitle: L10n.tr("一键关闭拍照收片、便利贴火焰燃烧、相纸显影与顶边流光，仅保留核心功能与瞬时切换")
+                    subtitle: L10n.tr("关闭截图收片、便利贴火焰、相纸显影和顶边流光，保留复制、同步和阅后即焚。")
                 ) {
                     PolaMinimalSwitch(isOn: $settings.reduceAllMotion)
                 }

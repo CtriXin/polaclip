@@ -47,7 +47,7 @@ enum StarterCardSeeder {
         pinboard: Pinboard,
         sync: CrossSync,
         isDemo: Bool = DemoMode.isActive
-    ) -> Int {
+    ) async -> Int {
         guard shouldSeedFreshInstall(
             isDemo: isDemo,
             onboardingDone: settings.onboardingDone,
@@ -75,9 +75,9 @@ enum StarterCardSeeder {
         if store.addText(sampleStickyChecklistText, sender: sender, isRemote: false, sourceApp: L10n.tr("便利贴体验")) != nil {
             added += 1
         }
-        if let png = renderInteractiveGuideCardPNG(),
-           store.addImage(data: png, sender: sender, isRemote: false, ext: "png") != nil {
-            added += 1
+        if let png = renderInteractiveGuideCardPNG() {
+            let identity = await Task.detached { ImageIdentity.prepare(png) }.value
+            if store.addImage(data: png, sender: sender, isRemote: false, identity: identity) != nil { added += 1 }
         }
 
         return added

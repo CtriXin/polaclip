@@ -13,7 +13,9 @@ final class ScreenshotWatcher {
     private var pending: DispatchWorkItem?
     private var retryCounts: [String: Int] = [:]
     private var incompleteSources: [String: DispatchSourceFileSystemObject] = [:]
-    private let onNew: (URL) -> Bool
+    private var processing = Set<String>()
+    private var generation = 0
+    private let onNew: (URL, @escaping (Bool) -> Void) -> Void
     private let onChange: () -> Void
 
     private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp"]
@@ -21,7 +23,7 @@ final class ScreenshotWatcher {
     static let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
 
     /// Watches the folder macOS saves screenshots to, or a given folder.
-    init(folder: URL? = nil, onNew: @escaping (URL) -> Bool, onChange: @escaping () -> Void) {
+    init(folder: URL? = nil, onNew: @escaping (URL, @escaping (Bool) -> Void) -> Void, onChange: @escaping () -> Void) {
         self.onNew = onNew
         self.onChange = onChange
         self.folder = folder ?? Self.screenshotFolder()
@@ -74,6 +76,8 @@ final class ScreenshotWatcher {
     }
 
     func stop() {
+        generation += 1
+        processing.removeAll()
         pending?.cancel()
         pending = nil
         source?.cancel()
@@ -119,27 +123,26 @@ final class ScreenshotWatcher {
         for path in incompleteSources.keys.filter({ !paths.contains($0) }) {
             incompleteSources.removeValue(forKey: path)?.cancel()
         }
-        var needsRetry = false
-        for url in files where !known.contains(url.path) {
-            if !isCandidate(url) || (retryCounts[url.path] ?? 0) >= 10 { continue }
-            if onNew(url) {
-                known.insert(url.path)
-                retryCounts[url.path] = nil
-                incompleteSources.removeValue(forKey: url.path)?.cancel()
-            } else {
-                // Updating an existing file does not necessarily notify the
-                // directory watcher. Watch rejected files themselves as well.
-                watchIncomplete(url)
-                // A file may exist before it can be decoded. Do not mark it
-                // handled until the drawer actually accepted it. Bound retries
-                // for a damaged image; a later file event starts another try.
-                let attempts = (retryCounts[url.path] ?? 0) + 1
-                retryCounts[url.path] = attempts
-                if attempts < 10 { needsRetry = true }
+        let generation = self.generation
+        for url in files where !known.contains(url.path) && !processing.contains(url.path) {
+            guard isCandidate(url), (retryCounts[url.path] ?? 0) < 10 else { continue }
+            processing.insert(url.path)
+            onNew(url) { [weak self] accepted in
+                guard let self, self.generation == generation else { return }
+                self.processing.remove(url.path)
+                if accepted {
+                    self.known.insert(url.path)
+                    self.retryCounts[url.path] = nil
+                    self.incompleteSources.removeValue(forKey: url.path)?.cancel()
+                } else {
+                    self.watchIncomplete(url)
+                    let attempts = (self.retryCounts[url.path] ?? 0) + 1
+                    self.retryCounts[url.path] = attempts
+                    if attempts < 10 { self.scheduleScan(resetRetries: false) }
+                }
             }
         }
         onChange()
-        if needsRetry { scheduleScan(resetRetries: false) }
     }
 
     private func listing() -> [URL]? {

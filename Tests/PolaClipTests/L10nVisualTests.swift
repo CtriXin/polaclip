@@ -272,6 +272,22 @@ final class L10nVisualTests: XCTestCase {
         XCTAssertNotNil(skillsURL)
     }
 
+    func testExportMinimalModeSettings() throws {
+        let output = ProcessInfo.processInfo.environment["POLACLIP_EXPORT_MINIMAL_MODE_DIR"]
+        let suite = "polaclip.tests.minimalmode.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = PolaSettings(defaults: defaults)
+        for (language, suffix) in [(AppLanguage.simplifiedChinese, "zh-Hans"), (.english, "en")] {
+            L10n.overrideForTesting = language
+            let view = MotionVisualChannelsSection(settings: settings).masterSwitchIsland
+                .padding(20)
+                .background(SettingsCanvasPalette.canvas(.light))
+            _ = try render2x(view, size: CGSize(width: 620, height: 150),
+                             name: "minimal-mode-\(suffix).png", exportRoot: output)
+        }
+    }
+
     private func render2x<V: View>(_ view: V, size: CGSize, name: String, exportRoot: String?) throws -> URL? {
         let root = ZStack {
             Color(nsColor: .windowBackgroundColor)

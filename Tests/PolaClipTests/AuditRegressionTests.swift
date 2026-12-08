@@ -60,6 +60,18 @@ final class AuditRegressionTests: XCTestCase {
         return (owner, member)
     }
 
+    func testImageEnvelopeReplay() async throws {
+        let (owner, member) = try await pairedLANGroup()
+        owner.syncImages = true
+        var received: [Data] = []
+        owner.onRemoteImage = { data, _ in received.append(data) }
+        let raw = Data([0x89, 0x50, 0x4e, 0x47])
+        let envelope = try member.makeEnvelope(kind: "image", mime: "image/png", raw: raw, target: owner.deviceID)
+        owner.receive(envelope.marshal(), via: .lanDirect)
+        owner.receive(envelope.marshal(), via: .e2eeRelay, isCatchUp: true)
+        XCTAssertEqual(received, [raw])
+    }
+
     // MARK: #1 — revoked verdicts
 
     func testRevokedVerdictMatrix() {

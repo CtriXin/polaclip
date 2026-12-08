@@ -256,9 +256,9 @@ final class ClipStore: ObservableObject {
     }
 
     @discardableResult
-    func addImage(data: Data, sender: ClipSender, isRemote: Bool, ext: String = "png") -> ClipItem? {
+    func addImage(data: Data, sender: ClipSender, isRemote: Bool, ext: String = "png", identity: ImageIdentity) -> ClipItem? {
         guard !data.isEmpty else { return nil }
-        let hash = Self.hash(data, kind: "image")
+        let hash = identity.hash
         if let existing = bringToTopIfPresent(hash, sender: sender, isRemote: isRemote, promoteOlderRemoteText: false) { return existing }
         let dir = Self.clipsFolder
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -268,7 +268,7 @@ final class ClipStore: ObservableObject {
             log.error("could not save image: \(error.localizedDescription, privacy: .public)")
             return nil
         }
-        let size = ClipboardWatcher.imageDimensions(data: data)
+        let size = identity.size
         let resolvedSize = (size.width > 0 && size.height > 0) ? size : (NSImage(data: data)?.size ?? .zero)
         let item = ClipItem(kind: .image, text: nil, imageURL: url, imageSize: resolvedSize, sender: sender,
                             isRemote: isRemote, contentHash: hash)
@@ -279,22 +279,11 @@ final class ClipStore: ObservableObject {
         return item
     }
 
-    /// An image file that already exists (a screenshot, a file copied in Finder).
     @discardableResult
-    func addImageFile(_ url: URL, sender: ClipSender, isRemote: Bool = false) -> ClipItem? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let size = ClipboardWatcher.imageDimensions(data: data)
-        guard size != .zero || NSImage(data: data) != nil else { return nil }
-        let hash = Self.hash(data, kind: "image")
-        return addImageFilePrecomputed(url, size: size, hash: hash, sender: sender, isRemote: isRemote)
-    }
-
-    /// Fast main-actor insert for image files whose hash and dimensions were computed off-thread.
-    @discardableResult
-    func addImageFilePrecomputed(_ url: URL, size: CGSize, hash: String, sender: ClipSender, isRemote: Bool = false) -> ClipItem? {
-        if let existing = bringToTopIfPresent(hash, sender: sender, isRemote: isRemote, promoteOlderRemoteText: false) { return existing }
-        let item = ClipItem(kind: .image, text: nil, imageURL: url, imageSize: size, sender: sender,
-                            isRemote: isRemote, contentHash: hash)
+    func addImageFile(_ url: URL, identity: ImageIdentity, sender: ClipSender, isRemote: Bool = false) -> ClipItem? {
+        if let existing = bringToTopIfPresent(identity.hash, sender: sender, isRemote: isRemote, promoteOlderRemoteText: false) { return existing }
+        let item = ClipItem(kind: .image, text: nil, imageURL: url, imageSize: identity.size, sender: sender,
+                            isRemote: isRemote, contentHash: identity.hash)
         insert(item)
         return item
     }
@@ -302,12 +291,12 @@ final class ClipStore: ObservableObject {
     /// Adds what the sync router accepted. One-time codes and everything
     /// ignored are dropped here by design.
     @discardableResult
-    func ingest(decision: IncomingDecision, sender: ClipSender, imageData: Data? = nil) -> ClipItem? {
+    func ingest(decision: IncomingDecision, sender: ClipSender, imageData: Data? = nil, imageIdentity: ImageIdentity? = nil) -> ClipItem? {
         switch decision {
         case .text(let t): return addText(t, sender: sender, isRemote: true)
         case .image:
-            guard let imageData else { return nil }
-            return addImage(data: imageData, sender: sender, isRemote: true)
+            guard let imageData, let imageIdentity else { return nil }
+            return addImage(data: imageData, sender: sender, isRemote: true, identity: imageIdentity)
         case .otp, .ignoreSelf, .ignoreNotForMe, .ignoreBlocked, .ignoreEmpty:
             return nil
         }
