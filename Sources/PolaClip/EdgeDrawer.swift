@@ -1300,7 +1300,7 @@ final class DrawerController {
         pb.clearContents()
         let imageURLs = items.compactMap { $0.kind == .image ? $0.imageURL : nil }
         let texts = items.compactMap { $0.kind != .image ? $0.text : nil }.filter { !$0.isEmpty }
-        var objects: [NSPasteboardWriting] = imageURLs.map { $0 as NSURL }
+        var objects: [NSPasteboardWriting] = imageURLs.map { ClipStore.portableDragFile(for: $0) as NSURL }
         if !texts.isEmpty {
             objects.append(texts.joined(separator: "\n") as NSString)
         }

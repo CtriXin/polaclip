@@ -62,4 +62,25 @@ final class FeishuClipboardImageTests: XCTestCase {
         XCTAssertNotNil(png)
         XCTAssertTrue(png?.starts(with: [0x89, 0x50, 0x4E, 0x47]) == true)
     }
+
+    func testWeChatTIFFIsNotStoredOrDraggedAsPNG() throws {
+        let tiff = makeTestImageData(format: .tiff, size: 24)
+        XCTAssertEqual(ClipStore.magicExtension(tiff), "tiff")
+        XCTAssertNotEqual(ClipStore.detectedImageExtension(for: tiff), "png")
+
+        let stored = ClipStore.storagePayload(data: tiff, ext: "png")
+        XCTAssertEqual(stored.ext, "png")
+        XCTAssertEqual(ClipStore.magicExtension(stored.data), "png")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("polaclip-tiff-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lying = dir.appendingPathComponent("PolaClip 2026-12-20 at 21.24.31 D6E6.png")
+        try tiff.write(to: lying)
+        let dragged = ClipStore.portableDragFile(for: lying)
+        XCTAssertNotEqual(dragged, lying)
+        let draggedBytes = try Data(contentsOf: dragged)
+        XCTAssertEqual(ClipStore.magicExtension(draggedBytes), "png")
+        XCTAssertEqual(dragged.pathExtension, "png")
+    }
 }

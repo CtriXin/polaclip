@@ -359,9 +359,10 @@ final class ClipboardWatcher {
                 let identity = ImageIdentity.prepare(raw)
                 guard Self.isUsableClipboardImage(identity.size) else { continue }
                 let ext = Self.resolvedImageExtension(for: url, data: raw)
-                let png = wantSyncImages ? Self.pngData(raw) : nil
+                let payload = ClipStore.storagePayload(data: raw, ext: ext)
+                let png = wantSyncImages ? (payload.ext == "png" ? payload.data : Self.pngData(raw)) : nil
                 DispatchQueue.main.async { [weak self] in
-                    self?.captureImage(raw, identity: identity, ext: ext, outboundPNG: png, sender: me)
+                    self?.captureImage(payload.data, identity: identity, ext: payload.ext, outboundPNG: png, sender: me)
                 }
             }
         }
@@ -372,7 +373,7 @@ final class ClipboardWatcher {
             let identity = ImageIdentity.prepare(raw)
             guard let png = Self.pngData(raw) else { return }
             DispatchQueue.main.async { [weak self] in
-                self?.captureImage(raw, identity: identity, ext: "png", outboundPNG: png, sender: me)
+                self?.captureImage(png, identity: identity, ext: "png", outboundPNG: png, sender: me)
             }
         }
     }
@@ -411,14 +412,9 @@ final class ClipboardWatcher {
     }
 
     nonisolated static func resolvedImageExtension(for url: URL, data: Data) -> String {
+        if let magic = ClipStore.magicExtension(data) { return magic }
         let ext = url.pathExtension.lowercased()
         if imageExtensions.contains(ext) { return ext }
-        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "png" }
-        if data.starts(with: [0xFF, 0xD8, 0xFF]) { return "jpg" }
-        if data.starts(with: [0x47, 0x49, 0x46, 0x38]) { return "gif" }
-        if data.count >= 12,
-           data[0] == 0x52, data[1] == 0x49, data[2] == 0x46, data[3] == 0x46,
-           data[8] == 0x57, data[9] == 0x45, data[10] == 0x42, data[11] == 0x50 { return "webp" }
         return "png"
     }
 
@@ -593,9 +589,10 @@ final class ClipboardWatcher {
             pb.setString(item.text ?? "", forType: .string)
         case .image:
             guard let url = item.imageURL else { break }
+            let file = ClipStore.portableDragFile(for: url)
             var objects: [NSPasteboardWriting] = []
-            if let image = NSImage(contentsOf: url) { objects.append(image) }
-            objects.append(url as NSURL)
+            if let image = NSImage(contentsOf: file) { objects.append(image) }
+            objects.append(file as NSURL)
             pb.writeObjects(objects)
             if pb === AppIdentity.pasteboard { recordOwnImage(item.contentHash) }
         }

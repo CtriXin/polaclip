@@ -518,9 +518,12 @@ final class DrawerModel: ObservableObject {
         onDragStart?(item)
         switch item.kind {
         case .image:
-            if let url = item.imageURL, let p = NSItemProvider(contentsOf: url) {
-                p.suggestedName = url.deletingPathExtension().lastPathComponent
-                return p
+            if let url = item.imageURL {
+                let file = ClipStore.portableDragFile(for: url)
+                if let p = NSItemProvider(contentsOf: file) {
+                    p.suggestedName = file.lastPathComponent
+                    return p
+                }
             }
             return NSItemProvider()
         case .text, .link, .secret:
@@ -802,7 +805,7 @@ enum MultiItemDragBuilder {
         for (idx, item) in items.enumerated() {
             let writer: NSPasteboardWriting?
             if item.kind == .image, let url = item.imageURL {
-                writer = url.standardizedFileURL as NSURL
+                writer = ClipStore.portableDragFile(for: url).standardizedFileURL as NSURL
             } else if let text = item.text, !text.isEmpty {
                 writer = text as NSString
             } else {

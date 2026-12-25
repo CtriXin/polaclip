@@ -244,15 +244,63 @@ final class ClipStore: ObservableObject {
         return item
     }
 
-    static func detectedImageExtension(for data: Data, fallback: String = "png") -> String {
-        guard data.count >= 12 else { return fallback }
+    static let portableDragExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp"]
+
+    /// Header sniff. WeChat's Mac clipboard is often big-endian TIFF; that must
+    /// not fall through to the `.png` fallback or drag targets decode an empty file.
+    static func magicExtension(_ data: Data) -> String? {
+        guard data.count >= 4 else { return nil }
         let b = [UInt8](data.prefix(12))
-        if b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF { return "jpg" }
-        if b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47 { return "png" }
-        if b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x38 { return "gif" }
-        if b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 &&
-           b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50 { return "webp" }
-        return fallback
+        if b.count >= 8, b[0] == 0x89, b[1] == 0x50, b[2] == 0x4E, b[3] == 0x47 { return "png" }
+        if b.count >= 3, b[0] == 0xFF, b[1] == 0xD8, b[2] == 0xFF { return "jpg" }
+        if b.count >= 6, b[0] == 0x47, b[1] == 0x49, b[2] == 0x46, b[3] == 0x38 { return "gif" }
+        if b.count >= 12, b[0] == 0x52, b[1] == 0x49, b[2] == 0x46, b[3] == 0x46,
+           b[8] == 0x57, b[9] == 0x45, b[10] == 0x42, b[11] == 0x50 { return "webp" }
+        if b[0] == 0x49, b[1] == 0x49, b[2] == 0x2A, b[3] == 0x00 { return "tiff" }
+        if b[0] == 0x4D, b[1] == 0x4D, b[2] == 0x00, b[3] == 0x2A { return "tiff" }
+        return nil
+    }
+
+    static func detectedImageExtension(for data: Data, fallback: String = "png") -> String {
+        magicExtension(data) ?? fallback
+    }
+
+    /// Bytes written into the clip folder. Chat apps trust the extension, so TIFF
+    /// copied from WeChat is stored as a real PNG instead of a `.png` label.
+    static func storagePayload(data: Data, ext: String) -> (data: Data, ext: String) {
+        if let magic = magicExtension(data), portableDragExtensions.contains(magic) {
+            return (data, magic == "jpeg" ? "jpg" : magic)
+        }
+        if let png = ClipboardWatcher.pngData(data) {
+            return (png, "png")
+        }
+        return (data, magicExtension(data) ?? ext)
+    }
+
+    /// Drag and copy must hand out a file whose bytes match its extension.
+    /// A mismatched file is rewritten once beside the original; the fast path
+    /// only reads a 16-byte header.
+    static func portableDragFile(for url: URL) -> URL {
+        let header = fileHeader(url) ?? Data()
+        let magic = magicExtension(header)
+        let ext = url.pathExtension.lowercased()
+        if let magic, portableDragExtensions.contains(magic),
+           magic == ext || (magic == "jpg" && ext == "jpeg") {
+            return url
+        }
+        let dest = url.deletingPathExtension().appendingPathExtension("drag.png")
+        if magicExtension(fileHeader(dest) ?? Data()) == "png" {
+            return dest
+        }
+        guard let raw = try? Data(contentsOf: url), let png = ClipboardWatcher.pngData(raw) else { return url }
+        do { try png.write(to: dest, options: .atomic) } catch { return url }
+        return dest
+    }
+
+    private static func fileHeader(_ url: URL) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        return try? handle.read(upToCount: 16)
     }
 
     @discardableResult
@@ -262,9 +310,9 @@ final class ClipStore: ObservableObject {
         if let existing = bringToTopIfPresent(hash, sender: sender, isRemote: isRemote, promoteOlderRemoteText: false) { return existing }
         let dir = Self.clipsFolder
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let resolvedExt = Self.detectedImageExtension(for: data, fallback: ext)
-        let url = dir.appendingPathComponent("PolaClip \(Self.stamp()) \(UUID().uuidString.prefix(4))").appendingPathExtension(resolvedExt)
-        do { try data.write(to: url, options: .atomic) } catch {
+        let payload = Self.storagePayload(data: data, ext: ext)
+        let url = dir.appendingPathComponent("PolaClip \(Self.stamp()) \(UUID().uuidString.prefix(4))").appendingPathExtension(payload.ext)
+        do { try payload.data.write(to: url, options: .atomic) } catch {
             log.error("could not save image: \(error.localizedDescription, privacy: .public)")
             return nil
         }
